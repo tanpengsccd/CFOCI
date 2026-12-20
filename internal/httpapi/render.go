@@ -162,13 +162,37 @@ func (s *Server) acquireInstanceLock(w http.ResponseWriter, ctx context.Context,
 
 // decodeJSON 解析必填请求体，拒绝未知字段、尾随多余 JSON Token，并将超限请求映射为 413。
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return decodeJSONLimit(w, r, dst, maxRequestBytes)
+}
+
+// decodeJSONLimit 按指定字节上限解析必填请求体，拒绝未知字段与尾随多余 Token。
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
 	if r.Body == nil || r.Body == http.NoBody {
 		writeError(w, http.StatusBadRequest, "empty_body", i18n.M("api.empty_body"))
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "empty_body", i18n.M("api.empty_body"))
+			return false
+		}
+		writeDecodeError(w, err)
+		return false
+	}
+	return ensureJSONEOF(w, dec)
+}
+
+// decodeJSONLenient 解析外部 Webhook 载荷，允许忽略上游协议扩展字段。
+func decodeJSONLenient(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		writeError(w, http.StatusBadRequest, "empty_body", i18n.M("api.empty_body"))
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
 		if errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "empty_body", i18n.M("api.empty_body"))

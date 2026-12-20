@@ -263,6 +263,9 @@ var migrations = []string{
 	// 默认高危操作延迟撤回秒数（10 秒，合法范围 0..60）。
 	`INSERT OR IGNORE INTO settings (key, value, updated_at)
 	 VALUES ('security.admin_action_delay_secs', '10', strftime('%s', 'now'))`,
+	// Wave 3 默认启用 WebSSH 总闸。
+	`INSERT OR IGNORE INTO settings (key, value, updated_at)
+	 VALUES ('terminal.webssh_enabled', 'true', strftime('%s', 'now'))`,
 }
 
 func migrate(db *sql.DB) error {
@@ -589,6 +592,26 @@ CREATE TABLE IF NOT EXISTS automation_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_auto_tasks_due ON automation_tasks(state, next_run_at);
 CREATE INDEX IF NOT EXISTS idx_auto_tasks_acc ON automation_tasks(account_id);
+
+-- WebSSH 连接档案（敏感密码/私钥经 cryptobox AES-256-GCM + AAD 行绑定加密存储）。
+CREATE TABLE IF NOT EXISTS ssh_connections (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    account_id    TEXT NOT NULL DEFAULT '',
+    instance_id   TEXT NOT NULL DEFAULT '',
+    host          TEXT NOT NULL,
+    port          INTEGER NOT NULL DEFAULT 22,
+    username      TEXT NOT NULL DEFAULT 'root',
+    auth_type     TEXT NOT NULL DEFAULT 'key' CHECK (auth_type IN ('password', 'key')),
+    secret_cipher BLOB,
+    secret_nonce  BLOB,
+    pass_cipher   BLOB,
+    pass_nonce    BLOB,
+    sort_order    INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ssh_connections_sort ON ssh_connections(sort_order ASC, created_at ASC);
 `
 
 // newID 生成 16 位十六进制的主键（8 字节 = 64 位熵）。对本工具的单机规模而言已足够避免碰撞。

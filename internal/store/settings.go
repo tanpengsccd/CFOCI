@@ -22,9 +22,20 @@ const (
 	SettingAuditRetentionDays   = "audit.retention_days"
 	SettingLanguage             = "ui.language"
 	SettingAdminActionDelaySecs = "security.admin_action_delay_secs"
-	SettingCFAPITokenEnc        = "cf.api_token_enc"
-	SettingCFDefaultZoneID      = "cf.default_zone_id"
-	SettingCFPermSnapshot       = "cf.perm_snapshot"
+	SettingCFAPITokenEnc         = "cf.api_token_enc"
+	SettingCFDefaultZoneID       = "cf.default_zone_id"
+	SettingCFPermSnapshot        = "cf.perm_snapshot"
+	SettingTerminalWebSSHEnabled = "terminal.webssh_enabled"
+	SettingTGBotEnabled          = "tgbot.enabled"
+	SettingTGBotMode             = "tgbot.mode"
+	SettingTGBotTokenEnc         = "tgbot.bot_token_enc"
+	SettingTGBotWebhookURL       = "tgbot.webhook_url"
+	SettingTGBotWebhookSecretEnc = "tgbot.webhook_secret_enc"
+	SettingTGBotChatIDs          = "tgbot.chat_ids"
+	SettingTGBotProxyID          = "tgbot.proxy_id"
+	SettingReportDailyEnabled    = "report.daily_enabled"
+	SettingReportDailyHour       = "report.daily_hour"
+	SettingReportDailyTimezone   = "report.daily_timezone"
 
 	DefaultAdminActionDelaySecs = 10
 	MinAdminActionDelaySecs     = 0
@@ -392,4 +403,89 @@ func (s *Store) ClearCFConfig(ctx context.Context) error {
 		return fmt.Errorf("store: 提交清除 Cloudflare 配置失败: %w", err)
 	}
 	return nil
+}
+
+// WebSSHEnabled 读取 WebSSH 终端总闸开关，默认开启（true）。
+func (s *Store) WebSSHEnabled(ctx context.Context) (bool, error) {
+	val, ok, err := s.GetSetting(ctx, SettingTerminalWebSSHEnabled)
+	if err != nil {
+		return false, err
+	}
+	if !ok || val == "" {
+		return true, nil
+	}
+	return val == "true", nil
+}
+
+// SetWebSSHEnabled 更新 WebSSH 终端总闸开关。
+func (s *Store) SetWebSSHEnabled(ctx context.Context, enabled bool) error {
+	return s.SetSetting(ctx, SettingTerminalWebSSHEnabled, strconv.FormatBool(enabled))
+}
+
+// GetTGBotToken 解密读取已存储的 Telegram Bot Token；未配置时返回空串。
+func (s *Store) GetTGBotToken(ctx context.Context) (string, error) {
+	raw, ok, err := s.GetSetting(ctx, SettingTGBotTokenEnc)
+	if err != nil || !ok || raw == "" {
+		return "", err
+	}
+	plain, err := s.openText(raw, aadTGBotToken)
+	if err != nil {
+		return "", fmt.Errorf("store: 解密 Telegram Bot Token 失败: %w", err)
+	}
+	return plain, nil
+}
+
+// SetTGBotToken 加密写入 Telegram Bot Token；空串表示删除。
+func (s *Store) SetTGBotToken(ctx context.Context, token string) error {
+	if token == "" {
+		return s.DeleteSetting(ctx, SettingTGBotTokenEnc)
+	}
+	sealed, err := s.sealText(token, aadTGBotToken)
+	if err != nil {
+		return fmt.Errorf("store: 加密 Telegram Bot Token 失败: %w", err)
+	}
+	return s.SetSetting(ctx, SettingTGBotTokenEnc, sealed)
+}
+
+// GetTGBotWebhookSecret 解密读取 Telegram Bot Webhook Secret；未配置时返回空串。
+func (s *Store) GetTGBotWebhookSecret(ctx context.Context) (string, error) {
+	raw, ok, err := s.GetSetting(ctx, SettingTGBotWebhookSecretEnc)
+	if err != nil || !ok || raw == "" {
+		return "", err
+	}
+	plain, err := s.openText(raw, aadTGBotWebhookSecret)
+	if err != nil {
+		return "", fmt.Errorf("store: 解密 Telegram Webhook Secret 失败: %w", err)
+	}
+	return plain, nil
+}
+
+// SetTGBotWebhookSecret 加密写入 Telegram Bot Webhook Secret；空串表示删除。
+func (s *Store) SetTGBotWebhookSecret(ctx context.Context, secret string) error {
+	if secret == "" {
+		return s.DeleteSetting(ctx, SettingTGBotWebhookSecretEnc)
+	}
+	sealed, err := s.sealText(secret, aadTGBotWebhookSecret)
+	if err != nil {
+		return fmt.Errorf("store: 加密 Telegram Webhook Secret 失败: %w", err)
+	}
+	return s.SetSetting(ctx, SettingTGBotWebhookSecretEnc, sealed)
+}
+
+// ListRawSettings 返回全部原始键值设置。
+func (s *Store) ListRawSettings(ctx context.Context) (map[string]string, error) {
+	rows, err := s.reader().QueryContext(ctx, `SELECT key, value FROM settings ORDER BY key ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: 读取全部设置失败: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
 }

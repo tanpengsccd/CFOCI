@@ -202,3 +202,55 @@ func ResolutionFor(span time.Duration) string {
 		return "6h"
 	}
 }
+
+// FreeEgressQuotaBytes 是 OCI Always Free 每月免费出站流量上限（10 TiB）。
+const FreeEgressQuotaBytes int64 = 10 * 1024 * 1024 * 1024 * 1024 // 10995116277760
+
+// TrafficGranularityStep 校验并返回多粒度流量监控对应的单步秒数与 MQL 分辨率。
+// 合法粒度：1m、5m、1h、1d。
+func TrafficGranularityStep(granularity string) (mqlInterval string, stepSeconds float64, ok bool) {
+	switch strings.TrimSpace(granularity) {
+	case "1m":
+		return "1m", 60, true
+	case "5m":
+		return "5m", 300, true
+	case "1h":
+		return "1h", 3600, true
+	case "1d":
+		return "1d", 86400, true
+	default:
+		return "", 0, false
+	}
+}
+
+// TrafficWindowDuration 校验并返回流量查询时间窗（1h / 6h / 24h / 7d / 30d）。
+func TrafficWindowDuration(window string) (time.Duration, bool) {
+	switch strings.TrimSpace(window) {
+	case "1h":
+		return time.Hour, true
+	case "6h":
+		return 6 * time.Hour, true
+	case "24h":
+		return 24 * time.Hour, true
+	case "7d":
+		return 7 * 24 * time.Hour, true
+	case "30d":
+		return 30 * 24 * time.Hour, true
+	default:
+		return 0, false
+	}
+}
+
+// TrafficSummaryWindowDuration 校验汇总接口支持的时间窗（24h / 7d / 30d）。
+func TrafficSummaryWindowDuration(window string) (dur time.Duration, granularity string, ok bool) {
+	switch strings.TrimSpace(window) {
+	case "24h":
+		return 24 * time.Hour, "1h", true
+	case "7d":
+		return 7 * 24 * time.Hour, "1h", true
+	case "30d":
+		return 30 * 24 * time.Hour, "1d", true
+	default:
+		return 0, "", false
+	}
+}

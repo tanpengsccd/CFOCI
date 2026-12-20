@@ -27,10 +27,13 @@ import (
 	"ocicore/internal/instancesvc"
 	"ocicore/internal/jobsvc"
 	"ocicore/internal/netguard"
+	"ocicore/internal/netsvc"
 	"ocicore/internal/notify"
 	"ocicore/internal/ociclient"
 	"ocicore/internal/ociconn"
 	"ocicore/internal/store"
+	"ocicore/internal/terminal"
+	"ocicore/internal/tgbot"
 )
 
 const (
@@ -73,6 +76,8 @@ type Server struct {
 	capacity  *capacitysvc.Service
 	billing   *billingsvc.Service
 	jobs      *jobsvc.Service
+	term      *terminal.Manager
+	tgbot     *tgbot.Engine
 	started   time.Time
 
 	// elevations 记录通过了危险操作复核的会话，见 danger.go。
@@ -107,6 +112,7 @@ func New(deps Deps) *Server {
 		quotas:    newQuotaCache(),
 		resources: newResourcesCache(),
 		notifier:  notify.NewDispatcher(deps.Store, notify.WithAllowedNets(deps.Config.NotifyAllowedNets)),
+		term:      terminal.NewManager(),
 		started:   time.Now(),
 
 		elevations: newDangerElevations(),
@@ -163,6 +169,50 @@ func New(deps Deps) *Server {
 		},
 		OnInstanceMutated: func(ctx context.Context, instanceID, accountID string) {
 			s.refreshInstanceAfterIPMutation(ctx, instanceID, accountID)
+		},
+	})
+	allowPrivProxy, allowedProxyNets, _ := s.proxyGuardConfig()
+	s.tgbot = tgbot.New(tgbot.Deps{
+		Store:             s.st,
+		AllowPrivateProxy: allowPrivProxy,
+		ProxyAllowedNets:  allowedProxyNets,
+		WebSSHEnabled: func(ctx context.Context) bool {
+			v, err := s.st.WebSSHEnabled(ctx)
+			if err != nil {
+				return false
+			}
+			return v
+		},
+		InstanceAction: func(ctx context.Context, instanceID, action string) (string, error) {
+			if s.instances == nil {
+				return "", store.ErrNotFound
+			}
+			inst, err := s.instances.Action(ctx, instanceID, action)
+			if err != nil {
+				return "", err
+			}
+			return inst.LifecycleState, nil
+		},
+		ChangeIP: func(ctx context.Context, instanceID string) (string, error) {
+			inst, err := s.st.GetInstance(ctx, instanceID)
+			if err != nil {
+				return "", err
+			}
+			acc, err := s.st.GetAccount(ctx, inst.AccountID)
+			if err != nil {
+				return "", err
+			}
+			client, err := s.ociClientForAccount(ctx, acc)
+			if err != nil {
+				return "", err
+			}
+			compartment := orText(inst.CompartmentID, orText(acc.CompartmentOCID, acc.TenancyOCID))
+			res, err := netsvc.ChangePublicIP(ctx, client, inst.Region, inst.VnicID, compartment, netsvc.ChangePublicIPOptions{})
+			if err != nil {
+				return "", err
+			}
+			s.refreshInstanceAfterIPMutation(ctx, inst.ID, inst.AccountID)
+			return res.NewIP, nil
 		},
 	})
 	s.initSetupToken()
@@ -446,6 +496,45 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/quota", s.requireAuth(s.handleQuota))
 	s.mux.HandleFunc("GET /api/instances/{id}/metrics", s.requireAuth(s.handleInstanceMetrics))
 	s.mux.HandleFunc("GET /api/instances/{id}/traffic", s.requireAuth(s.handleInstanceTraffic))
+	s.mux.HandleFunc("GET /api/traffic/series", s.requireAuth(s.handleTrafficSeries))
+	s.mux.HandleFunc("GET /api/traffic/summary", s.requireAuth(s.handleTrafficSummary))
+
+	// Wave 3：WebSSH / SFTP / OCI Console Connection + noVNC 隧道。
+	s.mux.HandleFunc("GET /api/terminal/status", s.requireAuth(s.handleTerminalStatus))
+	s.mux.HandleFunc("PUT /api/terminal/config", s.guard(s.requireAuth(s.handleUpdateTerminalConfig)))
+	s.mux.HandleFunc("GET /api/ssh/connections", s.requireAuth(s.handleListSshConnections))
+	s.mux.HandleFunc("POST /api/ssh/connections", s.guard(s.requireAuth(s.handleCreateSshConnection)))
+	s.mux.HandleFunc("POST /api/ssh/connections/reorder", s.guard(s.requireAuth(s.handleReorderSshConnections)))
+	s.mux.HandleFunc("PUT /api/ssh/connections/{id}", s.guard(s.requireAuth(s.handleUpdateSshConnection)))
+	s.mux.HandleFunc("DELETE /api/ssh/connections/{id}", s.guard(s.requireAuth(s.handleDeleteSshConnection)))
+	s.mux.HandleFunc("POST /api/ssh/connections/{id}/session", s.guard(s.requireAuth(s.handleCreateSshSession)))
+	s.mux.HandleFunc("GET /api/ssh/ws", s.handleSshWebSocket)
+	s.mux.HandleFunc("GET /api/ssh/connections/{id}/files", s.requireAuth(s.handleSftpList))
+	s.mux.HandleFunc("GET /api/ssh/connections/{id}/files/view", s.requireAuth(s.handleSftpView))
+	s.mux.HandleFunc("PUT /api/ssh/connections/{id}/files/write", s.guard(s.requireAuth(s.handleSftpWrite)))
+	s.mux.HandleFunc("POST /api/ssh/connections/{id}/files/mkdir", s.guard(s.requireAuth(s.handleSftpMkdir)))
+	s.mux.HandleFunc("POST /api/ssh/connections/{id}/files/rename", s.guard(s.requireAuth(s.handleSftpRename)))
+	s.mux.HandleFunc("DELETE /api/ssh/connections/{id}/files", s.guard(s.requireAuth(s.handleSftpDelete)))
+	s.mux.HandleFunc("POST /api/ssh/connections/{id}/files/upload", s.guard(s.requireAuth(s.handleSftpUpload)))
+	s.mux.HandleFunc("GET /api/ssh/connections/{id}/files/download", s.requireAuth(s.handleSftpDownload))
+
+	s.mux.HandleFunc("GET /api/accounts/{id}/instances/{instanceId}/console-connections", s.requireAuth(s.handleListConsoleConnections))
+	s.mux.HandleFunc("POST /api/accounts/{id}/instances/{instanceId}/console-connections", s.guard(s.requireAuth(s.handleCreateAccountConsoleConnection)))
+	s.mux.HandleFunc("DELETE /api/accounts/{id}/instances/{instanceId}/console-connections/{connId}", s.guard(s.requireAuth(s.handleDeleteAccountConsoleConnection)))
+	s.mux.HandleFunc("POST /api/vnc/start", s.guard(s.requireAuth(s.handleStartVncSession)))
+	s.mux.HandleFunc("GET /api/vnc/ws", s.handleVncWebSocket)
+
+	// Wave 3：Telegram Bot 双向指令引擎与每日播报。
+	s.mux.HandleFunc("GET /api/tgbot/config", s.requireAuth(s.handleGetTGBotConfig))
+	s.mux.HandleFunc("PUT /api/tgbot/config", s.guard(s.requireAuth(s.handleUpdateTGBotConfig)))
+	s.mux.HandleFunc("POST /api/tgbot/test", s.guard(s.requireAuth(s.handleTestTGBot)))
+	s.mux.HandleFunc("POST /api/tgbot/webhook", s.handleTGBotWebhook)
+	s.mux.HandleFunc("POST /api/tgbot/daily-report/run", s.guard(s.requireAuth(s.handleRunDailyReport)))
+
+	// Wave 3：AES-256-GCM 加密全量备份导出与 dry-run 原子恢复。
+	s.mux.HandleFunc("POST /api/backup/export", s.guard(s.requireAuth(s.handleBackupExport)))
+	s.mux.HandleFunc("POST /api/backup/import/dry-run", s.guard(s.requireAuth(s.handleBackupImportDryRun)))
+	s.mux.HandleFunc("POST /api/backup/import", s.guard(s.requireAuth(s.handleBackupImport)))
 
 	// 通知与设置。
 	s.mux.HandleFunc("GET /api/notifications/channels", s.requireAuth(s.handleListChannels))
@@ -471,9 +560,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.Handler().ServeHTTP(w, r)
 }
 
-// CloseEvents 关闭 SSE 事件总线，唤醒并结束所有活跃的 /api/events 长连接，
+// CloseEvents 关闭 SSE 事件总线并同步关闭全部活跃 WebSSH/noVNC 隧道连接，
 // 避免它们在优雅停机时拖住 http.Server.Shutdown。重复调用是幂等的。
 func (s *Server) CloseEvents() {
+	if s.term != nil {
+		s.term.CloseAll()
+	}
 	if s.bus != nil {
 		s.bus.Close()
 		return
