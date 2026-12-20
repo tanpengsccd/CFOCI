@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -236,7 +237,50 @@ func TestAPITokenManagementOpenAPIETagCORSAndHardIsolation(t *testing.T) {
 	})
 	expectV1Error(t, readWriteDenied, http.StatusForbidden, "insufficient_scope")
 
-	// 7. Full 令牌调用写接口（ip-tasks / capacity / DELETE instance confirm 校验）并记审计。
+	// 7. Full 令牌调用写接口（instances 单复数筛选 / ip-tasks pause+resume+run / DELETE confirm 校验）并记审计。
+	// P2-1: GET /api/v1/instances 同时兼容单数 region/state 与复数 regions/states 参数。
+	instMatchResp := h.doV1(http.MethodGet, "/api/v1/instances?region=ap-tokyo-1&state=RUNNING", nil, map[string]string{
+		"Authorization": "Bearer " + fullCreated.Token,
+	})
+	expectStatus(t, instMatchResp, http.StatusOK)
+	instMatch := decode[struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Instances []store.Instance `json:"instances"`
+		} `json:"data"`
+	}](t, instMatchResp)
+	if !instMatch.OK || len(instMatch.Data.Instances) != 1 || instMatch.Data.Instances[0].ID != "ocid1.instance.oc1.ap-tokyo-1.demo1" {
+		t.Fatalf("singular region/state filter failed: %+v", instMatch)
+	}
+
+	instMismatchRegion := h.doV1(http.MethodGet, "/api/v1/instances?region=ap-osaka-1&state=RUNNING", nil, map[string]string{
+		"Authorization": "Bearer " + fullCreated.Token,
+	})
+	expectStatus(t, instMismatchRegion, http.StatusOK)
+	instNoMatch1 := decode[struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Instances []store.Instance `json:"instances"`
+		} `json:"data"`
+	}](t, instMismatchRegion)
+	if !instNoMatch1.OK || len(instNoMatch1.Data.Instances) != 0 {
+		t.Fatalf("expected 0 instances for mismatched singular region, got %+v", instNoMatch1.Data.Instances)
+	}
+
+	instMismatchState := h.doV1(http.MethodGet, "/api/v1/instances?region=ap-tokyo-1&state=STOPPED", nil, map[string]string{
+		"Authorization": "Bearer " + fullCreated.Token,
+	})
+	expectStatus(t, instMismatchState, http.StatusOK)
+	instNoMatch2 := decode[struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Instances []store.Instance `json:"instances"`
+		} `json:"data"`
+	}](t, instMismatchState)
+	if !instNoMatch2.OK || len(instNoMatch2.Data.Instances) != 0 {
+		t.Fatalf("expected 0 instances for mismatched singular state, got %+v", instNoMatch2.Data.Instances)
+	}
+
 	termNoConfirm := h.doV1(http.MethodDelete, "/api/v1/instances/ocid1.instance.oc1.ap-tokyo-1.demo1", nil, map[string]string{
 		"Authorization": "Bearer " + fullCreated.Token,
 	})
@@ -251,21 +295,64 @@ func TestAPITokenManagementOpenAPIETagCORSAndHardIsolation(t *testing.T) {
 		"Authorization": "Bearer " + fullCreated.Token,
 	})
 	expectStatus(t, ipTaskResp, http.StatusCreated)
-	ipTaskResp.Body.Close()
+	ipTaskCreated := decode[struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Task store.AutomationTask `json:"task"`
+		} `json:"data"`
+	}](t, ipTaskResp)
+	taskID := ipTaskCreated.Data.Task.ID
+	if taskID == "" {
+		t.Fatalf("expected created ip task id, got %+v", ipTaskCreated)
+	}
 
-	// 验证审计日志记录了 actor_kind=api_token 与 token_id。
+	// P2-1: POST /api/v1/ip-tasks/{id}/{action} 支持 pause / resume / start / run 并记录 ip_task_run 审计。
+	pauseResp := h.doV1(http.MethodPost, "/api/v1/ip-tasks/"+taskID+"/pause", nil, map[string]string{
+		"Authorization": "Bearer " + fullCreated.Token,
+	})
+	expectStatus(t, pauseResp, http.StatusOK)
+	pauseResp.Body.Close()
+
+	resumeResp := h.doV1(http.MethodPost, "/api/v1/ip-tasks/"+taskID+"/resume", nil, map[string]string{
+		"Authorization": "Bearer " + fullCreated.Token,
+	})
+	expectStatus(t, resumeResp, http.StatusOK)
+	resumeResp.Body.Close()
+
+	// 注入离线桩避免单测外连真实 OCI，立即单次触发 run。
+	h.api.testClientFor = func(ctx context.Context, acc *store.Account) (*ociclient.Client, error) {
+		return nil, errors.New("offline test stub")
+	}
+	runResp := h.doV1(http.MethodPost, "/api/v1/ip-tasks/"+taskID+"/run", nil, map[string]string{
+		"Authorization": "Bearer " + fullCreated.Token,
+	})
+	expectStatus(t, runResp, http.StatusOK)
+	runData := decode[struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Task store.AutomationTask `json:"task"`
+		} `json:"data"`
+	}](t, runResp)
+	if !runData.OK || runData.Data.Task.Attempts < 1 {
+		t.Fatalf("expected ip-task run to execute once (attempts>=1), got %+v", runData)
+	}
+
+	// 验证审计日志记录了 actor_kind=api_token、ip_task_create 与 ip_task_run。
 	audits, _, err := h.store.ListAudit(ctx, store.AuditFilter{ActorKind: store.ActorKindAPIToken, Limit: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundAudit := false
+	foundCreate, foundRun := false, false
 	for _, a := range audits {
 		if a.Action == "ip_task_create" && a.TokenID == fullCreated.Item.ID {
-			foundAudit = true
+			foundCreate = true
+		}
+		if a.Action == "ip_task_run" && a.TokenID == fullCreated.Item.ID {
+			foundRun = true
 		}
 	}
-	if !foundAudit {
-		t.Fatalf("expected api_token audit entry for ip_task_create, got %+v", audits)
+	if !foundCreate || !foundRun {
+		t.Fatalf("expected api_token audit entries for ip_task_create (%v) & ip_task_run (%v), got %+v", foundCreate, foundRun, audits)
 	}
 
 	// 8. Refresh Token (cfoci_ort.*) 作为 Bearer 使用必须立返 401 invalid_token_type。

@@ -72,9 +72,11 @@ import {
   buildUtoolsConfigSnippet,
   DEFAULT_EXAMPLE_ORIGIN,
   DEMO_TOKEN_PLACEHOLDER,
+  formatOAuthClientId,
   formatPasskeyTransport,
   formatTokenStatus,
   groupMcpTools,
+  isBareIpHostname,
   isPasskeySupported,
   mapPasskeyError,
   normalizeOriginForSnippet,
@@ -167,7 +169,7 @@ describe('Lifecycle metadata & transitional safety', () => {
 
 describe('Privacy masking utilities (lib/mask.ts)', () => {
   it('masks IPv4 and IPv6 while preserving network prefix and passing placeholders through', () => {
-    assert.equal(maskIP('168.138.53.100'), '168.138.•.•')
+    assert.equal(maskIP('198.51.100.42'), '198.51.•.•')
     assert.equal(maskIP('2001:db8:85a3::8a2e:370:7334'), '2001:db8:••••')
     assert.equal(maskIP('—'), '—')
     assert.equal(maskIP(''), '')
@@ -179,7 +181,7 @@ describe('Privacy masking utilities (lib/mask.ts)', () => {
     assert.equal(maskEmail('tok@example.com'), 't•••@example.com')
     assert.equal(maskOCID('ocid1.instance.oc1.ap-tokyo-1.aaaa1234wxyz'), 'ocid1.instance•••wxyz')
     assert.equal(maskFingerprint('de:mo:00:11:22:33:44:55'), 'de:mo:••••:55')
-    assert.equal(maskHostPort('http://5.6.7.8:3128'), 'http://5.6.•.•:3128')
+    assert.equal(maskHostPort('http://203.0.113.20:3128'), 'http://203.0.•.•:3128')
     assert.equal(maskHostPort('socks5://user:p@ss@proxy-a.example.net:1080'), 'socks5://user:p@ss@pr••••••••et:1080')
   })
 })
@@ -1333,6 +1335,115 @@ describe('Wave 4: WebAuthn Passkey, API/MCP/OAuth 2.1 Console, Sanitized Snippet
 
     setLocale('zh-CN')
   })
+
+  it('Wave 4 QA P1-1: translates all 20 backend Wave 4 audit actions + ip_task_run & structured details in zh-CN and en', async () => {
+    const allWave4BackendAuditKeys = [
+      // MCP 写工具（12 个）
+      'mcp_sync_instances',
+      'mcp_instance_power',
+      'mcp_change_ip',
+      'mcp_toggle_amd_500m',
+      'mcp_create_hunt',
+      'mcp_toggle_hunt',
+      'mcp_create_ip_rotate',
+      'mcp_toggle_ip_rotate',
+      'mcp_cf_dns_sync',
+      'mcp_cf_token_check',
+      'mcp_terminate_instance',
+      'mcp_notification_test',
+      // OAuth 2.1（1 个新增）
+      'oauth_token_refresh',
+      // REST API v1（7 个 + ip_task_run / ip_task_start / hunt_start）
+      'account_check',
+      'instances_sync',
+      'instance_action',
+      'ip_task_create',
+      'ip_task_pause',
+      'ip_task_resume',
+      'ip_task_start',
+      'ip_task_run',
+      'hunt_start',
+      'notification_test'
+    ]
+
+    setLocale('zh-CN')
+    for (const key of allWave4BackendAuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `zh-CN audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `zh-CN audit key ${key} must not contain raw underscores, got ${label}`)
+    }
+    assert.equal(auditDetail('kind=static'), '类型：静态令牌')
+    assert.equal(auditDetail('kind=oauth'), '类型：OAuth 2.1')
+    assert.equal(auditDetail('rotated_from=tok12345 scope=full'), '轮换自：tok12345 · 作用域：完整权限 (full)')
+    assert.equal(auditDetail('scope=read accounts=2'), '作用域：只读 (read) · 限定账号数：2')
+    assert.equal(auditDetail('passkey_id=pk9988'), '密钥 ID：pk9988')
+    assert.equal(auditDetail('action=run state=running attempts=1'), '动作：立即触发 · 状态：运行中 · 尝试次数：1')
+    assert.ok(!auditDetail('rotated_from=tok12345 scope=full').includes('rotated_from'))
+
+    setLocale('en')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    for (const key of allWave4BackendAuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `en audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `en audit key ${key} must not contain raw underscores, got ${label}`)
+    }
+    assert.equal(auditDetail('kind=static'), 'Kind: Static token')
+    assert.equal(auditDetail('kind=oauth'), 'Kind: OAuth 2.1')
+    assert.equal(auditDetail('rotated_from=tok12345 scope=full'), 'Rotated from: tok12345 · Scope: Full')
+    assert.equal(auditDetail('scope=read accounts=2'), 'Scope: Read · Scoped accounts: 2')
+    assert.ok(!auditDetail('rotated_from=tok12345 scope=full').includes('rotated_from'))
+
+    setLocale('zh-CN')
+  })
+
+  it('Wave 4 QA P1-2: truncates overlong OAuth 2.1 client_id into head18…tail8 while keeping short IDs intact', () => {
+    assert.equal(formatOAuthClientId(''), '')
+    assert.equal(formatOAuthClientId(null), '')
+    assert.equal(formatOAuthClientId('claude-web-client'), 'claude-web-client')
+    const exact34 = 'c'.repeat(34)
+    assert.equal(formatOAuthClientId(exact34), exact34)
+
+    const longCid = 'cfoci_cid.eyJuYW1lIjoiUUEgTUNQIENsaWVudCIsInJlZGlyZWN0X3VyaXMiOlsiaHR0cDovLzEyNy4wLjAuMTo0MzEyMy9jYiJdfQ.AbCdEfGh1234zSKF2X'
+    const formatted = formatOAuthClientId(longCid)
+    assert.equal(formatted, `${longCid.slice(0, 18)}…${longCid.slice(-8)}`)
+    assert.equal(formatted.length, 27)
+    assert.ok(formatted.startsWith('cfoci_cid.eyJuYW1l'))
+    assert.ok(formatted.endsWith('34zSKF2X'))
+  })
+
+  it('Wave 4 QA P2-2: blocks bare IP hostnames (127.0.0.1 / ::1) for WebAuthn Passkey while allowing localhost & HTTPS domains', () => {
+    assert.equal(isBareIpHostname('127.0.0.1'), true)
+    assert.equal(isBareIpHostname('198.51.100.10'), true)
+    assert.equal(isBareIpHostname('::1'), true)
+    assert.equal(isBareIpHostname('[::1]'), true)
+    assert.equal(isBareIpHostname('localhost'), false)
+    assert.equal(isBareIpHostname('oci.example.com'), false)
+
+    const baseEnv = {
+      isSecureContext: true,
+      PublicKeyCredential: function PublicKeyCredential() {},
+      credentials: { create: () => {}, get: () => {} }
+    }
+
+    const localhostOk = isPasskeySupported({ ...baseEnv, hostname: 'localhost', port: '18094' }, 'zh-CN')
+    assert.equal(localhostOk.supported, true)
+    assert.equal(localhostOk.code, 'ok')
+
+    const httpsDomainOk = isPasskeySupported({ ...baseEnv, hostname: 'oci.example.com', port: '' }, 'en')
+    assert.equal(httpsDomainOk.supported, true)
+    assert.equal(httpsDomainOk.code, 'ok')
+
+    const loopbackIPv4 = isPasskeySupported({ ...baseEnv, hostname: '127.0.0.1', port: '18094' }, 'zh-CN')
+    assert.equal(loopbackIPv4.supported, false)
+    assert.equal(loopbackIPv4.code, 'bare_ip')
+    assert.ok(loopbackIPv4.reason.includes('http://localhost:18094'))
+    assert.ok(loopbackIPv4.reason.includes('WebAuthn'))
+
+    const loopbackIPv6 = isPasskeySupported({ ...baseEnv, hostname: '[::1]', port: '8080' }, 'en')
+    assert.equal(loopbackIPv6.supported, false)
+    assert.equal(loopbackIPv6.code, 'bare_ip')
+    assert.ok(loopbackIPv6.reason.includes('http://localhost:8080'))
+  })
 })
 
 describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i18n', () => {
@@ -1831,5 +1942,114 @@ describe('Wave 4: WebAuthn Passkey, API/MCP/OAuth 2.1 Console, Sanitized Snippet
     assert.ok(resolveSecurityErrorMessage('credential_modification_forbidden')?.includes('403'))
 
     setLocale('zh-CN')
+  })
+
+  it('Wave 4 QA P1-1: translates all 20 backend Wave 4 audit actions + ip_task_run & structured details in zh-CN and en', async () => {
+    const allWave4BackendAuditKeys = [
+      // MCP 写工具（12 个）
+      'mcp_sync_instances',
+      'mcp_instance_power',
+      'mcp_change_ip',
+      'mcp_toggle_amd_500m',
+      'mcp_create_hunt',
+      'mcp_toggle_hunt',
+      'mcp_create_ip_rotate',
+      'mcp_toggle_ip_rotate',
+      'mcp_cf_dns_sync',
+      'mcp_cf_token_check',
+      'mcp_terminate_instance',
+      'mcp_notification_test',
+      // OAuth 2.1（1 个新增）
+      'oauth_token_refresh',
+      // REST API v1（7 个 + ip_task_run / ip_task_start / hunt_start）
+      'account_check',
+      'instances_sync',
+      'instance_action',
+      'ip_task_create',
+      'ip_task_pause',
+      'ip_task_resume',
+      'ip_task_start',
+      'ip_task_run',
+      'hunt_start',
+      'notification_test'
+    ]
+
+    setLocale('zh-CN')
+    for (const key of allWave4BackendAuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `zh-CN audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `zh-CN audit key ${key} must not contain raw underscores, got ${label}`)
+    }
+    assert.equal(auditDetail('kind=static'), '类型：静态令牌')
+    assert.equal(auditDetail('kind=oauth'), '类型：OAuth 2.1')
+    assert.equal(auditDetail('rotated_from=tok12345 scope=full'), '轮换自：tok12345 · 作用域：完整权限 (full)')
+    assert.equal(auditDetail('scope=read accounts=2'), '作用域：只读 (read) · 限定账号数：2')
+    assert.equal(auditDetail('passkey_id=pk9988'), '密钥 ID：pk9988')
+    assert.equal(auditDetail('action=run state=running attempts=1'), '动作：立即触发 · 状态：运行中 · 尝试次数：1')
+    assert.ok(!auditDetail('rotated_from=tok12345 scope=full').includes('rotated_from'))
+
+    setLocale('en')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    for (const key of allWave4BackendAuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `en audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `en audit key ${key} must not contain raw underscores, got ${label}`)
+    }
+    assert.equal(auditDetail('kind=static'), 'Kind: Static token')
+    assert.equal(auditDetail('kind=oauth'), 'Kind: OAuth 2.1')
+    assert.equal(auditDetail('rotated_from=tok12345 scope=full'), 'Rotated from: tok12345 · Scope: Full')
+    assert.equal(auditDetail('scope=read accounts=2'), 'Scope: Read · Scoped accounts: 2')
+    assert.ok(!auditDetail('rotated_from=tok12345 scope=full').includes('rotated_from'))
+
+    setLocale('zh-CN')
+  })
+
+  it('Wave 4 QA P1-2: truncates overlong OAuth 2.1 client_id into head18…tail8 while keeping short IDs intact', () => {
+    assert.equal(formatOAuthClientId(''), '')
+    assert.equal(formatOAuthClientId(null), '')
+    assert.equal(formatOAuthClientId('claude-web-client'), 'claude-web-client')
+    const exact34 = 'c'.repeat(34)
+    assert.equal(formatOAuthClientId(exact34), exact34)
+
+    const longCid = 'cfoci_cid.eyJuYW1lIjoiUUEgTUNQIENsaWVudCIsInJlZGlyZWN0X3VyaXMiOlsiaHR0cDovLzEyNy4wLjAuMTo0MzEyMy9jYiJdfQ.AbCdEfGh1234zSKF2X'
+    const formatted = formatOAuthClientId(longCid)
+    assert.equal(formatted, `${longCid.slice(0, 18)}…${longCid.slice(-8)}`)
+    assert.equal(formatted.length, 27)
+    assert.ok(formatted.startsWith('cfoci_cid.eyJuYW1l'))
+    assert.ok(formatted.endsWith('34zSKF2X'))
+  })
+
+  it('Wave 4 QA P2-2: blocks bare IP hostnames (127.0.0.1 / ::1) for WebAuthn Passkey while allowing localhost & HTTPS domains', () => {
+    assert.equal(isBareIpHostname('127.0.0.1'), true)
+    assert.equal(isBareIpHostname('198.51.100.10'), true)
+    assert.equal(isBareIpHostname('::1'), true)
+    assert.equal(isBareIpHostname('[::1]'), true)
+    assert.equal(isBareIpHostname('localhost'), false)
+    assert.equal(isBareIpHostname('oci.example.com'), false)
+
+    const baseEnv = {
+      isSecureContext: true,
+      PublicKeyCredential: function PublicKeyCredential() {},
+      credentials: { create: () => {}, get: () => {} }
+    }
+
+    const localhostOk = isPasskeySupported({ ...baseEnv, hostname: 'localhost', port: '18094' }, 'zh-CN')
+    assert.equal(localhostOk.supported, true)
+    assert.equal(localhostOk.code, 'ok')
+
+    const httpsDomainOk = isPasskeySupported({ ...baseEnv, hostname: 'oci.example.com', port: '' }, 'en')
+    assert.equal(httpsDomainOk.supported, true)
+    assert.equal(httpsDomainOk.code, 'ok')
+
+    const loopbackIPv4 = isPasskeySupported({ ...baseEnv, hostname: '127.0.0.1', port: '18094' }, 'zh-CN')
+    assert.equal(loopbackIPv4.supported, false)
+    assert.equal(loopbackIPv4.code, 'bare_ip')
+    assert.ok(loopbackIPv4.reason.includes('http://localhost:18094'))
+    assert.ok(loopbackIPv4.reason.includes('WebAuthn'))
+
+    const loopbackIPv6 = isPasskeySupported({ ...baseEnv, hostname: '[::1]', port: '8080' }, 'en')
+    assert.equal(loopbackIPv6.supported, false)
+    assert.equal(loopbackIPv6.code, 'bare_ip')
+    assert.ok(loopbackIPv6.reason.includes('http://localhost:8080'))
   })
 })

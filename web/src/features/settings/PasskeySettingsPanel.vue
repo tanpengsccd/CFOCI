@@ -45,7 +45,9 @@ const depChips = computed<DepChipItem[]>(() => [
     key: 'webauthn',
     label: support.value.supported
       ? (isEn.value ? 'WebAuthn Ready' : '浏览器支持 WebAuthn')
-      : (isEn.value ? 'HTTPS / localhost required' : '需 HTTPS 或 localhost 环境'),
+      : support.value.code === 'bare_ip'
+        ? (isEn.value ? 'Domain / localhost required (bare IP blocked)' : '禁止裸 IP（需域名或 localhost）')
+        : (isEn.value ? 'HTTPS / localhost required' : '需 HTTPS 或 localhost 环境'),
     status: support.value.supported ? 'ok' : 'missing',
     title: support.value.reason || undefined
   },

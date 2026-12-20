@@ -34,8 +34,25 @@ export function auditTarget(target: string): string {
   return target
 }
 
+function formatAuditToken(token: string): string {
+  const direct = t.enums.auditDetail[token]
+  if (direct) return direct
+  const eq = token.indexOf('=')
+  if (eq > 0 && eq < token.length - 1) {
+    const key = token.slice(0, eq).trim()
+    const val = token.slice(eq + 1).trim()
+    const keyLabel = t.enums.auditDetailKey[key]
+    if (keyLabel) {
+      const valLabel = t.enums.auditDetailVal[val] ?? val
+      return `${keyLabel}${t.enums.auditKvSep}${valLabel}`
+    }
+  }
+  return token
+}
+
 /**
- * 审计详情列的本地化格式化：将后端结构化标识（如 endpoint / inline / rate_limited / role=admin,disabled=true）
+ * 审计详情列的本地化格式化：将后端结构化标识（如 endpoint / inline / rate_limited /
+ * role=admin,disabled=true / kind=oauth / rotated_from=xxx scope=full）
  * 映射为清晰易读的中英文文案，避免原始下划线键直接暴露在窄列中。
  */
 export function auditDetail(detail: string): string {
@@ -43,12 +60,16 @@ export function auditDetail(detail: string): string {
   if (!raw) return '—'
   const direct = t.enums.auditDetail[raw]
   if (direct) return direct
-  if (raw.includes(',') || raw.includes('=')) {
-    const parts = raw.split(',').map(part => {
-      const token = part.trim()
-      return t.enums.auditDetail[token] ?? token
-    }).filter(Boolean)
+  if (raw.includes(',') && !raw.includes(' -> ')) {
+    const parts = raw.split(',').map(part => formatAuditToken(part.trim())).filter(Boolean)
     if (parts.length > 0) return parts.join(' · ')
+  }
+  if (/^[a-zA-Z0-9_]+=\S+(?:\s+[a-zA-Z0-9_]+=\S+)*$/.test(raw)) {
+    const parts = raw.split(/\s+/).map(part => formatAuditToken(part.trim())).filter(Boolean)
+    if (parts.length > 0) return parts.join(' · ')
+  }
+  if (raw.includes('=')) {
+    return formatAuditToken(raw)
   }
   return raw
 }

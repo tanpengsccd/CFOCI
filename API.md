@@ -59,7 +59,7 @@ X-API-Key: cfoci_demo_token_placeholder
 {
   "ok": false,
   "code": "credential_modification_forbidden",
-  "message": "API tokens cannot modify administrator credentials"
+  "error": "API/OAuth 令牌禁止修改管理员凭据、管理令牌或执行系统恢复"
 }
 ```
 
@@ -124,7 +124,7 @@ curl -sS "https://oci.example.com/api/v1/openapi.json"
 
 | 方法 | 路径 | Scope | 说明 |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/instances` | `read` | 跨账号实例列表（支持 `accountId` / `region` / `state` / `search` 筛选与弱 ETag） |
+| `GET` | `/api/v1/instances` | `read` | 跨账号实例列表（支持 `accountId`/`accountIds`、`region`/`regions`、`state`/`states`、`search` 筛选与弱 ETag） |
 | `GET` | `/api/v1/instances/{id}` | `read` | 实例详情（含主/附属网卡、IPv4/IPv6、引导卷与块存储） |
 | `POST` | `/api/v1/instances/sync` | `full` | 触发后台全量或单账号实例同步任务 |
 | `POST` | `/api/v1/instances/{id}/action` | `full` | 执行电源动作（`START` / `SOFTSTOP` / `SOFTRESET` / `STOP` / `RESET`） |
@@ -150,7 +150,7 @@ curl -sS "https://oci.example.com/api/v1/openapi.json"
 | `GET` / `POST` | `/api/v1/hunt` | `read` / `full` | 列出或创建定时抢机任务 |
 | `POST` | `/api/v1/hunt/{id}/{action}` | `full` | 控制抢机任务（`pause` / `resume`） |
 | `GET` / `POST` | `/api/v1/ip-tasks` | `read` / `full` | 列出或创建按目标 CIDR 定时换 IP 任务 |
-| `POST` | `/api/v1/ip-tasks/{id}/{action}` | `full` | 控制换 IP 任务（`pause` / `resume` / `run`） |
+| `POST` | `/api/v1/ip-tasks/{id}/{action}` | `full` | 控制换 IP 任务（`pause` / `resume` / `start` / `run`） |
 | `GET` / `POST` | `/api/v1/capacity` | `read` / `full` | 列出或新增只读容量守候监控 |
 | `GET` | `/api/v1/jobs` | `read` | 查询后台异步作业队列与执行步骤 |
 

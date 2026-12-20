@@ -28,6 +28,7 @@ import {
   buildUtoolsConfigSnippet,
   DEFAULT_EXAMPLE_ORIGIN,
   DEMO_TOKEN_PLACEHOLDER,
+  formatOAuthClientId,
   formatTokenStatus,
   groupMcpTools,
   isTokenActive,
@@ -745,9 +746,14 @@ onMounted(() => {
             :key="item.id"
             class="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
           >
-            <div class="min-w-0 space-y-1">
+            <div class="min-w-0 flex-1 overflow-hidden space-y-1">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="text-sm font-semibold text-foreground">{{ item.name || item.clientId || 'OAuth Client' }}</span>
+                <span
+                  class="max-w-full truncate text-sm font-semibold text-foreground"
+                  :title="item.name || item.clientId || 'OAuth Client'"
+                >
+                  {{ item.name || formatOAuthClientId(item.clientId) || 'OAuth Client' }}
+                </span>
                 <span
                   class="rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold"
                   :class="item.scope === 'full'
@@ -767,19 +773,38 @@ onMounted(() => {
                   {{ formatTokenStatus(item, locale).label }}
                 </span>
               </div>
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span v-if="item.clientId" class="mono">client_id: {{ item.clientId }}</span>
-                <span class="mono">{{ item.tokenPrefix }}</span>
-                <span class="mono tabular-nums">
+              <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span
+                  v-if="item.clientId"
+                  class="inline-flex max-w-full min-w-0 items-center gap-1"
+                >
+                  <span
+                    class="mono block max-w-full truncate"
+                    :title="item.clientId"
+                  >
+                    client_id: {{ formatOAuthClientId(item.clientId) }}
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    :title="isEn ? 'Copy full client_id' : '复制完整 client_id'"
+                    :aria-label="isEn ? 'Copy full client_id' : '复制完整 client_id'"
+                    @click="copyValue(item.clientId, '已复制完整 client_id', 'Full client_id copied')"
+                  >
+                    <Icon icon="tabler:copy" width="12" height="12" />
+                  </button>
+                </span>
+                <span class="mono shrink-0">{{ item.tokenPrefix }}</span>
+                <span class="mono shrink-0 tabular-nums">
                   {{ isEn ? 'Last used: ' : '最近使用：' }}{{ formatDate(item.lastUsedAt || item.createdAt) }}
                 </span>
-                <span v-if="item.lastUsedIp" class="mono">
+                <span v-if="item.lastUsedIp" class="mono shrink-0">
                   <MaskedText :value="item.lastUsedIp" kind="ip" />
                 </span>
               </div>
             </div>
 
-            <div class="shrink-0 self-end sm:self-center">
+            <div class="shrink-0 self-end whitespace-nowrap sm:self-center">
               <button
                 v-if="isTokenActive(item)"
                 type="button"
@@ -790,7 +815,7 @@ onMounted(() => {
                 <Icon icon="tabler:key-off" width="14" height="14" />
                 <span>{{ isEn ? 'Revoke Grant' : '一键吊销' }}</span>
               </button>
-              <span v-else class="text-xs text-muted-foreground">
+              <span v-else class="mono text-xs text-muted-foreground tabular-nums">
                 {{ formatDate(item.revokedAt || item.expiresAt) }}
               </span>
             </div>

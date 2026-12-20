@@ -168,4 +168,4 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
 
 - **uTools 插件集成**：REST API v1 显式暴露 `X-CFOCI-Token-Scope`、`ETag` 与 `X-Request-Id` CORS 头，调用 `GET /api/v1/me` 即可验证站点与令牌作用域，详见 [API.md](../API.md)。
 - **凭据硬隔离（HTTP `403`）**：无论静态 Token 还是 OAuth 2.1 令牌（含 `mcp:full`），均绝对禁止修改管理员密码、管理 Passkey/Token、读取 OCI 明文私钥或执行备份恢复，服务端统一拦截返回 `403 credential_modification_forbidden`。
-- **全量可追溯审计**：每次 MCP 工具调用与 REST API v1 写操作均记入不可变审计日志（动作 `mcp_tool_call` / `api_v1_write`，标注操作者类型 `API 令牌` / `OAuth 2.1`）。
+- **全量可追溯审计**：每次 MCP 写工具调用（`mcp_*`）与 REST API v1 写操作均记入不可变审计日志，标注操作者来源（`API 令牌` / `OAuth 2.1`）与关联令牌 ID。

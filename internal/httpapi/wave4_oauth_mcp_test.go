@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"ocicore/internal/auth"
 	"ocicore/internal/config"
+	"ocicore/internal/ociclient"
 	"ocicore/internal/store"
 )
 
@@ -306,6 +308,66 @@ func TestOAuth21PKCEHandshakeRotationRevokeAndMCPServer(t *testing.T) {
 	})
 	if prGet["error"] != nil {
 		t.Fatalf("prompts/get failed: %+v", prGet["error"])
+	}
+
+	// cfoci_toggle_ip_rotate_task 枚举必须含 pause / resume / run，并支持通过 MCP 立即触发 run。
+	var toggleIPSchema map[string]any
+	for _, item := range toolsArr {
+		m := item.(map[string]any)
+		if m["name"] == "cfoci_toggle_ip_rotate_task" {
+			toggleIPSchema = m["inputSchema"].(map[string]any)
+		}
+	}
+	if toggleIPSchema == nil {
+		t.Fatal("cfoci_toggle_ip_rotate_task tool not found")
+	}
+	actionEnum := toggleIPSchema["properties"].(map[string]any)["action"].(map[string]any)["enum"].([]any)
+	enumStrs := make([]string, 0, len(actionEnum))
+	for _, e := range actionEnum {
+		enumStrs = append(enumStrs, e.(string))
+	}
+	if strings.Join(enumStrs, ",") != "pause,resume,run" {
+		t.Fatalf("cfoci_toggle_ip_rotate_task action enum = %v, want [pause resume run]", enumStrs)
+	}
+
+	h.api.testClientFor = func(ctx context.Context, acc *store.Account) (*ociclient.Client, error) {
+		return nil, errors.New("offline test stub")
+	}
+	createIPRes := mcpCall(tokPair.AccessToken, map[string]any{
+		"jsonrpc": "2.0", "id": 61, "method": "tools/call",
+		"params": map[string]any{
+			"name": "cfoci_create_ip_rotate_task",
+			"arguments": map[string]any{
+				"account_id":   acc.ID,
+				"instance_id":  instID,
+				"interval_sec": 60,
+				"spec":         map[string]any{"ipVersion": "ipv4", "cidrList": []string{"203.0.113.0/24"}},
+			},
+		},
+	})
+	if createIPRes["error"] != nil {
+		t.Fatalf("cfoci_create_ip_rotate_task failed: %+v", createIPRes["error"])
+	}
+	mcpTasks, err := h.store.ListAutomationTasks(ctx, store.AutomationFilter{AccountID: acc.ID})
+	if err != nil || len(mcpTasks) == 0 {
+		t.Fatalf("expected created automation task for MCP run test, got %+v err=%v", mcpTasks, err)
+	}
+	runIPRes := mcpCall(tokPair.AccessToken, map[string]any{
+		"jsonrpc": "2.0", "id": 62, "method": "tools/call",
+		"params": map[string]any{
+			"name": "cfoci_toggle_ip_rotate_task",
+			"arguments": map[string]any{
+				"task_id": mcpTasks[0].ID,
+				"action":  "run",
+			},
+		},
+	})
+	if runIPRes["error"] != nil {
+		t.Fatalf("cfoci_toggle_ip_rotate_task(run) failed: %+v", runIPRes["error"])
+	}
+	afterRunTask, err := h.store.GetAutomationTask(ctx, mcpTasks[0].ID)
+	if err != nil || afterRunTask.Attempts < 1 {
+		t.Fatalf("expected MCP ip rotate run to increment attempts >= 1, got %+v err=%v", afterRunTask, err)
 	}
 
 	// cfoci_terminate_instance 缺 confirm: true 必须被拦截！

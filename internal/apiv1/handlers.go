@@ -1,10 +1,12 @@
 package apiv1
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -226,10 +228,7 @@ func (s *Server) handleGetAccountQuota(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListInstances(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r.Context())
 	q := r.URL.Query()
-	reqAccIDs := splitCSV(q.Get("accountIds"))
-	if single := strings.TrimSpace(q.Get("accountId")); single != "" {
-		reqAccIDs = append(reqAccIDs, single)
-	}
+	reqAccIDs := collectCSVParams(q, "accountIds", "accountId")
 	if len(reqAccIDs) > 0 {
 		for _, id := range reqAccIDs {
 			if !s.ensureAccountAllowed(w, p, id) {
@@ -242,8 +241,8 @@ func (s *Server) handleListInstances(w http.ResponseWriter, r *http.Request) {
 
 	filter := store.InstanceFilter{
 		AccountIDs:        reqAccIDs,
-		Regions:           splitCSV(q.Get("regions")),
-		States:            splitCSV(q.Get("states")),
+		Regions:           collectCSVParams(q, "regions", "region"),
+		States:            collectCSVParams(q, "states", "state"),
 		Search:            q.Get("search"),
 		IncludeTerminated: q.Get("includeTerminated") == "true",
 	}
@@ -965,14 +964,10 @@ func (s *Server) handleToggleIPTask(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r.Context())
 	id := strings.TrimSpace(r.PathValue("id"))
 	action := strings.ToLower(strings.TrimSpace(r.PathValue("action")))
-	var nextState string
 	switch action {
-	case "pause":
-		nextState = store.AutoStatePaused
-	case "resume", "start":
-		nextState = store.AutoStateRunning
+	case "pause", "resume", "start", "run":
 	default:
-		writeV1Error(w, http.StatusUnprocessableEntity, "invalid_action", "action 仅支持 pause 或 resume")
+		writeV1Error(w, http.StatusUnprocessableEntity, "invalid_action", "action 仅支持 pause、resume、start 或 run")
 		return
 	}
 	existing, err := s.st.GetAutomationTask(r.Context(), id)
@@ -982,6 +977,37 @@ func (s *Server) handleToggleIPTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.ensureAccountAllowed(w, p, existing.AccountID) {
 		return
+	}
+	if action == "run" {
+		if s.auto == nil {
+			writeV1Error(w, http.StatusNotImplemented, "not_implemented", "自动化调度服务未挂载")
+			return
+		}
+		runCtx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		defer cancel()
+		updated, err := s.auto.RunNow(runCtx, id)
+		if err != nil {
+			s.auditV1(r, p, "ip_task_run", existing.AccountID, existing.InstanceName, err.Error(), store.ResultFail)
+			switch {
+			case errors.Is(err, store.ErrAutomationNotFound):
+				writeV1Error(w, http.StatusNotFound, "not_found", "自动化任务不存在")
+			case errors.Is(err, autosvc.ErrTaskLocked):
+				writeV1Error(w, http.StatusConflict, "task_locked", err.Error())
+			default:
+				s.writeStoreErr(w, err)
+			}
+			return
+		}
+		s.auditV1(r, p, "ip_task_run", updated.AccountID, updated.InstanceName, fmt.Sprintf("state=%s attempts=%d", updated.State, updated.Attempts), store.ResultOK)
+		writeV1OK(w, http.StatusOK, map[string]any{"task": updated})
+		return
+	}
+	var nextState string
+	switch action {
+	case "pause":
+		nextState = store.AutoStatePaused
+	case "resume", "start":
+		nextState = store.AutoStateRunning
 	}
 	now := time.Now().Unix()
 	patch := store.AutomationPatch{State: &nextState}
@@ -1234,6 +1260,28 @@ func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) 
 	}
 	s.auditV1(r, p, "notification_test", "", fmt.Sprintf("%d channels", len(results)), "", store.ResultOK)
 	writeV1OK(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func collectCSVParams(q url.Values, keys ...string) []string {
+	var (
+		out  []string
+		seen map[string]struct{}
+	)
+	for _, k := range keys {
+		for _, raw := range q[k] {
+			for _, part := range splitCSV(raw) {
+				if seen == nil {
+					seen = make(map[string]struct{}, 4)
+				}
+				if _, dup := seen[part]; dup {
+					continue
+				}
+				seen[part] = struct{}{}
+				out = append(out, part)
+			}
+		}
+	}
+	return out
 }
 
 func splitCSV(v string) []string {

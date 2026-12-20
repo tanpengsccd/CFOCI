@@ -125,7 +125,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 				"get":  op("列出按 CIDR 换 IP 等自动化任务（支持弱 ETag）", "Automation", "read", false),
 				"post": op("新建按 CIDR 自动换 IP 任务", "Automation", "full", true),
 			},
-			"/api/v1/ip-tasks/{id}/{action}": map[string]any{"post": op("暂停或恢复自动换 IP 任务", "Automation", "full", false)},
+			"/api/v1/ip-tasks/{id}/{action}": map[string]any{"post": op("暂停、恢复或立即触发自动换 IP 任务（pause / resume / start / run）", "Automation", "full", false)},
 			"/api/v1/capacity": map[string]any{
 				"get":  op("列出容量监控项（支持弱 ETag）", "Automation", "read", false),
 				"post": op("新增容量监控项", "Automation", "full", true),

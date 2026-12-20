@@ -335,14 +335,14 @@ func Tools() []ToolDef {
 			Name:        "cfoci_toggle_ip_rotate_task",
 			Title:       "Toggle IP Rotate Task",
 			Scope:       "mcp:full",
-			Description: "暂停或恢复指定的按 CIDR 自动换 IP 任务。",
+			Description: "暂停、恢复或立即触发一次指定的按 CIDR 自动换 IP 任务。",
 			Annotations: writeAnn(false),
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"task_id", "action"},
 				"properties": map[string]any{
 					"task_id": map[string]any{"type": "string"},
-					"action":  map[string]any{"type": "string", "enum": []string{"pause", "resume"}},
+					"action":  map[string]any{"type": "string", "enum": []string{"pause", "resume", "run"}},
 				},
 			},
 		},

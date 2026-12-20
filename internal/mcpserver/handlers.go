@@ -631,14 +631,10 @@ func (s *Server) executeTool(r *http.Request, p *auth.TokenPrincipal, name strin
 	case "cfoci_toggle_ip_rotate_task":
 		taskID := strArg(args, "task_id")
 		action := strings.ToLower(strArg(args, "action"))
-		var nextState string
 		switch action {
-		case "pause":
-			nextState = store.AutoStatePaused
-		case "resume":
-			nextState = store.AutoStateRunning
+		case "pause", "resume", "start", "run":
 		default:
-			return nil, &rpcError{Code: rpcCodeInvalidParams, Message: "action 仅支持 pause 或 resume"}
+			return nil, &rpcError{Code: rpcCodeInvalidParams, Message: "action 仅支持 pause、resume 或 run"}
 		}
 		existing, err := s.st.GetAutomationTask(ctx, taskID)
 		if err != nil {
@@ -646,6 +642,27 @@ func (s *Server) executeTool(r *http.Request, p *auth.TokenPrincipal, name strin
 		}
 		if !p.AllowsAccount(existing.AccountID) {
 			return nil, &rpcError{Code: rpcCodeForbidden, Message: "当前令牌无权访问指定账号"}
+		}
+		if action == "run" {
+			if s.auto == nil {
+				return nil, &rpcError{Code: rpcCodeInternalError, Message: "自动化调度服务未挂载"}
+			}
+			runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			defer cancel()
+			updated, err := s.auto.RunNow(runCtx, taskID)
+			if err != nil {
+				s.auditMCP(r, p, "mcp_toggle_ip_rotate", existing.AccountID, existing.InstanceName, "run: "+err.Error(), store.ResultFail)
+				return nil, &rpcError{Code: rpcCodeInternalError, Message: err.Error()}
+			}
+			s.auditMCP(r, p, "mcp_toggle_ip_rotate", updated.AccountID, updated.InstanceName, fmt.Sprintf("action=run state=%s attempts=%d", updated.State, updated.Attempts), store.ResultOK)
+			return map[string]any{"task": updated}, nil
+		}
+		var nextState string
+		switch action {
+		case "pause":
+			nextState = store.AutoStatePaused
+		case "resume", "start":
+			nextState = store.AutoStateRunning
 		}
 		now := time.Now().Unix()
 		patch := store.AutomationPatch{State: &nextState}

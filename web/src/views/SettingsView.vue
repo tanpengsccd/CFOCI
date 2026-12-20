@@ -987,7 +987,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             />
             <template v-else>
               <div class="table-scroll">
-                <div class="table-scroll__inner" style="min-width: 780px">
+                <div class="table-scroll__inner" style="min-width: 860px">
                   <div class="head cols-audit">
                     <span>{{ t.settingsPage.colTime }}</span>
                     <span>{{ t.settingsPage.colAction }}</span>
@@ -1000,15 +1000,18 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                   <div v-for="r in audit" :key="r.id" class="row cols-audit">
                     <span class="acct-bar" :style="{ background: colorOf(r.accountId) }" />
                     <span class="mono t-xs dim tabular-nums">{{ auditTime(r.createdAt) }}</span>
-                    <span class="t-xs">
-                      {{ actionLabel(r.action) }}
+                    <div class="audit-action-cell">
+                      <span class="audit-action-cell__label t-xs" :title="actionLabel(r.action)">
+                        {{ actionLabel(r.action) }}
+                      </span>
                       <span
                         v-if="r.actorKind && r.actorKind !== 'session'"
-                        class="ml-1 inline-block rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-foreground"
+                        class="audit-actor-badge"
+                        :title="actorKindLabel(r.actorKind)"
                       >
                         {{ actorKindLabel(r.actorKind) }}
                       </span>
-                    </span>
+                    </div>
                     <span class="mono t-xs" :style="{ color: colorOf(r.accountId), fontWeight: 600 }">{{ codeOf(r.accountId) }}</span>
                     <span class="mono t-xs dim" :title="r.target">{{ r.target ? auditTarget(r.target) : '—' }}</span>
                     <span class="t-xs dim-3" :title="auditDetail(r.detail)">{{ auditDetail(r.detail) }}</span>
@@ -1078,7 +1081,40 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
 .row { min-height: 46px; border-bottom: 1px solid var(--border-subtle); position: relative; }
 .row:hover { background: var(--bg-hover); }
 .row > span:not(.acct-bar), .head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cols-audit { grid-template-columns: 156px 136px 72px minmax(130px, 1fr) minmax(120px, 1fr) 114px 72px; }
+.audit-action-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 0;
+}
+.audit-action-cell__label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.audit-actor-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.cols-audit { grid-template-columns: 156px 210px 72px minmax(130px, 1fr) minmax(130px, 1fr) 114px 72px; }
 
 .more { display: flex; align-items: center; justify-content: center; padding: 14px 0 4px; }
 .audit-switch { display: flex; gap: 8px; flex-wrap: wrap; }

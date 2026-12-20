@@ -19,6 +19,8 @@ export const TOKEN_EXPIRY_PRESETS = [30, 90, 365, 0] as const
 
 export interface PasskeySupportEnv {
   isSecureContext?: boolean
+  hostname?: string
+  port?: string
   PublicKeyCredential?: unknown
   credentials?: {
     create?: unknown
@@ -29,10 +31,32 @@ export interface PasskeySupportEnv {
 export interface PasskeySupportCheck {
   supported: boolean
   reason: string
+  code?: 'ok' | 'insecure_context' | 'bare_ip' | 'unsupported'
 }
 
 /**
- * 检查当前浏览器与上下文是否支持 WebAuthn Passkey（需 HTTPS 或 localhost 安全上下文 + PublicKeyCredential）。
+ * 检测主机名是否为裸 IPv4 / IPv6 字面量（如 127.0.0.1、::1、[fe80::1]、198.51.100.10）。
+ * WebAuthn 规范要求 RP ID 必须为有效域名或 localhost，裸 IP 访问必然触发浏览器 SecurityError。
+ */
+export function isBareIpHostname(hostname?: string | null): boolean {
+  const raw = (hostname || '').trim().replace(/^\[|\]$/g, '')
+  if (!raw) return false
+  // IPv6 字面量必含冒号，合法 DNS 域名不含冒号
+  if (raw.includes(':')) return true
+  // 点分十进制 IPv4
+  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(raw)) {
+    return raw.split('.').every(part => {
+      const n = Number(part)
+      return Number.isInteger(n) && n >= 0 && n <= 255
+    })
+  }
+  // 纯整数或十六进制 IPv4 表示（如 2130706433 / 0x7f000001）
+  if (/^\d+$/.test(raw) || /^0x[0-9a-f]+$/i.test(raw)) return true
+  return false
+}
+
+/**
+ * 检查当前浏览器与上下文是否支持 WebAuthn Passkey（需 HTTPS 或 localhost 域名上下文 + PublicKeyCredential）。
  */
 export function isPasskeySupported(
   env?: PasskeySupportEnv,
@@ -42,6 +66,12 @@ export function isPasskeySupported(
   const secure = env
     ? env.isSecureContext !== false
     : (typeof window !== 'undefined' ? window.isSecureContext !== false : false)
+  const hostname = env
+    ? (env.hostname ?? '')
+    : (typeof window !== 'undefined' ? (window.location?.hostname ?? '') : '')
+  const port = env
+    ? (env.port ?? '')
+    : (typeof window !== 'undefined' ? (window.location?.port ?? '') : '')
   const pkc = env
     ? env.PublicKeyCredential
     : (typeof window !== 'undefined' ? (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential : undefined)
@@ -49,9 +79,21 @@ export function isPasskeySupported(
     ? env.credentials
     : (typeof navigator !== 'undefined' ? navigator.credentials : undefined)
 
+  if (isBareIpHostname(hostname)) {
+    const localHint = port ? `http://localhost:${port}` : 'http://localhost:<端口>'
+    const localHintEn = port ? `http://localhost:${port}` : 'http://localhost:<port>'
+    return {
+      supported: false,
+      code: 'bare_ip',
+      reason: isEn
+        ? `WebAuthn requires a domain name or localhost (bare IP "${hostname}" cannot be used as an RP ID). Please switch to ${localHintEn} or an HTTPS domain before binding a Passkey.`
+        : `WebAuthn 要求域名或 localhost（裸 IP「${hostname}」无法作为 RP ID）：请改用 ${localHint} 或 HTTPS 域名访问后再绑定 Passkey。`
+    }
+  }
   if (!secure) {
     return {
       supported: false,
+      code: 'insecure_context',
       reason: isEn
         ? 'WebAuthn Passkeys require a secure context (HTTPS or localhost).'
         : 'WebAuthn Passkey 仅在安全上下文（HTTPS 或 localhost）下可用。'
@@ -60,6 +102,7 @@ export function isPasskeySupported(
   if (typeof pkc !== 'function' && typeof pkc !== 'object') {
     return {
       supported: false,
+      code: 'unsupported',
       reason: isEn
         ? 'This browser does not support WebAuthn Passkeys (PublicKeyCredential unavailable).'
         : '当前浏览器不支持 WebAuthn Passkey（缺少 PublicKeyCredential 接口）。'
@@ -68,12 +111,13 @@ export function isPasskeySupported(
   if (!pkc || !creds || typeof creds.create !== 'function' || typeof creds.get !== 'function') {
     return {
       supported: false,
+      code: 'unsupported',
       reason: isEn
         ? 'Browser WebAuthn credentials API is unavailable in this environment.'
         : '当前环境未启用浏览器 WebAuthn 凭据接口，无法调用通行密钥。'
     }
   }
-  return { supported: true, reason: '' }
+  return { supported: true, reason: '', code: 'ok' }
 }
 
 /**
@@ -188,6 +232,25 @@ export function formatPasskeyTransport(transport: string, lang: Wave4Lang = 'zh-
 }
 
 /* ---------- API Token & OAuth 2.1 ---------- */
+
+/**
+ * 将超长 OAuth 2.1 client_id（如 RFC 7591 动态注册生成的 HMAC 签名 ID）缩略为首尾可读形式，
+ * 避免在列表中横向溢出或撞击右侧时间戳。超过 maxLen（默认 34）时格式化为「前18位…后8位」。
+ */
+export function formatOAuthClientId(
+  clientId?: string | null,
+  maxLen = 34,
+  head = 18,
+  tail = 8
+): string {
+  const raw = (clientId || '').trim()
+  if (!raw) return ''
+  if (raw.length <= maxLen) return raw
+  const safeHead = Math.max(1, head)
+  const safeTail = Math.max(1, tail)
+  if (safeHead + safeTail + 1 >= raw.length) return raw
+  return `${raw.slice(0, safeHead)}…${raw.slice(-safeTail)}`
+}
 
 export interface TokenPartitionResult {
   staticTokens: ApiTokenDTO[]

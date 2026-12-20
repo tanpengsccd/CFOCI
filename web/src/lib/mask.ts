@@ -27,10 +27,10 @@ function dots(n: number): string {
 /**
  * 邮箱：保留首字母与完整域名。
  *
- *   jsongmax@gmail.com  ->  j••••••@gmail.com
+ *   user@example.com  ->  u•••@example.com
  *
  * 保留域名是有意的——它几乎不敏感，却能让你一眼看出这是哪类账号
- * （自己的 Gmail 还是公司邮箱）。真正不该露的是本地部分。
+ * （个人邮箱还是团队域名邮箱）。真正不该露的是本地部分。
  */
 export function maskEmail(v: string): string {
   const at = v.lastIndexOf('@')
@@ -43,7 +43,7 @@ export function maskEmail(v: string): string {
 /**
  * IPv4：保留前两段。
  *
- *   168.138.53.100  ->  168.138.•.•
+ *   198.51.100.42  ->  198.51.•.•
  *
  * 前两段给出的是网段——够你分辨"这台在东京那批里"，但不够任何人拿去
  * 连接。抹掉整个地址反而会让实例列表里几十台机器长得一模一样。
@@ -99,15 +99,15 @@ export function maskFingerprint(v: string): string {
 /**
  * 主机地址：打码主机但保留端口。
  *
- *   1.2.3.4:8080  ->  1.2.•.•:8080
+ *   203.0.113.10:8080  ->  203.0.•.•:8080
  *
  * 端口不敏感，而且是排查代理配置时最要紧的信息——协议对不对、端口填没填错。
  */
 export function maskHostPort(v: string): string {
   // 逐层剥掉 scheme:// 与 user:pass@ 再打码主机。
   //
-  // 不能只按最后一个冒号切：http://5.6.7.8:3128 里 scheme 自带一个冒号，
-  // 按内容判类型会一路跑进 IPv6 分支，结果是 ht••••••••.8:3128 ——
+  // 不能只按最后一个冒号切：http://198.51.100.20:3128 里 scheme 自带一个冒号，
+  // 按内容判类型会一路跑进 IPv6 分支，结果是 ht••••••••.20:3128 ——
   // 既没打对码，也看不出原来是什么。
   let prefix = ''
   let rest = v
