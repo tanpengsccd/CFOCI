@@ -1,5 +1,5 @@
 /**
- * Minimal deterministic DOM / Web API shim for running Vue composable & utility unit tests in Node.
+ * Minimal deterministic DOM / Web API shim for running Vue composable & component unit tests in Node.
  */
 
 type ListenerEntry = {
@@ -7,18 +7,69 @@ type ListenerEntry = {
   capture: boolean
 }
 
+class FakeClassList {
+  private set = new Set<string>()
+  add(...tokens: string[]) { tokens.forEach(t => t && this.set.add(t)) }
+  remove(...tokens: string[]) { tokens.forEach(t => this.set.delete(t)) }
+  contains(token: string) { return this.set.has(token) }
+  toggle(token: string, force?: boolean) {
+    if (force === undefined) {
+      if (this.set.has(token)) { this.set.delete(token); return false }
+      this.set.add(token); return true
+    }
+    if (force) this.set.add(token)
+    else this.set.delete(token)
+    return force
+  }
+}
+
+function matchesSimpleSelector(el: FakeElement, selector: string): boolean {
+  const s = selector.trim()
+  // e.g. meta[name="darkreader-lock"] or [data-lock-trigger] or fieldset
+  const attrMatch = s.match(/^([a-zA-Z0-9_-]*)\[([a-zA-Z0-9_-]+)(?:=["']([^"']*)["'])?\]$/)
+  if (attrMatch) {
+    const [, tag, attr, val] = attrMatch
+    if (tag && el.tagName !== tag.toUpperCase()) return false
+    if (val === undefined) return el.hasAttribute(attr!)
+    return el.getAttribute(attr!) === val
+  }
+  if (/^[a-zA-Z0-9_-]+$/.test(s)) {
+    return el.tagName === s.toUpperCase()
+  }
+  return false
+}
+
 class FakeElement {
   tagName: string
   disabled = false
+  inert = false
   tabIndex = 0
   isConnected = true
   children: FakeElement[] = []
   parentElement: FakeElement | null = null
   attrs = new Map<string, string>()
   style: Record<string, string> = {}
+  classList = new FakeClassList()
+  dataset: Record<string, string> = {}
+  private _text = ''
+  private listeners = new Map<string, ((ev: any) => void)[]>()
 
   constructor(tagName = 'DIV') {
     this.tagName = tagName.toUpperCase()
+  }
+
+  get nodeType(): number {
+    if (this.tagName === '#TEXT') return 3
+    if (this.tagName === '#COMMENT') return 8
+    return 1
+  }
+
+  get parentNode(): FakeElement | null {
+    return this.parentElement
+  }
+
+  get firstChild(): FakeElement | null {
+    return this.children[0] ?? null
   }
 
   get nextSibling(): FakeElement | null {
@@ -27,7 +78,34 @@ class FakeElement {
     return idx >= 0 ? (this.parentElement.children[idx + 1] ?? null) : null
   }
 
+  get textContent(): string {
+    if (this.tagName === '#TEXT') return this._text
+    return this.children.map(c => c.textContent).join('')
+  }
+
+  set textContent(v: string) {
+    this._text = String(v ?? '')
+    if (this.tagName !== '#TEXT') this.children = []
+  }
+
+  get nodeValue(): string {
+    return this._text
+  }
+
+  set nodeValue(v: string) {
+    this._text = String(v ?? '')
+  }
+
+  get className(): string {
+    return this.attrs.get('class') ?? ''
+  }
+
+  set className(v: string) {
+    this.attrs.set('class', v)
+  }
+
   appendChild(child: FakeElement): FakeElement {
+    if (child.parentElement) child.parentElement.removeChild(child)
     child.parentElement = this
     child.isConnected = this.isConnected
     this.children.push(child)
@@ -35,6 +113,7 @@ class FakeElement {
   }
 
   insertBefore(child: FakeElement, anchor: FakeElement | null): FakeElement {
+    if (child.parentElement) child.parentElement.removeChild(child)
     child.parentElement = this
     child.isConnected = this.isConnected
     if (!anchor) {
@@ -55,6 +134,10 @@ class FakeElement {
     return child
   }
 
+  remove(): void {
+    if (this.parentElement) this.parentElement.removeChild(this)
+  }
+
   set innerHTML(_val: string) {
     this.children = []
   }
@@ -64,11 +147,15 @@ class FakeElement {
   }
 
   setAttribute(k: string, v: string): void {
-    this.attrs.set(k, v)
+    this.attrs.set(k, String(v))
+    if (k === 'disabled') this.disabled = v !== 'false'
+    if (k === 'inert') this.inert = v !== 'false'
   }
 
   removeAttribute(k: string): void {
     this.attrs.delete(k)
+    if (k === 'disabled') this.disabled = false
+    if (k === 'inert') this.inert = false
   }
 
   getAttribute(k: string): string | null {
@@ -77,6 +164,23 @@ class FakeElement {
 
   hasAttribute(k: string): boolean {
     return this.attrs.has(k)
+  }
+
+  addEventListener(type: string, fn: (ev: any) => void): void {
+    const list = this.listeners.get(type) ?? []
+    list.push(fn)
+    this.listeners.set(type, list)
+  }
+
+  removeEventListener(type: string, fn: (ev: any) => void): void {
+    const list = this.listeners.get(type) ?? []
+    this.listeners.set(type, list.filter(f => f !== fn))
+  }
+
+  dispatchEvent(ev: { type: string }): boolean {
+    const list = this.listeners.get(ev.type) ?? []
+    for (const fn of [...list]) fn(ev)
+    return true
   }
 
   contains(target: unknown): boolean {
@@ -93,11 +197,22 @@ class FakeElement {
     return [{ width: 100, height: 32 }]
   }
 
-  querySelectorAll<T = FakeElement>(): T[] {
+  getBoundingClientRect() {
+    return { top: 40, bottom: 72, left: 40, right: 140, width: 100, height: 32 }
+  }
+
+  querySelector<T = FakeElement>(selector: string): T | null {
+    const all = this.querySelectorAll<T>(selector)
+    return all[0] ?? null
+  }
+
+  querySelectorAll<T = FakeElement>(selector?: string): T[] {
     const out: FakeElement[] = []
     const walk = (node: FakeElement) => {
       for (const ch of node.children) {
-        if (
+        if (selector && !selector.includes(',')) {
+          if (matchesSimpleSelector(ch, selector)) out.push(ch)
+        } else if (
           ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(ch.tagName) &&
           !ch.disabled &&
           ch.getAttribute('tabindex') !== '-1'
@@ -158,6 +273,11 @@ const windowShim = {
   innerWidth: 1440,
   innerHeight: 900,
   localStorage: localStorageShim,
+  matchMedia: () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  }),
   setInterval: (fn: (...args: any[]) => void, ms?: number) => setInterval(fn, ms).unref(),
   clearInterval: (id: any) => clearInterval(id),
   setTimeout: (fn: (...args: any[]) => void, ms?: number) => setTimeout(fn, ms).unref(),
@@ -194,21 +314,34 @@ const windowShim = {
   }
 }
 
+const head = new FakeElement('HEAD')
 const body = new FakeElement('BODY')
 const documentElement = new FakeElement('HTML')
+documentElement.appendChild(head)
 documentElement.appendChild(body)
 
 const documentShim = {
   documentElement,
+  head,
   body,
   activeElement: body as FakeElement | null,
   visibilityState: 'visible',
   title: '',
   addEventListener: () => {},
   removeEventListener: () => {},
+  querySelector: <T = FakeElement>(selector: string): T | null => documentElement.querySelector<T>(selector),
+  querySelectorAll: <T = FakeElement>(selector?: string): T[] => documentElement.querySelectorAll<T>(selector),
   createElement: (tag: string) => new FakeElement(tag),
-  createTextNode: () => new FakeElement('#TEXT'),
-  createComment: () => new FakeElement('#COMMENT')
+  createTextNode: (text = '') => {
+    const el = new FakeElement('#TEXT')
+    el.textContent = text
+    return el
+  },
+  createComment: (text = '') => {
+    const el = new FakeElement('#COMMENT')
+    el.textContent = text
+    return el
+  }
 }
 
 class FakeSVGElement extends FakeElement {}

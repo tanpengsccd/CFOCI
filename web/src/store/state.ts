@@ -20,6 +20,8 @@ export interface Options {
   auditRetentionDays: number
   /** 通知与后台任务文案的语言，服务端设置 */
   notifyLanguage: string
+  /** 全局管理员高危操作延迟撤回秒数（默认 10，范围 0..60） */
+  adminActionDelaySecs: number
 }
 
 export const state = reactive({
@@ -39,8 +41,8 @@ export const state = reactive({
   /** SSE 连接是否正常。断开时顶栏提示，用户才知道状态可能不是最新的 */
   live: false,
 
-  theme: (localStorage.getItem('oci.theme') as 'dark' | 'light') ?? 'dark',
-  accentName: localStorage.getItem('oci.accent') ?? 'cyan',
+  theme: (localStorage.getItem('cfoci.theme') || localStorage.getItem('oci.theme') || 'system') as 'system' | 'dark' | 'light',
+  accentName: localStorage.getItem('oci.accent') ?? 'emerald',
   sidebarCollapsed: false,
   /** 移动端/窄屏导航抽屉开关，与桌面端 sidebarCollapsed 独立，避免缩放污染桌面偏好 */
   mobileNavOpen: false,
@@ -82,7 +84,8 @@ export const state = reactive({
     syncIntervalMinutes: 5,
     checkIntervalHours: 6,
     auditRetentionDays: 0,
-    notifyLanguage: 'zh-CN'
+    notifyLanguage: 'zh-CN',
+    adminActionDelaySecs: 10
   } as Options
 })
 
@@ -194,8 +197,11 @@ watch(filteredInstances, (rows) => {
 })
 
 watch(() => state.theme, th => {
-  document.documentElement.dataset.theme = th
-  localStorage.setItem('oci.theme', th)
+  try {
+    localStorage.setItem('cfoci.theme', th)
+  } catch {
+    // ignore
+  }
 }, { immediate: true })
 
 watch(() => state.accentName, a => {

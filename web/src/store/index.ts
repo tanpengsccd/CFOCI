@@ -57,8 +57,12 @@ import {
   logout,
   onSessionLost
 } from './events'
+import { useBottomStack, scheduleUndoAction, cancelUndoAction, executeUndoNow } from './bottomStack'
+import { requestSecondaryPassword, secondaryAuthState, clearSecondaryAuth } from './secondaryAuth'
 
 export type { Density, StateFilter }
+export { useBottomStack, scheduleUndoAction, cancelUndoAction, executeUndoNow }
+export { requestSecondaryPassword, secondaryAuthState, clearSecondaryAuth }
 
 export function useStore() {
   return {
@@ -80,6 +84,10 @@ export function useStore() {
     openDrawer,
     closeDrawer,
     markIpChanged,
+    scheduleUndoAction,
+    cancelUndoAction,
+    executeUndoNow,
+    requestSecondaryPassword,
 
     loadAll,
     loadAccounts,

@@ -11,6 +11,8 @@ export interface OverlayLayerOptions {
   trapFocus?: boolean
   /** 关闭后是否将焦点归还给打开前的触发元素 */
   restoreFocus?: boolean
+  /** 是否在打开时锁定主壳层背景 inert 与滚动锁（关闭即刻释放，绝不拖延到离场动画结束） */
+  lockBackground?: boolean
 }
 
 interface InternalLayer {
@@ -19,6 +21,7 @@ interface InternalLayer {
   onEscape: () => void
   trapFocus: boolean
   restoreFocus: boolean
+  lockBackground: boolean
   previousFocus: HTMLElement | null
 }
 
@@ -28,9 +31,36 @@ const FOCUSABLE_SELECTOR =
 const stack: InternalLayer[] = []
 let nextLayerId = 1
 let listenerAttached = false
+let prevBodyOverflow = ''
 
 function isFocusableVisible(el: HTMLElement): boolean {
   return el.offsetParent !== null || el.getClientRects().length > 0
+}
+
+function syncBackgroundLock(): void {
+  if (typeof document === 'undefined') return
+  const lockCount = stack.filter(item => item.lockBackground).length
+  const shell = typeof document.querySelector === 'function'
+    ? document.querySelector<HTMLElement>('[data-app-shell]')
+    : null
+
+  if (lockCount > 0) {
+    if (shell && !shell.hasAttribute('inert')) {
+      shell.setAttribute('inert', '')
+    }
+    if (document.body?.style && document.body.style.overflow !== 'hidden') {
+      prevBodyOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
+  } else {
+    // 退场即刻释放背景 inert 与滚动锁，防止关闭过渡期间锁死主输入
+    if (shell && shell.hasAttribute('inert')) {
+      shell.removeAttribute('inert')
+    }
+    if (document.body?.style) {
+      document.body.style.overflow = prevBodyOverflow
+    }
+  }
 }
 
 function handleGlobalKeydown(e: KeyboardEvent): void {
@@ -98,6 +128,7 @@ function pushLayer(layer: InternalLayer): void {
   layer.previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   stack.push(layer)
   syncListener()
+  syncBackgroundLock()
 }
 
 function removeLayer(id: number): void {
@@ -105,6 +136,7 @@ function removeLayer(id: number): void {
   if (idx < 0) return
   const [removed] = stack.splice(idx, 1)
   syncListener()
+  syncBackgroundLock()
   if (removed && removed.restoreFocus && removed.previousFocus?.isConnected) {
     const target = removed.previousFocus
     requestAnimationFrame(() => {
@@ -116,8 +148,8 @@ function removeLayer(id: number): void {
 }
 
 /**
- * 统一的浮层 LIFO 栈：保证多层叠加（如抽屉内弹确认框 / TOTP 复核 / 下拉框）时，
- * Esc 只关闭最顶层，Tab 焦点严格锁在最顶层模态层内。
+ * 统一的浮层 LIFO 栈：保证多层叠加时 Esc 只关闭最顶层，Tab 焦点锁在顶层内，
+ * 且退场时立即释放背景 inert 与滚动锁。
  */
 export function useOverlayStack(options: OverlayLayerOptions): void {
   const id = nextLayerId++
@@ -127,6 +159,7 @@ export function useOverlayStack(options: OverlayLayerOptions): void {
     onEscape: options.onEscape,
     trapFocus: options.trapFocus ?? true,
     restoreFocus: options.restoreFocus ?? true,
+    lockBackground: options.lockBackground ?? false,
     previousFocus: null
   }
 

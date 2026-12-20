@@ -5,7 +5,7 @@
  * 引导卷直接读实例缓存（同步时已带回容量与 VPU），块存储要按
  * （账号 × 区域）逐个拉——OCI 没有跨账号的卷列表接口。
  */
-import { t } from '@/i18n'
+import { t, locale } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
@@ -18,6 +18,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import AccountGroupRow from '@/components/AccountGroupRow.vue'
+import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import { groupByAccount } from '@/lib/grouping'
 
 const { state, accountById, openDrawer, visibleInstances } = useStore()
@@ -117,7 +118,13 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
       <template v-else>
         <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 840px">
         <div class="head cols-boot">
-          <span>{{ t.storagePage.colInstance }}</span><span>{{ t.storagePage.colAccount }}</span><span>{{ t.storagePage.colRegion }}</span><span>{{ t.storagePage.colSize }}</span><span>{{ t.storagePage.colVpu }}</span><span>{{ t.storagePage.colPerf }}</span><span />
+          <span>{{ t.storagePage.colInstance }}</span><span>{{ t.storagePage.colAccount }}</span><span>{{ t.storagePage.colRegion }}</span>
+          <span class="num-col">{{ t.storagePage.colSize }}</span>
+          <span class="num-col inline-flex items-center justify-end gap-1">
+            <span>{{ t.storagePage.colVpu }}</span>
+            <FieldHelpTip :text="locale === 'en' ? 'VPUs/GB controls OCI Block Volume performance tier (0 Lower Cost, 10 Balanced, 20 Higher, 30+ Ultra High).' : 'VPU（每 GB 性能单元）决定 OCI 块存储 IOPS 档位：0 低成本 / 10 均衡 / 20 高性能 / 30+ 超高性能。'" />
+          </span>
+          <span>{{ t.storagePage.colPerf }}</span><span />
         </div>
         <template v-for="g in bootGroups" :key="g.key">
         <AccountGroupRow v-if="g.account" :account="g.account" :count="g.rows.length" unit="bootVolume" />
@@ -126,8 +133,8 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
           <span class="mono t-xs">{{ i.name }}</span>
           <AccountChip :account="accountById(i.accountId)" />
           <span class="mono t-xs dim">{{ i.region }}</span>
-          <span class="mono t-xs">{{ i.bootGb > 0 ? `${i.bootGb} GB` : '—' }}</span>
-          <span class="mono t-xs dim">{{ i.bootGb > 0 ? `VPU ${i.vpu}` : '—' }}</span>
+          <span class="mono t-xs num-col">{{ i.bootGb > 0 ? `${i.bootGb} GB` : '—' }}</span>
+          <span class="mono t-xs dim num-col">{{ i.bootGb > 0 ? `VPU ${i.vpu}` : '—' }}</span>
           <span class="mono t-xs dim">{{ i.bootGb > 0 ? iopsHint(i.vpu) : '—' }}</span>
           <button class="btn btn--sm" @click="openDrawer({ kind: 'instance', id: i.id, tab: 'storage' })">
             {{ t.storagePage.manage }}
@@ -147,7 +154,7 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
       <template v-else>
         <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 760px">
         <div class="head cols-blk">
-          <span>{{ t.storagePage.colName }}</span><span>{{ t.storagePage.colAccount }}</span><span>{{ t.storagePage.colRegion }}</span><span>{{ t.storagePage.colSize }}</span><span>{{ t.storagePage.colVpu }}</span><span>{{ t.storagePage.colState }}</span>
+          <span>{{ t.storagePage.colName }}</span><span>{{ t.storagePage.colAccount }}</span><span>{{ t.storagePage.colRegion }}</span><span class="num-col">{{ t.storagePage.colSize }}</span><span class="num-col">{{ t.storagePage.colVpu }}</span><span>{{ t.storagePage.colState }}</span>
         </div>
         <template v-for="g in blockGroups" :key="g.key">
         <AccountGroupRow v-if="g.account" :account="g.account" :count="g.rows.length" unit="volume" />
@@ -156,8 +163,8 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
           <span class="mono t-xs">{{ b.item.displayName }}</span>
           <AccountChip :account="accountById(b.accountId)" />
           <span class="mono t-xs dim">{{ b.region }}</span>
-          <span class="mono t-xs">{{ b.item.sizeInGBs }} GB</span>
-          <span class="mono t-xs dim">VPU {{ b.item.vpusPerGB }}</span>
+          <span class="mono t-xs num-col">{{ b.item.sizeInGBs }} GB</span>
+          <span class="mono t-xs dim num-col">VPU {{ b.item.vpusPerGB }}</span>
           <span class="t-xs" :class="{ dim: b.item.lifecycleState !== 'AVAILABLE' }">
             {{ b.item.lifecycleState }}
           </span>

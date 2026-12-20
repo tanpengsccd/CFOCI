@@ -2,7 +2,7 @@ import { FakeElement, FakeKeyboardEvent } from './setup-env'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { defineComponent, h, nextTick, ref, createApp } from 'vue'
-import { isSessionAuthCode } from '@/api/http'
+import { isSessionAuthCode, resolveSecurityErrorMessage } from '@/api/http'
 import { getLifecycleMeta, isTransitional, LIFECYCLE } from '@/lib/lifecycle'
 import {
   mask,
@@ -15,6 +15,36 @@ import {
 import { ocidTail, shortAd, sshUserFor, toAccount, toInstance, toQuota } from '@/lib/adapt'
 import { cidrError, isWideOpenIngress, parsePorts } from '@/lib/securityRules'
 import { useOverlayStack } from '@/composables/useOverlayStack'
+import {
+  normalizeThemeMode,
+  readStoredThemeMode,
+  resolveDarkState,
+  syncDarkReaderMeta
+} from '@/composables/useTheme'
+import {
+  NAV_TREE,
+  SETTINGS_SECTIONS,
+  findActiveNavContext,
+  normalizeSettingsSection,
+  resolveBreadcrumbs
+} from '@/lib/navigation'
+import {
+  formatTagSummary,
+  mergeTagTokens,
+  parseTagTokens,
+  validateChatIdToken,
+  validateCidrToken,
+  validateFqdnToken
+} from '@/lib/tagChips'
+import {
+  cancelUndoAction,
+  clearAllUndoTasks,
+  executeUndoNow,
+  scheduleUndoAction,
+  useBottomStack
+} from '@/store/bottomStack'
+import { normalizeAdminActionDelay } from '@/store/data'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import type { AccountDTO, AccountQuotaDTO, InstanceDTO } from '@/api/types'
 
 describe('isSessionAuthCode (401 re-auth scoping)', () => {
@@ -256,5 +286,204 @@ describe('useOverlayStack (LIFO Escape & Tab focus trap)', () => {
     assert.equal(drawerOpen.value, false)
 
     app.unmount()
+  })
+})
+
+describe('Theme & Dark Reader official <meta> lock protocol (useTheme)', () => {
+  it('enforces exactly 1 darkreader-lock in dark mode and 0 in light mode, deduplicating extras', () => {
+    const head = document.head
+    // Seed 2 duplicate darkreader-lock metas
+    const dup1 = document.createElement('meta')
+    dup1.setAttribute('name', 'darkreader-lock')
+    const dup2 = document.createElement('meta')
+    dup2.setAttribute('name', 'darkreader-lock')
+    head.appendChild(dup1)
+    head.appendChild(dup2)
+
+    syncDarkReaderMeta(true)
+    assert.equal(head.querySelectorAll('meta[name="darkreader-lock"]').length, 1)
+    assert.equal(head.querySelector('meta[name="color-scheme"]')?.getAttribute('content'), 'dark')
+    assert.equal(document.documentElement.classList.contains('dark'), true)
+    assert.equal(document.documentElement.style.colorScheme, 'dark')
+
+    syncDarkReaderMeta(false)
+    assert.equal(head.querySelectorAll('meta[name="darkreader-lock"]').length, 0)
+    assert.equal(head.querySelector('meta[name="color-scheme"]')?.getAttribute('content'), 'light')
+    assert.equal(document.documentElement.classList.contains('dark'), false)
+    assert.equal(document.documentElement.style.colorScheme, 'light')
+  })
+
+  it('safely falls back to system mode when localStorage throws', () => {
+    const brokenStorage = {
+      getItem: () => { throw new Error('SecurityError: storage blocked') }
+    }
+    assert.equal(readStoredThemeMode(brokenStorage), 'system')
+    assert.equal(normalizeThemeMode('auto'), 'system')
+    assert.equal(resolveDarkState('system', true), true)
+    assert.equal(resolveDarkState('system', false), false)
+    assert.equal(resolveDarkState('light', true), false)
+    assert.equal(resolveDarkState('dark', false), true)
+  })
+})
+
+describe('Single-source navigation registry & full-path breadcrumbs', () => {
+  it('contains all 6 settings 3rd-level sub-domains and 6 top-level groups/links', () => {
+    assert.equal(NAV_TREE.length, 6)
+    assert.equal(SETTINGS_SECTIONS.length, 6)
+    assert.equal(normalizeSettingsSection('cloudflare'), 'cloudflare')
+    assert.equal(normalizeSettingsSection('security'), 'auth')
+    assert.equal(normalizeSettingsSection('policy'), 'general')
+    assert.equal(normalizeSettingsSection('unknown-x'), 'general')
+  })
+
+  it('resolves clickable breadcrumbs for overview, network?tab=, settings?section=, and /notifications alias', () => {
+    const ov = resolveBreadcrumbs('/overview', {}, 'zh-CN')
+    assert.equal(ov.length, 1)
+    assert.equal(ov[0]?.label, '总览仪表盘')
+    assert.equal(ov[0]?.current, true)
+
+    const netRules = resolveBreadcrumbs('/network', { tab: 'rules' }, 'zh-CN')
+    assert.deepEqual(netRules.map(s => s.label), ['CF-OCI', '云资源管理', '网络与 IP', '安全组规则'])
+    assert.equal(netRules[1]?.to?.path, '/instances')
+    assert.equal(netRules[2]?.to?.path, '/network')
+    assert.equal(netRules[3]?.current, true)
+
+    const cfSettings = resolveBreadcrumbs('/settings', { section: 'cloudflare' }, 'zh-CN')
+    assert.deepEqual(cfSettings.map(s => s.label), ['CF-OCI', '系统设置', 'Cloudflare 凭据'])
+    assert.equal(cfSettings[1]?.to?.path, '/settings')
+    assert.equal(cfSettings[2]?.current, true)
+
+    const notifyCtx = findActiveNavContext('/notifications', {})
+    assert.equal(notifyCtx.group?.id, 'settings')
+    assert.equal(notifyCtx.leaf?.id, 'settings-notify')
+  })
+})
+
+describe('LockedControlGuard real disabled + inert keyboard trap protection', () => {
+  it('applies real disabled & inert on fieldset when locked and removes them when unlocked', async () => {
+    const locked = ref(true)
+    const Harness = defineComponent({
+      setup() {
+        return () => h(
+          LockedControlGuard,
+          { locked: locked.value, reason: 'Tier 0 self-lockout protection' },
+          { default: () => h('button', { type: 'button', id: 'inner-btn' }, 'Danger') }
+        )
+      }
+    })
+
+    const target = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.mount(target as unknown as Element)
+    await nextTick()
+
+    const fieldset = target.querySelector('fieldset')
+    assert.ok(fieldset, 'LockedControlGuard must wrap children in a fieldset')
+    assert.equal(fieldset.disabled, true)
+    assert.equal(fieldset.inert, true)
+    assert.ok(target.querySelector('[data-lock-trigger]'), 'Lock trigger button should exist when locked')
+    assert.ok(target.querySelector('[data-lock-reason]'), 'Visible lock reason should render outside fieldset')
+
+    locked.value = false
+    await nextTick()
+    assert.equal(fieldset.disabled, false)
+    assert.equal(fieldset.inert, false)
+    assert.equal(target.querySelector('[data-lock-trigger]'), null)
+
+    app.unmount()
+  })
+})
+
+describe('BottomStack global delayed undo (delay > 0 vs delay === 0)', () => {
+  it('queues task when delay > 0 and prevents execution on cancelUndoAction', () => {
+    clearAllUndoTasks()
+    let ran = 0
+    let cancelled = 0
+    const { tasks } = useBottomStack()
+
+    const res = scheduleUndoAction({
+      title: 'Delete account demo',
+      target: 'TOK',
+      delaySecs: 10,
+      run: () => { ran++ },
+      onCancel: () => { cancelled++ }
+    })
+
+    assert.equal(res.immediate, false)
+    assert.ok(res.taskId)
+    assert.equal(tasks.value.length, 1)
+    assert.equal(ran, 0)
+
+    const ok = cancelUndoAction(res.taskId!)
+    assert.equal(ok, true)
+    assert.equal(tasks.value.length, 0)
+    assert.equal(ran, 0)
+    assert.equal(cancelled, 1)
+  })
+
+  it('executes immediately without queuing when delay === 0, and supports executeUndoNow', () => {
+    clearAllUndoTasks()
+    let immediateRan = 0
+    const { tasks } = useBottomStack()
+
+    const r0 = scheduleUndoAction({
+      title: 'Immediate action',
+      delaySecs: 0,
+      run: () => { immediateRan++ }
+    })
+    assert.equal(r0.immediate, true)
+    assert.equal(r0.taskId, undefined)
+    assert.equal(immediateRan, 1)
+    assert.equal(tasks.value.length, 0)
+
+    let manualRan = 0
+    const r1 = scheduleUndoAction({
+      title: 'Queued then forced',
+      delaySecs: 15,
+      run: () => { manualRan++ }
+    })
+    assert.equal(tasks.value.length, 1)
+    assert.equal(executeUndoNow(r1.taskId!), true)
+    assert.equal(manualRan, 1)
+    assert.equal(tasks.value.length, 0)
+  })
+})
+
+describe('TagChipInput serialization, deduplication, validation & security error codes', () => {
+  it('parses, deduplicates, validates CIDRs/FQDNs/ChatIDs and formats primary +N summary', () => {
+    assert.deepEqual(
+      parseTagTokens('129.146.0.0/16, 132.145.0.0/16;\n129.146.0.0/16 10.0.0.0/8'),
+      ['129.146.0.0/16', '132.145.0.0/16', '10.0.0.0/8']
+    )
+
+    const merged = mergeTagTokens(
+      ['129.146.0.0/16'],
+      '129.146.0.0/16, 198.51.100.0/24, bad-cidr',
+      validateCidrToken
+    )
+    assert.deepEqual(merged.tokens, ['129.146.0.0/16', '198.51.100.0/24'])
+    assert.equal(merged.serialized, '129.146.0.0/16,198.51.100.0/24')
+    assert.equal(merged.invalid.length, 1)
+    assert.equal(merged.invalid[0]?.token, 'bad-cidr')
+
+    assert.equal(validateFqdnToken('node-a.example.com'), true)
+    assert.equal(validateFqdnToken('not a domain'), false)
+    assert.equal(validateChatIdToken('-1001234567890'), true)
+    assert.equal(validateChatIdToken('abc'), false)
+
+    assert.equal(formatTagSummary(['a.example.com', 'b.example.com', 'c.example.com']).text, 'a.example.com +2')
+    assert.equal(formatTagSummary(['only.example.com']).text, 'only.example.com')
+    assert.equal(formatTagSummary([]).text, '—')
+  })
+
+  it('maps Tier 0 / Tier 2 error codes and clamps admin_action_delay_secs to 0..60 with default 10', () => {
+    assert.ok(resolveSecurityErrorMessage('self_lockout_blocked')?.includes('Tier 0'))
+    assert.ok(resolveSecurityErrorMessage('last_admin_protected')?.includes('Tier 0'))
+    assert.ok(resolveSecurityErrorMessage('invalid_admin_password'))
+    assert.equal(normalizeAdminActionDelay(undefined), 10)
+    assert.equal(normalizeAdminActionDelay(0), 0)
+    assert.equal(normalizeAdminActionDelay(99), 60)
+    assert.equal(normalizeAdminActionDelay(-5), 0)
+    assert.equal(normalizeAdminActionDelay(15.4), 15)
   })
 })

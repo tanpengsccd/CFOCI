@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,56 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const webDir = path.resolve(__dirname, '..')
 const tmpDir = mkdtempSync(path.join(tmpdir(), 'ocicore-web-tests-'))
 const outfile = path.join(tmpDir, 'frontend.test.mjs')
+
+const vueSfcPlugin = {
+  name: 'vue-sfc-test-loader',
+  setup(b) {
+    // Stub @iconify/vue in Node unit tests so SFCs using Tabler icons mount cleanly.
+    b.onResolve({ filter: /^@iconify\/vue$/ }, () => ({
+      path: 'iconify-stub',
+      namespace: 'iconify-stub'
+    }))
+    b.onLoad({ filter: /.*/, namespace: 'iconify-stub' }, () => ({
+      contents: `import { defineComponent, h } from 'vue'
+export const Icon = defineComponent({
+  name: 'Icon',
+  props: { icon: String, width: [String, Number], height: [String, Number] },
+  setup(props) { return () => h('span', { 'data-icon': props.icon }) }
+})`,
+      loader: 'js',
+      resolveDir: webDir
+    }))
+
+    b.onLoad({ filter: /\.vue$/ }, (args) => {
+      const source = readFileSync(args.path, 'utf8')
+      const { descriptor } = parse(source, { filename: args.path })
+      const id = path.basename(args.path).replace(/[^a-zA-Z0-9]/g, '_')
+      const hasScript = !!(descriptor.script || descriptor.scriptSetup)
+      let scriptCode = 'const _sfc_main = {}\n'
+      let bindingMetadata
+      if (hasScript) {
+        const compiled = compileScript(descriptor, { id })
+        bindingMetadata = compiled.bindings
+        scriptCode = compiled.content.replace(/export\s+default\s+/, 'const _sfc_main = ')
+      }
+      let templateCode = ''
+      if (descriptor.template) {
+        const tpl = compileTemplate({
+          id,
+          source: descriptor.template.content,
+          filename: args.path,
+          compilerOptions: { bindingMetadata }
+        })
+        templateCode = `${tpl.code}\n_sfc_main.render = render\n`
+      }
+      return {
+        contents: `${scriptCode}\n${templateCode}\nexport default _sfc_main\n`,
+        loader: 'ts',
+        resolveDir: path.dirname(args.path)
+      }
+    })
+  }
+}
 
 try {
   await build({
@@ -20,6 +71,7 @@ try {
     target: 'node20',
     tsconfig: path.join(webDir, 'tsconfig.json'),
     external: ['node:*'],
+    plugins: [vueSfcPlugin],
     define: {
       'import.meta.env.VITE_DEMO': '"false"',
       'import.meta.env.VITE_APP_VERSION': '"test"'

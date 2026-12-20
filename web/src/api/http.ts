@@ -56,8 +56,30 @@ export function setDangerCodeProvider(fn: DangerCodeProvider): void {
 export interface ApiErrorBody {
   code?: string
   message?: string
+  error?: string
   ociCode?: string
   advice?: string
+}
+
+/** Tier 0 / Tier 2 后端安全错误码的精准本地化提示 */
+export function resolveSecurityErrorMessage(code?: string, fallback?: string): string | null {
+  const isEn = locale.value === 'en'
+  if (code === 'self_lockout_blocked') {
+    return isEn
+      ? 'Action blocked (Tier 0): You cannot disable, delete, or demote your own admin account.'
+      : '操作已拦截（Tier 0 防自锁死）：严禁封禁、删除或降权当前登录的管理员自身账号。'
+  }
+  if (code === 'last_admin_protected') {
+    return isEn
+      ? 'Action blocked (Tier 0): The last active administrator account is protected and cannot be removed or disabled.'
+      : '操作已拦截（Tier 0 最后管理员保护）：系统中仅剩最后一个活跃管理员，不可封禁、删除或降权。'
+  }
+  if (code === 'invalid_admin_password') {
+    return isEn
+      ? 'Administrator password is incorrect. Please try again.'
+      : '管理员密码校验失败，请重新输入当前登录密码。'
+  }
+  return fallback || null
 }
 
 /**
@@ -73,7 +95,9 @@ export class ApiError extends Error {
   readonly advice?: string
 
   constructor(status: number, body: ApiErrorBody) {
-    super(body.message || t.http.failed(status))
+    const rawMsg = body.message || body.error
+    const secMsg = resolveSecurityErrorMessage(body.code, rawMsg)
+    super(secMsg || rawMsg || t.http.failed(status))
     this.name = 'ApiError'
     this.status = status
     this.code = body.code || 'unknown'
