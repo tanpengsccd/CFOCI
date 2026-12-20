@@ -304,6 +304,15 @@ func (c *Client) GetVcn(ctx context.Context, region, vcnID string) (*Vcn, error)
 	return &out, nil
 }
 
+// DeleteVcn 删除虚拟云网络（VCN 下必须已清空子网/网关等依赖资源，否则 OCI 返回 409）。
+func (c *Client) DeleteVcn(ctx context.Context, region, vcnID string) error {
+	_, err := c.Do(ctx, Request{
+		Method: http.MethodDelete, Service: ServiceCore,
+		Path: "/vcns/" + url.PathEscape(vcnID), Region: region,
+	}, nil)
+	return err
+}
+
 // AddVcnIpv6Cidr 为 VCN 分配一段 Oracle 提供的 IPv6 前缀。
 // 这是启用 IPv6 的第一步，之后还需要给子网分配前缀、再给 VNIC 分配地址。
 func (c *Client) AddVcnIpv6Cidr(ctx context.Context, region, vcnID string) error {
@@ -390,6 +399,15 @@ func (c *Client) AddSubnetIpv6Cidr(ctx context.Context, region, subnetID, ipv6Ci
 		Method: http.MethodPost, Service: ServiceCore,
 		Path:   "/subnets/" + url.PathEscape(subnetID) + "/actions/addIpv6Cidr",
 		Region: region, Body: body,
+	}, nil)
+	return err
+}
+
+// DeleteSubnet 删除子网（子网内不能有活跃 VNIC，否则 OCI 返回 409）。
+func (c *Client) DeleteSubnet(ctx context.Context, region, subnetID string) error {
+	_, err := c.Do(ctx, Request{
+		Method: http.MethodDelete, Service: ServiceCore,
+		Path: "/subnets/" + url.PathEscape(subnetID), Region: region,
 	}, nil)
 	return err
 }

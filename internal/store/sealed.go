@@ -26,6 +26,7 @@ const (
 	aadChannelConfig  = "notification_channels.config:"
 	aadLegacyProxyURL = "accounts.proxy_url:"
 	aadHuntSpec       = "hunt_tasks.spec:"
+	aadCFAPIToken     = "settings.cf.api_token_enc"
 )
 
 // sealText 把 plain 加密成可存入 TEXT 列的形式：前缀 + base64(nonce ‖ 密文)。

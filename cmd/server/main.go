@@ -186,6 +186,7 @@ func run() error {
 	// 容量守候。调度器只看持久化的 next_at，重启后退避进度原样恢复——
 	// 只存内存的话每次重启都把退避清零，等于变相提高了对 Oracle 的请求频率。
 	runLoop(api.RunHunter)
+	runLoop(api.RunAutomation)
 	runLoop(api.RunCapacityMonitor)
 
 	// 进程重启会丢掉内存里的轮询协程。不恢复的话，那些停在"关机中"的行

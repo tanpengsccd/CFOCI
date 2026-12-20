@@ -564,6 +564,31 @@ CREATE TABLE IF NOT EXISTS proxies (
     -- socks5 端口是两条独立的路。
     UNIQUE(scheme, host, port, username)
 );
+
+-- 换 IP 与定时升配自动化任务表。
+CREATE TABLE IF NOT EXISTS automation_tasks (
+    id              TEXT PRIMARY KEY,
+    -- 'ip_rotate' | 'resize'
+    kind            TEXT NOT NULL CHECK (kind IN ('ip_rotate', 'resize')),
+    account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    region          TEXT NOT NULL,
+    instance_id     TEXT NOT NULL DEFAULT '',
+    instance_name   TEXT NOT NULL DEFAULT '',
+    -- 'running' | 'paused' | 'succeeded' | 'failed'
+    state           TEXT NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'paused', 'succeeded', 'failed')),
+    spec_json       TEXT NOT NULL DEFAULT '{}',
+    interval_sec    INTEGER NOT NULL DEFAULT 60,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    last_ip         TEXT NOT NULL DEFAULT '',
+    last_message    TEXT NOT NULL DEFAULT '',
+    last_error      TEXT NOT NULL DEFAULT '',
+    next_run_at     INTEGER NOT NULL DEFAULT 0,
+    locked_until    INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auto_tasks_due ON automation_tasks(state, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_auto_tasks_acc ON automation_tasks(account_id);
 `
 
 // newID 生成 16 位十六进制的主键（8 字节 = 64 位熵）。对本工具的单机规模而言已足够避免碰撞。
