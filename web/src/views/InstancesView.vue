@@ -169,19 +169,18 @@ const collapsedGroups = ref<Set<string>>(new Set())
  * 不会出现「CSS 藏了一列但 grid 模板还留着那一格」导致整行错位。
  */
 const INSTANCE_COLUMNS: ColumnDef[] = [
-  { key: 'check', get label() { return t.instancesPage.col.check },     width: '40px',                 fixed: true, minWidth: 0 },
-  { key: 'state', get label() { return t.instancesPage.col.state },     width: '104px',                fixed: true },
-  { key: 'name', get label() { return t.instancesPage.col.name },     width: 'minmax(180px, 1.5fr)', fixed: true, minWidth: 120 },
-  { key: 'account', get label() { return t.instancesPage.col.account },     width: '78px' },
-  { key: 'region', get label() { return t.instancesPage.col.region }, width: '158px',               minViewport: 1024 },
-  { key: 'shape', get label() { return t.instancesPage.col.shape },     width: 'minmax(170px, 1.2fr)', minViewport: 1024 },
-  // 172px 放得下最长的 IPv4（15 位）+ 展开按钮 + 复制按钮。
-  // 原来 132px 时 xxx.xxx.xxx.xxx 一展开就被截成省略号。
-  { key: 'ip', get label() { return t.instancesPage.col.ip },  width: '172px' },
-  { key: 'boot', get label() { return t.instancesPage.col.boot },   width: '84px',                 minViewport: 1280 },
-  { key: 'note', get label() { return t.instancesPage.col.note },     width: 'minmax(110px, 1fr)',   minViewport: 1280 },
-  { key: 'uptime', get label() { return t.instancesPage.col.uptime }, width: '88px',                 minViewport: 1600 },
-  { key: 'actions', get label() { return t.instancesPage.col.actions },     width: '132px',                fixed: true, minWidth: 0 }
+  { key: 'check', get label() { return t.instancesPage.col.check },     width: '38px',                  fixed: true, minWidth: 0 },
+  { key: 'state', get label() { return t.instancesPage.col.state },     width: '92px',                  fixed: true },
+  { key: 'name', get label() { return t.instancesPage.col.name },       width: 'minmax(148px, 1.5fr)',  fixed: true, minWidth: 120 },
+  { key: 'account', get label() { return t.instancesPage.col.account }, width: '68px' },
+  { key: 'region', get label() { return t.instancesPage.col.region },   width: '134px',                 minViewport: 1024 },
+  { key: 'shape', get label() { return t.instancesPage.col.shape },     width: 'minmax(144px, 1.2fr)',  minViewport: 1024 },
+  // 152px 放得下最长的 IPv4（15 位）+ 展开按钮 + 复制按钮，同时确保 1440px 展开侧栏时「操作」列首屏完整可见。
+  { key: 'ip', get label() { return t.instancesPage.col.ip },           width: '152px' },
+  { key: 'boot', get label() { return t.instancesPage.col.boot },       width: '74px',                  minViewport: 1280 },
+  { key: 'note', get label() { return t.instancesPage.col.note },       width: 'minmax(92px, 1fr)',     minViewport: 1280 },
+  { key: 'uptime', get label() { return t.instancesPage.col.uptime },   width: '84px',                  minViewport: 1600 },
+  { key: 'actions', get label() { return t.instancesPage.col.actions }, width: '136px',                 fixed: true, minWidth: 0 }
 ]
 
 const cols = useColumns('oci.cols.instances', INSTANCE_COLUMNS)
@@ -384,7 +383,7 @@ const bootTone = (i: Instance) =>
       </div>
     </div>
 
-    <div v-if="!isMobile" class="card table">
+    <div v-if="!isMobile" class="card inst-table">
       <div class="table-head cols" :style="{ gridTemplateColumns: cols.template.value }">
         <span v-for="c in cols.visible.value" :key="c.key" class="th"
               :class="{ table__right: c.key === 'actions' || c.key === 'boot' || c.key === 'uptime' }"
@@ -739,8 +738,17 @@ const bootTone = (i: Instance) =>
 }
 .toolbar__count { font-size: 11px; opacity: 0.65; }
 
-/* 列拖宽后总宽可能超出卡片，这时让表格内部横向滚动，而不是把操作列裁掉 */
-.table { overflow-x: auto; overflow-y: hidden; }
+/* 列拖宽后总宽可能超出卡片，这时让表格内部横向滚动，而不是把操作列裁掉。
+   避免使用 .table 类名（Tailwind CSS v4 的 .table 会施加 display: table 导致忽略 overflow-x: auto 并撑破 div.page）。 */
+.inst-table {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
 .th { position: relative; min-width: 0; align-self: stretch; display: flex; align-items: center; }
 .th.table__right { justify-content: flex-end; }
 .th__resize {
@@ -760,11 +768,11 @@ const bootTone = (i: Instance) =>
 .table-head > span:first-child { padding-left: 14px; }
 .table__right { text-align: right; padding-right: 14px; }
 
-.cell { min-width: 0; padding-right: 12px; display: flex; align-items: center; gap: 8px; }
+.cell { min-width: 0; padding-right: 10px; display: flex; align-items: center; gap: 6px; }
 .cell--check { padding-left: 14px; justify-content: flex-start; }
 .cell--check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
 .cell--name, .cell--shape, .cell--boot { flex-direction: column; align-items: flex-start; gap: 0; }
-.cell--actions { justify-content: flex-end; padding-right: 12px; }
+.cell--actions { justify-content: flex-end; padding-right: 10px; }
 
 .name {
   border: 0; background: none; padding: 0; color: var(--text-primary);

@@ -374,6 +374,10 @@ export function resolveBreadcrumbs(
     to: { path: '/overview' }
   }
 
+  if (path === '/login') {
+    return [{ label: isEn ? 'Sign in' : '登录', current: true }]
+  }
+
   const ctx = findActiveNavContext(path, query)
   if (ctx.link) {
     if (ctx.link.path === '/overview') {
@@ -418,6 +422,55 @@ export function resolveBreadcrumbs(
   }
 
   return [root, { label: path, current: true }]
+}
+
+/**
+ * 窄屏面包屑可见性分级（保证隐藏父节点时同步隐藏其紧随的 `/` 分隔符，绝不出现孤立前导 `/`）：
+ * - 'leaf': 末级当前页，始终可见
+ * - 'root': 根级（idx === 0），<1024px 隐藏（连同紧随的 `/`）
+ * - 'mid': 中间父级（0 < idx < length - 1），<1024px 隐藏（连同紧随的 `/`）
+ */
+export function breadcrumbTier(idx: number, total: number): 'root' | 'mid' | 'leaf' {
+  if (idx >= total - 1) return 'leaf'
+  return idx === 0 ? 'root' : 'mid'
+}
+
+/** 根据窄屏模式解析实际可见的面包屑序列及分隔符列表，便于单测验证零前导 `/` */
+export function resolveVisibleBreadcrumbTokens(
+  segments: BreadcrumbSegment[],
+  compact: boolean
+): Array<{ kind: 'segment'; segment: BreadcrumbSegment } | { kind: 'sep' }> {
+  const visible = compact
+    ? segments.filter((_, idx) => breadcrumbTier(idx, segments.length) === 'leaf')
+    : segments
+  const tokens: Array<{ kind: 'segment'; segment: BreadcrumbSegment } | { kind: 'sep' }> = []
+  visible.forEach((segment, idx) => {
+    if (idx > 0) tokens.push({ kind: 'sep' })
+    tokens.push({ kind: 'segment', segment })
+  })
+  return tokens
+}
+
+/** 根据当前路由与初始化状态解析浏览器标签页标题，登录/首次设置页绝不暴露原始 `/login` */
+export function resolveDocumentTitle(opts: {
+  name: unknown
+  path: string
+  query?: Record<string, unknown>
+  bare?: boolean
+  setupRequired?: boolean
+  lang?: 'zh-CN' | 'en'
+  fallbackLabel?: string
+}): string {
+  const lang = opts.lang ?? 'zh-CN'
+  if (opts.name === 'login' || opts.bare || opts.path === '/login') {
+    const label = opts.setupRequired
+      ? (lang === 'en' ? 'Initial setup' : '首次设置')
+      : (lang === 'en' ? 'Sign in' : '登录')
+    return `${label} · CF-OCI`
+  }
+  const crumbs = resolveBreadcrumbs(opts.path, opts.query ?? {}, lang)
+  const leaf = crumbs[crumbs.length - 1]?.label || opts.fallbackLabel || ''
+  return leaf ? `${leaf} · CF-OCI` : 'CF-OCI'
 }
 
 /** ⌘K 全局命令面板静态页面与设置项索引（与 NAV_TREE 同源） */

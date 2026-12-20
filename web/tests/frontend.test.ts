@@ -24,10 +24,15 @@ import {
 import {
   NAV_TREE,
   SETTINGS_SECTIONS,
+  breadcrumbTier,
   findActiveNavContext,
   normalizeSettingsSection,
-  resolveBreadcrumbs
+  resolveBreadcrumbs,
+  resolveDocumentTitle,
+  resolveVisibleBreadcrumbTokens
 } from '@/lib/navigation'
+import { actionLabel, auditDetail } from '@/lib/audit'
+import { setLocale } from '@/i18n'
 import {
   formatTagSummary,
   mergeTagTokens,
@@ -43,7 +48,8 @@ import {
   scheduleUndoAction,
   useBottomStack
 } from '@/store/bottomStack'
-import { normalizeAdminActionDelay } from '@/store/data'
+import { normalizeAdminActionDelay, updateAdminActionDelay } from '@/store/data'
+import { state } from '@/store/state'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import type { AccountDTO, AccountQuotaDTO, InstanceDTO } from '@/api/types'
 
@@ -485,5 +491,132 @@ describe('TagChipInput serialization, deduplication, validation & security error
     assert.equal(normalizeAdminActionDelay(99), 60)
     assert.equal(normalizeAdminActionDelay(-5), 0)
     assert.equal(normalizeAdminActionDelay(15.4), 15)
+  })
+})
+
+describe('Wave 1 QA fixes: Tier 2 delay update, narrow breadcrumbs, audit i18n, login title', () => {
+  it('P0-1: updateAdminActionDelay forces Tier 2 verification, passes admin_password, and rolls back on cancel/failure', async () => {
+    state.options.adminActionDelaySecs = 10
+
+    // 1. User cancels SecondaryPasswordModal -> must NOT call save, value rolls back to 10
+    let saveCalls = 0
+    let verifyOpts: { force?: boolean } | undefined
+    const cancelled = await updateAdminActionDelay(5, {
+      requestVerify: async (opts) => {
+        verifyOpts = opts
+        return { verified: false }
+      },
+      save: async () => {
+        saveCalls++
+        return true
+      }
+    })
+    assert.equal(verifyOpts?.force, true)
+    assert.equal(saveCalls, 0)
+    assert.equal(cancelled.saved, false)
+    assert.equal(cancelled.cancelled, true)
+    assert.equal(cancelled.value, 10)
+    assert.equal(state.options.adminActionDelaySecs, 10)
+
+    // 2. Verification passes -> forwards admin_action_delay_secs + admin_password to PATCH /api/settings
+    let sentPatch: Record<string, unknown> | undefined
+    const succeeded = await updateAdminActionDelay(5, {
+      requestVerify: async () => ({ verified: true, password: 'demo-admin-password' }),
+      save: async (patch) => {
+        sentPatch = patch as Record<string, unknown>
+        state.options.adminActionDelaySecs = patch.admin_action_delay_secs ?? state.options.adminActionDelaySecs
+        return true
+      }
+    })
+    assert.equal(succeeded.saved, true)
+    assert.equal(succeeded.cancelled, false)
+    assert.equal(succeeded.value, 5)
+    assert.deepEqual(sentPatch, { admin_action_delay_secs: 5, admin_password: 'demo-admin-password' })
+
+    // 3. Backend save fails -> returns saved: false and preserves effective value
+    const failed = await updateAdminActionDelay(30, {
+      requestVerify: async () => ({ verified: true, password: 'demo-admin-password' }),
+      save: async () => false
+    })
+    assert.equal(failed.saved, false)
+    assert.equal(failed.cancelled, false)
+    assert.equal(failed.value, 5)
+    assert.equal(state.options.adminActionDelaySecs, 5)
+
+    // Restore default
+    state.options.adminActionDelaySecs = 10
+  })
+
+  it('P1-1: narrow-screen breadcrumbs hide parent segments together with trailing slashes (no leading "/")', () => {
+    const cases = [
+      resolveBreadcrumbs('/overview', {}, 'zh-CN'),
+      resolveBreadcrumbs('/api-mcp', {}, 'zh-CN'),
+      resolveBreadcrumbs('/settings', { section: 'general' }, 'zh-CN'),
+      resolveBreadcrumbs('/network', { tab: 'rules' }, 'zh-CN')
+    ]
+
+    for (const crumbs of cases) {
+      const compactTokens = resolveVisibleBreadcrumbTokens(crumbs, true)
+      assert.equal(compactTokens.length, 1, 'Compact breadcrumb must show only leaf segment')
+      assert.equal(compactTokens[0]?.kind, 'segment')
+      assert.notEqual(compactTokens[0]?.kind, 'sep', 'Must never render a leading "/" separator')
+      assert.equal(breadcrumbTier(crumbs.length - 1, crumbs.length), 'leaf')
+      if (crumbs.length > 1) {
+        assert.equal(breadcrumbTier(0, crumbs.length), 'root')
+      }
+
+      const fullTokens = resolveVisibleBreadcrumbTokens(crumbs, false)
+      assert.equal(fullTokens[0]?.kind, 'segment')
+      assert.equal(fullTokens.filter(tk => tk.kind === 'sep').length, crumbs.length - 1)
+    }
+  })
+
+  it('P2-1: maps Wave 1 audit actions and detail identifiers in zh-CN and en without leaking raw keys', async () => {
+    setLocale('zh-CN')
+    for (const key of ['admin_password_verify', 'user_create', 'user_update', 'user_delete']) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `zh-CN actionLabel(${key}) must be translated`)
+      assert.ok(!label.includes('_'), `zh-CN actionLabel(${key}) must not contain underscores`)
+    }
+    assert.equal(auditDetail('endpoint'), '独立验密入口')
+    assert.equal(auditDetail('inline'), '操作内联验密')
+    assert.equal(auditDetail('rate_limited'), '触发频率限制')
+    assert.equal(auditDetail('role=admin,disabled=true'), '角色：管理员 · 已禁用账号')
+    assert.equal(auditDetail(''), '—')
+
+    setLocale('en')
+    // English locale bundle loads asynchronously; wait a tick if needed.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    for (const key of ['admin_password_verify', 'user_create', 'user_update', 'user_delete']) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `en actionLabel(${key}) must be translated`)
+      assert.ok(!label.includes('_'), `en actionLabel(${key}) must not contain underscores`)
+    }
+    assert.equal(auditDetail('endpoint'), 'Verify endpoint')
+    assert.equal(auditDetail('inline'), 'Inline verification')
+    assert.equal(auditDetail('rate_limited'), 'Rate limited')
+    assert.equal(auditDetail('role=viewer,disabled=false'), 'Role: viewer · Account enabled')
+
+    setLocale('zh-CN')
+  })
+
+  it('P3-1: login and initial setup document titles are localized and never expose raw /login', () => {
+    assert.equal(
+      resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: false, lang: 'zh-CN' }),
+      '登录 · CF-OCI'
+    )
+    assert.equal(
+      resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: true, lang: 'zh-CN' }),
+      '首次设置 · CF-OCI'
+    )
+    assert.equal(
+      resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: false, lang: 'en' }),
+      'Sign in · CF-OCI'
+    )
+    assert.equal(
+      resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: true, lang: 'en' }),
+      'Initial setup · CF-OCI'
+    )
+    assert.ok(!resolveBreadcrumbs('/login', {}, 'zh-CN')[0]?.label.includes('/login'))
   })
 })

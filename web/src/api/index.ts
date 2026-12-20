@@ -588,7 +588,7 @@ export const notifications = {
 export const settings = {
   get: () => http.get<D.SettingsDTO>('/api/settings'),
 
-  update: (patch: Partial<D.SettingsDTO>) =>
+  update: (patch: D.SettingsUpdateInput) =>
     http.patch<{ settings: D.SettingsDTO; notice: string }>('/api/settings', patch)
 }
 

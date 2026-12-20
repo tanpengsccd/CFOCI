@@ -12,6 +12,8 @@ const zh = {
     login: '登录', logout: '登出', setup: '首次设置',
     totp_verify: '两步验证', totp_enable: '启用两步验证', totp_disable: '关闭两步验证',
     change_password: '修改口令', sessions_revoke_all: '强制会话下线',
+    admin_password_verify: '管理员二次验密',
+    user_create: '新增用户', user_update: '更新用户', user_delete: '删除用户',
     account_create: '添加账号', account_update: '修改账号',
     account_rotate_key: '轮换密钥', account_delete: '删除账号',
     account_check_auto: '自动复查凭据',
@@ -34,6 +36,17 @@ const zh = {
     hunt_create: '创建守候任务', hunt_delete: '删除守候任务', hunt_pause: '暂停守候任务', hunt_resume: '恢复守候任务',
     settings_update: '修改设置',
     channel_create: '添加通知渠道', channel_update: '修改通知渠道', channel_delete: '删除通知渠道'
+  } as Record<string, string>,
+  auditDetail: {
+    endpoint: '独立验密入口',
+    inline: '操作内联验密',
+    rate_limited: '触发频率限制',
+    disabled: '账号已禁用',
+    'disabled=true': '已禁用账号',
+    'disabled=false': '已启用账号',
+    'role=admin': '角色：管理员',
+    'role=viewer': '角色：只读成员',
+    'role=operator': '角色：运维成员'
   } as Record<string, string>,
   auditBulk: '批量操作'
 }

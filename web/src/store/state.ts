@@ -30,6 +30,7 @@ export const state = reactive({
   setupRequired: false,
   setupTokenRequired: false,
   totpRequired: false,
+  totpEnabled: false,
   username: '',
   version: '',
 

@@ -52,9 +52,9 @@ const activeSlot = computed(() => Math.min(totpCode.value.length, 5))
 const totpSecret = ref('')
 const totpUri = ref('')
 
-/** 密钥按 4 位分组，方便在验证器里手动录入 */
-const groupedSecret = computed(() =>
-  totpSecret.value.replace(/(.{4})/g, '$1 ').trim()
+/** 密钥按 4 位分组渲染为不可断行的独立块，避免 4 字符组中段折行 */
+const secretChunks = computed(() =>
+  totpSecret.value.replace(/\s+/g, '').match(/.{1,4}/g) ?? []
 )
 
 onMounted(async () => {
@@ -276,7 +276,9 @@ function onTotpPaste(e: ClipboardEvent) {
         <QrCode v-if="totpUri" class="login__qr" :value="totpUri" :label="t.loginPage.enrollQr" />
 
         <div class="login__secret">
-          <code class="login__secret-value mono">{{ groupedSecret }}</code>
+          <code class="login__secret-value mono">
+            <span v-for="(chunk, idx) in secretChunks" :key="idx" class="whitespace-nowrap">{{ chunk }}</span>
+          </code>
           <button class="btn login__copy" type="button" @click="copy(totpSecret)">{{ t.common.copy }}</button>
         </div>
         <a class="login__uri mono" :href="totpUri">{{ t.loginPage.openInApp }}</a>
@@ -385,7 +387,10 @@ function onTotpPaste(e: ClipboardEvent) {
   padding: 10px 12px; border-radius: var(--radius-md);
   border: 1px solid var(--border-default); background: var(--bg-inset);
 }
-.login__secret-value { flex: 1 1 auto; font-size: 13px; letter-spacing: 0.06em; word-break: break-all; }
+.login__secret-value {
+  flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 2px 8px;
+  font-size: 12.5px; letter-spacing: 0.05em; line-height: 1.5;
+}
 .login__copy { flex: none; height: 28px; font-size: 11px; }
 .login__qr { align-self: center; max-width: 100%; }
 .login__uri { margin-top: -6px; font-size: 11px; color: var(--accent); }

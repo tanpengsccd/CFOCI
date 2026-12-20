@@ -13,13 +13,14 @@ import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 
 import { useRoute, useRouter } from 'vue-router'
 import { t, fmtDateTime, locale, setLocale, LOCALES, type Locale } from '@/i18n'
 import { useStore } from '@/store'
+import { updateAdminActionDelay } from '@/store/data'
 import { useTheme, type ThemeMode } from '@/composables/useTheme'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { focusSettingTarget, normalizeSettingsSection, type SettingsSectionId } from '@/lib/navigation'
 import { validateChatIdToken } from '@/lib/tagChips'
 import { acctColor, copy } from '@/lib/format'
 import { auth, insights, http, type AuditEntryDTO } from '@/api'
-import { actionLabel, auditTarget } from '@/lib/audit'
+import { actionLabel, auditDetail, auditTarget } from '@/lib/audit'
 import MaskedText from '@/components/MaskedText.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SectionCard from '@/components/SectionCard.vue'
@@ -96,11 +97,12 @@ watch(() => state.options.adminActionDelaySecs, (v) => {
   delayDraft.value = v
 })
 
-const delayPresets = [0, 5, 10, 30]
+const delayPresets = [0, 5, 10, 15, 30]
 
 async function saveDelaySecs(nextVal?: number) {
   const target = nextVal !== undefined ? nextVal : Number(delayDraft.value)
   if (!Number.isFinite(target) || target < 0 || target > 60) {
+    delayDraft.value = state.options.adminActionDelaySecs
     toast({
       tone: 'danger',
       title: isEn.value ? 'Delay must be between 0 and 60 seconds' : '延迟撤回秒数必须介于 0 到 60 秒之间'
@@ -108,10 +110,22 @@ async function saveDelaySecs(nextVal?: number) {
     return
   }
   const clamped = Math.round(target)
+  if (clamped === state.options.adminActionDelaySecs) {
+    delayDraft.value = clamped
+    return
+  }
   delayDraft.value = clamped
   savingDelay.value = true
   try {
-    await updateOptions({ admin_action_delay_secs: clamped })
+    const res = await updateAdminActionDelay(clamped, {
+      title: isEn.value ? 'Verify Admin Password (Tier 2)' : '修改延迟撤回秒数（Tier 2 二次验密）',
+      description: isEn.value
+        ? `Changing global danger action undo delay to ${clamped}s requires Tier 2 administrator password verification.`
+        : `将高危操作全局延迟撤回秒数调整为 ${clamped} 秒需先完成 Tier 2 管理员密码二次验证。`
+    })
+    if (!res.saved) {
+      delayDraft.value = state.options.adminActionDelaySecs
+    }
   } finally {
     savingDelay.value = false
   }
@@ -203,12 +217,18 @@ const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const changingPassword = ref(false)
-const totpEnabled = ref(false)
+const totpEnabled = ref(state.totpEnabled)
+const reauthToggleLocked = computed(() => !totpEnabled.value && !state.options.reauthForDanger)
+
+function goBindTotp() {
+  void router.push({ path: '/settings', query: { section: 'auth', focus: 'setting-totp' } })
+}
 
 async function loadMe() {
   try {
     const me = await auth.me()
     totpEnabled.value = me.totpEnabled
+    state.totpEnabled = me.totpEnabled
   } catch {
     // ignore
   }
@@ -222,7 +242,9 @@ const disablePassword = ref('')
 const disableCode = ref('')
 const showDisable = ref(false)
 
-const groupedSecret = computed(() => totpSecret.value.replace(/(.{4})/g, '$1 ').trim())
+const secretChunks = computed(() =>
+  totpSecret.value.replace(/\s+/g, '').match(/.{1,4}/g) ?? []
+)
 
 async function startEnroll() {
   totpBusy.value = true
@@ -582,12 +604,23 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
               :sub="t.settingsPage.allowBulkSub"
               @update:model-value="v => updateOptions({ allowBulkActions: v })"
             />
-            <SwitchRow
-              :model-value="state.options.reauthForDanger"
-              :title="t.settingsPage.reauth"
-              :sub="t.settingsPage.reauthSub"
-              @update:model-value="v => updateOptions({ requireTotpForDanger: v })"
-            />
+            <div class="swrow-guard" :class="{ 'is-locked': reauthToggleLocked }">
+              <LockedControlGuard
+                :locked="reauthToggleLocked"
+                :reason="isEn
+                  ? 'Bind Two-Factor Auth (TOTP) first before enabling danger-action TOTP re-verification.'
+                  : '未绑定两步验证（TOTP），请先完成绑定再开启危险操作二次验码保护。'"
+                :action-label="isEn ? 'Bind TOTP in Auth & Security' : '前往「账号安全与认证」绑定 TOTP'"
+                :action="goBindTotp"
+              >
+                <SwitchRow
+                  :model-value="state.options.reauthForDanger"
+                  :title="t.settingsPage.reauth"
+                  :sub="t.settingsPage.reauthSub"
+                  @update:model-value="v => updateOptions({ requireTotpForDanger: v })"
+                />
+              </LockedControlGuard>
+            </div>
             <SwitchRow
               :model-value="state.options.confirmForceRestart"
               :title="t.settingsPage.confirmForce"
@@ -789,7 +822,9 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                   <p class="m-0 text-xs text-muted-foreground">{{ t.settingsPage.enrollHint }}</p>
                   <QrCode v-if="totpUri" :value="totpUri" :label="t.settingsPage.enrollQr" />
                   <div class="secret">
-                    <code class="secret__value mono">{{ groupedSecret }}</code>
+                    <code class="secret__value mono">
+                      <span v-for="(chunk, idx) in secretChunks" :key="idx" class="whitespace-nowrap">{{ chunk }}</span>
+                    </code>
                     <button type="button" class="btn btn--sm" @click="copy(totpSecret)">{{ t.common.copy }}</button>
                   </div>
                   <a class="text-xs text-primary" :href="totpUri">{{ t.settingsPage.openInApp }}</a>
@@ -842,7 +877,12 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 <label for="np2">{{ t.settingsPage.confirmNewPw }}</label>
                 <input id="np2" v-model="confirmPassword" type="password" class="input" autocomplete="new-password">
               </div>
-              <button class="btn btn--primary" type="submit" :disabled="changingPassword">
+              <button
+                class="btn"
+                :class="{ 'btn--primary': totpEnabled }"
+                type="submit"
+                :disabled="changingPassword"
+              >
                 {{ changingPassword ? t.common.submitting : t.settingsPage.changePw }}
               </button>
             </form>
@@ -1096,7 +1136,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                     <span class="t-xs">{{ actionLabel(r.action) }}</span>
                     <span class="mono t-xs" :style="{ color: colorOf(r.accountId), fontWeight: 600 }">{{ codeOf(r.accountId) }}</span>
                     <span class="mono t-xs dim" :title="r.target">{{ r.target ? auditTarget(r.target) : '—' }}</span>
-                    <span class="t-xs dim-3">{{ r.detail || '—' }}</span>
+                    <span class="t-xs dim-3" :title="auditDetail(r.detail)">{{ auditDetail(r.detail) }}</span>
                     <span class="mono t-xs dim-3"><MaskedText :value="r.ip || '—'" kind="ip" /></span>
                     <span
                       class="t-xs num-col"
@@ -1145,14 +1185,25 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
   padding: 9px 11px; border-radius: var(--radius-sm);
   border: 1px solid var(--border); background: var(--card);
 }
-.secret__value { flex: 1 1 auto; font-size: 12px; letter-spacing: 0.06em; word-break: break-all; }
+.secret__value {
+  flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 2px 8px;
+  font-size: 12px; letter-spacing: 0.05em; line-height: 1.5;
+}
+.swrow-guard.is-locked {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 20px 12px;
+}
+.swrow-guard.is-locked :deep(.swrow) {
+  padding: 14px 0 8px;
+  border-bottom: 0;
+}
 
 .head, .row { display: grid; align-items: center; gap: 12px; padding: 0 20px 0 14px; }
 .head { height: 36px; background: var(--bg-inset); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted-foreground); }
 .row { min-height: 46px; border-bottom: 1px solid var(--border-subtle); position: relative; }
 .row:hover { background: var(--bg-hover); }
 .row > span:not(.acct-bar), .head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cols-audit { grid-template-columns: 156px 116px 72px minmax(130px, 1fr) minmax(120px, 1fr) 114px 72px; }
+.cols-audit { grid-template-columns: 156px 136px 72px minmax(130px, 1fr) minmax(120px, 1fr) 114px 72px; }
 
 .more { display: flex; align-items: center; justify-content: center; padding: 14px 0 4px; }
 .audit-switch { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1165,6 +1216,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
   .pad { padding: 14px; }
   .form, .sub-form { max-width: none; }
   .chk { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px; }
+  .swrow-guard.is-locked { padding: 0 14px 12px; }
   .chk__select { width: 100%; }
   .chk__select :deep(.sm__trigger) { width: 100%; }
 }

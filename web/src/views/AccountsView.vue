@@ -253,7 +253,7 @@ function accountDepChips(a: Account): DepChipItem[] {
       </article>
     </div>
 
-    <div v-else class="card table reveal">
+    <div v-else class="card acct-table reveal">
       <div class="table-head acols">
         <span>{{ t.accountsPage.colAccount }}</span><span>{{ t.accountsPage.colTier }}</span><span class="col-region">{{ t.accountsPage.colRegion }}</span>
         <span class="col-count num-col">{{ t.accountsPage.colInstances }}</span><span class="col-quota num-col">{{ t.accountsPage.colQuota }}</span>
@@ -325,6 +325,15 @@ function accountDepChips(a: Account): DepChipItem[] {
 </template>
 
 <style scoped>
+.acct-table {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
 .head-actions { display: flex; align-items: center; gap: 10px; }
 .acct__foot-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .perm-badge {

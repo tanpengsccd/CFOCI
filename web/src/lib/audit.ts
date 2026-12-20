@@ -26,3 +26,22 @@ export function auditTarget(target: string): string {
   if (/^ocid1\./.test(target)) return 'ocid1…' + target.slice(-6)
   return target
 }
+
+/**
+ * 审计详情列的本地化格式化：将后端结构化标识（如 endpoint / inline / rate_limited / role=admin,disabled=true）
+ * 映射为清晰易读的中英文文案，避免原始下划线键直接暴露在窄列中。
+ */
+export function auditDetail(detail: string): string {
+  const raw = detail.trim()
+  if (!raw) return '—'
+  const direct = t.enums.auditDetail[raw]
+  if (direct) return direct
+  if (raw.includes(',') || raw.includes('=')) {
+    const parts = raw.split(',').map(part => {
+      const token = part.trim()
+      return t.enums.auditDetail[token] ?? token
+    }).filter(Boolean)
+    if (parts.length > 0) return parts.join(' · ')
+  }
+  return raw
+}

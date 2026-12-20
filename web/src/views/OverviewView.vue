@@ -295,7 +295,20 @@ const timeline = computed(() =>
       <SectionCard :title="t.overviewHunt.ov.matrixTitle" :note="t.overviewHunt.ov.matrixNote">
         <!-- 列数必须跟着区域数走。写死列数时，格子会在错误的位置换行——
              1 账号 1 区域刚好排成一行看不出问题，接第二个账号就散了。 -->
-        <div class="matrix-scroll">
+        <div v-if="matrix.length === 0 || shownRegions.length === 0" class="card-empty">
+          <p class="card-empty__text">
+            {{ state.accounts.length === 0 ? t.overviewHunt.ov.matrixEmptyNoAccount : t.overviewHunt.ov.matrixEmptyFiltered }}
+          </p>
+          <button
+            v-if="state.accounts.length === 0"
+            type="button"
+            class="btn btn--sm"
+            @click="openDrawer({ kind: 'add-account' })"
+          >
+            {{ t.overviewHunt.ov.addFirstAccount }}
+          </button>
+        </div>
+        <div v-else class="matrix-scroll">
         <div class="matrix" :style="{ gridTemplateColumns: `92px repeat(${shownRegions.length}, minmax(48px, 1fr))` }">
           <span />
           <span v-for="r in shownRegions" :key="r" class="matrix__col mono">{{ shortRegion(r) }}</span>
@@ -332,6 +345,9 @@ const timeline = computed(() =>
       <!-- 时间线放在左列而不是整页通栏：右边的配额卡很高，左列到这里为止
            会空出一大块。把它搬上来，两列高度接近，页面也短了一屏。 -->
       <SectionCard :title="t.overviewHunt.ov.recent" class="stack">
+        <div v-if="timeline.length === 0" class="card-empty">
+          <p class="card-empty__text">{{ t.overviewHunt.ov.recentEmpty }}</p>
+        </div>
         <div v-for="(tk, n) in timeline" :key="n" class="tl__row">
           <span class="acct-bar" :style="{ background: tk.color }" />
           <span class="tl__code mono" :style="{ color: tk.color }">{{ tk.code }}</span>
@@ -346,7 +362,20 @@ const timeline = computed(() =>
                    :note="hiddenQuotaAccounts > 0
                      ? t.overviewHunt.ov.quotaHidden(hiddenQuotaAccounts)
                      : t.overviewHunt.ov.quotaLegend">
-        <div class="quotas">
+        <div v-if="topQuotaAccounts.length === 0" class="card-empty">
+          <p class="card-empty__text">
+            {{ state.accounts.length === 0 ? t.overviewHunt.ov.quotaEmptyNoAccount : t.overviewHunt.ov.quotaEmptyFiltered }}
+          </p>
+          <button
+            v-if="state.accounts.length === 0"
+            type="button"
+            class="btn btn--sm"
+            @click="openDrawer({ kind: 'add-account' })"
+          >
+            {{ t.overviewHunt.ov.addFirstAccount }}
+          </button>
+        </div>
+        <div v-else class="quotas">
           <div v-for="a in topQuotaAccounts" :key="a.id" class="quotas__group">
             <p class="quotas__head">
               <span class="matrix__dot" :style="{ background: acctColor(a.colorIndex) }" />
@@ -434,6 +463,13 @@ const timeline = computed(() =>
 .quotas { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 .quotas__group { display: flex; flex-direction: column; gap: 5px; }
 .quotas__head { margin: 0 0 3px; display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; }
+.card-empty {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px 14px; padding: 16px 18px;
+}
+.card-empty__text {
+  margin: 0; font-size: 12px; line-height: 18px; color: var(--muted-foreground);
+}
 
 .tl__row { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 20px 0 14px; border-bottom: 1px solid var(--border-subtle); position: relative; }
 .tl__code { width: 44px; flex: 0 0 auto; font-size: 11px; font-weight: 600; }

@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { locale, setLocale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
-import { resolveBreadcrumbs } from '@/lib/navigation'
+import { breadcrumbTier, resolveBreadcrumbs } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
 import AccountChip from './AccountChip.vue'
 
@@ -19,16 +19,18 @@ const {
 
 const { themeMode, cycleThemeMode } = useTheme()
 
-type PopKind = 'account' | 'region' | 'user'
+type PopKind = 'account' | 'region' | 'filters' | 'user'
 const openPop = ref<PopKind | null>(null)
 const accountBtn = ref<HTMLButtonElement | null>(null)
 const regionBtn = ref<HTMLButtonElement | null>(null)
+const filterBtn = ref<HTMLButtonElement | null>(null)
 const userBtn = ref<HTMLButtonElement | null>(null)
 const popPos = reactive({ top: 62, right: 12 })
 
 function triggerOf(kind: PopKind): HTMLButtonElement | null {
   if (kind === 'account') return accountBtn.value
   if (kind === 'region') return regionBtn.value
+  if (kind === 'filters') return filterBtn.value
   return userBtn.value
 }
 
@@ -88,6 +90,7 @@ const themeMeta = computed(() => {
 })
 
 const allSelected = computed(() => state.accountFilter.size === state.accounts.length)
+const hasActiveFilter = computed(() => !allSelected.value || state.regionFilter.size > 0)
 const filterLabel = computed(() =>
   allSelected.value ? t.ui.allAccounts : t.ui.nAccounts(state.accountFilter.size)
 )
@@ -97,7 +100,17 @@ const dots = computed(() =>
 const regionLabel = computed(() =>
   state.regionFilter.size === 0 ? t.ui.allRegions : t.ui.nRegions(state.regionFilter.size)
 )
+const mobileFilterTitle = computed(() =>
+  locale.value === 'en' ? 'Account & Region Filters' : '账号与区域筛选'
+)
 const initial = computed(() => (state.username || 'A').charAt(0).toUpperCase())
+
+function crumbClass(idx: number): string {
+  const tier = breadcrumbTier(idx, breadcrumbs.value.length)
+  if (tier === 'root') return 'top__crumb-root'
+  if (tier === 'mid') return 'top__crumb-mid'
+  return ''
+}
 
 async function doLogout() {
   closePop()
@@ -119,21 +132,14 @@ async function doLogout() {
       <Icon icon="tabler:menu-2" width="18" height="18" />
     </button>
 
-    <!-- 全路径可点击面包屑（窄屏隐藏中段，永不挤掉末级） -->
+    <!-- 全路径可点击面包屑（窄屏同步隐藏父节点与紧随的 `/` 分隔符，绝不出现孤立前导 `/`） -->
     <nav class="top__crumbs" :aria-label="t.ui.breadcrumb">
       <template v-for="(seg, idx) in breadcrumbs" :key="`${seg.label}-${idx}`">
-        <span
-          v-if="idx > 0"
-          class="top__sep-slash"
-          :class="{ 'top__crumb-mid': idx < breadcrumbs.length - 1 }"
-          aria-hidden="true"
-        >/</span>
-
         <RouterLink
           v-if="!seg.current && seg.to"
           :to="seg.to"
           class="top__crumb-link"
-          :class="{ 'top__crumb-mid': idx < breadcrumbs.length - 1 && idx > 0, 'top__crumb-root': idx === 0 }"
+          :class="crumbClass(idx)"
         >
           {{ seg.label }}
         </RouterLink>
@@ -144,6 +150,13 @@ async function doLogout() {
         >
           {{ seg.label }}
         </span>
+
+        <span
+          v-if="idx < breadcrumbs.length - 1"
+          class="top__sep-slash"
+          :class="crumbClass(idx)"
+          aria-hidden="true"
+        >/</span>
       </template>
     </nav>
 
@@ -156,13 +169,31 @@ async function doLogout() {
       :aria-label="t.ui.paletteLabel"
       @click="state.paletteOpen = true"
     >
-      <Icon icon="tabler:search" width="14" height="14" class="shrink-0" />
+      <Icon icon="tabler:search" width="15" height="15" class="shrink-0" />
       <span class="top__search-label">{{ t.ui.searchHint }}</span>
       <kbd class="top__kbd mono">⌘K</kbd>
     </button>
 
-    <!-- 全局账号筛选 -->
-    <div class="top__filter-wrap">
+    <!-- 移动端（< 640px）合并筛选图标按钮，避免两个下拉胶囊在 320/390px 被挤压成无字箭头 -->
+    <div class="top__filter-wrap top__mobile-filter">
+      <button
+        ref="filterBtn"
+        type="button"
+        class="top__icon-btn top__filter-btn"
+        :class="{ 'is-active': hasActiveFilter }"
+        :title="mobileFilterTitle"
+        :aria-label="mobileFilterTitle"
+        aria-haspopup="dialog"
+        :aria-expanded="openPop === 'filters'"
+        @click="togglePop('filters')"
+      >
+        <Icon icon="tabler:filter" width="16" height="16" />
+        <span v-if="hasActiveFilter" class="top__filter-badge" aria-hidden="true" />
+      </button>
+    </div>
+
+    <!-- 全局账号筛选（>= 640px 展开） -->
+    <div class="top__filter-wrap top__desktop-filter">
       <button
         ref="accountBtn"
         type="button"
@@ -180,8 +211,8 @@ async function doLogout() {
       </button>
     </div>
 
-    <!-- 全局区域筛选 -->
-    <div class="top__filter-wrap">
+    <!-- 全局区域筛选（>= 640px 展开） -->
+    <div class="top__filter-wrap top__desktop-filter">
       <button
         ref="regionBtn"
         type="button"
@@ -299,6 +330,49 @@ async function doLogout() {
       </button>
     </div>
 
+    <!-- 移动端合并筛选弹层（账号 + 区域） -->
+    <div
+      v-if="openPop === 'filters'"
+      class="top__pop"
+      role="dialog"
+      :aria-label="mobileFilterTitle"
+      :style="{ '--pop-top': `${popPos.top}px`, '--pop-right': `${popPos.right}px` }"
+    >
+      <p class="top__pop-heading">{{ filterLabel }}</p>
+      <button type="button" class="top__pop-all" @click="selectAllAccounts()">
+        {{ t.ui.selectAll }} <span class="mono">{{ state.accounts.length }}</span>
+      </button>
+      <button
+        v-for="a in state.accounts"
+        :key="a.id"
+        type="button"
+        class="top__pop-row"
+        role="option"
+        :aria-selected="state.accountFilter.has(a.id)"
+        @click="toggleAccountFilter(a.id)"
+      >
+        <span class="top__check" :class="{ 'is-on': state.accountFilter.has(a.id) }">✓</span>
+        <AccountChip :account="a" variant="full" />
+      </button>
+      <hr>
+      <p class="top__pop-heading">{{ regionLabel }}</p>
+      <button type="button" class="top__pop-all" @click="clearRegionFilter()">
+        {{ t.ui.allRegions }} <span class="mono">{{ allRegions.length }}</span>
+      </button>
+      <button
+        v-for="r in allRegions"
+        :key="r"
+        type="button"
+        class="top__pop-row"
+        role="option"
+        :aria-selected="state.regionFilter.has(r)"
+        @click="toggleRegionFilter(r)"
+      >
+        <span class="top__check" :class="{ 'is-on': state.regionFilter.has(r) }">✓</span>
+        <span class="mono t-xs">{{ r }}</span>
+      </button>
+    </div>
+
     <div
       v-if="openPop === 'user'"
       class="top__pop top__pop--user"
@@ -313,6 +387,14 @@ async function doLogout() {
       >
         <Icon icon="tabler:shield-lock" width="15" height="15" />
         <span>{{ t.ui.settings }}</span>
+      </button>
+      <button
+        type="button"
+        class="top__pop-row top__pop-lang-row"
+        @click="setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN'); closePop()"
+      >
+        <Icon icon="tabler:language" width="15" height="15" />
+        <span>{{ t.common.language }} · {{ locale === 'zh-CN' ? 'EN' : '中文' }}</span>
       </button>
       <button type="button" class="top__pop-row top__pop-row--danger" @click="doLogout()">
         <Icon icon="tabler:logout" width="15" height="15" />
@@ -444,6 +526,30 @@ async function doLogout() {
 }
 .top__icon-btn:hover { color: var(--foreground); border-color: var(--border-control); background: var(--bg-hover); }
 .top__lang-btn { font-size: 11px; font-weight: 600; }
+.top__mobile-filter { display: none; }
+.top__filter-btn { position: relative; }
+.top__filter-btn.is-active {
+  border-color: var(--primary);
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+}
+.top__filter-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+}
+.top__pop-heading {
+  margin: 0;
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.top__pop-lang-row { display: none; }
 
 .top__filter-wrap { position: relative; min-width: 0; }
 .top__scrim { position: fixed; inset: 0; z-index: 42; }
@@ -556,18 +662,28 @@ async function doLogout() {
 }
 
 @media (max-width: 767px) {
-  .top { padding: 0 10px; gap: 6px; }
-  .top__crumbs { flex: 1 1 auto; }
+  .top { padding: 0 10px; gap: 6px; max-width: 100%; overflow: hidden; }
+  .top__crumbs { flex: 1 1 auto; min-width: 0; overflow: hidden; }
   .top__spacer { display: none; }
-  .top__search { width: 40px; height: 40px; padding: 0; justify-content: center; flex: 0 0 auto; }
+  .top__search { width: 38px; height: 38px; padding: 0; justify-content: center; flex: 0 0 auto; }
   .top__search-label { display: none; }
-  .top__control { height: 40px; padding: 0 8px; gap: 4px; font-size: 12px; }
-  .top__control-label { max-width: 62px; }
+  .top__control { height: 38px; padding: 0 8px; gap: 4px; font-size: 12px; }
+  .top__control-label { max-width: 72px; }
   .top__dots, .top__trans-label, .top__sep { display: none; }
-  .top__icon-btn { width: 40px; height: 40px; }
+  .top__icon-btn { width: 38px; height: 38px; }
   .top__avatar { width: 34px; height: 34px; }
   .top__pop { left: 12px; right: 12px; width: auto; max-width: none; max-height: 65dvh; }
   .top__pop--user { left: auto; right: 10px; width: 196px; }
   .top__pop-row, .top__pop-all { min-height: 44px; font-size: 13px; }
+}
+
+@media (max-width: 639px) {
+  .top { padding: 0 8px; gap: 5px; }
+  .top__desktop-filter, .top__lang-btn { display: none; }
+  .top__mobile-filter { display: block; flex: 0 0 auto; }
+  .top__pop-lang-row { display: flex; }
+  .top__menu, .top__search, .top__icon-btn { width: 36px; height: 36px; }
+  .top__avatar { width: 34px; height: 34px; }
+  .top__transitions { height: 34px; padding: 0 8px; gap: 5px; font-size: 11px; }
 }
 </style>

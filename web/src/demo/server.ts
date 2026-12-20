@@ -1609,7 +1609,8 @@ on('DELETE', '/api/notifications/channels/{id}', p => {
 on('POST', '/api/notifications/channels/{id}/test', () => ({ ok: true }))
 on('GET', '/api/settings', () => settings)
 on('PATCH', '/api/settings', (_, __, b) => {
-  settings = { ...settings, ...b }
+  const { admin_password: _ap, adminPassword: _apc, ...rest } = b ?? {}
+  settings = { ...settings, ...rest }
   log('settings_update', '')
   return { settings, notice: L('已保存', 'Saved') }
 })

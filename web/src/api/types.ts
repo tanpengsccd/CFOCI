@@ -419,6 +419,12 @@ export interface SettingsDTO {
   adminActionDelaySecs?: number
 }
 
+export interface SettingsUpdateInput extends Partial<SettingsDTO> {
+  /** Tier 2 高危设置（如 admin_action_delay_secs）内联二次验密口令 */
+  admin_password?: string
+  adminPassword?: string
+}
+
 export interface ChannelDTO {
   id: string
   kind: string

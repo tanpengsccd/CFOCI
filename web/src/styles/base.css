@@ -308,7 +308,7 @@ select.input {
 .acct-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; transition: filter var(--dur-fast); }
 .table-row:hover .acct-bar { filter: brightness(1.15); }
 
-.page { max-width: var(--content-max); margin: 0 auto; padding: 24px 24px 96px; }
+.page { max-width: var(--content-max); min-width: 0; margin: 0 auto; padding: 24px 24px 96px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; gap: 16px; }
 .page-title { font-size: 22px; line-height: 30px; font-weight: 650; letter-spacing: -0.01em; }
 .page-sub { font-size: 13px; color: var(--muted-foreground); margin-top: 3px; }

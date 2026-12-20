@@ -1,1 +1,0 @@
-import{e as o,i as n,n as s,j as r,g as t}from"./vue-vendor-d2cz1M2w.js";import{d as i}from"./index-zDz1TXJp.js";const l=o({__name:"LoadingBar",props:{active:{type:Boolean}},setup(e){return(p,a)=>(t(),n("div",{class:s(["lbar",{"is-on":e.active}]),"aria-hidden":"true"},[...a[0]||(a[0]=[r("span",null,null,-1)])],2))}}),m=i(l,[["__scopeId","data-v-d3f37eab"]]);export{m as L};

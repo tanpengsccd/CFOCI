@@ -2,7 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { watch } from 'vue'
 import { useStore } from '@/store'
 import { locale, t } from '@/i18n'
-import { resolveBreadcrumbs } from '@/lib/navigation'
+import { resolveBreadcrumbs, resolveDocumentTitle } from '@/lib/navigation'
 
 /** hash 路由：Go 单二进制内嵌静态资源时无需服务端 rewrite */
 const router = createRouter({
@@ -75,16 +75,21 @@ export function pageTitle(name: unknown): string {
 }
 
 function applyTitle(): void {
-  const crumbs = resolveBreadcrumbs(
-    router.currentRoute.value.path,
-    router.currentRoute.value.query as Record<string, unknown>,
-    locale.value
-  )
-  const leaf = crumbs[crumbs.length - 1]?.label || pageTitle(router.currentRoute.value.name)
-  document.title = leaf ? `${leaf} · CF-OCI` : 'CF-OCI'
+  const current = router.currentRoute.value
+  const store = useStore()
+  document.title = resolveDocumentTitle({
+    name: current.name,
+    path: current.path,
+    query: current.query as Record<string, unknown>,
+    bare: current.meta.bare === true,
+    setupRequired: store.state.setupRequired,
+    lang: locale.value,
+    fallbackLabel: pageTitle(current.name)
+  })
 }
 
 router.afterEach(() => applyTitle())
 watch(locale, () => applyTitle())
+watch(() => useStore().state.setupRequired, () => applyTitle())
 
 export default router

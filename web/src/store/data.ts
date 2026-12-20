@@ -1,4 +1,5 @@
 import type { Instance, ToastPayload } from '@/types'
+import type { SettingsUpdateInput } from '@/api/types'
 import { toAccount, toInstance, toQuota } from '@/lib/adapt'
 import { mask } from '@/lib/mask'
 import {
@@ -13,6 +14,7 @@ import {
 import { t } from '@/i18n'
 import { state } from './state'
 import { toast, toastError } from './ui'
+import { requestSecondaryPassword } from './secondaryAuth'
 
 let pendingReadyToast: { instanceId: string; expiresAt: number } | null = null
 
@@ -38,6 +40,7 @@ export async function loadStatus(): Promise<void> {
     state.setupRequired = status.setupRequired
     state.setupTokenRequired = !!status.setupTokenRequired
     state.totpRequired = status.totpRequired
+    state.totpEnabled = !!status.totpEnabled
     state.authed = status.authenticated
     state.username = status.username ?? ''
     state.version = status.version
@@ -157,17 +160,7 @@ export async function loadSettings(): Promise<void> {
   }
 }
 
-export async function updateOptions(patch: {
-  allowTerminate?: boolean
-  allowBulkActions?: boolean
-  requireTotpForDanger?: boolean
-  confirmForceRestart?: boolean
-  syncIntervalMinutes?: number
-  checkIntervalHours?: number
-  auditRetentionDays?: number
-  language?: string
-  admin_action_delay_secs?: number
-}): Promise<void> {
+export async function updateOptions(patch: SettingsUpdateInput): Promise<boolean> {
   try {
     const { settings: s, notice } = await settingsApi.update(patch)
     applySettingsDTO(s)
@@ -176,10 +169,42 @@ export async function updateOptions(patch: {
     } else {
       toast({ tone: 'success', title: t.store.settingsSaved })
     }
+    return true
   } catch (err) {
     toastError(t.store.settingsFailed, err)
     await loadSettings()
+    return false
   }
+}
+
+export async function updateAdminActionDelay(
+  nextSecs: number,
+  deps?: {
+    requestVerify?: typeof requestSecondaryPassword
+    save?: typeof updateOptions
+    title?: string
+    description?: string
+  }
+): Promise<{ saved: boolean; cancelled: boolean; value: number }> {
+  const clamped = normalizeAdminActionDelay(nextSecs, state.options.adminActionDelaySecs)
+  if (clamped === state.options.adminActionDelaySecs) {
+    return { saved: false, cancelled: false, value: state.options.adminActionDelaySecs }
+  }
+  const verifyFn = deps?.requestVerify ?? requestSecondaryPassword
+  const verified = await verifyFn({
+    title: deps?.title ?? '修改延迟撤回秒数（Tier 2 二次验密）',
+    description: deps?.description ?? '修改高危操作全局延迟撤回秒数属于特权安全变更，请先验证当前管理员登录密码。',
+    force: true
+  })
+  if (!verified.verified) {
+    return { saved: false, cancelled: true, value: state.options.adminActionDelaySecs }
+  }
+  const saveFn = deps?.save ?? updateOptions
+  const ok = await saveFn({
+    admin_action_delay_secs: clamped,
+    ...(verified.password ? { admin_password: verified.password } : {})
+  })
+  return { saved: ok, cancelled: false, value: state.options.adminActionDelaySecs }
 }
 
 export async function loadJobs(): Promise<void> {

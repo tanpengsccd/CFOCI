@@ -10,6 +10,8 @@ export const en: TopicMessages = {
     login: 'Sign in', logout: 'Sign out', setup: 'Initial setup',
     totp_verify: '2FA verification', totp_enable: 'Enable 2FA', totp_disable: 'Disable 2FA',
     change_password: 'Change password', sessions_revoke_all: 'Sign out all sessions',
+    admin_password_verify: 'Admin password check',
+    user_create: 'Create user', user_update: 'Update user', user_delete: 'Delete user',
     account_create: 'Add account', account_update: 'Edit account',
     account_rotate_key: 'Rotate API key', account_delete: 'Delete account',
     account_check_auto: 'Auto credential check',
@@ -34,6 +36,17 @@ export const en: TopicMessages = {
     settings_update: 'Change settings',
     channel_create: 'Add notification channel', channel_update: 'Edit notification channel',
     channel_delete: 'Delete notification channel'
+  },
+  auditDetail: {
+    endpoint: 'Verify endpoint',
+    inline: 'Inline verification',
+    rate_limited: 'Rate limited',
+    disabled: 'Account disabled',
+    'disabled=true': 'Account disabled',
+    'disabled=false': 'Account enabled',
+    'role=admin': 'Role: admin',
+    'role=viewer': 'Role: viewer',
+    'role=operator': 'Role: operator'
   },
   auditBulk: 'Bulk action'
 }
