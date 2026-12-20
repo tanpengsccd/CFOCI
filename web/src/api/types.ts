@@ -1167,11 +1167,21 @@ export interface CloudAuditResponseDTO {
 
 /* ---------- Wave 2: Cloudflare 凭据与 DNS 管理 ---------- */
 
+export type CloudflarePermissionStatus = 'ok' | 'missing' | 'unknown' | 'error'
+
+export interface CloudflarePermissionItemDTO {
+  key: string
+  status: CloudflarePermissionStatus
+  detail?: string
+}
+
+export type CloudflarePermissionValue = boolean | CloudflarePermissionItemDTO
+
 export interface CloudflarePermissionsDTO {
-  tokenVerify: boolean
-  zonesRead: boolean
-  dnsRead: boolean
-  dnsWrite: boolean
+  tokenVerify: CloudflarePermissionValue
+  zonesRead: CloudflarePermissionValue
+  dnsRead: CloudflarePermissionValue
+  dnsWrite: CloudflarePermissionValue
 }
 
 export interface CloudflareStatusDTO {
@@ -1229,6 +1239,7 @@ export interface CloudflareDnsSyncInput {
 export interface CloudflareDnsSyncResultDTO {
   ok?: boolean
   action?: string
+  zoneId?: string
   record?: CloudflareDnsRecordDTO
   message?: string
 }
@@ -1239,6 +1250,7 @@ export interface OciCidrsDTO {
   region: string
   cidrs: string[]
   fetchedAt: string
+  stale?: boolean
 }
 
 export type AutomationTaskKind = 'ip_rotate' | 'resize'
@@ -1255,10 +1267,12 @@ export interface IpRotateSpecDTO {
 }
 
 export interface ResizeSpecDTO {
-  shape: string
-  ocpus: number
-  memoryGb: number
+  targetShape: string
+  targetOcpus: number
+  targetMemoryGb: number
+  baselineOcpuUtilization?: string
   targetCount?: number
+  completedCount?: number
 }
 
 export interface AutomationTaskDTO {
@@ -1299,10 +1313,16 @@ export interface UpdateAutomationTaskInput {
 
 /* ---------- Wave 2: 免费 AMD 500Mbps NLB 解锁与一键自动救砖 ---------- */
 
+export interface NlbIpAddressDTO {
+  ipAddress: string
+  isPublic?: boolean
+  ipVersion?: string
+}
+
 export interface Nlb500mActiveDTO {
   id: string
   displayName: string
-  ipAddresses: string[]
+  ipAddresses: Array<NlbIpAddressDTO | string>
   lifecycleState: string
 }
 
@@ -1368,8 +1388,10 @@ export interface IamUserActionResultDTO {
 export interface IamSettingsDTO {
   region?: string
   domainName?: string
+  policyId?: string
+  passwordExpiresAfter?: number | null
   passwordNeverExpires: boolean
-  alertRecipients: string[]
+  notificationRecipients: string[]
   supported?: boolean
   notice?: string
 }

@@ -2,7 +2,7 @@
 export interface DepChipItem {
   key?: string
   label: string
-  status?: 'ok' | 'missing' | 'unknown' | 'warning'
+  status?: 'ok' | 'missing' | 'unknown' | 'warning' | 'error'
   ok?: boolean
   tone?: 'ok' | 'warning' | 'danger' | 'neutral'
   title?: string
@@ -14,7 +14,7 @@ defineProps<{
 
 function chipState(item: DepChipItem): 'ok' | 'warning' | 'danger' | 'neutral' {
   if (item.status === 'ok' || item.ok === true || item.tone === 'ok') return 'ok'
-  if (item.status === 'missing' || item.tone === 'danger') return 'danger'
+  if (item.status === 'missing' || item.status === 'error' || item.tone === 'danger') return 'danger'
   if (item.status === 'warning' || item.tone === 'warning') return 'warning'
   if (item.status === 'unknown' || item.tone === 'neutral') return 'neutral'
   return item.ok === false ? 'danger' : 'neutral'

@@ -685,16 +685,16 @@ export const cloudflare = {
     ),
 
   createRecord: (zoneId: string, body: D.CloudflareDnsRecordInput) =>
-    http.post<D.CloudflareDnsRecordDTO>(
+    http.post<{ item: D.CloudflareDnsRecordDTO }>(
       `/api/cloudflare/zones/${encodeURIComponent(zoneId)}/records`,
       body
-    ),
+    ).then(res => res.item),
 
   updateRecord: (zoneId: string, recordId: string, body: D.CloudflareDnsRecordInput) =>
-    http.put<D.CloudflareDnsRecordDTO>(
+    http.put<{ item: D.CloudflareDnsRecordDTO }>(
       `/api/cloudflare/zones/${encodeURIComponent(zoneId)}/records/${encodeURIComponent(recordId)}`,
       body
-    ),
+    ).then(res => res.item),
 
   deleteRecord: (zoneId: string, recordId: string) =>
     http.del<{ ok: boolean }>(
@@ -715,21 +715,21 @@ export const automation = {
     http.get<{ items: D.AutomationTaskDTO[] }>('/api/automation/tasks', { query }),
 
   create: (input: D.CreateAutomationTaskInput) =>
-    http.post<D.AutomationTaskDTO | { item?: D.AutomationTaskDTO; task?: D.AutomationTaskDTO }>(
+    http.post<{ item: D.AutomationTaskDTO }>(
       '/api/automation/tasks',
       input
-    ),
+    ).then(res => res.item),
 
   update: (id: string, patch: D.UpdateAutomationTaskInput) =>
-    http.patch<D.AutomationTaskDTO | { item?: D.AutomationTaskDTO; task?: D.AutomationTaskDTO }>(
+    http.patch<{ item: D.AutomationTaskDTO }>(
       `/api/automation/tasks/${encodeURIComponent(id)}`,
       patch
-    ),
+    ).then(res => res.item),
 
   runNow: (id: string) =>
-    http.post<{ ok?: boolean; task?: D.AutomationTaskDTO; item?: D.AutomationTaskDTO; message?: string }>(
+    http.post<{ item: D.AutomationTaskDTO }>(
       `/api/automation/tasks/${encodeURIComponent(id)}/run`
-    ),
+    ).then(res => res.item),
 
   remove: (id: string) =>
     http.del<{ ok: boolean }>(`/api/automation/tasks/${encodeURIComponent(id)}`)
@@ -767,7 +767,13 @@ export const instanceOps = {
 
 export const iam = {
   users: (accountId: string, region: string) =>
-    http.get<{ items: D.IamUserDTO[]; users?: D.IamUserDTO[] }>(
+    http.get<{
+      supported?: boolean
+      domainName?: string
+      domainUrl?: string
+      items: D.IamUserDTO[]
+      users?: D.IamUserDTO[]
+    }>(
       `/api/accounts/${encodeURIComponent(accountId)}/iam/users`,
       { query: { region } }
     ),
@@ -787,7 +793,7 @@ export const iam = {
   updateSettings: (accountId: string, body: {
     region: string
     passwordNeverExpires: boolean
-    alertRecipients: string[]
+    notificationRecipients: string[]
   }) =>
     http.put<D.IamSettingsDTO>(
       `/api/accounts/${encodeURIComponent(accountId)}/iam/settings`,

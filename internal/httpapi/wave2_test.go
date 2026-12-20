@@ -16,6 +16,7 @@ import (
 
 	"ocicore/internal/autosvc"
 	"ocicore/internal/cfclient"
+	"ocicore/internal/huntsvc"
 	"ocicore/internal/ociclient"
 	"ocicore/internal/store"
 )
@@ -339,6 +340,32 @@ func TestAutomationEndpointsValidationAndRun(t *testing.T) {
 	resp = h.do("DELETE", "/api/automation/tasks/"+created.Item.ID, nil, true)
 	expectStatus(t, resp, http.StatusOK)
 	resp.Body.Close()
+
+	// 4. 创建定时升配任务（单源字段 targetShape/targetOcpus/targetMemoryGb/targetCount）
+	resp = h.post("/api/automation/tasks", map[string]any{
+		"kind":        "resize",
+		"accountId":   acc.ID,
+		"region":      "ap-tokyo-1",
+		"instanceId":  "inst-resize-1",
+		"intervalSec": 120,
+		"spec": map[string]any{
+			"targetShape":    "VM.Standard.A1.Flex",
+			"targetOcpus":    4,
+			"targetMemoryGb": 24,
+			"targetCount":    2,
+		},
+	})
+	expectStatus(t, resp, http.StatusCreated)
+	rzCreated := decode[struct {
+		Item store.AutomationTask `json:"item"`
+	}](t, resp)
+	var rzSpec autosvc.ResizeSpec
+	if err := json.Unmarshal(rzCreated.Item.Spec, &rzSpec); err != nil {
+		t.Fatalf("unmarshal created resize spec: %v", err)
+	}
+	if rzSpec.TargetShape != "VM.Standard.A1.Flex" || rzSpec.TargetOcpus != 4 || rzSpec.TargetMemoryGB != 24 || rzSpec.TargetCount != 2 {
+		t.Fatalf("unexpected persisted resize spec: %+v", rzSpec)
+	}
 }
 
 func TestNLB500MAndAutoRescueHTTP(t *testing.T) {
@@ -701,5 +728,145 @@ func TestIAMBatchHuntAndNetworkCRUD(t *testing.T) {
 
 	if !deletedVcn || !deletedSub {
 		t.Fatalf("expected VCN and Subnet deletes to be invoked (vcn=%v sub=%v)", deletedVcn, deletedSub)
+	}
+}
+
+func TestBatchHuntAutoResolveImageAndExplicitPassthrough(t *testing.T) {
+	h := newHarness(t)
+	h.setupAndLogin()
+
+	var (
+		mu          sync.Mutex
+		imageCalls  int
+		returnEmpty bool
+	)
+	acc1 := attachMockOCI(t, h, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/availabilityDomains"):
+			_, _ = w.Write([]byte(`[{"id":"ad-1","name":"AD-1"}]`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/shapes"):
+			_, _ = w.Write([]byte(`[{"shape":"VM.Standard.A1.Flex","isFlexible":true,"ocpuOptions":{"min":1,"max":4},"memoryOptions":{"minInGBs":1,"maxInGBs":24,"minPerOcpuInGBs":1,"maxPerOcpuInGBs":64}}]`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/images"):
+			imageCalls++
+			if returnEmpty {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			// 首个为 Minimal，第二个为标准 Canonical Ubuntu，验证优先选标准版
+			_, _ = w.Write([]byte(`[
+				{"id":"ocid1.image.oc1..minimal","displayName":"Canonical-Ubuntu-24.04-Minimal-aarch64","operatingSystem":"Canonical Ubuntu","lifecycleState":"AVAILABLE"},
+				{"id":"ocid1.image.oc1..standard","displayName":"Canonical-Ubuntu-24.04-aarch64","operatingSystem":"Canonical Ubuntu","lifecycleState":"AVAILABLE"}
+			]`))
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	})
+
+	// 建第二个账号用于同一批测试显式 imageId 透传
+	priv2, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM2 := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv2)})
+	acc2, err := h.store.CreateAccount(context.Background(), store.NewAccount{
+		Alias:           "demo-acct-2",
+		Code:            "DM2",
+		ColorIndex:      2,
+		TenancyOCID:     "ocid1.tenancy.oc1..aaaademo2",
+		UserOCID:        "ocid1.user.oc1..aaaademo2",
+		Fingerprint:     ociclient.FingerprintOf(&priv2.PublicKey),
+		PrivateKeyPEM:   string(keyPEM2),
+		DefaultRegion:   "ap-tokyo-1",
+		CompartmentOCID: "ocid1.tenancy.oc1..aaaademo2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 第一条留空 imageId（应自动解析为 ocid1.image.oc1..standard），第二条显式传 imageId（应透传且不查 ListImages）
+	resp := h.post("/api/hunt/batch", map[string]any{
+		"items": []map[string]any{
+			{
+				"accountId":         acc1.ID,
+				"region":            "ap-tokyo-1",
+				"displayName":       "arm-auto-img",
+				"shape":             "VM.Standard.A1.Flex",
+				"ocpus":             2,
+				"memoryInGbs":       12,
+				"imageId":           "",
+				"autoCreateNetwork": true,
+			},
+			{
+				"accountId":         acc2.ID,
+				"region":            "ap-tokyo-1",
+				"displayName":       "arm-explicit-img",
+				"shape":             "VM.Standard.A1.Flex",
+				"ocpus":             2,
+				"memoryInGbs":       12,
+				"imageId":           "ocid1.image.oc1..custom-explicit",
+				"autoCreateNetwork": true,
+			},
+		},
+	})
+	expectStatus(t, resp, http.StatusOK)
+	out := decode[struct {
+		Created []huntTaskDTO    `json:"created"`
+		Errors  []batchHuntError `json:"errors"`
+	}](t, resp)
+	if len(out.Created) != 2 || len(out.Errors) != 0 {
+		t.Fatalf("expected 2 created and 0 errors, got created=%d errors=%+v", len(out.Created), out.Errors)
+	}
+	if imageCalls != 1 {
+		t.Fatalf("expected ListImages called exactly once (only for empty imageId), got %d", imageCalls)
+	}
+	stored0, err := h.store.GetHuntTask(context.Background(), out.Created[0].ID)
+	if err != nil {
+		t.Fatalf("get stored task 0: %v", err)
+	}
+	spec0, err := huntsvc.DecodeSpec(stored0.Spec)
+	if err != nil || spec0.ImageID != "ocid1.image.oc1..standard" {
+		t.Fatalf("expected auto-resolved standard Ubuntu image, got spec=%+v err=%v", spec0, err)
+	}
+	stored1, err := h.store.GetHuntTask(context.Background(), out.Created[1].ID)
+	if err != nil {
+		t.Fatalf("get stored task 1: %v", err)
+	}
+	spec1, err := huntsvc.DecodeSpec(stored1.Spec)
+	if err != nil || spec1.ImageID != "ocid1.image.oc1..custom-explicit" {
+		t.Fatalf("expected explicit image passthrough, got spec=%+v err=%v", spec1, err)
+	}
+
+	// 2. 删除 acc1 的任务后模拟区域无兼容镜像：应返回清晰中文 resolve_image_failed 错误
+	resp = h.do("DELETE", "/api/hunt/"+out.Created[0].ID, nil, true)
+	expectStatus(t, resp, http.StatusOK)
+	resp.Body.Close()
+
+	mu.Lock()
+	returnEmpty = true
+	mu.Unlock()
+
+	resp = h.post("/api/hunt/batch", map[string]any{
+		"items": []map[string]any{
+			{
+				"accountId":         acc1.ID,
+				"region":            "ap-tokyo-1",
+				"displayName":       "arm-no-img",
+				"shape":             "VM.Standard.A1.Flex",
+				"ocpus":             2,
+				"memoryInGbs":       12,
+				"imageId":           "",
+				"autoCreateNetwork": true,
+			},
+		},
+	})
+	expectStatus(t, resp, http.StatusOK)
+	out2 := decode[struct {
+		Created []huntTaskDTO    `json:"created"`
+		Errors  []batchHuntError `json:"errors"`
+	}](t, resp)
+	if len(out2.Created) != 0 || len(out2.Errors) != 1 || out2.Errors[0].Code != "resolve_image_failed" {
+		t.Fatalf("expected resolve_image_failed error, got created=%d errors=%+v", len(out2.Created), out2.Errors)
 	}
 }

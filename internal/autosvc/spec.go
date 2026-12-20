@@ -35,6 +35,9 @@ type IPRotateSpec struct {
 	DNSProxied *bool  `json:"dnsProxied,omitempty"`
 	DNSTTL     int    `json:"dnsTtl,omitempty"`
 
+	// 最大尝试次数上限（0 表示不限，1..10000 达到上限未命中时自动停止）。
+	MaxAttempts int `json:"maxAttempts,omitempty"`
+
 	// 内部持久状态：预留 IP 两阶段状态机与连续 429 指数退避计数。
 	ReservedPhase       string `json:"reservedPhase,omitempty"`
 	Consecutive429Count int    `json:"consecutive429Count,omitempty"`
@@ -46,6 +49,8 @@ type ResizeSpec struct {
 	TargetOcpus         float32 `json:"targetOcpus"`
 	TargetMemoryGB      float32 `json:"targetMemoryGb"`
 	BaselineOcpu        string  `json:"baselineOcpuUtilization,omitempty"`
+	TargetCount         int     `json:"targetCount,omitempty"`
+	CompletedCount      int     `json:"completedCount,omitempty"`
 	Consecutive429Count int     `json:"consecutive429Count,omitempty"`
 }
 
@@ -100,6 +105,10 @@ func NormalizeAndValidateSpec(kind, instanceID string, raw json.RawMessage) (str
 		sp.DNSRecord = strings.TrimRight(strings.TrimSpace(sp.DNSRecord), ".")
 		sp.DNSZoneID = strings.TrimSpace(sp.DNSZoneID)
 
+		if sp.MaxAttempts < 0 || sp.MaxAttempts > 10000 {
+			return "", fmt.Errorf("%w: maxAttempts 必须在 0–10000 之间（0 表示不限制）", ErrValidation)
+		}
+
 		// 剥离跨模式无关字段，避免脏数据残留。
 		if sp.IPVersion != IPVersionReserved {
 			sp.ReservedIPID = ""
@@ -132,6 +141,12 @@ func NormalizeAndValidateSpec(kind, instanceID string, raw json.RawMessage) (str
 		}
 		if sp.TargetOcpus < 0 || sp.TargetMemoryGB < 0 {
 			return "", fmt.Errorf("%w: targetOcpus 与 targetMemoryGb 不能为负数", ErrValidation)
+		}
+		if sp.TargetCount < 0 || sp.TargetCount > 10 {
+			return "", fmt.Errorf("%w: targetCount 必须在 0–10 之间", ErrValidation)
+		}
+		if sp.CompletedCount < 0 {
+			sp.CompletedCount = 0
 		}
 
 		data, err := json.Marshal(sp)

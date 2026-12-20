@@ -14,7 +14,7 @@ import {
 } from '@/lib/mask'
 import { ocidTail, shortAd, sshUserFor, toAccount, toInstance, toQuota } from '@/lib/adapt'
 import { cidrError, isWideOpenIngress, parsePorts } from '@/lib/securityRules'
-import { useOverlayStack } from '@/composables/useOverlayStack'
+import { overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
 import {
   normalizeThemeMode,
   readStoredThemeMode,
@@ -47,6 +47,8 @@ import {
   evaluateCloudflareGuards,
   evaluateIdentityDomainsGuard,
   evaluateNlb500mGuard,
+  formatCloudflarePermissionLabel,
+  formatNlbIpAddresses,
   validateAutoRescueForm,
   validateEmailToken,
   validateIpRotateTaskForm,
@@ -62,7 +64,7 @@ import {
 import { normalizeAdminActionDelay, updateAdminActionDelay } from '@/store/data'
 import { state } from '@/store/state'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
-import type { AccountDTO, AccountQuotaDTO, InstanceDTO } from '@/api/types'
+import type { AccountDTO, AccountQuotaDTO, IamSettingsDTO, InstanceDTO } from '@/api/types'
 
 describe('isSessionAuthCode (401 re-auth scoping)', () => {
   it('treats missing or session-level codes as requiring session re-authentication', () => {
@@ -657,7 +659,7 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
     assert.equal(partial.canManageDns, false)
     assert.equal(partial.chips.find(c => c.key === 'dnsWrite')?.status, 'missing')
     assert.equal(partial.createTokenUrl, 'https://dash.cloudflare.com/profile/api-tokens?custom=1')
-    assert.ok(partial.dnsLockReason.includes('DNS:Write'))
+    assert.ok(partial.dnsLockReason.includes('DNS 写入'))
 
     const ready = evaluateCloudflareGuards({
       configured: true,
@@ -672,6 +674,78 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
     assert.equal(ready.canWriteDns, true)
     assert.equal(ready.dnsLockReason, '')
     assert.ok(ready.chips.every(c => c.status === 'ok'))
+
+    // P0-1: 后端 PermissionItem 对象结构（未配置态不得假绿）
+    const unconfiguredObj = evaluateCloudflareGuards({
+      configured: false,
+      tokenHint: '',
+      defaultZoneId: '',
+      lastCheckedAt: '',
+      permissions: {
+        tokenVerify: { key: 'tokenVerify', status: 'missing', detail: '未配置 Cloudflare API Token' },
+        zonesRead: { key: 'zonesRead', status: 'missing', detail: '未配置 Cloudflare API Token' },
+        dnsRead: { key: 'dnsRead', status: 'missing', detail: '未配置 Cloudflare API Token' },
+        dnsWrite: { key: 'dnsWrite', status: 'missing', detail: '未配置 Cloudflare API Token' }
+      },
+      missing: ['tokenVerify', 'zonesRead', 'dnsRead', 'dnsWrite'],
+      createTokenUrl: DEFAULT_CF_TOKEN_URL
+    }, 'zh-CN')
+    assert.equal(unconfiguredObj.configured, false)
+    assert.equal(unconfiguredObj.canReadZones, false)
+    assert.equal(unconfiguredObj.canReadDns, false)
+    assert.equal(unconfiguredObj.canWriteDns, false)
+    assert.equal(unconfiguredObj.canManageDns, false)
+    assert.ok(unconfiguredObj.chips.every(c => c.status === 'missing'))
+    assert.ok(unconfiguredObj.missingLabels.includes('Token 校验'))
+    assert.ok(unconfiguredObj.missingLabels.includes('Zone 只读（Zone:Read）'))
+    assert.equal(formatCloudflarePermissionLabel('dnsWrite', 'zh-CN'), 'DNS 写入（DNS:Edit）')
+
+    // P0-1: 假 Token 返回 error 结构体不得误判通过，且芯片 title 透出 detail
+    const erroredDraft = evaluateCloudflareGuards({
+      configured: true,
+      tokenHint: 'cf_****fake',
+      defaultZoneId: '',
+      lastCheckedAt: '2026-12-21T00:00:00Z',
+      permissions: {
+        tokenVerify: { key: 'tokenVerify', status: 'error', detail: 'cloudflare: HTTP 400 (code 6003): Invalid request headers' },
+        zonesRead: { key: 'zonesRead', status: 'error', detail: 'Zone 列表探测失败' },
+        dnsRead: { key: 'dnsRead', status: 'unknown', detail: '需先定位 Zone' },
+        dnsWrite: { key: 'dnsWrite', status: 'unknown', detail: '尚无法评估' }
+      },
+      missing: ['tokenVerify', 'zonesRead'],
+      createTokenUrl: DEFAULT_CF_TOKEN_URL
+    }, 'zh-CN')
+    assert.equal(erroredDraft.tokenVerified, false)
+    assert.equal(erroredDraft.canReadZones, false)
+    assert.equal(erroredDraft.canWriteDns, false)
+    assert.equal(erroredDraft.canManageDns, false)
+    assert.equal(erroredDraft.chips[0]?.status, 'missing')
+    assert.ok(erroredDraft.chips[0]?.title?.includes('code 6003'))
+
+    // P0-1: 无副作用只读通过（dnsWrite === 'unknown'）显示中性提醒态，不误报绿也不误锁死
+    const readOnlyOk = evaluateCloudflareGuards({
+      configured: true,
+      tokenHint: 'cf_****good',
+      defaultZoneId: 'zone-1',
+      lastCheckedAt: '2026-12-21T00:00:00Z',
+      permissions: {
+        tokenVerify: { key: 'tokenVerify', status: 'ok', detail: 'Token 有效（active）' },
+        zonesRead: { key: 'zonesRead', status: 'ok', detail: '可访问 1 个 Zone' },
+        dnsRead: { key: 'dnsRead', status: 'ok', detail: '已实测 DNS 读权限' },
+        dnsWrite: { key: 'dnsWrite', status: 'unknown', detail: '将在首次写入时校验' }
+      },
+      missing: [],
+      createTokenUrl: DEFAULT_CF_TOKEN_URL
+    }, 'zh-CN')
+    assert.equal(readOnlyOk.canReadZones, true)
+    assert.equal(readOnlyOk.canReadDns, true)
+    assert.equal(readOnlyOk.canWriteDns, true)
+    assert.equal(readOnlyOk.canManageDns, true)
+    assert.equal(readOnlyOk.dnsWriteUnverified, true)
+    const writeChip = readOnlyOk.chips.find(c => c.key === 'dnsWrite')
+    assert.equal(writeChip?.status, 'unknown')
+    assert.ok(writeChip?.label.includes('待首次写入校验'))
+    assert.ok(writeChip?.title?.includes('首次写入'))
   })
 
   it('validates CIDR IP rotation and resize task forms including CF DNS permission gate', () => {
@@ -724,13 +798,75 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
       accountId: 'acc-1',
       region: 'ap-tokyo-1',
       instanceId: 'inst-1',
-      shape: 'VM.Standard.A1.Flex',
-      ocpus: 0,
-      memoryGb: 24,
+      targetShape: 'VM.Standard.A1.Flex',
+      targetOcpus: 0,
+      targetMemoryGb: 24,
       intervalSec: 10
     }, 'zh-CN')
     assert.equal(badResize.valid, false)
     assert.ok(badResize.errors.length >= 2)
+
+    const okResize = validateResizeTaskForm({
+      accountId: 'acc-1',
+      region: 'ap-tokyo-1',
+      instanceId: 'inst-1',
+      targetShape: 'VM.Standard.A1.Flex',
+      targetOcpus: 4,
+      targetMemoryGb: 24,
+      intervalSec: 120,
+      targetCount: 2
+    }, 'zh-CN')
+    assert.equal(okResize.valid, true)
+  })
+
+  it('extracts public NLB IP addresses safely from both object and string arrays (P1-2)', () => {
+    assert.equal(
+      formatNlbIpAddresses([
+        { ipAddress: '10.0.0.5', isPublic: false, ipVersion: 'IPV4' },
+        { ipAddress: '203.0.113.10', isPublic: true, ipVersion: 'IPV4' }
+      ]),
+      '203.0.113.10'
+    )
+    assert.equal(
+      formatNlbIpAddresses([
+        { ipAddress: '10.0.0.5', isPublic: false }
+      ]),
+      '10.0.0.5'
+    )
+    assert.equal(formatNlbIpAddresses(['198.51.100.8', '198.51.100.8']), '198.51.100.8')
+    assert.equal(formatNlbIpAddresses([]), '')
+    assert.ok(!formatNlbIpAddresses([{ ipAddress: '203.0.113.10', isPublic: true }]).includes('[object Object]'))
+  })
+
+  it('aligns IamSettingsDTO notificationRecipients contract and tracks overlay lock count (P0-3 / P2-1)', async () => {
+    const sampleSettings: IamSettingsDTO = {
+      supported: true,
+      domainName: 'Default',
+      passwordNeverExpires: true,
+      notificationRecipients: ['ops@example.com']
+    }
+    assert.deepEqual(sampleSettings.notificationRecipients, ['ops@example.com'])
+
+    const open = ref(true)
+    const Harness = defineComponent({
+      setup() {
+        useOverlayStack({
+          active: open,
+          lockBackground: true,
+          onEscape: () => { open.value = false }
+        })
+        return () => h('div')
+      }
+    })
+    const host = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.mount(host as unknown as Element)
+    await nextTick()
+    assert.ok(overlayLockCount.value >= 1)
+    open.value = false
+    await nextTick()
+    assert.equal(overlayLockCount.value, 0)
+    app.unmount()
   })
 
   it('evaluates AMD 500Mbps NLB quota prerequisites and 422 error message', () => {
@@ -856,7 +992,9 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
       'automation_task_run',
       'hunt_batch_create',
       'vcn_delete',
-      'subnet_delete'
+      'subnet_delete',
+      'security_list_rule_add',
+      'security_list_rule_delete'
     ]
 
     setLocale('zh-CN')

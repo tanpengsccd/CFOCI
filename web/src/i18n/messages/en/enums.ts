@@ -29,7 +29,7 @@ export const en: TopicMessages = {
     volume_update: 'Edit block volume', volume_attach: 'Attach block volume', volume_detach: 'Detach block volume',
     volume_delete: 'Delete volume',
     reserved_ip_create: 'Create reserved IP', reserved_ip_unbind: 'Unbind reserved IP', reserved_ip_release: 'Release reserved IP',
-    security_list_update: 'Edit security rules', network_ensure: 'Auto network setup',
+    security_list_update: 'Edit security rules', security_list_rule_add: 'Add security rule', security_list_rule_delete: 'Delete security rule', network_ensure: 'Auto network setup',
     console_create: 'Create console connection', console_delete: 'Delete console connection',
     capacity_watch_create: 'Add capacity watch',
     hunt_create: 'Create hunt', hunt_delete: 'Delete hunt', hunt_pause: 'Pause hunt', hunt_resume: 'Resume hunt',

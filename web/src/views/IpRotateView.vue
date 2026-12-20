@@ -81,7 +81,7 @@ async function loadTasks(quiet = false) {
 async function loadCloudflare() {
   try {
     cfStatus.value = await cloudflare.status()
-    if (cfStatus.value.configured && cfStatus.value.permissions?.zonesRead) {
+    if (cfGuard.value.canReadZones) {
       const zr = await cloudflare.zones().catch(() => ({ items: [] }))
       cfZones.value = zr.items ?? []
     } else {

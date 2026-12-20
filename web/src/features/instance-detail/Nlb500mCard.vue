@@ -13,7 +13,7 @@ import {
 } from '@/api'
 import { locale } from '@/i18n'
 import { useStore } from '@/store'
-import { evaluateNlb500mGuard, extractPermItemStatus } from '@/lib/wave2'
+import { evaluateNlb500mGuard, extractPermItemStatus, formatNlbIpAddresses } from '@/lib/wave2'
 import SectionCard from '@/components/SectionCard.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
@@ -42,6 +42,10 @@ const nlbPermStatus = computed(() =>
 
 const guard = computed(() =>
   evaluateNlb500mGuard(status.value, nlbPermStatus.value, locale.value)
+)
+
+const activeNlbIpText = computed(() =>
+  formatNlbIpAddresses(status.value?.activeNlb?.ipAddresses)
 )
 
 const isAmdMicro = computed(() => {
@@ -246,8 +250,8 @@ watch(() => props.ctx.inst.value?.id, () => {
               <div class="mono mt-0.5 text-xs text-muted-foreground">
                 {{ status.activeNlb.lifecycleState }} ·
                 <MaskedText
-                  v-if="status.activeNlb.ipAddresses?.length"
-                  :value="status.activeNlb.ipAddresses.join(', ')"
+                  v-if="activeNlbIpText"
+                  :value="activeNlbIpText"
                   kind="ip"
                   copyable
                 />

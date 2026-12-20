@@ -74,7 +74,7 @@ async function loadData() {
     users.value = uRes.items ?? uRes.users ?? []
     settings.value = sRes
     passwordNeverExpires.value = Boolean(sRes.passwordNeverExpires)
-    recipientsRaw.value = (sRes.alertRecipients ?? []).join(',')
+    recipientsRaw.value = (sRes.notificationRecipients ?? []).join(',')
   } catch (err) {
     loadError.value = errorText(err)
   } finally {
@@ -167,11 +167,11 @@ async function saveIamSettings() {
     const updated = await iamApi.updateSettings(props.account.id, {
       region,
       passwordNeverExpires: passwordNeverExpires.value,
-      alertRecipients: recipients
+      notificationRecipients: recipients
     })
     settings.value = updated
     passwordNeverExpires.value = Boolean(updated.passwordNeverExpires)
-    recipientsRaw.value = (updated.alertRecipients ?? recipients).join(',')
+    recipientsRaw.value = (updated.notificationRecipients ?? recipients).join(',')
     toast({
       tone: 'success',
       title: isEn.value ? 'Identity domain settings saved' : '身份域策略与告警收件人已保存'

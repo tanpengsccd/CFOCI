@@ -54,7 +54,8 @@ const zoneGroups = computed(() => [{
 }])
 
 async function loadZones() {
-  if (!status.value?.configured || !status.value?.permissions?.zonesRead) {
+  const storedGuard = evaluateCloudflareGuards(status.value, locale.value)
+  if (!storedGuard.canReadZones) {
     zones.value = []
     return
   }
@@ -77,7 +78,7 @@ async function loadStatus() {
     status.value = res
     draftStatus.value = null
     defaultZoneId.value = res.defaultZoneId || ''
-    if (res.configured && res.permissions?.zonesRead) {
+    if (evaluateCloudflareGuards(res, locale.value).canReadZones) {
       void loadZones()
     } else {
       zones.value = []
@@ -92,26 +93,29 @@ async function loadStatus() {
 async function runPermissionCheck() {
   checking.value = true
   try {
-    const res = await cloudflare.check(tokenInput.value.trim() || undefined)
-    if (tokenInput.value.trim()) {
+    const draftToken = tokenInput.value.trim()
+    const res = await cloudflare.check(draftToken || undefined)
+    const g = evaluateCloudflareGuards(res, locale.value)
+    if (draftToken) {
       draftStatus.value = res
     } else {
       status.value = res
       draftStatus.value = null
-      if (res.permissions?.zonesRead) void loadZones()
+      if (g.canReadZones) void loadZones()
     }
-    const g = evaluateCloudflareGuards(res, locale.value)
-    const allOk = g.tokenVerified && g.canReadZones && g.canReadDns && g.canWriteDns
+    const allOk = g.canManageDns
     toast({
       tone: allOk ? 'success' : 'warning',
       title: allOk
-        ? (isEn.value ? 'All 4 Cloudflare permissions verified' : 'Cloudflare 四维权限体检全部通过')
-        : (isEn.value ? 'Cloudflare permission check completed with gaps' : '权限体检完成，存在缺失权限项'),
+        ? (g.dnsWriteUnverified
+          ? (isEn.value ? 'Read-only check passed (DNS:Write verified on first write)' : 'Cloudflare 只读权限体检通过（DNS 写权限待首次写入校验）')
+          : (isEn.value ? 'All 4 Cloudflare permissions verified' : 'Cloudflare 四维权限体检全部通过'))
+        : (isEn.value ? 'Cloudflare permission check failed or has gaps' : '权限体检未通过，存在缺失或异常权限项'),
       body: allOk
-        ? (tokenInput.value.trim()
+        ? (draftToken
           ? (isEn.value ? 'Draft token verified (not saved yet). Click "Verify & Save" to persist.' : '草稿 Token 无副作用检测通过（尚未落库），请点击「验密保存凭据」。')
           : (isEn.value ? 'Stored primary token is healthy.' : '当前存量主凭据状态正常。'))
-        : g.missing.join(' · ') || g.dnsLockReason
+        : g.missingLabels.join(' · ') || g.dnsLockReason
     })
   } catch (err) {
     toastError(isEn.value ? 'Cloudflare permission check failed' : 'Cloudflare 权限体检失败', err)
@@ -155,7 +159,7 @@ async function saveConfig() {
       tone: 'success',
       title: isEn.value ? 'Cloudflare credentials saved' : 'Cloudflare 主凭据已加密保存'
     })
-    if (res.permissions?.zonesRead) await loadZones()
+    if (evaluateCloudflareGuards(res, locale.value).canReadZones) await loadZones()
   } catch (err) {
     toastError(isEn.value ? 'Failed to save Cloudflare credentials' : '保存 Cloudflare 凭据失败', err)
   } finally {
@@ -259,7 +263,11 @@ onMounted(() => { void loadStatus() })
             v-if="activeStatus?.configured && activeStatus?.tokenHint"
             class="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground"
           >
-            <span>{{ isEn ? 'Stored token:' : '当前存量主凭据：' }}</span>
+            <span>
+              {{ isDraftPreview
+                ? (isEn ? 'Draft token preview:' : '草稿 Token 体检预览：')
+                : (isEn ? 'Stored primary token:' : '当前存量主凭据：') }}
+            </span>
             <code class="mono rounded bg-background px-1.5 py-0.5 text-foreground">{{ activeStatus.tokenHint }}</code>
           </div>
         </div>
@@ -275,17 +283,19 @@ onMounted(() => { void loadStatus() })
         <!-- 缺失权限直达补权条 -->
         <div
           v-if="!guard.canManageDns"
-          class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-xs leading-5 text-amber-950 dark:text-amber-200"
+          class="flex flex-col gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-xs leading-5 text-amber-950 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between"
         >
           <div class="min-w-0 flex-1 space-y-1">
             <div class="font-semibold">
               {{ guard.configured
-                ? (isEn ? 'Missing Cloudflare permissions detected' : '检测到 Cloudflare 主凭据缺少必要权限')
+                ? (isDraftPreview
+                  ? (isEn ? 'Draft token failed or lacks Cloudflare permissions' : '草稿 Token 体检未通过或缺少必要权限')
+                  : (isEn ? 'Missing Cloudflare permissions detected' : '检测到 Cloudflare 主凭据缺少必要权限'))
                 : (isEn ? 'Cloudflare primary token is not configured yet' : '尚未配置 Cloudflare 主凭据') }}
             </div>
-            <p class="m-0 opacity-90">
-              {{ guard.missing.length
-                ? (isEn ? `Missing: ${guard.missing.join(', ')}` : `缺失项：${guard.missing.join('、')}`)
+            <p class="m-0 opacity-90 break-words">
+              {{ guard.missingLabels.length
+                ? (isEn ? `Missing / Failed: ${guard.missingLabels.join(', ')}` : `缺失或异常项：${guard.missingLabels.join('、')}`)
                 : guard.dnsLockReason }}
             </p>
           </div>
@@ -293,9 +303,9 @@ onMounted(() => { void loadStatus() })
             :href="guard.createTokenUrl"
             target="_blank"
             rel="noopener noreferrer"
-            class="btn btn--sm shrink-0"
+            class="btn btn--sm h-auto min-h-8 w-full justify-center py-1.5 text-center whitespace-normal sm:w-auto sm:shrink-0"
           >
-            <Icon icon="tabler:external-link" width="14" height="14" />
+            <Icon icon="tabler:external-link" width="14" height="14" class="shrink-0" />
             <span>{{ isEn ? 'Create Scoped Token ↗' : '一键前往 Cloudflare 生成最小权限 Token' }}</span>
           </a>
         </div>

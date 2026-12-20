@@ -15,6 +15,10 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
 
+const emit = defineEmits<{
+  stats: [payload: { total: number; running: number }]
+}>()
+
 const { state, accountById, matchesGlobalFilters, ask, toast, toastError } = useStore()
 const isEn = computed(() => locale.value === 'en')
 const secNow = useSecondTicker()
@@ -27,6 +31,11 @@ const busyId = ref('')
 const visibleTasks = computed(() =>
   tasks.value.filter(tk => matchesGlobalFilters(tk.accountId, tk.region))
 )
+const runningCount = computed(() => visibleTasks.value.filter(tk => tk.state === 'running').length)
+
+watch([visibleTasks, runningCount], () => {
+  emit('stats', { total: visibleTasks.value.length, running: runningCount.value })
+}, { immediate: true })
 
 async function load(quiet = false) {
   if (!quiet) loading.value = true
@@ -51,12 +60,14 @@ onMounted(() => {
 onUnmounted(() => window.clearInterval(timer))
 
 function specOf(task: AutomationTaskDTO): ResizeSpecDTO {
-  const s = (task.spec ?? {}) as Partial<ResizeSpecDTO>
+  const s = (task.spec ?? {}) as Partial<ResizeSpecDTO> & { shape?: string; ocpus?: number; memoryGb?: number }
   return {
-    shape: s.shape || 'VM.Standard.A1.Flex',
-    ocpus: Number(s.ocpus || 1),
-    memoryGb: Number(s.memoryGb || 6),
-    targetCount: s.targetCount
+    targetShape: s.targetShape || s.shape || 'VM.Standard.A1.Flex',
+    targetOcpus: Number(s.targetOcpus ?? s.ocpus ?? 1),
+    targetMemoryGb: Number(s.targetMemoryGb ?? s.memoryGb ?? 6),
+    baselineOcpuUtilization: s.baselineOcpuUtilization,
+    targetCount: s.targetCount,
+    completedCount: s.completedCount
   }
 }
 
@@ -154,9 +165,9 @@ const form = reactive({
   region: '',
   instanceId: '',
   instanceName: '',
-  shape: 'VM.Standard.A1.Flex',
-  ocpus: 4,
-  memoryGb: 24,
+  targetShape: 'VM.Standard.A1.Flex',
+  targetOcpus: 4,
+  targetMemoryGb: 24,
   intervalSec: 120,
   targetCount: 1
 })
@@ -210,7 +221,7 @@ watch(() => form.region, () => {
     const first = matchingInstances.value[0]
     form.instanceId = first?.id ?? ''
     form.instanceName = first?.name ?? ''
-    if (first?.shape) form.shape = first.shape
+    if (first?.shape) form.targetShape = first.shape
   }
 })
 
@@ -218,7 +229,7 @@ watch(() => form.instanceId, (id) => {
   const inst = state.instances.find(i => i.id === id)
   if (inst) {
     form.instanceName = inst.name
-    if (!editingId.value && inst.shape) form.shape = inst.shape
+    if (!editingId.value && inst.shape) form.targetShape = inst.shape
   }
 })
 
@@ -233,9 +244,9 @@ function openCreate() {
     region: firstInst?.region ?? firstAcc?.regions[0] ?? '',
     instanceId: firstInst?.id ?? '',
     instanceName: firstInst?.name ?? '',
-    shape: firstInst?.shape || 'VM.Standard.A1.Flex',
-    ocpus: Math.max(2, (firstInst?.ocpu ?? 2)),
-    memoryGb: Math.max(12, (firstInst?.memGb ?? 12)),
+    targetShape: firstInst?.shape || 'VM.Standard.A1.Flex',
+    targetOcpus: Math.max(2, (firstInst?.ocpu ?? 2)),
+    targetMemoryGb: Math.max(12, (firstInst?.memGb ?? 12)),
     intervalSec: 120,
     targetCount: 1
   })
@@ -250,9 +261,9 @@ function openEdit(task: AutomationTaskDTO) {
     region: task.region,
     instanceId: task.instanceId,
     instanceName: task.instanceName,
-    shape: sp.shape,
-    ocpus: sp.ocpus,
-    memoryGb: sp.memoryGb,
+    targetShape: sp.targetShape,
+    targetOcpus: sp.targetOcpus,
+    targetMemoryGb: sp.targetMemoryGb,
     intervalSec: task.intervalSec || 120,
     targetCount: sp.targetCount ?? 1
   })
@@ -267,9 +278,9 @@ async function submit() {
   saving.value = true
   try {
     const spec: ResizeSpecDTO = {
-      shape: form.shape.trim(),
-      ocpus: Number(form.ocpus),
-      memoryGb: Number(form.memoryGb),
+      targetShape: form.targetShape.trim(),
+      targetOcpus: Number(form.targetOcpus),
+      targetMemoryGb: Number(form.targetMemoryGb),
       targetCount: Number(form.targetCount) || 1
     }
     if (editingId.value) {
@@ -344,10 +355,13 @@ defineExpose({
             </div>
             <div class="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
               <span class="mono font-medium text-foreground">
-                {{ specOf(tk).shape }} → {{ specOf(tk).ocpus }} OCPU / {{ specOf(tk).memoryGb }} GB
+                {{ specOf(tk).targetShape }} → {{ specOf(tk).targetOcpus }} OCPU / {{ specOf(tk).targetMemoryGb }} GB
               </span>
               <span class="mono">{{ isEn ? `Tries: ${tk.attempts}` : `已尝试 ${tk.attempts} 次` }}</span>
               <span class="mono">{{ isEn ? `Every ${tk.intervalSec}s` : `每 ${tk.intervalSec}s` }}</span>
+              <span v-if="(specOf(tk).targetCount ?? 1) > 1" class="mono">
+                {{ isEn ? `Goal: ${specOf(tk).completedCount ?? 0}/${specOf(tk).targetCount}` : `目标进度 ${specOf(tk).completedCount ?? 0}/${specOf(tk).targetCount}` }}
+              </span>
             </div>
             <div
               v-if="tk.lastError || tk.lastMessage"
@@ -433,21 +447,21 @@ defineExpose({
 
             <div class="field">
               <label for="rz-shape">{{ isEn ? 'Target Shape' : '目标规格 (Shape)' }}</label>
-              <input id="rz-shape" v-model="form.shape" type="text" class="input mono w-full" placeholder="VM.Standard.A1.Flex" required>
+              <input id="rz-shape" v-model="form.targetShape" type="text" class="input mono w-full" placeholder="VM.Standard.A1.Flex" required>
             </div>
 
-            <div class="grid gap-3 sm:grid-cols-2">
+            <div class="grid items-end gap-3 sm:grid-cols-2">
               <div class="field">
                 <label for="rz-ocpus">{{ isEn ? 'Target OCPUs' : '目标 OCPU' }}</label>
-                <input id="rz-ocpus" v-model.number="form.ocpus" type="number" min="0.5" max="128" step="0.5" class="input mono w-full tabular-nums">
+                <input id="rz-ocpus" v-model.number="form.targetOcpus" type="number" min="0.5" max="128" step="0.5" class="input mono w-full tabular-nums">
               </div>
               <div class="field">
                 <label for="rz-mem">{{ isEn ? 'Target Memory (GB)' : '目标内存 (GB)' }}</label>
-                <input id="rz-mem" v-model.number="form.memoryGb" type="number" min="1" max="1024" step="1" class="input mono w-full tabular-nums">
+                <input id="rz-mem" v-model.number="form.targetMemoryGb" type="number" min="1" max="1024" step="1" class="input mono w-full tabular-nums">
               </div>
             </div>
 
-            <div class="grid gap-3 sm:grid-cols-2">
+            <div class="grid items-end gap-3 sm:grid-cols-2">
               <div class="field">
                 <div class="flex items-center gap-1.5">
                   <label for="rz-interval">{{ isEn ? 'Interval (sec)' : '重试间隔（秒）' }}</label>

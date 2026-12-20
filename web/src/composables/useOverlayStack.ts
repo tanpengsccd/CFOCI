@@ -1,4 +1,4 @@
-import { onBeforeUnmount, watch, type Ref } from 'vue'
+import { onBeforeUnmount, readonly, ref, watch, type Ref } from 'vue'
 
 export interface OverlayLayerOptions {
   /** 当前层是否处于打开状态 */
@@ -29,17 +29,22 @@ const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const stack: InternalLayer[] = []
+const activeLockCount = ref(0)
 let nextLayerId = 1
 let listenerAttached = false
 let prevBodyOverflow = ''
+
+/** 当前锁定背景的模态/抽屉层数（供 Toast/BottomStack 实时避让右侧抽屉操作区）。 */
+export const overlayLockCount = readonly(activeLockCount)
 
 function isFocusableVisible(el: HTMLElement): boolean {
   return el.offsetParent !== null || el.getClientRects().length > 0
 }
 
 function syncBackgroundLock(): void {
-  if (typeof document === 'undefined') return
   const lockCount = stack.filter(item => item.lockBackground).length
+  activeLockCount.value = lockCount
+  if (typeof document === 'undefined') return
   const shell = typeof document.querySelector === 'function'
     ? document.querySelector<HTMLElement>('[data-app-shell]')
     : null

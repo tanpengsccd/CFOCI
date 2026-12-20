@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -303,10 +304,10 @@ func (s *Server) handleBatchCreateHuntTasks(w http.ResponseWriter, r *http.Reque
 		item.ImageID = strings.TrimSpace(item.ImageID)
 		item.DisplayName = strings.TrimSpace(item.DisplayName)
 
-		if item.AccountID == "" || item.Shape == "" || item.ImageID == "" || item.DisplayName == "" {
+		if item.AccountID == "" || item.Shape == "" || item.DisplayName == "" {
 			errs = append(errs, batchHuntError{
 				Index: i, AccountID: item.AccountID, Code: "missing_fields",
-				Error: "accountId、displayName、shape 与 imageId 均为必填项",
+				Error: "accountId、displayName 与 shape 均为必填项",
 			})
 			continue
 		}
@@ -421,6 +422,19 @@ func (s *Server) handleBatchCreateHuntTasks(w http.ResponseWriter, r *http.Reque
 			}
 		}
 
+		// 留空 imageId 时按账号目标区域自动解析兼容该 Shape 的最新 Canonical Ubuntu 镜像。
+		if item.ImageID == "" {
+			resolvedID, err := resolveBatchDefaultUbuntuImage(r.Context(), client, acc.CompartmentOCID, region, item.Shape)
+			if err != nil {
+				errs = append(errs, batchHuntError{
+					Index: i, AccountID: acc.ID, Code: "resolve_image_failed",
+					Error: err.Error(),
+				})
+				continue
+			}
+			item.ImageID = resolvedID
+		}
+
 		assignPublic := true
 		if item.AssignPublicIP != nil {
 			assignPublic = *item.AssignPublicIP
@@ -498,6 +512,39 @@ func (s *Server) handleBatchCreateHuntTasks(w http.ResponseWriter, r *http.Reque
 		"created": created,
 		"errors":  errs,
 	})
+}
+
+// resolveBatchDefaultUbuntuImage 在批量抢机未显式指定 imageId 时，
+// 按区域与目标 Shape 自动匹配最新的 Canonical Ubuntu 兼容镜像（优先标准版，其次 Minimal）。
+func resolveBatchDefaultUbuntuImage(ctx context.Context, client *ociclient.Client, compartmentID, region, shape string) (string, error) {
+	images, err := client.ListImages(ctx, ociclient.ListImagesOptions{
+		CompartmentID:   compartmentID,
+		Region:          region,
+		OperatingSystem: "Canonical Ubuntu",
+		Shape:           shape,
+		Limit:           25,
+	})
+	if err != nil {
+		return "", fmt.Errorf("自动解析区域 %s 兼容 %s 的 Ubuntu 镜像失败：%v", region, shape, err)
+	}
+	if len(images) == 0 {
+		return "", fmt.Errorf("未在区域 %s 找到兼容 %s 的 Canonical Ubuntu 镜像，请手动填写 imageId", region, shape)
+	}
+	// OCI 返回按 TIMECREATED DESC 排序：优先挑选最新的标准版 Ubuntu，避免误选 Minimal。
+	for _, img := range images {
+		if img.ID == "" {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(img.DisplayName), "minimal") {
+			return img.ID, nil
+		}
+	}
+	for _, img := range images {
+		if img.ID != "" {
+			return img.ID, nil
+		}
+	}
+	return "", fmt.Errorf("未在区域 %s 找到可用的 Canonical Ubuntu 镜像 ID，请手动填写 imageId", region)
 }
 
 func (s *Server) handleSetHuntState(w http.ResponseWriter, r *http.Request) {

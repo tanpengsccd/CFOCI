@@ -1,7 +1,10 @@
 import type {
   AutoRescueInput,
+  CloudflarePermissionStatus,
+  CloudflarePermissionValue,
   CloudflareStatusDTO,
   Nlb500mStatusDTO,
+  NlbIpAddressDTO,
   PermReportDTO,
   PermStatusDTO
 } from '@/api/types'
@@ -16,11 +19,62 @@ export interface CloudflareGuardState {
   canReadZones: boolean
   canReadDns: boolean
   canWriteDns: boolean
+  dnsWriteUnverified: boolean
   canManageDns: boolean
   missing: string[]
+  missingLabels: string[]
   chips: DepChipItem[]
   createTokenUrl: string
   dnsLockReason: string
+}
+
+export function formatCloudflarePermissionLabel(key: string, lang: 'zh-CN' | 'en' = 'zh-CN'): string {
+  const isEn = lang === 'en'
+  const mapZh: Record<string, string> = {
+    tokenVerify: 'Token 校验',
+    zonesRead: 'Zone 只读（Zone:Read）',
+    dnsRead: 'DNS 读取（DNS:Read）',
+    dnsWrite: 'DNS 写入（DNS:Edit）'
+  }
+  const mapEn: Record<string, string> = {
+    tokenVerify: 'Token Verify',
+    zonesRead: 'Zones:Read',
+    dnsRead: 'DNS:Read',
+    dnsWrite: 'DNS:Write'
+  }
+  return (isEn ? mapEn : mapZh)[key] ?? key
+}
+
+interface NormalizedCfPerm {
+  status: CloudflarePermissionStatus
+  detail: string
+}
+
+function normalizeCfPerm(
+  raw: CloudflarePermissionValue | undefined,
+  configured: boolean,
+  hasSnapshot: boolean
+): NormalizedCfPerm {
+  if (!configured) {
+    const detail = (raw && typeof raw === 'object' && typeof raw.detail === 'string') ? raw.detail : ''
+    return { status: 'missing', detail }
+  }
+  if (raw && typeof raw === 'object') {
+    const st = raw.status
+    const validStatus: CloudflarePermissionStatus =
+      st === 'ok' || st === 'missing' || st === 'unknown' || st === 'error' ? st : 'unknown'
+    return {
+      status: validStatus,
+      detail: typeof raw.detail === 'string' ? raw.detail : ''
+    }
+  }
+  if (typeof raw === 'boolean') {
+    return {
+      status: raw ? 'ok' : (hasSnapshot ? 'missing' : 'unknown'),
+      detail: ''
+    }
+  }
+  return { status: hasSnapshot ? 'missing' : 'unknown', detail: '' }
 }
 
 export function evaluateCloudflareGuards(
@@ -29,76 +83,146 @@ export function evaluateCloudflareGuards(
 ): CloudflareGuardState {
   const isEn = lang === 'en'
   const configured = Boolean(status?.configured)
-  const perms = status?.permissions ?? {
-    tokenVerify: false,
-    zonesRead: false,
-    dnsRead: false,
-    dnsWrite: false
-  }
-  const hasSnapshot = Boolean(status && (status.configured || status.lastCheckedAt || perms.tokenVerify))
-  const missing = Array.isArray(status?.missing) ? status.missing.filter(Boolean) : []
+  const hasSnapshot = Boolean(status && (status.configured || status.lastCheckedAt))
 
-  const statusOf = (ok: boolean): 'ok' | 'missing' | 'unknown' => {
-    if (ok) return 'ok'
-    return hasSnapshot ? 'missing' : 'unknown'
+  const tokenVerify = normalizeCfPerm(status?.permissions?.tokenVerify, configured, hasSnapshot)
+  const zonesRead = normalizeCfPerm(status?.permissions?.zonesRead, configured, hasSnapshot)
+  const dnsRead = normalizeCfPerm(status?.permissions?.dnsRead, configured, hasSnapshot)
+  const dnsWrite = normalizeCfPerm(status?.permissions?.dnsWrite, configured, hasSnapshot)
+
+  const tokenVerified = configured && tokenVerify.status === 'ok'
+  const canReadZones = tokenVerified && zonesRead.status === 'ok'
+  const canReadDns = canReadZones && dnsRead.status === 'ok'
+  // 无副作用只读体检无法直接发送写请求：当 tokenVerify/zonesRead/dnsRead 均通过且 dnsWrite 为 unknown 时，
+  // 芯片展示中性提醒态（「待首次写入校验」），不误报绿也不误锁死用户。
+  const dnsWriteUnverified = canReadDns && dnsWrite.status === 'unknown'
+  const canWriteDns = canReadZones && (dnsWrite.status === 'ok' || dnsWriteUnverified)
+  const canManageDns = Boolean(configured && canReadZones && canReadDns && canWriteDns)
+
+  const rawMissing = Array.isArray(status?.missing) ? status.missing.filter(Boolean) : []
+  const derivedMissing: string[] = []
+  const entries: Array<[string, NormalizedCfPerm]> = [
+    ['tokenVerify', tokenVerify],
+    ['zonesRead', zonesRead],
+    ['dnsRead', dnsRead],
+    ['dnsWrite', dnsWrite]
+  ]
+  for (const [k, item] of entries) {
+    if (item.status === 'missing' || item.status === 'error') {
+      derivedMissing.push(k)
+    }
+  }
+  const missing = [...new Set([...rawMissing, ...derivedMissing])]
+  const missingLabels = missing.map(k => formatCloudflarePermissionLabel(k, lang))
+
+  const chipStatusOf = (st: CloudflarePermissionStatus): DepChipItem['status'] => {
+    if (st === 'ok') return 'ok'
+    if (st === 'missing' || st === 'error') return 'missing'
+    return 'unknown'
   }
 
   const chips: DepChipItem[] = [
     {
       key: 'tokenVerify',
       label: isEn ? 'Token Verify' : 'Token 校验',
-      status: statusOf(perms.tokenVerify)
+      status: chipStatusOf(tokenVerify.status),
+      title: tokenVerify.detail || undefined
     },
     {
       key: 'zonesRead',
       label: isEn ? 'Zones:Read' : 'Zone 只读',
-      status: statusOf(perms.zonesRead)
+      status: chipStatusOf(zonesRead.status),
+      title: zonesRead.detail || undefined
     },
     {
       key: 'dnsRead',
       label: isEn ? 'DNS:Read' : 'DNS 读取',
-      status: statusOf(perms.dnsRead)
+      status: chipStatusOf(dnsRead.status),
+      title: dnsRead.detail || undefined
     },
     {
       key: 'dnsWrite',
-      label: isEn ? 'DNS:Write' : 'DNS 写入',
-      status: statusOf(perms.dnsWrite)
+      label: dnsWriteUnverified
+        ? (isEn ? 'DNS:Write (verify on first write)' : 'DNS 写入（待首次写入校验）')
+        : (isEn ? 'DNS:Write' : 'DNS 写入'),
+      status: dnsWriteUnverified ? 'unknown' : chipStatusOf(dnsWrite.status),
+      title: dnsWrite.detail || (dnsWriteUnverified
+        ? (isEn
+          ? 'Read-only health checks do not send write requests; DNS write scope will be verified on first write.'
+          : '无副作用只读体检不发送写请求，DNS 写权限将在首次创建或同步记录时校验。')
+        : undefined)
     }
   ]
-
-  const canReadZones = Boolean(perms.tokenVerify && perms.zonesRead)
-  const canReadDns = Boolean(canReadZones && perms.dnsRead)
-  const canWriteDns = Boolean(canReadZones && perms.dnsWrite)
-  const canManageDns = Boolean(configured && canReadZones && canReadDns && canWriteDns)
 
   let dnsLockReason = ''
   if (!configured) {
     dnsLockReason = isEn
       ? 'Cloudflare primary API Token is not configured. Configure and verify permissions in System Settings → Cloudflare Credentials.'
       : '尚未配置 Cloudflare 主凭据，请先前往「系统设置 → Cloudflare 凭据」配置并完成权限体检。'
-  } else if (!canWriteDns || !canReadZones) {
-    const missingNames: string[] = []
-    if (!perms.tokenVerify) missingNames.push(isEn ? 'Token Verify' : 'Token 校验')
-    if (!perms.zonesRead) missingNames.push('Zone:Read')
-    if (!perms.dnsRead) missingNames.push('DNS:Read')
-    if (!perms.dnsWrite) missingNames.push('DNS:Write')
+  } else if (!canReadZones || !canReadDns || !canWriteDns) {
+    const lackLabels: string[] = []
+    if (!tokenVerified) lackLabels.push(formatCloudflarePermissionLabel('tokenVerify', lang))
+    if (zonesRead.status !== 'ok') lackLabels.push(formatCloudflarePermissionLabel('zonesRead', lang))
+    if (dnsRead.status !== 'ok') lackLabels.push(formatCloudflarePermissionLabel('dnsRead', lang))
+    if (!canWriteDns && dnsWrite.status !== 'ok') lackLabels.push(formatCloudflarePermissionLabel('dnsWrite', lang))
+    const detailHints = [tokenVerify, zonesRead, dnsRead, dnsWrite]
+      .filter(p => (p.status === 'error' || p.status === 'missing') && p.detail)
+      .map(p => p.detail)
+    const hintSuffix = detailHints.length > 0 ? (isEn ? ` (${detailHints[0]})` : `（${detailHints[0]}）`) : ''
     dnsLockReason = isEn
-      ? `Cloudflare token lacks required permissions (${missingNames.join(', ')}). Update token permissions and re-check.`
-      : `Cloudflare 主凭据缺少必要权限（${missingNames.join('、')}），请补齐权限并复检后解锁。`
+      ? `Cloudflare token lacks required permissions (${lackLabels.join(', ')}). Update token permissions and re-check.${hintSuffix}`
+      : `Cloudflare 主凭据缺少或未通过必要权限（${lackLabels.join('、')}），请补齐权限并复检后解锁。${hintSuffix}`
   }
 
   return {
     configured,
-    tokenVerified: Boolean(perms.tokenVerify),
+    tokenVerified,
     canReadZones,
     canReadDns,
     canWriteDns,
+    dnsWriteUnverified,
     canManageDns,
     missing,
+    missingLabels,
     chips,
     createTokenUrl: status?.createTokenUrl || DEFAULT_CF_TOKEN_URL,
     dnsLockReason
   }
+}
+
+export function formatNlbIpAddresses(
+  ipAddresses: Array<NlbIpAddressDTO | string> | null | undefined
+): string {
+  if (!Array.isArray(ipAddresses) || ipAddresses.length === 0) return ''
+  const publicIps: string[] = []
+  const allIps: string[] = []
+  const seenPublic = new Set<string>()
+  const seenAll = new Set<string>()
+
+  for (const item of ipAddresses) {
+    if (typeof item === 'string') {
+      const ip = item.trim()
+      if (ip && !seenAll.has(ip)) {
+        seenAll.add(ip)
+        allIps.push(ip)
+      }
+      continue
+    }
+    if (item && typeof item === 'object' && typeof item.ipAddress === 'string') {
+      const ip = item.ipAddress.trim()
+      if (!ip) continue
+      if (!seenAll.has(ip)) {
+        seenAll.add(ip)
+        allIps.push(ip)
+      }
+      if (item.isPublic && !seenPublic.has(ip)) {
+        seenPublic.add(ip)
+        publicIps.push(ip)
+      }
+    }
+  }
+
+  return (publicIps.length > 0 ? publicIps : allIps).join(', ')
 }
 
 export interface IpRotateFormDraft {
@@ -191,9 +315,9 @@ export interface ResizeFormDraft {
   accountId: string
   region: string
   instanceId: string
-  shape: string
-  ocpus: number
-  memoryGb: number
+  targetShape: string
+  targetOcpus: number
+  targetMemoryGb: number
   intervalSec: number
   targetCount?: number
 }
@@ -207,11 +331,11 @@ export function validateResizeTaskForm(
   if (!draft.accountId.trim()) errors.push(isEn ? 'Please select an OCI account.' : '请选择目标账号。')
   if (!draft.region.trim()) errors.push(isEn ? 'Please select a region.' : '请选择区域。')
   if (!draft.instanceId.trim()) errors.push(isEn ? 'Please select a target instance.' : '请选择目标实例。')
-  if (!draft.shape.trim()) errors.push(isEn ? 'Please enter target shape.' : '请填写目标规格（Shape）。')
-  if (!Number.isFinite(draft.ocpus) || draft.ocpus <= 0 || draft.ocpus > 128) {
+  if (!draft.targetShape.trim()) errors.push(isEn ? 'Please enter target shape.' : '请填写目标规格（Shape）。')
+  if (!Number.isFinite(draft.targetOcpus) || draft.targetOcpus <= 0 || draft.targetOcpus > 128) {
     errors.push(isEn ? 'OCPUs must be between 0.5 and 128.' : 'OCPU 数量需在 0.5 到 128 之间。')
   }
-  if (!Number.isFinite(draft.memoryGb) || draft.memoryGb <= 0 || draft.memoryGb > 1024) {
+  if (!Number.isFinite(draft.targetMemoryGb) || draft.targetMemoryGb <= 0 || draft.targetMemoryGb > 1024) {
     errors.push(isEn ? 'Memory (GB) must be between 1 and 1024.' : '内存（GB）需在 1 到 1024 之间。')
   }
   if (!Number.isFinite(draft.intervalSec) || draft.intervalSec < 30 || draft.intervalSec > 86400) {

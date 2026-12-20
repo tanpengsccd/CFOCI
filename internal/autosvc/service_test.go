@@ -381,3 +381,150 @@ func TestResizeTransitionalStateDefers30sAndCapacityRetries(t *testing.T) {
 		t.Fatalf("expected succeeded, got %+v", r3)
 	}
 }
+
+func TestSpecValidationPersistsMaxAttemptsAndTargetCount(t *testing.T) {
+	normRot, err := NormalizeAndValidateSpec(store.AutoKindIPRotate, "inst-1", json.RawMessage(`{
+		"ipVersion":"ipv4",
+		"cidrList":["198.51.100.0/24"],
+		"maxAttempts":5
+	}`))
+	if err != nil {
+		t.Fatalf("valid ip_rotate spec failed: %v", err)
+	}
+	var rot IPRotateSpec
+	if err := json.Unmarshal([]byte(normRot), &rot); err != nil || rot.MaxAttempts != 5 {
+		t.Fatalf("expected maxAttempts=5 persisted, got %s (err=%v)", normRot, err)
+	}
+	if _, err := NormalizeAndValidateSpec(store.AutoKindIPRotate, "inst-1", json.RawMessage(`{"ipVersion":"ipv4","cidrList":["198.51.100.0/24"],"maxAttempts":10001}`)); !errors.Is(err, ErrValidation) {
+		t.Fatalf("expected validation error for maxAttempts > 10000, got %v", err)
+	}
+
+	normResize, err := NormalizeAndValidateSpec(store.AutoKindResize, "inst-1", json.RawMessage(`{
+		"targetShape":"VM.Standard.A1.Flex",
+		"targetOcpus":4,
+		"targetMemoryGb":24,
+		"targetCount":3
+	}`))
+	if err != nil {
+		t.Fatalf("valid resize spec failed: %v", err)
+	}
+	var rz ResizeSpec
+	if err := json.Unmarshal([]byte(normResize), &rz); err != nil || rz.TargetShape != "VM.Standard.A1.Flex" || rz.TargetOcpus != 4 || rz.TargetMemoryGB != 24 || rz.TargetCount != 3 {
+		t.Fatalf("expected resize spec persisted intact, got %s (err=%v)", normResize, err)
+	}
+	if _, err := NormalizeAndValidateSpec(store.AutoKindResize, "inst-1", json.RawMessage(`{"targetShape":"VM.Standard.A1.Flex","targetOcpus":4,"targetMemoryGb":24,"targetCount":11}`)); !errors.Is(err, ErrValidation) {
+		t.Fatalf("expected validation error for targetCount > 10, got %v", err)
+	}
+}
+
+func TestIPRotateMaxAttemptsStopsWhenExhausted(t *testing.T) {
+	st, acc := newAutoTestEnv(t)
+	oci := newTestOCIForAuto(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/vnicAttachments"):
+			_, _ = w.Write([]byte(`[{"id":"va1","instanceId":"inst-1","vnicId":"vnic-1","lifecycleState":"ATTACHED"}]`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/privateIps"):
+			_, _ = w.Write([]byte(`[{"id":"priv-1","vnicId":"vnic-1","ipAddress":"10.0.0.2","isPrimary":true}]`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/publicIps/actions/getByPrivateIpId"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"NotFound","message":"none"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/publicIps"):
+			// 始终返回不命中 198.51.100.0/24 的 IP
+			_, _ = w.Write([]byte(`{"id":"pub-miss","ipAddress":"203.0.113.77","lifetime":"EPHEMERAL"}`))
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	})
+
+	now := time.Unix(1700010000, 0)
+	svc := New(Deps{
+		Store: st,
+		Now:   func() time.Time { return now },
+		ClientFor: func(ctx context.Context, accountID string) (*ociclient.Client, *store.Account, error) {
+			return oci, acc, nil
+		},
+	})
+
+	task, err := st.CreateAutomationTask(context.Background(), store.AutomationTask{
+		Kind:         store.AutoKindIPRotate,
+		AccountID:    acc.ID,
+		Region:       "ap-tokyo-1",
+		InstanceID:   "inst-1",
+		InstanceName: "demo-limit",
+		State:        store.AutoStateRunning,
+		SpecJSON:     `{"ipVersion":"ipv4","cidrList":["198.51.100.0/24"],"maxAttempts":2}`,
+		IntervalSec:  30,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r1, err := svc.RunNow(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("run 1: %v", err)
+	}
+	if r1.State != store.AutoStateRunning || r1.Attempts != 1 {
+		t.Fatalf("expected running after attempt 1/2, got state=%s attempts=%d", r1.State, r1.Attempts)
+	}
+
+	r2, err := svc.RunNow(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	if r2.State != store.AutoStateFailed || r2.Attempts != 2 || r2.NextRunAt != 0 || !strings.Contains(r2.LastMessage, "最大尝试次数上限") {
+		t.Fatalf("expected auto-stop at maxAttempts=2, got %+v", r2)
+	}
+}
+
+func TestResizeTargetCountTracksMultipleRuns(t *testing.T) {
+	st, acc := newAutoTestEnv(t)
+	oci := newTestOCIForAuto(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/instances/inst-multi"):
+			_, _ = w.Write([]byte(`{"id":"inst-multi","displayName":"arm-m","lifecycleState":"RUNNING"}`))
+		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/instances/inst-multi"):
+			_, _ = w.Write([]byte(`{"id":"inst-multi","displayName":"arm-m","lifecycleState":"RUNNING"}`))
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	})
+
+	now := time.Unix(1700020000, 0)
+	svc := New(Deps{
+		Store: st,
+		Now:   func() time.Time { return now },
+		ClientFor: func(ctx context.Context, accountID string) (*ociclient.Client, *store.Account, error) {
+			return oci, acc, nil
+		},
+	})
+
+	task, err := st.CreateAutomationTask(context.Background(), store.AutomationTask{
+		Kind:         store.AutoKindResize,
+		AccountID:    acc.ID,
+		Region:       "ap-tokyo-1",
+		InstanceID:   "inst-multi",
+		InstanceName: "arm-m",
+		State:        store.AutoStateRunning,
+		SpecJSON:     `{"targetShape":"VM.Standard.A1.Flex","targetOcpus":4,"targetMemoryGb":24,"targetCount":2}`,
+		IntervalSec:  60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r1, err := svc.RunNow(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("run 1: %v", err)
+	}
+	if r1.State != store.AutoStateRunning || !strings.Contains(r1.SpecJSON, `"completedCount":1`) {
+		t.Fatalf("expected running with completedCount=1 after first resize, got state=%s spec=%s", r1.State, r1.SpecJSON)
+	}
+
+	r2, err := svc.RunNow(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	if r2.State != store.AutoStateSucceeded || !strings.Contains(r2.SpecJSON, `"completedCount":2`) {
+		t.Fatalf("expected succeeded with completedCount=2 after second resize, got state=%s spec=%s", r2.State, r2.SpecJSON)
+	}
+}

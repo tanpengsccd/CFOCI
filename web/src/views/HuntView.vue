@@ -32,6 +32,22 @@ const secNow = useSecondTicker()
 const activeQueue = ref<'hunt' | 'resize'>('hunt')
 const batchOpen = ref(false)
 const resizeRef = ref<{ refresh: () => Promise<void>; openCreate: () => void } | null>(null)
+const resizeStats = ref({ total: 0, running: 0 })
+
+const pageTitle = computed(() =>
+  activeQueue.value === 'resize'
+    ? (isEn.value ? 'Scheduled Resize Queue' : '定时升配队列')
+    : (isEn.value ? 'Capacity Hunt & Resize Queue' : '抢机与升配队列')
+)
+
+const pageSubtitle = computed(() => {
+  if (activeQueue.value === 'resize') {
+    return isEn.value
+      ? `Scheduled flexible instance reshape queue · ${resizeStats.value.total} tasks (${resizeStats.value.running} queued)`
+      : `周期尝试对既有弹性实例执行升配 · 共 ${resizeStats.value.total} 个任务（排队中 ${resizeStats.value.running}）`
+  }
+  return t.overviewHunt.hunt.subtitle(visibleTasks.value.length, running.value)
+})
 
 const queueOptions = computed(() => [
   { value: 'hunt', label: isEn.value ? 'Hunt Tasks' : '定时抢机任务' },
@@ -165,9 +181,9 @@ function openInstance(id: string) {
   <div class="page">
     <header class="page-head">
       <div>
-        <h1 class="page-title">{{ t.overviewHunt.hunt.title }}</h1>
+        <h1 class="page-title">{{ pageTitle }}</h1>
         <p class="page-sub">
-          {{ t.overviewHunt.hunt.subtitle(visibleTasks.length, running) }}
+          {{ pageSubtitle }}
         </p>
       </div>
       <div class="head-actions">
@@ -205,7 +221,11 @@ function openInstance(id: string) {
       />
     </div>
 
-    <ResizeQueuePanel v-if="activeQueue === 'resize'" ref="resizeRef" />
+    <ResizeQueuePanel
+      v-if="activeQueue === 'resize'"
+      ref="resizeRef"
+      @stats="s => resizeStats = s"
+    />
 
     <template v-else>
     <p v-if="loadError" class="load-err">{{ loadError }}</p>
@@ -287,6 +307,13 @@ function openInstance(id: string) {
 </template>
 
 <style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .warn-box { margin-bottom: 14px; }
 
 .task {

@@ -30,7 +30,7 @@ const zh = {
     boot_volume_update: '修改引导卷', boot_volume_detach: '分离引导卷', boot_volume_attach: '挂载引导卷',
     volume_update: '修改块存储', volume_attach: '挂载块存储', volume_detach: '分离块存储', volume_delete: '删除卷',
     reserved_ip_create: '创建预留 IP', reserved_ip_unbind: '解绑预留 IP', reserved_ip_release: '释放预留 IP',
-    security_list_update: '修改安全规则', network_ensure: '自动建网',
+    security_list_update: '修改安全规则', security_list_rule_add: '新增安全规则', security_list_rule_delete: '删除安全规则', network_ensure: '自动建网',
     console_create: '建立控制台连接', console_delete: '删除控制台连接',
     capacity_watch_create: '添加容量监控',
     hunt_create: '创建守候任务', hunt_delete: '删除守候任务', hunt_pause: '暂停守候任务', hunt_resume: '恢复守候任务',

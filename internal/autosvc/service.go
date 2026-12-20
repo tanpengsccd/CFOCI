@@ -263,18 +263,59 @@ func (s *Service) runIPRotate(ctx context.Context, task *store.AutomationTask) s
 		region = acc.DefaultRegion
 	}
 
+	var upd store.AutomationRunUpdate
 	switch sp.IPVersion {
 	case IPVersionV4:
-		return s.runIPRotateV4(ctx, client, acc, region, task, &sp, prefixes, base, now, interval)
+		upd = s.runIPRotateV4(ctx, client, acc, region, task, &sp, prefixes, base, now, interval)
 	case IPVersionV6:
-		return s.runIPRotateV6(ctx, client, acc, region, task, &sp, prefixes, base, now, interval)
+		upd = s.runIPRotateV6(ctx, client, acc, region, task, &sp, prefixes, base, now, interval)
 	case IPVersionReserved:
-		return s.runIPRotateReserved(ctx, client, acc, region, task, &sp, prefixes, base, now, interval)
+		upd = s.runIPRotateReserved(ctx, client, acc, region, task, &sp, prefixes, base, now, interval)
 	default:
 		base.State = store.AutoStateFailed
 		base.LastError = "不支持的 ipVersion: " + sp.IPVersion
 		return base
 	}
+	return s.applyIPRotateMaxAttempts(ctx, task, &sp, upd)
+}
+
+func (s *Service) applyIPRotateMaxAttempts(ctx context.Context, task *store.AutomationTask, sp *IPRotateSpec, upd store.AutomationRunUpdate) store.AutomationRunUpdate {
+	if sp == nil || sp.MaxAttempts <= 0 {
+		return upd
+	}
+	// 仅在仍计划继续重试、且非预留 IP 阶段 1 等待重建态时触发上限终止，防止删除旧预留 IP 后无人重建。
+	if upd.State != store.AutoStateRunning || sp.ReservedPhase == ReservedPhaseAwaitCreate {
+		return upd
+	}
+	if upd.Attempts < sp.MaxAttempts {
+		return upd
+	}
+	upd.State = store.AutoStateFailed
+	upd.NextRunAt = 0
+	reason := fmt.Sprintf("已达到最大尝试次数上限（%d/%d），仍未命中目标 CIDR，任务已自动停止", upd.Attempts, sp.MaxAttempts)
+	if upd.LastIP != "" {
+		reason = fmt.Sprintf("已达到最大尝试次数上限（%d/%d，末次 IP：%s），仍未命中目标 CIDR，任务已自动停止", upd.Attempts, sp.MaxAttempts, upd.LastIP)
+	}
+	upd.LastMessage = reason
+	if upd.LastError == "" {
+		upd.LastError = reason
+	}
+	if s.notifier != nil {
+		title := fmt.Sprintf("自动换 IP 达到最大尝试次数已停止（%d/%d）", upd.Attempts, sp.MaxAttempts)
+		if task.InstanceName != "" {
+			title = fmt.Sprintf("[%s] %s", task.InstanceName, title)
+		}
+		s.notifier.Dispatch(ctx, notify.Message{
+			Event: notify.EventDangerOperation,
+			Title: title,
+			Body:  reason,
+			Fields: map[string]string{
+				"实例": task.InstanceName,
+				"区域": task.Region,
+			},
+		})
+	}
+	return upd
 }
 
 func (s *Service) resolvePrimaryPrivateIP(ctx context.Context, client *ociclient.Client, acc *store.Account, region, instanceID string, sp *IPRotateSpec) (vnicID, privateIPID string, err error) {
@@ -639,14 +680,28 @@ func (s *Service) runResize(ctx context.Context, task *store.AutomationTask) sto
 	}
 
 	sp.Consecutive429Count = 0
+	targetCount := sp.TargetCount
+	if targetCount <= 0 {
+		targetCount = 1
+	}
+	sp.CompletedCount++
 	if raw, err := json.Marshal(sp); err == nil {
 		str := string(raw)
 		base.SpecJSON = &str
 	}
-	base.State = store.AutoStateSucceeded
-	base.NextRunAt = 0
 	base.LastError = ""
-	base.LastMessage = fmt.Sprintf("定时升配/改配提交成功（%.1f OCPU / %.1f GB）", sp.TargetOcpus, sp.TargetMemoryGB)
+	if sp.CompletedCount < targetCount {
+		base.State = store.AutoStateRunning
+		base.NextRunAt = now + int64(interval)
+		base.LastMessage = fmt.Sprintf("已完成第 %d/%d 次升配提交（%.1f OCPU / %.1f GB），%ds 后继续下一次", sp.CompletedCount, targetCount, sp.TargetOcpus, sp.TargetMemoryGB, interval)
+	} else {
+		base.State = store.AutoStateSucceeded
+		base.NextRunAt = 0
+		base.LastMessage = fmt.Sprintf("定时升配/改配提交成功（%.1f OCPU / %.1f GB）", sp.TargetOcpus, sp.TargetMemoryGB)
+		if targetCount > 1 {
+			base.LastMessage = fmt.Sprintf("已完成全部 %d/%d 次定时升配/改配（%.1f OCPU / %.1f GB）", sp.CompletedCount, targetCount, sp.TargetOcpus, sp.TargetMemoryGB)
+		}
+	}
 
 	if s.onMutated != nil && task.InstanceID != "" {
 		s.onMutated(ctx, task.InstanceID, task.AccountID)

@@ -53,7 +53,7 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("cloudflare: HTTP %d: %s", e.StatusCode, e.Message)
 }
 
-// IsPermissionDenied 判断错误是否属于认证失败或权限不足。
+// IsPermissionDenied 判断错误是否属于认证失败、无效 Token 或权限不足。
 func (e *APIError) IsPermissionDenied() bool {
 	if e == nil {
 		return false
@@ -61,7 +61,7 @@ func (e *APIError) IsPermissionDenied() bool {
 	if e.StatusCode == http.StatusUnauthorized || e.StatusCode == http.StatusForbidden {
 		return true
 	}
-	if e.Code == 10000 || e.Code == 9109 {
+	if e.Code == 10000 || e.Code == 9109 || e.Code == 6003 || e.Code == 6111 {
 		return true
 	}
 	low := strings.ToLower(e.Message)
@@ -69,7 +69,10 @@ func (e *APIError) IsPermissionDenied() bool {
 		strings.Contains(low, "unauthorized") ||
 		strings.Contains(low, "forbidden") ||
 		strings.Contains(low, "permission") ||
-		strings.Contains(low, "not authorized")
+		strings.Contains(low, "not authorized") ||
+		strings.Contains(low, "invalid request headers") ||
+		strings.Contains(low, "invalid token") ||
+		strings.Contains(low, "invalid format for authorization")
 }
 
 // ValidateToken 校验 Token 字符串不含非法空白或控制字符。
@@ -474,14 +477,14 @@ func (c *Client) CheckPermissions(ctx context.Context, defaultZoneID string) Sta
 	// 4. dnsWrite: 严格无副作用评估（绝不发送 POST/PUT/DELETE 探测请求）
 	st.Permissions.DNSWrite = evaluateDNSWrite(st.Permissions.TokenVerify, st.Permissions.DNSRead, verifyResult.Permissions)
 
-	// 汇总缺失项，保持稳定顺序
+	// 汇总缺失或异常项，保持稳定顺序（绝不将 error 漏出导致调用方误判全部通过）
 	for _, item := range []PermissionItem{
 		st.Permissions.TokenVerify,
 		st.Permissions.ZonesRead,
 		st.Permissions.DNSRead,
 		st.Permissions.DNSWrite,
 	} {
-		if item.Status == PermMissing {
+		if item.Status == PermMissing || item.Status == PermError {
 			st.Missing = append(st.Missing, item.Key)
 		}
 	}

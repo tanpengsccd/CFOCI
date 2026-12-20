@@ -99,6 +99,31 @@ func TestCheckPermissionsMissingDNSReadAndWrite(t *testing.T) {
 	}
 }
 
+func TestCheckPermissionsInvalidTokenHTTP400Code6003(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":6003,"message":"Invalid request headers"}]}`))
+	}))
+	defer srv.Close()
+
+	client, err := New("cf_fake_draft_token_0000", WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := client.CheckPermissions(context.Background(), "")
+	if st.Permissions.TokenVerify.Status != PermMissing ||
+		st.Permissions.ZonesRead.Status != PermMissing ||
+		st.Permissions.DNSRead.Status != PermMissing ||
+		st.Permissions.DNSWrite.Status != PermMissing {
+		t.Fatalf("expected all 4 permissions missing on HTTP 400 code 6003, got %+v", st.Permissions)
+	}
+	for _, key := range []string{"tokenVerify", "zonesRead", "dnsRead", "dnsWrite"} {
+		if !slices.Contains(st.Missing, key) {
+			t.Fatalf("expected missing to contain %q, got %v", key, st.Missing)
+		}
+	}
+}
+
 func TestSyncDNSRecordLongestSuffixCreateAndUpdate(t *testing.T) {
 	var (
 		records = map[string]cfRawRecord{}
