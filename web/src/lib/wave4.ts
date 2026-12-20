@@ -1,0 +1,447 @@
+/**
+ * Wave 4 纯逻辑模块：WebAuthn Passkey 工具、API Token / OAuth 2.1 表单校验与分组、
+ * 以及严格脱敏的 MCP / IDE / uTools / OpenAPI 配置片段生成器。
+ */
+import type {
+  ApiTokenDTO,
+  ApiTokenScope,
+  McpToolInfoDTO
+} from '@/api/types'
+import { ApiError } from '@/api/http'
+
+export type Wave4Lang = 'zh-CN' | 'en'
+
+export const DEFAULT_EXAMPLE_ORIGIN = 'https://oci.example.com'
+export const DEMO_TOKEN_PLACEHOLDER = 'cfoci_demo_token_placeholder'
+export const TOKEN_EXPIRY_PRESETS = [30, 90, 365, 0] as const
+
+/* ---------- WebAuthn Passkey ---------- */
+
+export interface PasskeySupportEnv {
+  isSecureContext?: boolean
+  PublicKeyCredential?: unknown
+  credentials?: {
+    create?: unknown
+    get?: unknown
+  } | null
+}
+
+export interface PasskeySupportCheck {
+  supported: boolean
+  reason: string
+}
+
+/**
+ * 检查当前浏览器与上下文是否支持 WebAuthn Passkey（需 HTTPS 或 localhost 安全上下文 + PublicKeyCredential）。
+ */
+export function isPasskeySupported(
+  env?: PasskeySupportEnv,
+  lang: Wave4Lang = 'zh-CN'
+): PasskeySupportCheck {
+  const isEn = lang === 'en'
+  const secure = env
+    ? env.isSecureContext !== false
+    : (typeof window !== 'undefined' ? window.isSecureContext !== false : false)
+  const pkc = env
+    ? env.PublicKeyCredential
+    : (typeof window !== 'undefined' ? (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential : undefined)
+  const creds = env
+    ? env.credentials
+    : (typeof navigator !== 'undefined' ? navigator.credentials : undefined)
+
+  if (!secure) {
+    return {
+      supported: false,
+      reason: isEn
+        ? 'WebAuthn Passkeys require a secure context (HTTPS or localhost).'
+        : 'WebAuthn Passkey 仅在安全上下文（HTTPS 或 localhost）下可用。'
+    }
+  }
+  if (typeof pkc !== 'function' && typeof pkc !== 'object') {
+    return {
+      supported: false,
+      reason: isEn
+        ? 'This browser does not support WebAuthn Passkeys (PublicKeyCredential unavailable).'
+        : '当前浏览器不支持 WebAuthn Passkey（缺少 PublicKeyCredential 接口）。'
+    }
+  }
+  if (!pkc || !creds || typeof creds.create !== 'function' || typeof creds.get !== 'function') {
+    return {
+      supported: false,
+      reason: isEn
+        ? 'Browser WebAuthn credentials API is unavailable in this environment.'
+        : '当前环境未启用浏览器 WebAuthn 凭据接口，无法调用通行密钥。'
+    }
+  }
+  return { supported: true, reason: '' }
+}
+
+/**
+ * 兼容后端返回 `{ publicKey: ... }` 或直接返回 `PublicKeyCredential*OptionsJSON` 的自动解包。
+ */
+export function unwrapWebAuthnOptions<T extends Record<string, unknown> = Record<string, unknown>>(raw: unknown): T {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid WebAuthn challenge options')
+  }
+  const obj = raw as Record<string, unknown>
+  if (obj.publicKey && typeof obj.publicKey === 'object' && !Array.isArray(obj.publicKey)) {
+    return obj.publicKey as T
+  }
+  return obj as T
+}
+
+export interface MappedPasskeyError {
+  message: string
+  cancelled: boolean
+}
+
+/**
+ * 将 WebAuthn 浏览器异常与后端错误映射为友好文案；用户主动取消（NotAllowedError/AbortError）不堆叠刺眼报错。
+ */
+export function mapPasskeyError(
+  err: unknown,
+  stage: 'options' | 'ceremony' | 'verify',
+  lang: Wave4Lang = 'zh-CN'
+): MappedPasskeyError {
+  const isEn = lang === 'en'
+  if (err instanceof ApiError) {
+    return { message: err.display, cancelled: false }
+  }
+
+  const e = err as { name?: string; code?: string; message?: string; cause?: { name?: string } } | null
+  const name = e?.cause?.name || e?.name || ''
+  const code = e?.code || ''
+
+  if (
+    name === 'NotAllowedError' ||
+    name === 'AbortError' ||
+    code === 'ERROR_CEREMONY_ABORTED'
+  ) {
+    return {
+      cancelled: true,
+      message: isEn
+        ? 'Passkey verification was cancelled or timed out. You can try again anytime.'
+        : '已取消 Passkey 验证或操作超时，可随时重试。'
+    }
+  }
+
+  if (name === 'InvalidStateError' || code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED') {
+    return {
+      cancelled: false,
+      message: isEn
+        ? 'This authenticator is already registered for your account.'
+        : '该生物识别设备或安全密钥已绑定到当前账号，无需重复添加。'
+    }
+  }
+
+  if (name === 'NotSupportedError' || name === 'ConstraintError' || code === 'ERROR_AUTHENTICATOR_MISSING_USER_VERIFICATION_SUPPORT') {
+    return {
+      cancelled: false,
+      message: isEn
+        ? 'Your device or authenticator does not support the required Passkey verification.'
+        : '当前设备或安全密钥不支持所需的 Passkey 生物识别/PIN 校验。'
+    }
+  }
+
+  if (name === 'SecurityError' || code === 'ERROR_INVALID_RP_ID' || code === 'ERROR_INVALID_DOMAIN') {
+    return {
+      cancelled: false,
+      message: isEn
+        ? 'Passkey origin mismatch. Please access the panel via HTTPS or localhost matching the configured domain.'
+        : '站点域名与 WebAuthn 依赖方（RP ID）不匹配，请通过正确的 HTTPS 域名或 localhost 访问。'
+    }
+  }
+
+  if (stage === 'options') {
+    return {
+      cancelled: false,
+      message: isEn ? 'Failed to start Passkey challenge.' : '获取 Passkey 挑战参数失败，请稍后重试。'
+    }
+  }
+  if (stage === 'verify') {
+    return {
+      cancelled: false,
+      message: isEn ? 'Passkey verification failed on the server.' : '服务端校验 Passkey 凭据未通过，请重试。'
+    }
+  }
+  return {
+    cancelled: false,
+    message: isEn
+      ? 'Could not complete Passkey authentication on this device.'
+      : '未能在本机完成 Passkey 验证，请确认设备已解锁并重试。'
+  }
+}
+
+export function formatPasskeyTransport(transport: string, lang: Wave4Lang = 'zh-CN'): string {
+  const isEn = lang === 'en'
+  const key = transport.trim().toLowerCase()
+  const map: Record<string, { zh: string; en: string }> = {
+    internal: { zh: '本机生物识别', en: 'Built-in' },
+    hybrid: { zh: '跨设备 Passkey', en: 'Hybrid' },
+    usb: { zh: 'USB 安全密钥', en: 'USB Key' },
+    nfc: { zh: 'NFC', en: 'NFC' },
+    ble: { zh: '蓝牙', en: 'Bluetooth' },
+    'smart-card': { zh: '智能卡', en: 'Smart Card' }
+  }
+  const hit = map[key]
+  return hit ? (isEn ? hit.en : hit.zh) : transport
+}
+
+/* ---------- API Token & OAuth 2.1 ---------- */
+
+export interface TokenPartitionResult {
+  staticTokens: ApiTokenDTO[]
+  oauthTokens: ApiTokenDTO[]
+  activeStaticCount: number
+  activeOauthCount: number
+  activeTotalCount: number
+}
+
+export function isTokenActive(item: ApiTokenDTO, nowMs = Date.now()): boolean {
+  if (item.revokedAt) return false
+  if (item.expiresAt) {
+    const exp = new Date(item.expiresAt).getTime()
+    if (!Number.isNaN(exp) && exp <= nowMs) return false
+  }
+  return item.active !== false
+}
+
+export function formatTokenStatus(
+  item: ApiTokenDTO,
+  lang: Wave4Lang = 'zh-CN',
+  nowMs = Date.now()
+): { key: 'active' | 'revoked' | 'expired'; label: string; tone: 'success' | 'danger' | 'warning' } {
+  const isEn = lang === 'en'
+  if (item.revokedAt) {
+    return { key: 'revoked', label: isEn ? 'Revoked' : '已吊销', tone: 'danger' }
+  }
+  if (item.expiresAt) {
+    const exp = new Date(item.expiresAt).getTime()
+    if (!Number.isNaN(exp) && exp <= nowMs) {
+      return { key: 'expired', label: isEn ? 'Expired' : '已过期', tone: 'warning' }
+    }
+  }
+  if (item.active === false) {
+    return { key: 'revoked', label: isEn ? 'Inactive' : '已失效', tone: 'danger' }
+  }
+  return { key: 'active', label: isEn ? 'Active' : '生效中', tone: 'success' }
+}
+
+/**
+ * 将 `/api/tokens` 返回的令牌列表拆分为静态令牌（`static`）与 OAuth 2.1 授权（`oauth`）。
+ */
+export function partitionTokens(items: ApiTokenDTO[], nowMs = Date.now()): TokenPartitionResult {
+  const staticTokens: ApiTokenDTO[] = []
+  const oauthTokens: ApiTokenDTO[] = []
+  let activeStaticCount = 0
+  let activeOauthCount = 0
+
+  for (const item of items) {
+    const active = isTokenActive(item, nowMs)
+    if (item.kind === 'oauth') {
+      oauthTokens.push(item)
+      if (active) activeOauthCount++
+    } else {
+      staticTokens.push(item)
+      if (active) activeStaticCount++
+    }
+  }
+
+  return {
+    staticTokens,
+    oauthTokens,
+    activeStaticCount,
+    activeOauthCount,
+    activeTotalCount: activeStaticCount + activeOauthCount
+  }
+}
+
+export interface IssueTokenFormInput {
+  name: string
+  scope: ApiTokenScope
+  accountIds: string[]
+  expiresInDays: number
+}
+
+export interface IssueTokenValidationResult {
+  valid: boolean
+  error: string
+  payload?: {
+    name: string
+    scope: ApiTokenScope
+    accountIds?: string[]
+    expiresInDays?: number
+  }
+}
+
+export function validateIssueTokenForm(
+  input: IssueTokenFormInput,
+  lang: Wave4Lang = 'zh-CN'
+): IssueTokenValidationResult {
+  const isEn = lang === 'en'
+  const name = input.name.trim()
+  if (!name) {
+    return {
+      valid: false,
+      error: isEn ? 'Please enter a descriptive token name.' : '请填写令牌名称（如 Cursor IDE、uTools 助手）。'
+    }
+  }
+  if (name.length > 64) {
+    return {
+      valid: false,
+      error: isEn ? 'Token name must be 64 characters or fewer.' : '令牌名称不能超过 64 个字符。'
+    }
+  }
+  if (input.scope !== 'read' && input.scope !== 'full') {
+    return {
+      valid: false,
+      error: isEn ? 'Token scope must be read or full.' : '权限作用域仅支持只读（read）或完整运维（full）。'
+    }
+  }
+  const days = Number(input.expiresInDays)
+  if (!Number.isFinite(days) || days < 0 || days > 3650 || !Number.isInteger(days)) {
+    return {
+      valid: false,
+      error: isEn ? 'Expiration days must be an integer between 0 (never) and 3650.' : '有效期须为 0（永不过期）至 3650 之间的整数天。'
+    }
+  }
+
+  const dedupedAccounts = Array.from(new Set(input.accountIds.map(id => id.trim()).filter(Boolean)))
+  return {
+    valid: true,
+    error: '',
+    payload: {
+      name,
+      scope: input.scope,
+      ...(dedupedAccounts.length > 0 ? { accountIds: dedupedAccounts } : {}),
+      ...(days > 0 ? { expiresInDays: days } : { expiresInDays: 0 })
+    }
+  }
+}
+
+/* ---------- 脱敏 MCP / IDE / uTools / OpenAPI 配置片段生成器 ---------- */
+
+/**
+ * 规范化示例/面板地址：默认始终使用严格脱敏的 `https://oci.example.com`。
+ */
+export function normalizeOriginForSnippet(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '')
+  if (!trimmed) return DEFAULT_EXAMPLE_ORIGIN
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.protocol}//${parsed.host}`
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return DEFAULT_EXAMPLE_ORIGIN
+}
+
+export function buildMcpHttpSnippet(
+  origin = DEFAULT_EXAMPLE_ORIGIN,
+  tokenPlaceholder = DEMO_TOKEN_PLACEHOLDER
+): string {
+  const base = normalizeOriginForSnippet(origin)
+  return JSON.stringify({
+    mcpServers: {
+      'cf-oci': {
+        url: `${base}/mcp`,
+        headers: {
+          Authorization: `Bearer ${tokenPlaceholder}`
+        }
+      }
+    }
+  }, null, 2)
+}
+
+export function buildMcpStdioSingleSnippet(
+  origin = DEFAULT_EXAMPLE_ORIGIN,
+  tokenPlaceholder = DEMO_TOKEN_PLACEHOLDER
+): string {
+  const base = normalizeOriginForSnippet(origin)
+  return JSON.stringify({
+    mcpServers: {
+      'cf-oci': {
+        command: 'node',
+        args: ['scripts/mcp-stdio-bridge.mjs'],
+        env: {
+          CFOCI_URL: base,
+          CFOCI_TOKEN: tokenPlaceholder
+        }
+      }
+    }
+  }, null, 2)
+}
+
+export function buildMcpStdioMultiSnippet(
+  primaryOrigin = DEFAULT_EXAMPLE_ORIGIN,
+  secondaryOrigin = 'https://oci-lab.example.com'
+): string {
+  const primary = normalizeOriginForSnippet(primaryOrigin)
+  const secondary = normalizeOriginForSnippet(secondaryOrigin)
+  const sites = JSON.stringify([
+    { alias: 'prod', url: primary, token: DEMO_TOKEN_PLACEHOLDER },
+    { alias: 'lab', url: secondary, token: DEMO_TOKEN_PLACEHOLDER }
+  ])
+  return JSON.stringify({
+    mcpServers: {
+      'cf-oci': {
+        command: 'node',
+        args: ['scripts/mcp-stdio-bridge.mjs'],
+        env: {
+          CFOCI_SITES: sites
+        }
+      }
+    }
+  }, null, 2)
+}
+
+export function buildOpenApiCurlSnippet(
+  origin = DEFAULT_EXAMPLE_ORIGIN,
+  tokenPlaceholder = DEMO_TOKEN_PLACEHOLDER
+): string {
+  const base = normalizeOriginForSnippet(origin)
+  return [
+    `# 1. 验证当前令牌作用域与能力（uTools / 脚本自检）`,
+    `curl -sS -H "Authorization: Bearer ${tokenPlaceholder}" "${base}/api/v1/me"`,
+    ``,
+    `# 2. 获取实时 OpenAPI 3.1 规范（公开可读）`,
+    `curl -sS "${base}/api/v1/openapi.json"`,
+    ``,
+    `# 3. 带弱 ETag 条件拉取实例列表（未变化返回 304）`,
+    `curl -i -H "X-API-Key: ${tokenPlaceholder}" "${base}/api/v1/instances"`
+  ].join('\n')
+}
+
+export function buildUtoolsConfigSnippet(
+  origin = DEFAULT_EXAMPLE_ORIGIN,
+  tokenPlaceholder = DEMO_TOKEN_PLACEHOLDER
+): string {
+  const base = normalizeOriginForSnippet(origin)
+  return JSON.stringify({
+    baseUrl: base,
+    healthEndpoint: `${base}/api/v1/me`,
+    authHeaders: [
+      `Authorization: Bearer ${tokenPlaceholder}`,
+      `X-API-Key: ${tokenPlaceholder}`
+    ],
+    exposedCorsHeaders: ['X-CFOCI-Token-Scope', 'ETag', 'X-Request-Id']
+  }, null, 2)
+}
+
+export function groupMcpTools(tools: McpToolInfoDTO[]): {
+  readTools: McpToolInfoDTO[]
+  fullTools: McpToolInfoDTO[]
+} {
+  const readTools: McpToolInfoDTO[] = []
+  const fullTools: McpToolInfoDTO[] = []
+  for (const tool of tools) {
+    if (tool.scope === 'mcp:full' || tool.scope === 'full') {
+      fullTools.push(tool)
+    } else {
+      readTools.push(tool)
+    }
+  }
+  return { readTools, fullTools }
+}

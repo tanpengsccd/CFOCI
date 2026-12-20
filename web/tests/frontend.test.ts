@@ -64,6 +64,24 @@ import {
   validateSshConnectionForm,
   validateTgBotForm
 } from '@/lib/wave3'
+import {
+  buildMcpHttpSnippet,
+  buildMcpStdioMultiSnippet,
+  buildMcpStdioSingleSnippet,
+  buildOpenApiCurlSnippet,
+  buildUtoolsConfigSnippet,
+  DEFAULT_EXAMPLE_ORIGIN,
+  DEMO_TOKEN_PLACEHOLDER,
+  formatPasskeyTransport,
+  formatTokenStatus,
+  groupMcpTools,
+  isPasskeySupported,
+  mapPasskeyError,
+  normalizeOriginForSnippet,
+  partitionTokens,
+  unwrapWebAuthnOptions,
+  validateIssueTokenForm
+} from '@/lib/wave4'
 import { setLocale } from '@/i18n'
 import {
   formatTagSummary,
@@ -1123,6 +1141,200 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
   })
 })
 
+describe('Wave 4: WebAuthn Passkey, API/MCP/OAuth 2.1 Console, Sanitized Snippets & Audit i18n', () => {
+  it('unwraps both { publicKey } wrapper and flat WebAuthn challenge options safely', () => {
+    const wrapped = {
+      publicKey: {
+        challenge: 'demo-challenge-b64url',
+        rpId: 'oci.example.com',
+        userVerification: 'preferred'
+      }
+    }
+    const unwrapped = unwrapWebAuthnOptions(wrapped)
+    assert.equal(unwrapped.challenge, 'demo-challenge-b64url')
+    assert.equal(unwrapped.rpId, 'oci.example.com')
+
+    const flat = {
+      challenge: 'flat-challenge-b64url',
+      timeout: 60000
+    }
+    assert.deepEqual(unwrapWebAuthnOptions(flat), flat)
+    assert.throws(() => unwrapWebAuthnOptions(null))
+    assert.throws(() => unwrapWebAuthnOptions([]))
+  })
+
+  it('evaluates browser WebAuthn support and produces lock reasons for non-secure or unsupported browsers', () => {
+    const insecure = isPasskeySupported({
+      isSecureContext: false,
+      PublicKeyCredential: function PublicKeyCredential() {},
+      credentials: { create: () => {}, get: () => {} }
+    }, 'zh-CN')
+    assert.equal(insecure.supported, false)
+    assert.ok(insecure.reason.includes('HTTPS'))
+
+    const noApi = isPasskeySupported({
+      isSecureContext: true,
+      PublicKeyCredential: undefined,
+      credentials: null
+    }, 'en')
+    assert.equal(noApi.supported, false)
+    assert.ok(noApi.reason.includes('PublicKeyCredential'))
+
+    const ok = isPasskeySupported({
+      isSecureContext: true,
+      PublicKeyCredential: function PublicKeyCredential() {},
+      credentials: { create: () => {}, get: () => {} }
+    }, 'zh-CN')
+    assert.equal(ok.supported, true)
+    assert.equal(ok.reason, '')
+
+    const cancelled = mapPasskeyError({ name: 'NotAllowedError' }, 'ceremony', 'zh-CN')
+    assert.equal(cancelled.cancelled, true)
+    assert.ok(cancelled.message.includes('取消'))
+
+    const dup = mapPasskeyError({ name: 'InvalidStateError' }, 'ceremony', 'en')
+    assert.equal(dup.cancelled, false)
+    assert.ok(dup.message.includes('already registered'))
+
+    const originErr = mapPasskeyError({ name: 'SecurityError' }, 'ceremony', 'zh-CN')
+    assert.equal(originErr.cancelled, false)
+    assert.ok(originErr.message.includes('RP ID'))
+
+    assert.equal(formatPasskeyTransport('internal', 'zh-CN'), '本机生物识别')
+    assert.equal(formatPasskeyTransport('hybrid', 'en'), 'Hybrid')
+    assert.equal(formatPasskeyTransport('usb', 'zh-CN'), 'USB 安全密钥')
+  })
+
+  it('validates API token issuance forms and partitions static vs oauth tokens accurately', () => {
+    assert.equal(validateIssueTokenForm({ name: '   ', scope: 'read', accountIds: [], expiresInDays: 90 }, 'zh-CN').valid, false)
+    assert.equal(validateIssueTokenForm({ name: 'a'.repeat(65), scope: 'read', accountIds: [], expiresInDays: 90 }, 'en').valid, false)
+    assert.equal(validateIssueTokenForm({ name: 'IDE', scope: 'read', accountIds: [], expiresInDays: -1 }, 'zh-CN').valid, false)
+    assert.equal(validateIssueTokenForm({ name: 'IDE', scope: 'read', accountIds: [], expiresInDays: 3.5 }, 'en').valid, false)
+
+    const valid = validateIssueTokenForm({
+      name: '  Cursor IDE  ',
+      scope: 'full',
+      accountIds: ['acc-1', 'acc-1', 'acc-2'],
+      expiresInDays: 90
+    }, 'zh-CN')
+    assert.equal(valid.valid, true)
+    assert.deepEqual(valid.payload, {
+      name: 'Cursor IDE',
+      scope: 'full',
+      accountIds: ['acc-1', 'acc-2'],
+      expiresInDays: 90
+    })
+
+    const nowMs = Date.parse('2026-12-21T00:00:00Z')
+    const sampleTokens = [
+      {
+        id: 't1', name: 'IDE', tokenPrefix: 'cfoci_abcd', kind: 'static' as const, scope: 'read' as const,
+        accountIds: [], clientId: '', expiresAt: '2027-01-01T00:00:00Z', revokedAt: null,
+        lastUsedAt: null, lastUsedIp: '', createdBy: 'admin', createdAt: '2026-12-01T00:00:00Z', active: true
+      },
+      {
+        id: 't2', name: 'Expired Static', tokenPrefix: 'cfoci_efgh', kind: 'static' as const, scope: 'full' as const,
+        accountIds: ['acc-1'], clientId: '', expiresAt: '2026-12-01T00:00:00Z', revokedAt: null,
+        lastUsedAt: null, lastUsedIp: '', createdBy: 'admin', createdAt: '2026-11-01T00:00:00Z', active: false
+      },
+      {
+        id: 't3', name: 'Claude Web', tokenPrefix: 'cfoci_oat1', kind: 'oauth' as const, scope: 'read' as const,
+        accountIds: [], clientId: 'claude-web', expiresAt: null, revokedAt: null,
+        lastUsedAt: '2026-12-20T12:00:00Z', lastUsedIp: '198.51.100.10', createdBy: 'admin', createdAt: '2026-12-10T00:00:00Z', active: true
+      },
+      {
+        id: 't4', name: 'Revoked OAuth', tokenPrefix: 'cfoci_oat2', kind: 'oauth' as const, scope: 'full' as const,
+        accountIds: [], clientId: 'gemini-web', expiresAt: null, revokedAt: '2026-12-19T00:00:00Z',
+        lastUsedAt: null, lastUsedIp: '', createdBy: 'admin', createdAt: '2026-12-05T00:00:00Z', active: false
+      }
+    ]
+
+    const part = partitionTokens(sampleTokens, nowMs)
+    assert.equal(part.staticTokens.length, 2)
+    assert.equal(part.oauthTokens.length, 2)
+    assert.equal(part.activeStaticCount, 1)
+    assert.equal(part.activeOauthCount, 1)
+    assert.equal(part.activeTotalCount, 2)
+
+    assert.equal(formatTokenStatus(sampleTokens[0]!, 'zh-CN', nowMs).key, 'active')
+    assert.equal(formatTokenStatus(sampleTokens[1]!, 'zh-CN', nowMs).key, 'expired')
+    assert.equal(formatTokenStatus(sampleTokens[3]!, 'en', nowMs).key, 'revoked')
+  })
+
+  it('generates strictly sanitized MCP / IDE / stdio / uTools / OpenAPI snippets and groups tools', () => {
+    assert.equal(normalizeOriginForSnippet('https://oci.example.com/'), DEFAULT_EXAMPLE_ORIGIN)
+    assert.equal(normalizeOriginForSnippet('invalid-url'), DEFAULT_EXAMPLE_ORIGIN)
+
+    const httpJson = buildMcpHttpSnippet()
+    assert.ok(httpJson.includes('https://oci.example.com/mcp'))
+    assert.ok(httpJson.includes(DEMO_TOKEN_PLACEHOLDER))
+
+    const stdioSingle = buildMcpStdioSingleSnippet()
+    assert.ok(stdioSingle.includes('scripts/mcp-stdio-bridge.mjs'))
+    assert.ok(stdioSingle.includes('CFOCI_URL'))
+    assert.ok(stdioSingle.includes(DEMO_TOKEN_PLACEHOLDER))
+
+    const stdioMulti = buildMcpStdioMultiSnippet()
+    assert.ok(stdioMulti.includes('CFOCI_SITES'))
+    assert.ok(stdioMulti.includes('oci-lab.example.com'))
+
+    const utoolsJson = buildUtoolsConfigSnippet()
+    assert.ok(utoolsJson.includes('/api/v1/me'))
+    assert.ok(utoolsJson.includes('X-CFOCI-Token-Scope'))
+
+    const curlText = buildOpenApiCurlSnippet()
+    assert.ok(curlText.includes('/api/v1/openapi.json'))
+    assert.ok(curlText.includes('X-API-Key'))
+
+    const grouped = groupMcpTools([
+      { name: 'cfoci_get_overview', scope: 'mcp:read', description: 'Overview' },
+      { name: 'cfoci_instance_power_action', scope: 'mcp:full', description: 'Power' }
+    ])
+    assert.equal(grouped.readTools.length, 1)
+    assert.equal(grouped.fullTools.length, 1)
+  })
+
+  it('translates all Wave 4 audit action keys, actor_kind labels, and 403 credential isolation message', async () => {
+    const wave4AuditKeys = [
+      'passkey_login',
+      'passkey_register',
+      'passkey_delete',
+      'api_token_create',
+      'api_token_revoke',
+      'oauth_authorize',
+      'oauth_token_issue',
+      'oauth_token_revoke',
+      'mcp_tool_call',
+      'api_v1_write'
+    ]
+
+    setLocale('zh-CN')
+    for (const key of wave4AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `zh-CN Wave 4 audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `zh-CN Wave 4 audit key ${key} must not leak raw underscore`)
+    }
+    assert.equal(actorKindLabel('api_token'), 'API 令牌')
+    assert.equal(actorKindLabel('oauth'), 'OAuth 2.1')
+    assert.equal(actorKindLabel('passkey'), 'Passkey')
+    assert.ok(resolveSecurityErrorMessage('credential_modification_forbidden')?.includes('403'))
+
+    setLocale('en')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    for (const key of wave4AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `en Wave 4 audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `en Wave 4 audit key ${key} must not leak raw underscore`)
+    }
+    assert.equal(actorKindLabel('api_token'), 'API Token')
+    assert.equal(actorKindLabel('oauth'), 'OAuth 2.1')
+    assert.equal(actorKindLabel('passkey'), 'Passkey')
+    assert.ok(resolveSecurityErrorMessage('credential_modification_forbidden')?.includes('403'))
+
+    setLocale('zh-CN')
+  })
+})
+
 describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i18n', () => {
   it('evaluates terminal master switch gate, SSH form validation, Cloud Shell URL, and WS frame codec', () => {
     const locked = evaluateTerminalGate({ websshEnabled: false, activeSshSessions: 0, activeVncSessions: 0 }, 'zh-CN')
@@ -1425,5 +1637,199 @@ describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i
     assert.equal(legacyStr.isStructured, false)
     assert.equal(legacyStr.key, 'legacy conflict text')
     assert.equal(formatBackupConflictAction('overwrite', 'en').label, 'Overwrite')
+  })
+})
+
+describe('Wave 4: WebAuthn Passkey, API/MCP/OAuth 2.1 Console, Sanitized Snippets & Audit i18n', () => {
+  it('unwraps both { publicKey } wrapper and flat WebAuthn challenge options safely', () => {
+    const wrapped = {
+      publicKey: {
+        challenge: 'demo-challenge-b64url',
+        rpId: 'oci.example.com',
+        userVerification: 'preferred'
+      }
+    }
+    const unwrapped = unwrapWebAuthnOptions(wrapped)
+    assert.equal(unwrapped.challenge, 'demo-challenge-b64url')
+    assert.equal(unwrapped.rpId, 'oci.example.com')
+
+    const flat = {
+      challenge: 'flat-challenge-b64url',
+      timeout: 60000
+    }
+    assert.deepEqual(unwrapWebAuthnOptions(flat), flat)
+    assert.throws(() => unwrapWebAuthnOptions(null))
+    assert.throws(() => unwrapWebAuthnOptions([]))
+  })
+
+  it('evaluates browser WebAuthn support and produces lock reasons for non-secure or unsupported browsers', () => {
+    const insecure = isPasskeySupported({
+      isSecureContext: false,
+      PublicKeyCredential: function PublicKeyCredential() {},
+      credentials: { create: () => {}, get: () => {} }
+    }, 'zh-CN')
+    assert.equal(insecure.supported, false)
+    assert.ok(insecure.reason.includes('HTTPS'))
+
+    const noApi = isPasskeySupported({
+      isSecureContext: true,
+      PublicKeyCredential: undefined,
+      credentials: null
+    }, 'en')
+    assert.equal(noApi.supported, false)
+    assert.ok(noApi.reason.includes('PublicKeyCredential'))
+
+    const ok = isPasskeySupported({
+      isSecureContext: true,
+      PublicKeyCredential: function PublicKeyCredential() {},
+      credentials: { create: () => {}, get: () => {} }
+    }, 'zh-CN')
+    assert.equal(ok.supported, true)
+    assert.equal(ok.reason, '')
+
+    const cancelled = mapPasskeyError({ name: 'NotAllowedError' }, 'ceremony', 'zh-CN')
+    assert.equal(cancelled.cancelled, true)
+    assert.ok(cancelled.message.includes('取消'))
+
+    const dup = mapPasskeyError({ name: 'InvalidStateError' }, 'ceremony', 'en')
+    assert.equal(dup.cancelled, false)
+    assert.ok(dup.message.includes('already registered'))
+
+    const originErr = mapPasskeyError({ name: 'SecurityError' }, 'ceremony', 'zh-CN')
+    assert.equal(originErr.cancelled, false)
+    assert.ok(originErr.message.includes('RP ID'))
+
+    assert.equal(formatPasskeyTransport('internal', 'zh-CN'), '本机生物识别')
+    assert.equal(formatPasskeyTransport('hybrid', 'en'), 'Hybrid')
+    assert.equal(formatPasskeyTransport('usb', 'zh-CN'), 'USB 安全密钥')
+  })
+
+  it('validates API token issuance forms and partitions static vs oauth tokens accurately', () => {
+    assert.equal(validateIssueTokenForm({ name: '   ', scope: 'read', accountIds: [], expiresInDays: 90 }, 'zh-CN').valid, false)
+    assert.equal(validateIssueTokenForm({ name: 'a'.repeat(65), scope: 'read', accountIds: [], expiresInDays: 90 }, 'en').valid, false)
+    assert.equal(validateIssueTokenForm({ name: 'IDE', scope: 'read', accountIds: [], expiresInDays: -1 }, 'zh-CN').valid, false)
+    assert.equal(validateIssueTokenForm({ name: 'IDE', scope: 'read', accountIds: [], expiresInDays: 3.5 }, 'en').valid, false)
+
+    const valid = validateIssueTokenForm({
+      name: '  Cursor IDE  ',
+      scope: 'full',
+      accountIds: ['acc-1', 'acc-1', 'acc-2'],
+      expiresInDays: 90
+    }, 'zh-CN')
+    assert.equal(valid.valid, true)
+    assert.deepEqual(valid.payload, {
+      name: 'Cursor IDE',
+      scope: 'full',
+      accountIds: ['acc-1', 'acc-2'],
+      expiresInDays: 90
+    })
+
+    const nowMs = Date.parse('2026-12-21T00:00:00Z')
+    const sampleTokens = [
+      {
+        id: 't1', name: 'IDE', tokenPrefix: 'cfoci_abcd', kind: 'static' as const, scope: 'read' as const,
+        accountIds: [], clientId: '', expiresAt: '2027-01-01T00:00:00Z', revokedAt: null,
+        lastUsedAt: null, lastUsedIp: '', createdBy: 'admin', createdAt: '2026-12-01T00:00:00Z', active: true
+      },
+      {
+        id: 't2', name: 'Expired Static', tokenPrefix: 'cfoci_efgh', kind: 'static' as const, scope: 'full' as const,
+        accountIds: ['acc-1'], clientId: '', expiresAt: '2026-12-01T00:00:00Z', revokedAt: null,
+        lastUsedAt: null, lastUsedIp: '', createdBy: 'admin', createdAt: '2026-11-01T00:00:00Z', active: false
+      },
+      {
+        id: 't3', name: 'Claude Web', tokenPrefix: 'cfoci_oat1', kind: 'oauth' as const, scope: 'read' as const,
+        accountIds: [], clientId: 'claude-web', expiresAt: null, revokedAt: null,
+        lastUsedAt: '2026-12-20T12:00:00Z', lastUsedIp: '198.51.100.10', createdBy: 'admin', createdAt: '2026-12-10T00:00:00Z', active: true
+      },
+      {
+        id: 't4', name: 'Revoked OAuth', tokenPrefix: 'cfoci_oat2', kind: 'oauth' as const, scope: 'full' as const,
+        accountIds: [], clientId: 'gemini-web', expiresAt: null, revokedAt: '2026-12-19T00:00:00Z',
+        lastUsedAt: null, lastUsedIp: '', createdBy: 'admin', createdAt: '2026-12-05T00:00:00Z', active: false
+      }
+    ]
+
+    const part = partitionTokens(sampleTokens, nowMs)
+    assert.equal(part.staticTokens.length, 2)
+    assert.equal(part.oauthTokens.length, 2)
+    assert.equal(part.activeStaticCount, 1)
+    assert.equal(part.activeOauthCount, 1)
+    assert.equal(part.activeTotalCount, 2)
+
+    assert.equal(formatTokenStatus(sampleTokens[0]!, 'zh-CN', nowMs).key, 'active')
+    assert.equal(formatTokenStatus(sampleTokens[1]!, 'zh-CN', nowMs).key, 'expired')
+    assert.equal(formatTokenStatus(sampleTokens[3]!, 'en', nowMs).key, 'revoked')
+  })
+
+  it('generates strictly sanitized MCP / IDE / stdio / uTools / OpenAPI snippets and groups tools', () => {
+    assert.equal(normalizeOriginForSnippet('https://oci.example.com/'), DEFAULT_EXAMPLE_ORIGIN)
+    assert.equal(normalizeOriginForSnippet('invalid-url'), DEFAULT_EXAMPLE_ORIGIN)
+
+    const httpJson = buildMcpHttpSnippet()
+    assert.ok(httpJson.includes('https://oci.example.com/mcp'))
+    assert.ok(httpJson.includes(DEMO_TOKEN_PLACEHOLDER))
+
+    const stdioSingle = buildMcpStdioSingleSnippet()
+    assert.ok(stdioSingle.includes('scripts/mcp-stdio-bridge.mjs'))
+    assert.ok(stdioSingle.includes('CFOCI_URL'))
+    assert.ok(stdioSingle.includes(DEMO_TOKEN_PLACEHOLDER))
+
+    const stdioMulti = buildMcpStdioMultiSnippet()
+    assert.ok(stdioMulti.includes('CFOCI_SITES'))
+    assert.ok(stdioMulti.includes('oci-lab.example.com'))
+
+    const utoolsJson = buildUtoolsConfigSnippet()
+    assert.ok(utoolsJson.includes('/api/v1/me'))
+    assert.ok(utoolsJson.includes('X-CFOCI-Token-Scope'))
+
+    const curlText = buildOpenApiCurlSnippet()
+    assert.ok(curlText.includes('/api/v1/openapi.json'))
+    assert.ok(curlText.includes('X-API-Key'))
+
+    const grouped = groupMcpTools([
+      { name: 'cfoci_get_overview', scope: 'mcp:read', description: 'Overview' },
+      { name: 'cfoci_instance_power_action', scope: 'mcp:full', description: 'Power' }
+    ])
+    assert.equal(grouped.readTools.length, 1)
+    assert.equal(grouped.fullTools.length, 1)
+  })
+
+  it('translates all Wave 4 audit action keys, actor_kind labels, and 403 credential isolation message', async () => {
+    const wave4AuditKeys = [
+      'passkey_login',
+      'passkey_register',
+      'passkey_delete',
+      'api_token_create',
+      'api_token_revoke',
+      'oauth_authorize',
+      'oauth_token_issue',
+      'oauth_token_revoke',
+      'mcp_tool_call',
+      'api_v1_write'
+    ]
+
+    setLocale('zh-CN')
+    for (const key of wave4AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `zh-CN Wave 4 audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `zh-CN Wave 4 audit key ${key} must not leak raw underscore`)
+    }
+    assert.equal(actorKindLabel('api_token'), 'API 令牌')
+    assert.equal(actorKindLabel('oauth'), 'OAuth 2.1')
+    assert.equal(actorKindLabel('passkey'), 'Passkey')
+    assert.ok(resolveSecurityErrorMessage('credential_modification_forbidden')?.includes('403'))
+
+    setLocale('en')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    for (const key of wave4AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `en Wave 4 audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `en Wave 4 audit key ${key} must not leak raw underscore`)
+    }
+    assert.equal(actorKindLabel('api_token'), 'API Token')
+    assert.equal(actorKindLabel('oauth'), 'OAuth 2.1')
+    assert.equal(actorKindLabel('passkey'), 'Passkey')
+    assert.ok(resolveSecurityErrorMessage('credential_modification_forbidden')?.includes('403'))
+
+    setLocale('zh-CN')
   })
 })

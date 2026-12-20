@@ -84,6 +84,11 @@ export function resolveSecurityErrorMessage(code?: string, fallback?: string): s
       ? 'Free Network Load Balancer quota in this region is already exhausted. Confirm paid fallback explicitly if you still want to create one.'
       : '当前区域的免费网络负载均衡器（NLB）配额已用尽，继续创建可能产生费用；如需强行创建请显式勾选并二次确认。'
   }
+  if (code === 'credential_modification_forbidden') {
+    return isEn
+      ? 'Action blocked (403): API and OAuth tokens cannot modify admin passwords, Passkeys, tokens, or restore system backups.'
+      : '操作已硬拦截（403）：API / OAuth 令牌禁止修改管理员密码、管理 Passkey/Token 或执行系统恢复。'
+  }
   return fallback || null
 }
 

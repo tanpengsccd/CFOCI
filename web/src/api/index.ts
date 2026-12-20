@@ -945,3 +945,52 @@ export const backup = {
   importEncrypted: (body: D.BackupImportInput) =>
     http.post<D.BackupImportResultDTO>('/api/backup/import', body)
 }
+
+/* ---------- Wave 4: WebAuthn Passkey ---------- */
+
+export const passkeys = {
+  status: () => http.get<D.PasskeyStatusDTO>('/api/auth/passkey/status'),
+
+  loginOptions: () => http.post<D.PasskeyChallengeOptionsDTO>('/api/auth/passkey/login/options'),
+
+  loginVerify: (challengeId: string, credential: unknown) =>
+    http.post<D.PasskeyLoginVerifyResultDTO>('/api/auth/passkey/login/verify', { challengeId, credential }),
+
+  list: () => http.get<{ items: D.PasskeyCredentialDTO[] }>('/api/passkeys'),
+
+  registerOptions: (adminPassword: string) =>
+    http.post<D.PasskeyChallengeOptionsDTO>('/api/passkeys/register/options', {
+      admin_password: adminPassword
+    }),
+
+  registerVerify: (body: {
+    challengeId: string
+    name: string
+    credential: unknown
+    admin_password: string
+  }) => http.post<{ item: D.PasskeyCredentialDTO }>('/api/passkeys/register/verify', body),
+
+  rename: (id: string, name: string) =>
+    http.patch<{ item: D.PasskeyCredentialDTO }>(`/api/passkeys/${encodeURIComponent(id)}`, { name }),
+
+  remove: (id: string, adminPassword: string) =>
+    http.del<{ ok: boolean }>(`/api/passkeys/${encodeURIComponent(id)}`, {
+      body: { admin_password: adminPassword }
+    })
+}
+
+/* ---------- Wave 4: API Token & /api-mcp 控制台 ---------- */
+
+export const apiMcp = {
+  listTokens: () => http.get<{ items: D.ApiTokenDTO[] }>('/api/tokens'),
+
+  createToken: (body: D.CreateApiTokenInput) =>
+    http.post<D.CreateApiTokenResultDTO>('/api/tokens', body),
+
+  revokeToken: (id: string, adminPassword: string) =>
+    http.del<{ ok: boolean }>(`/api/tokens/${encodeURIComponent(id)}`, {
+      body: { admin_password: adminPassword }
+    }),
+
+  info: () => http.get<D.ApiMcpInfoDTO>('/api/api-mcp/info')
+}
