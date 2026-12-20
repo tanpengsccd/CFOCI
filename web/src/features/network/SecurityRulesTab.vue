@@ -27,6 +27,8 @@ import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu, { type SelectGroup } from '@/components/SelectMenu.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
+import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import { listKey, type Located, type NetworkWorkspace } from './useNetworkWorkspace'
 
 const props = defineProps<{ ws: NetworkWorkspace }>()
@@ -152,13 +154,10 @@ const manual = reactive({
   description: ''
 })
 
-const DIRECTION_GROUPS = computed<SelectGroup[]>(() => [{
-  label: '',
-  options: [
-    { value: 'ingress', label: t.networkPage.dir.ingress },
-    { value: 'egress', label: t.networkPage.dir.egress }
-  ]
-}])
+const DIRECTION_OPTIONS = computed(() => [
+  { value: 'ingress', label: t.networkPage.dir.ingress },
+  { value: 'egress', label: t.networkPage.dir.egress }
+])
 
 const manualHasPorts = computed(() => manual.protocol === '6' || manual.protocol === '17')
 
@@ -280,9 +279,12 @@ function removeRule(row: RuleRow) {
       <div class="manual">
         <div class="field">
           <span class="lbl">{{ t.networkPage.direction }}</span>
-          <SelectMenu :model-value="manual.direction" :groups="DIRECTION_GROUPS" :min-width="120"
-                      :aria-label="t.networkPage.ruleDirection"
-                      @update:model-value="manual.direction = $event as RuleDirection" />
+          <SegmentedControl
+            :model-value="manual.direction"
+            :options="DIRECTION_OPTIONS"
+            :aria-label="t.networkPage.ruleDirection"
+            @update:model-value="manual.direction = $event as RuleDirection"
+          />
         </div>
         <div class="field">
           <span class="lbl">{{ t.networkPage.protocol }}</span>
@@ -290,14 +292,19 @@ function removeRule(row: RuleRow) {
                       :aria-label="t.networkPage.ruleProtocol" />
         </div>
         <div class="field">
-          <label for="rule-cidr">{{ manual.direction === 'egress' ? t.networkPage.targetCidr : t.networkPage.sourceCidr }}</label>
+          <div class="flex items-center gap-1">
+            <label for="rule-cidr">{{ manual.direction === 'egress' ? t.networkPage.targetCidr : t.networkPage.sourceCidr }}</label>
+            <FieldHelpTip :text="t.networkPage.cidrFormat" />
+          </div>
           <input id="rule-cidr" v-model="manual.cidr" class="input mono" placeholder="0.0.0.0/0" />
         </div>
-        <div class="field">
-          <label for="rule-ports">{{ t.networkPage.ports }}</label>
+        <div v-if="manualHasPorts" class="field">
+          <div class="flex items-center gap-1">
+            <label for="rule-ports">{{ t.networkPage.ports }}</label>
+            <FieldHelpTip :text="t.networkPage.portFormat" />
+          </div>
           <input id="rule-ports" v-model="manual.ports" class="input mono"
-                 :disabled="!manualHasPorts"
-                 :placeholder="manualHasPorts ? t.networkPage.portsPlaceholder : t.networkPage.noPorts" />
+                 :placeholder="t.networkPage.portsPlaceholder" />
         </div>
         <div class="field manual-desc">
           <label for="rule-desc">{{ t.networkPage.description }}</label>

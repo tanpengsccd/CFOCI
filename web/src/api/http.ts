@@ -79,6 +79,11 @@ export function resolveSecurityErrorMessage(code?: string, fallback?: string): s
       ? 'Administrator password is incorrect. Please try again.'
       : '管理员密码校验失败，请重新输入当前登录密码。'
   }
+  if (code === 'nlb_free_quota_exceeded') {
+    return isEn
+      ? 'Free Network Load Balancer quota in this region is already exhausted. Confirm paid fallback explicitly if you still want to create one.'
+      : '当前区域的免费网络负载均衡器（NLB）配额已用尽，继续创建可能产生费用；如需强行创建请显式勾选并二次确认。'
+  }
   return fallback || null
 }
 

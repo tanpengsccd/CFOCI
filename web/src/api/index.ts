@@ -440,7 +440,19 @@ export const network = {
   ensure: (accountId: string, region?: string, ipv6 = false) =>
     http.post<D.JobAcceptedDTO>('/api/network/ensure', undefined, {
       query: { accountId, region, ipv6: ipv6 ? 'true' : undefined }
-    })
+    }),
+
+  deleteVcn: (accountId: string, vcnId: string, region: string) =>
+    http.del<{ ok: boolean; notice?: string }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/vcns/${encodeURIComponent(vcnId)}`,
+      { query: { region } }
+    ),
+
+  deleteSubnet: (accountId: string, subnetId: string, region: string) =>
+    http.del<{ ok: boolean; notice?: string }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/subnets/${encodeURIComponent(subnetId)}`,
+      { query: { region } }
+    )
 }
 
 /* ---------- 存储 ---------- */
@@ -525,6 +537,9 @@ export const hunt = {
 
   create: (input: D.CreateHuntInput) =>
     http.post<{ task: D.HuntTaskDTO; notice: string }>('/api/hunt', input),
+
+  batchCreate: (items: D.CreateHuntInput[]) =>
+    http.post<D.BatchHuntResultDTO>('/api/hunt/batch', { items }),
 
   pause: (id: string) => http.post<{ task: D.HuntTaskDTO }>(`/api/hunt/${id}/pause`),
   resume: (id: string) => http.post<{ task: D.HuntTaskDTO }>(`/api/hunt/${id}/resume`),
@@ -645,4 +660,137 @@ export const passwordPolicy = {
   set: (accountId: string, input: { days?: number | null; disable?: boolean }) =>
     http.patch<D.PasswordPolicyResultDTO>(
       `/api/accounts/${accountId}/password-policy`, input)
+}
+
+/* ---------- Wave 2: Cloudflare 凭据体检与 DNS 管理 ---------- */
+
+export const cloudflare = {
+  status: () => http.get<D.CloudflareStatusDTO>('/api/cloudflare/status'),
+
+  updateConfig: (input: D.CloudflareConfigInput) =>
+    http.put<D.CloudflareStatusDTO>('/api/cloudflare/config', input),
+
+  check: (apiToken?: string) =>
+    http.post<D.CloudflareStatusDTO>(
+      '/api/cloudflare/check',
+      apiToken?.trim() ? { apiToken: apiToken.trim() } : {}
+    ),
+
+  zones: () => http.get<{ items: D.CloudflareZoneDTO[] }>('/api/cloudflare/zones'),
+
+  records: (zoneId: string, query: { type?: string; name?: string } = {}) =>
+    http.get<{ items: D.CloudflareDnsRecordDTO[] }>(
+      `/api/cloudflare/zones/${encodeURIComponent(zoneId)}/records`,
+      { query }
+    ),
+
+  createRecord: (zoneId: string, body: D.CloudflareDnsRecordInput) =>
+    http.post<D.CloudflareDnsRecordDTO>(
+      `/api/cloudflare/zones/${encodeURIComponent(zoneId)}/records`,
+      body
+    ),
+
+  updateRecord: (zoneId: string, recordId: string, body: D.CloudflareDnsRecordInput) =>
+    http.put<D.CloudflareDnsRecordDTO>(
+      `/api/cloudflare/zones/${encodeURIComponent(zoneId)}/records/${encodeURIComponent(recordId)}`,
+      body
+    ),
+
+  deleteRecord: (zoneId: string, recordId: string) =>
+    http.del<{ ok: boolean }>(
+      `/api/cloudflare/zones/${encodeURIComponent(zoneId)}/records/${encodeURIComponent(recordId)}`
+    ),
+
+  syncDns: (body: D.CloudflareDnsSyncInput) =>
+    http.post<D.CloudflareDnsSyncResultDTO>('/api/cloudflare/dns/sync', body)
+}
+
+/* ---------- Wave 2: OCI CIDR 与自动化任务（按 CIDR 换 IP + 定时升配） ---------- */
+
+export const automation = {
+  ociCidrs: (region: string) =>
+    http.get<D.OciCidrsDTO>('/api/oci-cidrs', { query: { region } }),
+
+  list: (query: { kind?: D.AutomationTaskKind; accountId?: string; state?: string } = {}) =>
+    http.get<{ items: D.AutomationTaskDTO[] }>('/api/automation/tasks', { query }),
+
+  create: (input: D.CreateAutomationTaskInput) =>
+    http.post<D.AutomationTaskDTO | { item?: D.AutomationTaskDTO; task?: D.AutomationTaskDTO }>(
+      '/api/automation/tasks',
+      input
+    ),
+
+  update: (id: string, patch: D.UpdateAutomationTaskInput) =>
+    http.patch<D.AutomationTaskDTO | { item?: D.AutomationTaskDTO; task?: D.AutomationTaskDTO }>(
+      `/api/automation/tasks/${encodeURIComponent(id)}`,
+      patch
+    ),
+
+  runNow: (id: string) =>
+    http.post<{ ok?: boolean; task?: D.AutomationTaskDTO; item?: D.AutomationTaskDTO; message?: string }>(
+      `/api/automation/tasks/${encodeURIComponent(id)}/run`
+    ),
+
+  remove: (id: string) =>
+    http.del<{ ok: boolean }>(`/api/automation/tasks/${encodeURIComponent(id)}`)
+}
+
+/* ---------- Wave 2: AMD 500Mbps NLB 解锁 & 9 步自动救砖 ---------- */
+
+export const instanceOps = {
+  nlb500mStatus: (accountId: string, instanceId: string, region: string) =>
+    http.get<D.Nlb500mStatusDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/nlb-500m`,
+      { query: { region } }
+    ),
+
+  enableNlb500m: (accountId: string, instanceId: string, body: D.EnableNlb500mInput) =>
+    http.post<D.AsyncJobRefDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/nlb-500m/enable`,
+      body
+    ),
+
+  disableNlb500m: (accountId: string, instanceId: string, body: D.DisableNlb500mInput) =>
+    http.post<D.AsyncJobRefDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/nlb-500m/disable`,
+      body
+    ),
+
+  autoRescue: (accountId: string, instanceId: string, body: D.AutoRescueInput) =>
+    http.post<D.AsyncJobRefDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/auto-rescue`,
+      body
+    )
+}
+
+/* ---------- Wave 2: IDCS 身份域管理 ---------- */
+
+export const iam = {
+  users: (accountId: string, region: string) =>
+    http.get<{ items: D.IamUserDTO[]; users?: D.IamUserDTO[] }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/iam/users`,
+      { query: { region } }
+    ),
+
+  userAction: (accountId: string, uid: string, body: D.IamUserActionInput) =>
+    http.post<D.IamUserActionResultDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/iam/users/${encodeURIComponent(uid)}/action`,
+      body
+    ),
+
+  getSettings: (accountId: string, region: string) =>
+    http.get<D.IamSettingsDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/iam/settings`,
+      { query: { region } }
+    ),
+
+  updateSettings: (accountId: string, body: {
+    region: string
+    passwordNeverExpires: boolean
+    alertRecipients: string[]
+  }) =>
+    http.put<D.IamSettingsDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/iam/settings`,
+      body
+    )
 }

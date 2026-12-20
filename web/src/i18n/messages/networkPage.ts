@@ -1,6 +1,6 @@
 /** 网络页：VCN、子网、安全规则、公网 IP、IPv6。 */
 const zh = {
-  tabs: { vcn: 'VCN', subnet: '子网', rules: '安全规则', publicIp: '公网 IP', reservedIp: '预留 IP', ipv6: 'IPv6' } as Record<string, string>,
+  tabs: { vcn: 'VCN', subnet: '子网', rules: '安全规则', publicIp: '公网 IP', reservedIp: '预留 IP', ipv6: 'IPv6', cloudflareDns: 'Cloudflare DNS' } as Record<string, string>,
   pickListFirst: '请先在下方选择要编辑的安全列表',
   appendTo: (alias: string, region: string, name: string) => `追加到 ${alias} · ${region} · ${name}`,
   dir: { ingress: '入站', egress: '出站' },
@@ -202,7 +202,17 @@ const zh = {
   noV6: '尚未启用 IPv6',
   noV6Body: '在实例详情的「网络」页可以为单台实例启用；创建实例时勾选 IPv6 会自动配好整套。',
   colPrefix: '前缀', colAssigned: '已分配子网',
-  countPrefix: (n: number) => `${n} 个`
+  countPrefix: (n: number) => `${n} 个`,
+  deleteVcnTitle: (name: string) => `删除 VCN ${name}`,
+  deleteVcnBody: '删除 VCN 前必须先清理其下的子网、实例与关联网关。删除后不可恢复，确认继续？',
+  deleteVcnLoss: (name: string, cidr: string) => `VCN ${name} (${cidr}) 将被永久删除`,
+  deleteVcnDone: (name: string) => `VCN ${name} 已删除`,
+  deleteVcnFailed: '删除 VCN 失败',
+  deleteSubnetTitle: (name: string) => `删除子网 ${name}`,
+  deleteSubnetBody: '删除子网前需确保其内无运行中的实例或 VNIC。删除后不可恢复，确认继续？',
+  deleteSubnetLoss: (name: string, cidr: string) => `子网 ${name} (${cidr}) 将被永久删除`,
+  deleteSubnetDone: (name: string) => `子网 ${name} 已删除`,
+  deleteSubnetFailed: '删除子网失败'
 }
 
 export type TopicMessages = typeof zh

@@ -30,7 +30,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import QrCode from '@/components/QrCode.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
-import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
+import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
@@ -38,6 +38,7 @@ import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
 const CloudAuditPanel = defineAsyncComponent(() => import('@/components/CloudAuditPanel.vue'))
 const NotificationsView = defineAsyncComponent(() => import('@/views/NotificationsView.vue'))
+const CloudflareSettingsPanel = defineAsyncComponent(() => import('@/features/settings/CloudflareSettingsPanel.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -383,13 +384,7 @@ async function testTier2Now() {
   }
 }
 
-/* ---------- Cloudflare / TG Bot / Backup 就绪态数据 ---------- */
-
-const cfDepChips = computed<DepChipItem[]>(() => [
-  { key: 'cf-token', label: isEn.value ? 'Primary CF Token Not Configured' : '未配置 Cloudflare 主凭据', status: 'missing' },
-  { key: 'cf-dns', label: isEn.value ? 'Zone DNS:Edit' : 'Zone DNS:Edit 权限', status: 'unknown' },
-  { key: 'cf-zone', label: isEn.value ? 'Zone:Read' : 'Zone:Read 权限', status: 'unknown' }
-])
+/* ---------- TG Bot / Backup 就绪态数据 ---------- */
 
 const tgAllowedChats = ref('')
 
@@ -948,49 +943,9 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
           </CollapsibleSection>
         </template>
 
-        <!-- 3. Cloudflare 凭据（Wave 2 就绪） -->
+        <!-- 3. Cloudflare 凭据（Wave 2 全功能落地） -->
         <template v-else-if="section === 'cloudflare'">
-          <SectionCard
-            :title="isEn ? 'Single Primary Cloudflare API Token' : 'Cloudflare 单一主凭据配置'"
-            :note="isEn ? 'One primary token + default zone for DDNS & DNS sync, verified by read-only permission checks' : '极简复用一套主凭据与默认区域，绝不拆分多套冗余 Token'"
-          >
-            <div class="pad space-y-4">
-              <DependencyChips :items="cfDepChips" />
-
-              <LockedControlGuard
-                :locked="true"
-                :reason="isEn
-                  ? 'Cloudflare API v4 read-only permission check backend (cfclient) activates in Wave 2.'
-                  : 'Cloudflare 无副作用多维只读权限体检后端（Wave 2 cfclient）接入完成后即可保存并测通主凭据。'"
-                :action-label="isEn ? 'Open Cloudflare Token Console' : '前往 Cloudflare 生成最小权限 Token'"
-                href="https://dash.cloudflare.com/profile/api-tokens"
-              >
-                <div class="max-w-[34rem] space-y-3">
-                  <div class="field">
-                    <label>{{ isEn ? 'Primary API Token' : 'Cloudflare 主 API Token' }}</label>
-                    <input type="password" class="input mono" placeholder="demo_token_placeholder">
-                  </div>
-                  <div class="field">
-                    <label>{{ isEn ? 'Default Zone ID' : '默认 Zone ID（可选）' }}</label>
-                    <input type="text" class="input mono" placeholder="023e105f4ecef8ad9ca31a8372d0c353">
-                  </div>
-                </div>
-              </LockedControlGuard>
-            </div>
-          </SectionCard>
-
-          <CollapsibleSection
-            id="cf-ddns-dependent-block"
-            :title="isEn ? 'DDNS Auto-Sync Advanced Settings' : 'DDNS 自动同步高阶配置'"
-            :subtitle="isEn ? 'Requires verified Zone:Read + DNS:Edit permissions' : '需先通过 Cloudflare 主凭据权限体检才可展开'"
-            icon="tabler:world-cog"
-            :locked="true"
-            :lock-reason="isEn ? 'Missing verified Cloudflare DNS:Edit permission.' : '尚未检测到有效的 Cloudflare DNS:Edit 权限，已自动锁定展开。'"
-            :dep-chips="cfDepChips"
-            :default-open="false"
-          >
-            <p class="m-0 text-xs text-muted-foreground">DDNS TTL & proxy defaults.</p>
-          </CollapsibleSection>
+          <CloudflareSettingsPanel />
         </template>
 
         <!-- 4. 通知渠道与 TG Bot -->

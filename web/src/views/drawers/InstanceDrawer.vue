@@ -94,7 +94,7 @@ function askTerminate() {
 
       <Transition name="swap" mode="out-in">
         <div :key="active">
-          <InstanceOverviewTab v-if="active === 'overview'" :ctx="ctx" />
+          <InstanceOverviewTab v-if="active === 'overview'" :ctx="ctx" @navigate-tab="tab => active = tab" />
           <InstanceNetworkTab v-else-if="active === 'network'" :ctx="ctx" />
           <InstanceStorageRescueTab v-else-if="active === 'storage'" :ctx="ctx" />
           <InstanceMetricsTab v-else-if="active === 'metrics'" :ctx="ctx" />

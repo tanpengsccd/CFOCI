@@ -92,8 +92,7 @@ export const SETTINGS_SECTIONS: NavLeafItem[] = [
     icon: 'tabler:cloud-lock',
     labelZh: 'Cloudflare 凭据',
     labelEn: 'Cloudflare Credentials',
-    keywords: 'cloudflare cf token zone dns ddns waf 凭据 域名 解析 权限',
-    waveTag: 'W2'
+    keywords: 'cloudflare cf token zone dns ddns waf 凭据 域名 解析 权限'
   },
   {
     id: 'settings-notify',
@@ -219,8 +218,7 @@ export const NAV_TREE: NavNode[] = [
         icon: 'tabler:refresh-dot',
         labelZh: '自动换 IP 与 DDNS',
         labelEn: 'Auto IP Rotate & DDNS',
-        keywords: 'ip rotate cidr ddns cloudflare ephemeral reserved 换ip 动态域名',
-        waveTag: 'W2'
+        keywords: 'ip rotate cidr ddns cloudflare ephemeral reserved 换ip 动态域名'
       },
       {
         id: 'terminal',
@@ -355,7 +353,8 @@ const NETWORK_TAB_LABELS: Record<string, { zh: string; en: string }> = {
   rules: { zh: '安全组规则', en: 'Security Rules' },
   publicIp: { zh: '公网 IP', en: 'Public IPs' },
   reservedIp: { zh: '预留 IP', en: 'Reserved IPs' },
-  ipv6: { zh: 'IPv6 前缀', en: 'IPv6 Prefixes' }
+  ipv6: { zh: 'IPv6 前缀', en: 'IPv6 Prefixes' },
+  cloudflareDns: { zh: 'Cloudflare DNS', en: 'Cloudflare DNS' }
 }
 
 /**

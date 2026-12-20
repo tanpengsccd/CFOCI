@@ -6,8 +6,9 @@
  * 就是这张表——不显示尝试次数、上次的错误和下次的时间，它就是个黑盒，
  * 用户只能反复问"到底在不在跑"，然后去点重启。
  */
-import { t } from '@/i18n'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { Icon } from '@iconify/vue'
+import { locale, t } from '@/i18n'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { shortAd } from '@/lib/adapt'
@@ -19,9 +20,23 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import CheckList from '@/components/CheckList.vue'
 import AccountChip from '@/components/AccountChip.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
-const { accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
+const BatchHuntDrawer = defineAsyncComponent(() => import('@/features/automation/BatchHuntDrawer.vue'))
+const ResizeQueuePanel = defineAsyncComponent(() => import('@/features/automation/ResizeQueuePanel.vue'))
+
+const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
+const isEn = computed(() => locale.value === 'en')
 const secNow = useSecondTicker()
+
+const activeQueue = ref<'hunt' | 'resize'>('hunt')
+const batchOpen = ref(false)
+const resizeRef = ref<{ refresh: () => Promise<void>; openCreate: () => void } | null>(null)
+
+const queueOptions = computed(() => [
+  { value: 'hunt', label: isEn.value ? 'Hunt Tasks' : '定时抢机任务' },
+  { value: 'resize', label: isEn.value ? 'Resize Queue' : '定时升配队列' }
+])
 
 const tasks = ref<HuntTaskDTO[]>([])
 const limits = ref<HuntLimitsDTO | null>(null)
@@ -35,7 +50,15 @@ const loadError = ref('')
 const refreshing = ref(false)
 async function refresh() {
   refreshing.value = true
-  try { await load() } finally { refreshing.value = false }
+  try {
+    if (activeQueue.value === 'resize') {
+      await resizeRef.value?.refresh()
+    } else {
+      await load()
+    }
+  } finally {
+    refreshing.value = false
+  }
 }
 
 async function load() {
@@ -151,13 +174,40 @@ function openInstance(id: string) {
         <button class="btn" :disabled="refreshing" @click="refresh()">
           <span v-if="refreshing" class="btn-spin" aria-hidden="true" />{{ t.common.refresh }}
         </button>
-        <button class="btn btn--primary" @click="openDrawer({ kind: 'create-instance' })">
-          {{ t.overviewHunt.hunt.newTask }}
+        <template v-if="activeQueue === 'hunt'">
+          <button class="btn" :disabled="state.accounts.length === 0" @click="batchOpen = true">
+            <Icon icon="tabler:layers-intersect" width="16" height="16" />
+            <span>{{ isEn ? 'Batch Hunt' : '批量跨账号抢机' }}</span>
+          </button>
+          <button class="btn btn--primary" @click="openDrawer({ kind: 'create-instance' })">
+            {{ t.overviewHunt.hunt.newTask }}
+          </button>
+        </template>
+        <button
+          v-else
+          class="btn btn--primary"
+          :disabled="state.accounts.length === 0"
+          @click="resizeRef?.openCreate()"
+        >
+          <Icon icon="tabler:arrows-maximize" width="16" height="16" />
+          <span>{{ isEn ? 'New Resize Task' : '新建升配任务' }}</span>
         </button>
       </div>
     </header>
     <LoadingBar :active="refreshing" />
 
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <SegmentedControl
+        :model-value="activeQueue"
+        :options="queueOptions"
+        :aria-label="isEn ? 'Automation queue type' : '抢机与升配队列切换'"
+        @update:model-value="v => activeQueue = String(v) as 'hunt' | 'resize'"
+      />
+    </div>
+
+    <ResizeQueuePanel v-if="activeQueue === 'resize'" ref="resizeRef" />
+
+    <template v-else>
     <p v-if="loadError" class="load-err">{{ loadError }}</p>
 
     <!-- 风险必须在页面上，而不是只写在文档里 -->
@@ -230,6 +280,9 @@ function openInstance(id: string) {
         </div>
       </div>
     </SectionCard>
+    </template>
+
+    <BatchHuntDrawer v-if="batchOpen" @close="batchOpen = false" @created="load()" />
   </div>
 </template>
 
