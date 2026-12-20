@@ -492,3 +492,101 @@ func (c *Client) DeleteVolume(ctx context.Context, region, volumeID string) erro
 	}, nil)
 	return err
 }
+
+// BootVolumeBackup 描述一份引导卷备份。
+type BootVolumeBackup struct {
+	ID             string    `json:"id"`
+	BootVolumeID   string    `json:"bootVolumeId"`
+	CompartmentID  string    `json:"compartmentId"`
+	DisplayName    string    `json:"displayName"`
+	LifecycleState string    `json:"lifecycleState"`
+	Type           string    `json:"type"`
+	TimeCreated    time.Time `json:"timeCreated"`
+}
+
+// CreateBootVolumeBackupRequest 是创建引导卷备份的请求体。
+type CreateBootVolumeBackupRequest struct {
+	BootVolumeID string `json:"bootVolumeId"`
+	DisplayName  string `json:"displayName,omitempty"`
+	Type         string `json:"type,omitempty"` // FULL | INCREMENTAL
+}
+
+// CreateBootVolumeBackup 创建引导卷全量/增量备份。
+func (c *Client) CreateBootVolumeBackup(ctx context.Context, region string, req CreateBootVolumeBackupRequest) (*BootVolumeBackup, error) {
+	if req.Type == "" {
+		req.Type = "FULL"
+	}
+	var out BootVolumeBackup
+	_, err := c.Do(ctx, Request{
+		Method:  http.MethodPost,
+		Service: ServiceCore,
+		Path:    "/bootVolumeBackups",
+		Region:  region,
+		Body:    req,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetBootVolumeBackup 查询引导卷备份状态。
+func (c *Client) GetBootVolumeBackup(ctx context.Context, region, backupID string) (*BootVolumeBackup, error) {
+	var out BootVolumeBackup
+	_, err := c.Do(ctx, Request{
+		Method:  http.MethodGet,
+		Service: ServiceCore,
+		Path:    "/bootVolumeBackups/" + url.PathEscape(backupID),
+		Region:  region,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteBootVolumeBackup 删除引导卷备份。
+func (c *Client) DeleteBootVolumeBackup(ctx context.Context, region, backupID string) error {
+	_, err := c.Do(ctx, Request{
+		Method:  http.MethodDelete,
+		Service: ServiceCore,
+		Path:    "/bootVolumeBackups/" + url.PathEscape(backupID),
+		Region:  region,
+	}, nil)
+	return err
+}
+
+// BootVolumeSourceDetails 描述克隆或恢复引导卷时的源对象。
+type BootVolumeSourceDetails struct {
+	Type string `json:"type"` // "bootVolume" | "bootVolumeBackup"
+	ID   string `json:"id"`
+}
+
+// CreateBootVolumeRequest 是创建（或克隆）引导卷的请求体。
+type CreateBootVolumeRequest struct {
+	CompartmentID      string                   `json:"compartmentId"`
+	AvailabilityDomain string                   `json:"availabilityDomain"`
+	DisplayName        string                   `json:"displayName,omitempty"`
+	SizeInGBs          int64                    `json:"sizeInGBs,omitempty"`
+	SourceDetails      *BootVolumeSourceDetails `json:"sourceDetails"`
+}
+
+// CreateBootVolume 创建或从已有引导卷/备份克隆引导卷。
+func (c *Client) CreateBootVolume(ctx context.Context, region string, req CreateBootVolumeRequest) (*BootVolume, error) {
+	if req.CompartmentID == "" {
+		req.CompartmentID = c.creds.TenancyOCID
+	}
+	var out BootVolume
+	_, err := c.Do(ctx, Request{
+		Method:  http.MethodPost,
+		Service: ServiceCore,
+		Path:    "/bootVolumes",
+		Region:  region,
+		Body:    req,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	out.Region = orString(region, c.creds.Region)
+	return &out, nil
+}

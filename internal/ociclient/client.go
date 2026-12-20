@@ -173,10 +173,11 @@ type Request struct {
 	NoThrottleRetry bool
 }
 
-// Response 携带调用方偶尔需要的响应元数据（分页游标、请求 ID、资源版本 ETag）。
+// Response 携带调用方偶尔需要的响应元数据（分页游标、请求 ID、异步工作请求 ID、资源版本 ETag）。
 type Response struct {
-	StatusCode   int
-	OpcRequestID string
+	StatusCode       int
+	OpcRequestID     string
+	OpcWorkRequestID string
 	// NextPage 是分页游标，为空表示已到最后一页。
 	NextPage string
 	// ETag 来自响应头 etag，供后续 PUT 更新携带 If-Match 做乐观并发控制。
@@ -435,10 +436,11 @@ func (c *Client) attemptWithHeaders(ctx context.Context, method, target string, 
 	}
 
 	resp := &Response{
-		StatusCode:   httpResp.StatusCode,
-		OpcRequestID: httpResp.Header.Get("opc-request-id"),
-		NextPage:     httpResp.Header.Get("opc-next-page"),
-		ETag:         httpResp.Header.Get("etag"),
+		StatusCode:       httpResp.StatusCode,
+		OpcRequestID:     httpResp.Header.Get("opc-request-id"),
+		OpcWorkRequestID: httpResp.Header.Get("opc-work-request-id"),
+		NextPage:         httpResp.Header.Get("opc-next-page"),
+		ETag:             httpResp.Header.Get("etag"),
 	}
 
 	if httpResp.StatusCode >= 400 {

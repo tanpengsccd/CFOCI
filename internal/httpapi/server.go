@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"ocicore/internal/auth"
+	"ocicore/internal/autosvc"
 	"ocicore/internal/billingsvc"
 	"ocicore/internal/capacitysvc"
+	"ocicore/internal/cfclient"
 	"ocicore/internal/config"
 	"ocicore/internal/cryptobox"
 	"ocicore/internal/huntsvc"
@@ -67,6 +69,7 @@ type Server struct {
 	resources *resourcesCache
 	notifier  *notify.Dispatcher
 	hunter    *huntsvc.Service
+	auto      *autosvc.Service
 	capacity  *capacitysvc.Service
 	billing   *billingsvc.Service
 	jobs      *jobsvc.Service
@@ -83,8 +86,13 @@ type Server struct {
 	// sseHeartbeat 覆盖默认的 25 秒 SSE 心跳与会话复核周期，仅用于单元测试加速。
 	sseHeartbeat time.Duration
 
-	// testClientFor 仅用于单元测试替换 OCI 客户端工厂，生产环境恒为 nil。
-	testClientFor func(context.Context, *store.Account) (*ociclient.Client, error)
+	// 以下钩子仅用于单元测试替换外部端点与轮询间隔，生产环境恒为零值。
+	testClientFor      func(context.Context, *store.Account) (*ociclient.Client, error)
+	cfBaseURL          string
+	cfHTTPClient       *http.Client
+	nlbPollInterval    time.Duration
+	rescuePollInterval time.Duration
+	rescueInitWait     time.Duration
 }
 
 // New 构造服务并注册全部路由。
@@ -129,6 +137,33 @@ func New(deps Deps) *Server {
 		Conns:    s.conns,
 		OnLaunch: s.onHuntLaunched,
 		OnEvent:  s.onHuntEvent,
+	})
+	s.auto = autosvc.New(autosvc.Deps{
+		Store:    s.st,
+		Conns:    s.conns,
+		Notifier: s.notifier,
+		DNSSync: autosvc.DNSSyncFunc(func(ctx context.Context, req cfclient.SyncDNSRequest) (*cfclient.SyncDNSResult, error) {
+			client, _, err := s.savedCFClient(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return client.SyncDNSRecord(ctx, req)
+		}),
+		ClientFor: func(ctx context.Context, accountID string) (*ociclient.Client, *store.Account, error) {
+			acc, err := s.st.GetAccount(ctx, accountID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if s.testClientFor != nil {
+				c, err := s.testClientFor(ctx, acc)
+				return c, acc, err
+			}
+			c, err := s.conns.For(ctx, acc)
+			return c, acc, err
+		},
+		OnInstanceMutated: func(ctx context.Context, instanceID, accountID string) {
+			s.refreshInstanceAfterIPMutation(ctx, instanceID, accountID)
+		},
 	})
 	s.initSetupToken()
 	s.routes()
@@ -299,6 +334,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/network/subnets", s.requireAuth(s.handleListSubnets))
 	s.mux.HandleFunc("GET /api/network/security-lists", s.requireAuth(s.handleListSecurityLists))
 	s.mux.HandleFunc("PUT /api/network/security-lists/{id}", s.guard(s.requireAuth(s.danger(s.handleUpdateSecurityList))))
+	s.mux.HandleFunc("DELETE /api/accounts/{id}/vcns/{vcnId}", s.guard(s.requireAuth(s.danger(s.handleDeleteVcn))))
+	s.mux.HandleFunc("DELETE /api/accounts/{id}/subnets/{subnetId}", s.guard(s.requireAuth(s.danger(s.handleDeleteSubnet))))
+	s.mux.HandleFunc("POST /api/accounts/{id}/security-lists/{listId}/rules", s.guard(s.requireAuth(s.danger(s.handleAddSecurityListRule))))
+	s.mux.HandleFunc("DELETE /api/accounts/{id}/security-lists/{listId}/rules", s.guard(s.requireAuth(s.danger(s.handleDeleteSecurityListRule))))
 	s.mux.HandleFunc("GET /api/network/rule-templates", s.requireAuth(s.handleRuleTemplates))
 	s.mux.HandleFunc("GET /api/network/public-ips", s.requireAuth(s.handleListPublicIPs))
 	s.mux.HandleFunc("POST /api/network/reserved-ips", s.guard(s.requireAuth(s.handleCreateReservedIP)))
@@ -341,8 +380,42 @@ func (s *Server) routes() {
 	// 属于需要二次确认的操作，和普通只读接口不是一个量级。
 	s.mux.HandleFunc("GET /api/hunt", s.requireAuth(s.handleListHuntTasks))
 	s.mux.HandleFunc("POST /api/hunt", s.guard(s.requireAuth(s.danger(s.handleCreateHuntTask))))
+	s.mux.HandleFunc("POST /api/hunt/batch", s.guard(s.requireAuth(s.danger(s.handleBatchCreateHuntTasks))))
 	s.mux.HandleFunc("POST /api/hunt/{id}/{action}", s.guard(s.requireAuth(s.handleSetHuntState)))
 	s.mux.HandleFunc("DELETE /api/hunt/{id}", s.guard(s.requireAuth(s.danger(s.handleDeleteHuntTask))))
+
+	// Cloudflare 单一主凭据、无副作用多维权限体检与 DNS 同步。
+	s.mux.HandleFunc("GET /api/cloudflare/status", s.requireAuth(s.handleCFStatus))
+	s.mux.HandleFunc("PUT /api/cloudflare/config", s.guard(s.requireAuth(s.handleUpdateCFConfig)))
+	s.mux.HandleFunc("POST /api/cloudflare/check", s.guard(s.requireAuth(s.handleCFCheck)))
+	s.mux.HandleFunc("GET /api/cloudflare/zones", s.requireAuth(s.handleCFListZones))
+	s.mux.HandleFunc("GET /api/cloudflare/zones/{zoneId}/records", s.requireAuth(s.handleCFListRecords))
+	s.mux.HandleFunc("POST /api/cloudflare/zones/{zoneId}/records", s.guard(s.requireAuth(s.handleCFCreateRecord)))
+	s.mux.HandleFunc("PUT /api/cloudflare/zones/{zoneId}/records/{recordId}", s.guard(s.requireAuth(s.handleCFUpdateRecord)))
+	s.mux.HandleFunc("DELETE /api/cloudflare/zones/{zoneId}/records/{recordId}", s.guard(s.requireAuth(s.danger(s.handleCFDeleteRecord))))
+	s.mux.HandleFunc("POST /api/cloudflare/dns/sync", s.guard(s.requireAuth(s.handleCFDNSSync)))
+
+	// OCI 公网 CIDR 段库与自动化任务（按 CIDR 换 IP / 定时升配）。
+	s.mux.HandleFunc("GET /api/oci-cidrs", s.requireAuth(s.handleOCICIDRs))
+	s.mux.HandleFunc("GET /api/automation/tasks", s.requireAuth(s.handleListAutomationTasks))
+	s.mux.HandleFunc("POST /api/automation/tasks", s.guard(s.requireAuth(s.handleCreateAutomationTask)))
+	s.mux.HandleFunc("PATCH /api/automation/tasks/{id}", s.guard(s.requireAuth(s.handleUpdateAutomationTask)))
+	s.mux.HandleFunc("POST /api/automation/tasks/{id}/run", s.guard(s.requireAuth(s.handleRunAutomationTask)))
+	s.mux.HandleFunc("DELETE /api/automation/tasks/{id}", s.guard(s.requireAuth(s.danger(s.handleDeleteAutomationTask))))
+
+	// 免费 AMD 500Mbps 解锁（NLB）。
+	s.mux.HandleFunc("GET /api/accounts/{id}/instances/{instanceId}/nlb-500m", s.requireAuth(s.handleGetNLB500M))
+	s.mux.HandleFunc("POST /api/accounts/{id}/instances/{instanceId}/nlb-500m/enable", s.guard(s.requireAuth(s.danger(s.handleEnableNLB500M))))
+	s.mux.HandleFunc("POST /api/accounts/{id}/instances/{instanceId}/nlb-500m/disable", s.guard(s.requireAuth(s.danger(s.handleDisableNLB500M))))
+
+	// 一键自动救砖 / 缩小硬盘 9 步状态机。
+	s.mux.HandleFunc("POST /api/accounts/{id}/instances/{instanceId}/auto-rescue", s.guard(s.requireAuth(s.danger(s.handleAutoRescue))))
+
+	// IDCS 身份域用户管理与租户设置。
+	s.mux.HandleFunc("GET /api/accounts/{id}/iam/users", s.requireAuth(s.handleListIAMUsers))
+	s.mux.HandleFunc("POST /api/accounts/{id}/iam/users/{uid}/action", s.guard(s.requireAuth(s.danger(s.handleIAMUserAction))))
+	s.mux.HandleFunc("GET /api/accounts/{id}/iam/settings", s.requireAuth(s.handleGetIAMSettings))
+	s.mux.HandleFunc("PUT /api/accounts/{id}/iam/settings", s.guard(s.requireAuth(s.danger(s.handleUpdateIAMSettings))))
 
 	// 容量监控。探测与增删监控项均为 POST 写/触发动作，一律走 guard 防跨站触发。
 	s.mux.HandleFunc("GET /api/capacity", s.requireAuth(s.handleListCapacityWatches))

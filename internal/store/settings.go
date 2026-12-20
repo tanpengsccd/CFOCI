@@ -22,6 +22,9 @@ const (
 	SettingAuditRetentionDays   = "audit.retention_days"
 	SettingLanguage             = "ui.language"
 	SettingAdminActionDelaySecs = "security.admin_action_delay_secs"
+	SettingCFAPITokenEnc        = "cf.api_token_enc"
+	SettingCFDefaultZoneID      = "cf.default_zone_id"
+	SettingCFPermSnapshot       = "cf.perm_snapshot"
 
 	DefaultAdminActionDelaySecs = 10
 	MinAdminActionDelaySecs     = 0
@@ -310,6 +313,83 @@ func (s *Store) SetSettingJSON(ctx context.Context, key string, value any) error
 		key, string(data), nowUnix())
 	if err != nil {
 		return fmt.Errorf("store: 写入设置失败: %w", err)
+	}
+	return nil
+}
+
+// GetSetting 读取一个明文字符串设置项。
+func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error) {
+	var value string
+	err := s.reader().QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("store: 读取设置 %s 失败: %w", key, err)
+	}
+	return value, true, nil
+}
+
+// SetSetting 写入一个字符串设置项。
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, nowUnix())
+	if err != nil {
+		return fmt.Errorf("store: 写入设置 %s 失败: %w", key, err)
+	}
+	return nil
+}
+
+// DeleteSetting 删除指定设置项。
+func (s *Store) DeleteSetting(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+	if err != nil {
+		return fmt.Errorf("store: 删除设置 %s 失败: %w", key, err)
+	}
+	return nil
+}
+
+// GetCFToken 解密读取已存储的 Cloudflare API Token；未配置时返回空串。
+func (s *Store) GetCFToken(ctx context.Context) (string, error) {
+	raw, ok, err := s.GetSetting(ctx, SettingCFAPITokenEnc)
+	if err != nil || !ok || raw == "" {
+		return "", err
+	}
+	plain, err := s.openText(raw, aadCFAPIToken)
+	if err != nil {
+		return "", fmt.Errorf("store: 解密 Cloudflare Token 失败: %w", err)
+	}
+	return plain, nil
+}
+
+// SetCFToken 使用 AES-256-GCM + AAD 加密写入 Cloudflare API Token。空串时清空。
+func (s *Store) SetCFToken(ctx context.Context, token string) error {
+	if token == "" {
+		return s.DeleteSetting(ctx, SettingCFAPITokenEnc)
+	}
+	sealed, err := s.sealText(token, aadCFAPIToken)
+	if err != nil {
+		return fmt.Errorf("store: 加密 Cloudflare Token 失败: %w", err)
+	}
+	return s.SetSetting(ctx, SettingCFAPITokenEnc, sealed)
+}
+
+// ClearCFConfig 清除已存储的 Cloudflare Token、默认 Zone 与权限体检快照。
+func (s *Store) ClearCFConfig(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: 开启事务失败: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	for _, key := range []string{SettingCFAPITokenEnc, SettingCFDefaultZoneID, SettingCFPermSnapshot} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key); err != nil {
+			return fmt.Errorf("store: 清除设置 %s 失败: %w", key, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: 提交清除 Cloudflare 配置失败: %w", err)
 	}
 	return nil
 }

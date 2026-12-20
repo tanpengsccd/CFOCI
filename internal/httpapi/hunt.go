@@ -265,6 +265,241 @@ func (s *Server) handleCreateHuntTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type batchHuntRequest struct {
+	Items []createHuntRequest `json:"items"`
+}
+
+type batchHuntError struct {
+	Index     int    `json:"index"`
+	AccountID string `json:"accountId"`
+	Code      string `json:"code"`
+	Error     string `json:"error"`
+}
+
+// handleBatchCreateHuntTasks 批量跨账号/多可用域创建抢机任务，逐项预检并隔离单条错误。
+//
+// POST /api/hunt/batch
+func (s *Server) handleBatchCreateHuntTasks(w http.ResponseWriter, r *http.Request) {
+	var req batchHuntRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.Items) == 0 {
+		writeError(w, http.StatusUnprocessableEntity, "empty_items", "items 不能为空")
+		return
+	}
+	if len(req.Items) > 50 {
+		writeError(w, http.StatusUnprocessableEntity, "too_many_items", "单次批量抢机最多提交 50 条")
+		return
+	}
+
+	created := make([]huntTaskDTO, 0, len(req.Items))
+	errs := make([]batchHuntError, 0)
+	user := userFrom(r.Context())
+
+	for i, item := range req.Items {
+		item.AccountID = strings.TrimSpace(item.AccountID)
+		item.Shape = strings.TrimSpace(item.Shape)
+		item.ImageID = strings.TrimSpace(item.ImageID)
+		item.DisplayName = strings.TrimSpace(item.DisplayName)
+
+		if item.AccountID == "" || item.Shape == "" || item.ImageID == "" || item.DisplayName == "" {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: item.AccountID, Code: "missing_fields",
+				Error: "accountId、displayName、shape 与 imageId 均为必填项",
+			})
+			continue
+		}
+		if strings.TrimSpace(item.SubnetID) == "" && !item.AutoCreateNetwork {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: item.AccountID, Code: "missing_subnet",
+				Error: "未指定 subnetId 时必须启用 autoCreateNetwork",
+			})
+			continue
+		}
+
+		acc, err := s.st.GetAccount(r.Context(), item.AccountID)
+		if err != nil {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: item.AccountID, Code: "account_not_found",
+				Error: "目标账号不存在",
+			})
+			continue
+		}
+
+		var client *ociclient.Client
+		if s.testClientFor != nil {
+			client, err = s.testClientFor(r.Context(), acc)
+		} else {
+			client, err = s.conns.For(r.Context(), acc)
+		}
+		if err != nil {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: item.AccountID, Code: "credentials",
+				Error: err.Error(),
+			})
+			continue
+		}
+
+		region := ociclient.NormalizeRegion(item.Region)
+		if region == "" {
+			region = acc.DefaultRegion
+		}
+
+		active, err := s.st.CountActiveHuntTasks(r.Context(), acc.ID)
+		if err != nil {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: acc.ID, Code: "internal",
+				Error: err.Error(),
+			})
+			continue
+		}
+		if active > 0 {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: acc.ID, Code: "hunt_already_running",
+				Error: "该账号已存在运行中的抢机任务",
+			})
+			continue
+		}
+
+		ad := ""
+		if len(item.ADs) > 0 {
+			ad = strings.TrimSpace(item.ADs[0])
+		} else {
+			ads, err := client.ListAvailabilityDomains(r.Context(), region, acc.CompartmentOCID)
+			if err != nil {
+				errs = append(errs, batchHuntError{
+					Index: i, AccountID: acc.ID, Code: "oci_error",
+					Error: err.Error(),
+				})
+				continue
+			}
+			if len(ads) == 0 {
+				errs = append(errs, batchHuntError{
+					Index: i, AccountID: acc.ID, Code: "no_ad",
+					Error: "当前区域未返回可用域",
+				})
+				continue
+			}
+			ad = ads[0].Name
+		}
+
+		shapes, err := client.ListShapes(r.Context(), region, acc.CompartmentOCID, ad)
+		if err != nil {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: acc.ID, Code: "oci_error",
+				Error: err.Error(),
+			})
+			continue
+		}
+		var targetShape *ociclient.Shape
+		for idx := range shapes {
+			if shapes[idx].Shape == item.Shape {
+				targetShape = &shapes[idx]
+				break
+			}
+		}
+		if targetShape == nil {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: acc.ID, Code: "invalid_shape",
+				Error: "可用域不支持指定规格：" + item.Shape,
+			})
+			continue
+		}
+		if targetShape.IsFlexible {
+			cfg := ociclient.ShapeConfig{
+				Ocpus:                   item.Ocpus,
+				MemoryInGBs:             item.MemoryInGBs,
+				BaselineOcpuUtilization: item.BaselineOcpuUtilization,
+			}
+			if err := ociclient.ValidateShapeConfig(targetShape, cfg); err != nil {
+				errs = append(errs, batchHuntError{
+					Index: i, AccountID: acc.ID, Code: "invalid_shape_config",
+					Error: err.Error(),
+				})
+				continue
+			}
+		}
+
+		assignPublic := true
+		if item.AssignPublicIP != nil {
+			assignPublic = *item.AssignPublicIP
+		}
+		spec, err := huntsvc.EncodeSpec(huntsvc.Spec{
+			DisplayName:       item.DisplayName,
+			Shape:             item.Shape,
+			Ocpus:             item.Ocpus,
+			MemoryInGBs:       item.MemoryInGBs,
+			BaselineOcpu:      item.BaselineOcpuUtilization,
+			ImageID:           item.ImageID,
+			BootVolumeGB:      item.BootVolumeGB,
+			SubnetID:          item.SubnetID,
+			AutoCreateNetwork: item.AutoCreateNetwork,
+			AssignPublicIP:    assignPublic,
+			EnableIPv6:        item.EnableIPv6,
+			SSHPublicKey:      item.SSHPublicKey,
+			CloudInit:         item.CloudInit,
+		})
+		if err != nil {
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: acc.ID, Code: "encode_spec",
+				Error: err.Error(),
+			})
+			continue
+		}
+
+		hours := item.ExpiresInHours
+		if hours <= 0 {
+			hours = defaultExpiryHours
+		}
+		interval := huntsvc.NormalizeInterval(item.IntervalSeconds)
+		precheck := true
+		if item.PrecheckCapacity != nil {
+			precheck = *item.PrecheckCapacity
+		}
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			name = item.DisplayName
+		}
+
+		task, err := s.st.CreateHuntTask(r.Context(), store.HuntTask{
+			AccountID:        acc.ID,
+			Region:           region,
+			Name:             name,
+			Spec:             spec,
+			ADs:              strings.Join(item.ADs, ","),
+			State:            store.HuntRunning,
+			IntervalSeconds:  interval,
+			PrecheckCapacity: precheck,
+			MaxAttempts:      item.MaxAttempts,
+			ExpiresAt:        time.Now().Add(time.Duration(hours) * time.Hour),
+		})
+		if err != nil {
+			code := "store_error"
+			if errors.Is(err, store.ErrHuntAlreadyRunning) {
+				code = "hunt_already_running"
+			}
+			errs = append(errs, batchHuntError{
+				Index: i, AccountID: acc.ID, Code: code, Error: err.Error(),
+			})
+			continue
+		}
+
+		_ = s.st.Audit(r.Context(), store.AuditEntry{
+			UserID: user.ID, ActorKind: store.ActorKindSession,
+			Action: "hunt_batch_create", AccountID: acc.ID,
+			Target: name, Detail: i18n.M("api.hunt_detail", item.Shape, region, interval),
+			IP: s.clientIP(r),
+		})
+		created = append(created, toHuntDTO(*task))
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"created": created,
+		"errors":  errs,
+	})
+}
+
 func (s *Server) handleSetHuntState(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	action := r.PathValue("action")

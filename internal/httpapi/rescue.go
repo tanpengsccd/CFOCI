@@ -2,13 +2,20 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"ocicore/internal/i18n"
+	"ocicore/internal/jobsvc"
 	"ocicore/internal/ociclient"
+	"ocicore/internal/rescuesvc"
 	"ocicore/internal/store"
 )
+
+const jobAutoRescue = "instance.auto_rescue"
 
 // ---- 引导卷与数据盘分离/挂载（救援模式）----
 
@@ -240,4 +247,92 @@ func (s *Server) findBootAttachmentInstance(ctx context.Context, client *ociclie
 		}
 	}
 	return ""
+}
+
+// handleAutoRescue 受理一键自动救砖 / 缩小硬盘 9 步状态机编排作业。
+//
+// POST /api/accounts/{id}/instances/{instanceId}/auto-rescue
+// 必须精确校验 confirmInstanceName == 实例显示名，杜绝硬编码密码且绝不向日志/审计写入明文口令。
+func (s *Server) handleAutoRescue(w http.ResponseWriter, r *http.Request) {
+	var req rescuesvc.Request
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	client, acc, region, ok := s.resolveAccountClient(w, r, r.PathValue("id"), req.Region)
+	if !ok {
+		return
+	}
+	instanceID := strings.TrimSpace(r.PathValue("instanceId"))
+	if instanceID == "" {
+		writeError(w, http.StatusBadRequest, "missing_instance", "缺少 instanceId")
+		return
+	}
+
+	// 读取实时实例显示名用于精确确认校验。
+	checkCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	inst, err := client.GetInstance(checkCtx, region, instanceID)
+	cancel()
+	if err != nil {
+		writeOCIError(w, err)
+		return
+	}
+
+	if err := rescuesvc.ValidateRequest(req, inst.DisplayName); err != nil {
+		if errors.Is(err, rescuesvc.ErrConfirmPhraseMismatch) {
+			writeError(w, http.StatusUnprocessableEntity, "confirm_phrase_mismatch", err.Error())
+			return
+		}
+		writeError(w, http.StatusUnprocessableEntity, "invalid_input", err.Error())
+		return
+	}
+
+	who := s.actorOf(r)
+	job, err := s.jobs.Submit(jobsvc.Spec{
+		Kind:       jobAutoRescue,
+		Title:      fmt.Sprintf("自动救砖/缩容（%s）", inst.DisplayName),
+		AccountID:  acc.ID,
+		InstanceID: instanceID,
+		Timeout:    30 * time.Minute,
+	}, func(ctx context.Context, p *jobsvc.Progress) (jobsvc.Outcome, error) {
+		res, err := rescuesvc.Run(ctx, client, rescuesvc.Options{
+			Region:        region,
+			CompartmentID: acc.CompartmentOCID,
+			AccountAlias:  acc.Alias,
+			InstanceID:    instanceID,
+			Request:       req,
+			Notifier:      s.notifier,
+			PollInterval:  s.rescuePollInterval,
+			InitWait:      s.rescueInitWait,
+		}, p)
+		if err != nil {
+			return jobsvc.Outcome{Result: res}, err
+		}
+		if s.instances != nil {
+			_ = s.instances.RefreshNetwork(ctx, instanceID)
+		}
+		if s.resources != nil {
+			s.resources.invalidate(acc.ID)
+		}
+		return jobsvc.Outcome{
+			Summary: fmt.Sprintf("实例 %s 9 步自动救砖完成（新引导卷 %s，保留备份：%v）", inst.DisplayName, res.NewBootVolumeID, res.BackupKept),
+			Result:  res,
+		}, nil
+	})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+
+	// 审计日志仅记录元数据（绝不记录随机密码或私钥）。
+	s.audit(who, store.AuditEntry{
+		ActorKind: store.ActorKindSession,
+		Action:    "instance_auto_rescue",
+		AccountID: acc.ID,
+		Target:    inst.DisplayName,
+		Detail:    fmt.Sprintf("region=%s instanceId=%s authMode=%s keepBackup=%v jobId=%s", region, instanceID, req.AuthMode, req.KeepBackup(), job.ID),
+	})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"jobId": job.ID,
+		"job":   job,
+	})
 }
