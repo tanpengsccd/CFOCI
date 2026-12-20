@@ -1,6 +1,6 @@
 /** 账号详情抽屉。 */
 const zh = {
-  tabs: { overview: '概览', regions: '区域订阅', quota: '配额', permissions: '权限自检', signin: '登录策略', keys: '密钥' } as Record<string, string>,
+  tabs: { overview: '概览', regions: '区域订阅', quota: '配额', permissions: '权限自检', iam: '身份域 (IAM)', signin: '登录策略', keys: '密钥' } as Record<string, string>,
   checkOk: (alias: string) => `${alias} 校验通过`,
   checkFailed: '校验失败',
   subscribed: (n: number) => `已订阅 ${n} 个区域`,

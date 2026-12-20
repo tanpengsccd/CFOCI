@@ -19,11 +19,12 @@ const SecurityRulesTab = defineAsyncComponent(() => import('@/features/network/S
 const BoundPublicIpsTab = defineAsyncComponent(() => import('@/features/network/BoundPublicIpsTab.vue'))
 const ReservedIpsTab = defineAsyncComponent(() => import('@/features/network/ReservedIpsTab.vue'))
 const Ipv6PrefixesTab = defineAsyncComponent(() => import('@/features/network/Ipv6PrefixesTab.vue'))
+const CloudflareDnsTab = defineAsyncComponent(() => import('@/features/network/CloudflareDnsTab.vue'))
 
 const route = useRoute()
 const router = useRouter()
 const { state } = useStore()
-const TABS = ['vcn', 'subnet', 'rules', 'publicIp', 'reservedIp', 'ipv6']
+const TABS = ['vcn', 'subnet', 'rules', 'publicIp', 'reservedIp', 'ipv6', 'cloudflareDns']
 const initialTab = typeof route.query.tab === 'string' && TABS.includes(route.query.tab) ? route.query.tab : 'vcn'
 const active = ref(initialTab)
 watch(() => route.query.tab, (tab) => {
@@ -38,7 +39,7 @@ watch(active, (tab) => {
 })
 const ws = useNetworkWorkspace(active)
 
-const groupable = computed(() => active.value !== 'rules')
+const groupable = computed(() => active.value !== 'rules' && active.value !== 'cloudflareDns')
 </script>
 
 <template>
@@ -72,7 +73,8 @@ const groupable = computed(() => active.value !== 'rules')
         <SecurityRulesTab v-else-if="active === 'rules'" :ws="ws" />
         <BoundPublicIpsTab v-else-if="active === 'publicIp'" :ws="ws" />
         <ReservedIpsTab v-else-if="active === 'reservedIp'" :ws="ws" />
-        <Ipv6PrefixesTab v-else :ws="ws" />
+        <Ipv6PrefixesTab v-else-if="active === 'ipv6'" :ws="ws" />
+        <CloudflareDnsTab v-else />
       </div>
     </Transition>
   </div>

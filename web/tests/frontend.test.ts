@@ -42,6 +42,17 @@ import {
   validateFqdnToken
 } from '@/lib/tagChips'
 import {
+  createDefaultAutoRescueForm,
+  DEFAULT_CF_TOKEN_URL,
+  evaluateCloudflareGuards,
+  evaluateIdentityDomainsGuard,
+  evaluateNlb500mGuard,
+  validateAutoRescueForm,
+  validateEmailToken,
+  validateIpRotateTaskForm,
+  validateResizeTaskForm
+} from '@/lib/wave2'
+import {
   cancelUndoAction,
   clearAllUndoTasks,
   executeUndoNow,
@@ -618,5 +629,251 @@ describe('Wave 1 QA fixes: Tier 2 delay update, narrow breadcrumbs, audit i18n, 
       'Initial setup · CF-OCI'
     )
     assert.ok(!resolveBreadcrumbs('/login', {}, 'zh-CN')[0]?.label.includes('/login'))
+  })
+})
+
+describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto-Rescue, IAM & i18n', () => {
+  it('evaluates Cloudflare 4-way permission guards and lock states accurately', () => {
+    const empty = evaluateCloudflareGuards(null, 'zh-CN')
+    assert.equal(empty.configured, false)
+    assert.equal(empty.canManageDns, false)
+    assert.equal(empty.canWriteDns, false)
+    assert.equal(empty.chips.length, 4)
+    assert.equal(empty.createTokenUrl, DEFAULT_CF_TOKEN_URL)
+    assert.ok(empty.dnsLockReason.includes('Cloudflare'))
+
+    const partial = evaluateCloudflareGuards({
+      configured: true,
+      tokenHint: 'cf_****1234',
+      defaultZoneId: '',
+      lastCheckedAt: '2026-12-21T00:00:00Z',
+      permissions: { tokenVerify: true, zonesRead: true, dnsRead: true, dnsWrite: false },
+      missing: ['dnsWrite'],
+      createTokenUrl: 'https://dash.cloudflare.com/profile/api-tokens?custom=1'
+    }, 'zh-CN')
+    assert.equal(partial.canReadZones, true)
+    assert.equal(partial.canReadDns, true)
+    assert.equal(partial.canWriteDns, false)
+    assert.equal(partial.canManageDns, false)
+    assert.equal(partial.chips.find(c => c.key === 'dnsWrite')?.status, 'missing')
+    assert.equal(partial.createTokenUrl, 'https://dash.cloudflare.com/profile/api-tokens?custom=1')
+    assert.ok(partial.dnsLockReason.includes('DNS:Write'))
+
+    const ready = evaluateCloudflareGuards({
+      configured: true,
+      tokenHint: 'cf_****9999',
+      defaultZoneId: 'zone-1',
+      lastCheckedAt: '2026-12-21T00:00:00Z',
+      permissions: { tokenVerify: true, zonesRead: true, dnsRead: true, dnsWrite: true },
+      missing: [],
+      createTokenUrl: DEFAULT_CF_TOKEN_URL
+    }, 'en')
+    assert.equal(ready.canManageDns, true)
+    assert.equal(ready.canWriteDns, true)
+    assert.equal(ready.dnsLockReason, '')
+    assert.ok(ready.chips.every(c => c.status === 'ok'))
+  })
+
+  it('validates CIDR IP rotation and resize task forms including CF DNS permission gate', () => {
+    const missingCidr = validateIpRotateTaskForm({
+      accountId: 'acc-1',
+      region: 'ap-tokyo-1',
+      instanceId: 'ocid1.instance.oc1..abc',
+      instanceName: 'tok-1',
+      intervalSec: 120,
+      ipVersion: 'ipv4',
+      cidrRaw: '',
+      enableDnsSync: false,
+      dnsRecord: '',
+      dnsProxied: false
+    }, { cfCanWriteDns: false, lang: 'zh-CN' })
+    assert.equal(missingCidr.valid, false)
+
+    const blockedDdns = validateIpRotateTaskForm({
+      accountId: 'acc-1',
+      region: 'ap-tokyo-1',
+      instanceId: 'ocid1.instance.oc1..abc',
+      instanceName: 'tok-1',
+      intervalSec: 120,
+      ipVersion: 'ipv4',
+      cidrRaw: '129.146.0.0/16, 132.145.0.0/16',
+      enableDnsSync: true,
+      dnsRecord: 'node.example.com',
+      dnsProxied: false
+    }, { cfCanWriteDns: false, lang: 'zh-CN' })
+    assert.equal(blockedDdns.valid, false)
+    assert.ok(blockedDdns.errors.some(e => e.includes('Cloudflare')))
+
+    const validTask = validateIpRotateTaskForm({
+      accountId: 'acc-1',
+      region: 'ap-tokyo-1',
+      instanceId: 'ocid1.instance.oc1..abc',
+      instanceName: 'tok-1',
+      intervalSec: 180,
+      ipVersion: 'reserved',
+      cidrRaw: '129.146.0.0/16, 129.146.0.0/16, 132.145.0.0/16',
+      enableDnsSync: true,
+      dnsRecord: 'node.example.com',
+      dnsProxied: true,
+      maxAttempts: 50
+    }, { cfCanWriteDns: true, lang: 'zh-CN' })
+    assert.equal(validTask.valid, true)
+    assert.deepEqual(validTask.cidrs, ['129.146.0.0/16', '132.145.0.0/16'])
+
+    const badResize = validateResizeTaskForm({
+      accountId: 'acc-1',
+      region: 'ap-tokyo-1',
+      instanceId: 'inst-1',
+      shape: 'VM.Standard.A1.Flex',
+      ocpus: 0,
+      memoryGb: 24,
+      intervalSec: 10
+    }, 'zh-CN')
+    assert.equal(badResize.valid, false)
+    assert.ok(badResize.errors.length >= 2)
+  })
+
+  it('evaluates AMD 500Mbps NLB quota prerequisites and 422 error message', () => {
+    const missingPerm = evaluateNlb500mGuard({
+      enabled: false,
+      existingNlbCount: 0,
+      freeQuotaAvailable: true,
+      instancePrivateIp: '10.0.0.10',
+      subnetId: 'ocid1.subnet.oc1..s1'
+    }, 'missing', 'zh-CN')
+    assert.equal(missingPerm.permMissing, true)
+    assert.equal(missingPerm.canEnableDirectly, false)
+    assert.ok(missingPerm.lockReason.includes('NLB'))
+
+    const quotaFull = evaluateNlb500mGuard({
+      enabled: false,
+      existingNlbCount: 1,
+      freeQuotaAvailable: false,
+      instancePrivateIp: '10.0.0.10',
+      subnetId: 'ocid1.subnet.oc1..s1'
+    }, 'ok', 'zh-CN')
+    assert.equal(quotaFull.quotaExceeded, true)
+    assert.equal(quotaFull.needsPaidConfirm, true)
+    assert.equal(quotaFull.canEnableDirectly, false)
+    assert.equal(quotaFull.chips.find(c => c.key === 'nlb-quota')?.status, 'warning')
+
+    const ready = evaluateNlb500mGuard({
+      enabled: false,
+      existingNlbCount: 0,
+      freeQuotaAvailable: true,
+      instancePrivateIp: '10.0.0.10',
+      subnetId: 'ocid1.subnet.oc1..s1'
+    }, 'ok', 'en')
+    assert.equal(ready.canEnableDirectly, true)
+    assert.equal(ready.needsPaidConfirm, false)
+    assert.ok(resolveSecurityErrorMessage('nlb_free_quota_exceeded'))
+  })
+
+  it('enforces safe Auto-Rescue defaults, instance-name confirmation, and strips stale cross-mode fields', () => {
+    const def = createDefaultAutoRescueForm('ap-tokyo-1')
+    assert.equal(def.keepBackupVolume, true)
+    assert.equal(def.targetBootSizeGb, 47)
+    assert.equal(def.authMode, 'random_password')
+
+    const wrongName = validateAutoRescueForm({
+      ...def,
+      confirmInstanceName: 'wrong-name'
+    }, 'tok-amd-1', 'zh-CN')
+    assert.equal(wrongName.valid, false)
+    assert.equal(wrongName.nameMatched, false)
+
+    const validRandom = validateAutoRescueForm({
+      ...def,
+      sshPublicKey: 'ssh-ed25519 stale-should-be-stripped',
+      confirmInstanceName: 'tok-amd-1'
+    }, 'tok-amd-1', 'zh-CN')
+    assert.equal(validRandom.valid, true)
+    assert.equal(validRandom.nameMatched, true)
+    assert.equal(validRandom.sanitizedPayload.keepBackupVolume, true)
+    assert.equal('sshPublicKey' in validRandom.sanitizedPayload, false, 'Must strip stale sshPublicKey in random_password mode')
+
+    const invalidSshKey = validateAutoRescueForm({
+      ...def,
+      authMode: 'ssh_key',
+      sshPublicKey: 'not-a-valid-key',
+      confirmInstanceName: 'tok-amd-1'
+    }, 'tok-amd-1', 'zh-CN')
+    assert.equal(invalidSshKey.valid, false)
+
+    const validSshKey = validateAutoRescueForm({
+      ...def,
+      authMode: 'ssh_key',
+      sshPublicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoKeyForTest user@example.com',
+      confirmInstanceName: 'tok-amd-1'
+    }, 'tok-amd-1', 'en')
+    assert.equal(validSshKey.valid, true)
+    assert.ok(validSshKey.sanitizedPayload.sshPublicKey?.startsWith('ssh-ed25519'))
+  })
+
+  it('guards Identity Domains tab when identity_domains permission is missing and validates recipient emails', () => {
+    const locked = evaluateIdentityDomainsGuard({
+      checkedAt: '2026-12-21T00:00:00Z',
+      policy: 'ok',
+      groups: ['OCI Core'],
+      summary: { ok: 5, missing: 1, unknown: 0, checkedAt: '2026-12-21T00:00:00Z' },
+      items: [
+        {
+          key: 'identity_domains',
+          category: 'account',
+          label: 'Identity Domains',
+          status: 'missing',
+          fix: ["Allow group 'OCI Core' to manage domains in tenancy"],
+          needs: []
+        }
+      ]
+    }, 'zh-CN')
+    assert.equal(locked.locked, true)
+    assert.equal(locked.status, 'missing')
+    assert.ok(locked.fixStatements[0]?.includes('domains'))
+
+    assert.equal(validateEmailToken('ops@example.com'), true)
+    assert.equal(validateEmailToken('invalid-email'), false)
+
+    const cfCrumb = resolveBreadcrumbs('/network', { tab: 'cloudflareDns' }, 'zh-CN')
+    assert.deepEqual(cfCrumb.map(s => s.label), ['CF-OCI', '云资源管理', '网络与 IP', 'Cloudflare DNS'])
+  })
+
+  it('translates all Wave 2 audit action keys in zh-CN and en without raw underscore leakage', async () => {
+    const wave2AuditKeys = [
+      'cf_config_update',
+      'cf_dns_create',
+      'cf_dns_update',
+      'cf_dns_delete',
+      'cf_dns_sync',
+      'nlb_500m_enable',
+      'nlb_500m_disable',
+      'instance_auto_rescue',
+      'iam_user_action',
+      'iam_settings_update',
+      'automation_task_create',
+      'automation_task_update',
+      'automation_task_delete',
+      'automation_task_run',
+      'hunt_batch_create',
+      'vcn_delete',
+      'subnet_delete'
+    ]
+
+    setLocale('zh-CN')
+    for (const key of wave2AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `zh-CN audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `zh-CN audit key ${key} must not contain raw underscore`)
+    }
+
+    setLocale('en')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    for (const key of wave2AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `en audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `en audit key ${key} must not contain raw underscore`)
+    }
+
+    setLocale('zh-CN')
   })
 })

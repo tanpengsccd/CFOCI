@@ -12,6 +12,7 @@ import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
+import AutoRescueCard from './AutoRescueCard.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
 const props = defineProps<{ ctx: InstanceDetailWorkspace }>()
@@ -197,6 +198,7 @@ function reattachBoot() {
 
 <template>
   <div v-if="ctx.inst.value && ctx.account.value" class="tab-stack">
+    <AutoRescueCard :ctx="ctx" />
     <BootVolumeEditor :instance="ctx.inst.value" :account="ctx.account.value"
                       :boot-volume-id="ctx.detail.value?.bootVolume?.id" />
     <ReplaceBootVolume :instance="ctx.inst.value" :account="ctx.account.value"

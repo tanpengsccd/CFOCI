@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { t } from '@/i18n'
 import { useStore } from '@/store'
+import { network } from '@/api'
 import { acctColor } from '@/lib/format'
 import { groupByAccount } from '@/lib/grouping'
 import SectionCard from '@/components/SectionCard.vue'
@@ -9,10 +10,13 @@ import AccountChip from '@/components/AccountChip.vue'
 import AccountGroupRow from '@/components/AccountGroupRow.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
-import type { NetworkWorkspace } from './useNetworkWorkspace'
+import type { Located, NetworkWorkspace } from './useNetworkWorkspace'
+import type { VcnDTO } from '@/api'
 
 const props = defineProps<{ ws: NetworkWorkspace }>()
-const { state, accountById } = useStore()
+const { state, accountById, ask, toast, toastError } = useStore()
+
+const deletingId = ref('')
 
 const vcnGroups = computed(() =>
   groupByAccount(props.ws.vcns.value, state.groupByAccount, accountById)
@@ -23,6 +27,32 @@ const subnetsOfVcn = (vcnId: string): number =>
 
 const instancesIn = (accountId: string, region: string): number =>
   state.instances.filter(i => i.accountId === accountId && i.region === region && i.state !== 'TERMINATED').length
+
+function askDeleteVcn(row: Located<VcnDTO>) {
+  const name = row.item.displayName || row.item.id
+  ask({
+    level: 3,
+    title: t.networkPage.deleteVcnTitle(name),
+    body: t.networkPage.deleteVcnBody,
+    target: `${accountById(row.accountId).code} · ${row.region} · ${name}`,
+    noun: name,
+    nounLabel: 'VCN',
+    losses: [t.networkPage.deleteVcnLoss(name, row.item.cidrBlock)],
+    okLabel: t.common.delete,
+    onConfirm: async () => {
+      deletingId.value = row.item.id
+      try {
+        await network.deleteVcn(row.accountId, row.item.id, row.region)
+        toast({ tone: 'success', title: t.networkPage.deleteVcnDone(name) })
+        await props.ws.loadNetwork()
+      } catch (err) {
+        toastError(t.networkPage.deleteVcnFailed, err)
+      } finally {
+        deletingId.value = ''
+      }
+    }
+  })
+}
 </script>
 
 <template>
@@ -31,14 +61,15 @@ const instancesIn = (accountId: string, region: string): number =>
     <EmptyState v-else-if="ws.vcns.value.length === 0" :title="t.networkPage.noVcns"
                 :sub="t.networkPage.noVcnsBody" />
     <template v-else>
-      <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 760px">
+      <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 850px">
         <div class="head cols-vcn">
           <span>{{ t.networkPage.colName }}</span>
           <span>{{ t.networkPage.colAccount }}</span>
           <span>{{ t.networkPage.colRegion }}</span>
           <span>CIDR</span>
-          <span>{{ t.networkPage.colSubnets }}</span>
-          <span>{{ t.networkPage.colInstances }}</span>
+          <span class="num-col">{{ t.networkPage.colSubnets }}</span>
+          <span class="num-col">{{ t.networkPage.colInstances }}</span>
+          <span />
         </div>
         <template v-for="g in vcnGroups" :key="g.key">
           <AccountGroupRow v-if="g.account" :account="g.account" :count="g.rows.length" unit="vcn" />
@@ -48,8 +79,16 @@ const instancesIn = (accountId: string, region: string): number =>
             <AccountChip :account="accountById(v.accountId)" />
             <span class="mono t-xs dim">{{ v.region }}</span>
             <span class="mono t-xs">{{ v.item.cidrBlock }}</span>
-            <span class="mono t-xs dim">{{ t.networkPage.countSubnets(subnetsOfVcn(v.item.id)) }}</span>
-            <span class="mono t-xs dim">{{ t.networkPage.countInstances(instancesIn(v.accountId, v.region)) }}</span>
+            <span class="mono t-xs dim num-col tabular-nums">{{ t.networkPage.countSubnets(subnetsOfVcn(v.item.id)) }}</span>
+            <span class="mono t-xs dim num-col tabular-nums">{{ t.networkPage.countInstances(instancesIn(v.accountId, v.region)) }}</span>
+            <button
+              type="button"
+              class="btn btn--xs btn--danger"
+              :disabled="deletingId === v.item.id"
+              @click="askDeleteVcn(v)"
+            >
+              {{ t.common.delete }}
+            </button>
           </div>
         </template>
       </div></div>

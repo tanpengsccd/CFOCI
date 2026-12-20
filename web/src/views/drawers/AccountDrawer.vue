@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** §4.3.2 账号详情抽屉（720）：概览 / 区域订阅 / 配额 / 权限自检 / 密钥 */
 import { t } from '@/i18n'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
@@ -23,6 +23,8 @@ import QuotaMeter from '@/components/QuotaMeter.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import PermissionReport from '@/components/PermissionReport.vue'
+
+const AccountIamTab = defineAsyncComponent(() => import('@/features/account-detail/AccountIamTab.vue'))
 
 const props = defineProps<{ id: string; tab?: string }>()
 const router = useRouter()
@@ -110,7 +112,7 @@ const permissionChecks = computed<CheckItem[]>(() => {
   return items
 })
 
-const TABS = ['overview', 'regions', 'quota', 'permissions', 'signin', 'keys']
+const TABS = ['overview', 'regions', 'quota', 'permissions', 'iam', 'signin', 'keys']
 
 /* ---------- 登录策略（身份域密码有效期） ---------- */
 
@@ -502,6 +504,10 @@ Allow group 'OCI Core' to manage volume-family in tenancy
 Allow group 'OCI Core' to manage compute-capacity-reports in tenancy
 Allow group 'OCI Core' to read all-resources in tenancy`" />
         </SectionCard>
+      </template>
+
+      <template v-else-if="active === 'iam'">
+        <AccountIamTab :account="account" @open-permissions="active = 'permissions'" />
       </template>
 
       <template v-else-if="active === 'signin'">

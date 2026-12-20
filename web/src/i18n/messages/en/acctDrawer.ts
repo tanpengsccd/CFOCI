@@ -1,7 +1,7 @@
 import type { TopicMessages } from '../acctDrawer'
 
 export const en: TopicMessages = {
-  tabs: { overview: 'Overview', regions: 'Regions', quota: 'Quota', permissions: 'Permissions', signin: 'Sign-in policy', keys: 'Keys' },
+  tabs: { overview: 'Overview', regions: 'Regions', quota: 'Quota', permissions: 'Permissions', iam: 'Identity Domain (IAM)', signin: 'Sign-in policy', keys: 'Keys' },
   checkOk: (alias: string) => `${alias} check passed`,
   checkFailed: 'Check failed',
   subscribed: (n: number) => `${n} ${n === 1 ? 'region' : 'regions'} subscribed`,

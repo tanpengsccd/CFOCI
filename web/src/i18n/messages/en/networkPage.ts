@@ -1,7 +1,7 @@
 import type { TopicMessages } from '../networkPage'
 
 export const en: TopicMessages = {
-  tabs: { vcn: 'VCNs', subnet: 'Subnets', rules: 'Security rules', publicIp: 'Public IPs', reservedIp: 'Reserved IPs', ipv6: 'IPv6' },
+  tabs: { vcn: 'VCNs', subnet: 'Subnets', rules: 'Security rules', publicIp: 'Public IPs', reservedIp: 'Reserved IPs', ipv6: 'IPv6', cloudflareDns: 'Cloudflare DNS' },
   pickListFirst: 'Choose the security list to edit below first',
   appendTo: (alias: string, region: string, name: string) => `Adds to ${alias} · ${region} · ${name}`,
   dir: { ingress: 'Ingress', egress: 'Egress' },
@@ -205,5 +205,15 @@ export const en: TopicMessages = {
   noV6: 'IPv6 not enabled yet',
   noV6Body: 'Enable it for a single instance on the instance\'s Network tab, or tick IPv6 when creating an instance to set everything up.',
   colPrefix: 'Prefix', colAssigned: 'Assigned subnets',
-  countPrefix: (n: number) => String(n)
+  countPrefix: (n: number) => String(n),
+  deleteVcnTitle: (name: string) => `Delete VCN ${name}`,
+  deleteVcnBody: 'Subnets, instances, and gateways inside this VCN must be removed first. Deletion cannot be undone.',
+  deleteVcnLoss: (name: string, cidr: string) => `VCN ${name} (${cidr}) will be permanently deleted`,
+  deleteVcnDone: (name: string) => `VCN ${name} deleted`,
+  deleteVcnFailed: 'Failed to delete VCN',
+  deleteSubnetTitle: (name: string) => `Delete subnet ${name}`,
+  deleteSubnetBody: 'Ensure no instances or VNICs remain attached to this subnet. Deletion cannot be undone.',
+  deleteSubnetLoss: (name: string, cidr: string) => `Subnet ${name} (${cidr}) will be permanently deleted`,
+  deleteSubnetDone: (name: string) => `Subnet ${name} deleted`,
+  deleteSubnetFailed: 'Failed to delete subnet'
 }

@@ -14,6 +14,7 @@ import CheckList from '@/components/CheckList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SwitchRow from '@/components/SwitchRow.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
+import Nlb500mCard from './Nlb500mCard.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
 const props = defineProps<{ ctx: InstanceDetailWorkspace }>()
@@ -614,6 +615,7 @@ function detachVnic(v: D.VnicInfoDTO) {
 
 <template>
   <div class="tab-stack">
+    <Nlb500mCard :ctx="ctx" />
     <SkeletonRows v-if="ctx.detailLoading.value" :rows="4" />
     <template v-else>
       <SectionCard v-for="v in ctx.orderedVnics.value" :key="v.vnicId" class="vnic-card"

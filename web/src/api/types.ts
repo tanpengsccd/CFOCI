@@ -1164,3 +1164,220 @@ export interface CloudAuditResponseDTO {
   notice: string
   events: CloudAuditEventDTO[]
 }
+
+/* ---------- Wave 2: Cloudflare 凭据与 DNS 管理 ---------- */
+
+export interface CloudflarePermissionsDTO {
+  tokenVerify: boolean
+  zonesRead: boolean
+  dnsRead: boolean
+  dnsWrite: boolean
+}
+
+export interface CloudflareStatusDTO {
+  configured: boolean
+  tokenHint: string
+  defaultZoneId: string
+  lastCheckedAt: string | null
+  permissions: CloudflarePermissionsDTO
+  missing: string[]
+  createTokenUrl: string
+}
+
+export interface CloudflareConfigInput {
+  apiToken?: string
+  defaultZoneId?: string
+  clearToken?: boolean
+  dryRun?: boolean
+  admin_password: string
+}
+
+export interface CloudflareZoneDTO {
+  id: string
+  name: string
+  status: string
+}
+
+export interface CloudflareDnsRecordDTO {
+  id: string
+  zoneId: string
+  type: string
+  name: string
+  content: string
+  ttl: number
+  proxied: boolean
+  modifiedOn?: string
+}
+
+export interface CloudflareDnsRecordInput {
+  type: string
+  name: string
+  content: string
+  ttl?: number
+  proxied?: boolean
+}
+
+export interface CloudflareDnsSyncInput {
+  recordName: string
+  ip: string
+  ipVersion: 'ipv4' | 'ipv6'
+  zoneId?: string
+  proxied?: boolean
+  ttl?: number
+}
+
+export interface CloudflareDnsSyncResultDTO {
+  ok?: boolean
+  action?: string
+  record?: CloudflareDnsRecordDTO
+  message?: string
+}
+
+/* ---------- Wave 2: OCI CIDR 与自动化任务（换 IP / 定时升配） ---------- */
+
+export interface OciCidrsDTO {
+  region: string
+  cidrs: string[]
+  fetchedAt: string
+}
+
+export type AutomationTaskKind = 'ip_rotate' | 'resize'
+export type AutomationTaskState = 'running' | 'paused' | 'succeeded' | 'failed'
+
+export interface IpRotateSpecDTO {
+  ipVersion: 'ipv4' | 'ipv6' | 'reserved'
+  cidrList: string[]
+  reservedIpId?: string
+  dnsRecord?: string
+  dnsZoneId?: string
+  dnsProxied?: boolean
+  maxAttempts?: number
+}
+
+export interface ResizeSpecDTO {
+  shape: string
+  ocpus: number
+  memoryGb: number
+  targetCount?: number
+}
+
+export interface AutomationTaskDTO {
+  id: string
+  kind: AutomationTaskKind
+  accountId: string
+  region: string
+  instanceId: string
+  instanceName: string
+  state: AutomationTaskState
+  intervalSec: number
+  spec: IpRotateSpecDTO | ResizeSpecDTO | Record<string, unknown>
+  attempts: number
+  lastIp: string
+  lastMessage: string
+  lastError: string
+  nextRunAt: string | number | null
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface CreateAutomationTaskInput {
+  kind: AutomationTaskKind
+  accountId: string
+  region: string
+  instanceId: string
+  instanceName: string
+  intervalSec: number
+  spec: IpRotateSpecDTO | ResizeSpecDTO
+}
+
+export interface UpdateAutomationTaskInput {
+  state?: AutomationTaskState
+  intervalSec?: number
+  instanceName?: string
+  spec?: IpRotateSpecDTO | ResizeSpecDTO
+}
+
+/* ---------- Wave 2: 免费 AMD 500Mbps NLB 解锁与一键自动救砖 ---------- */
+
+export interface Nlb500mActiveDTO {
+  id: string
+  displayName: string
+  ipAddresses: string[]
+  lifecycleState: string
+}
+
+export interface Nlb500mStatusDTO {
+  enabled: boolean
+  existingNlbCount: number
+  freeQuotaAvailable: boolean
+  activeNlb?: Nlb500mActiveDTO | null
+  instancePrivateIp: string
+  subnetId: string
+}
+
+export interface EnableNlb500mInput {
+  region: string
+  sshPort?: number
+  allowPaidFallback?: boolean
+}
+
+export interface DisableNlb500mInput {
+  region: string
+  nlbId: string
+}
+
+export interface AutoRescueInput {
+  region: string
+  targetBootSizeGb: number
+  authMode: 'ssh_key' | 'random_password'
+  sshPublicKey?: string
+  keepBackupVolume: boolean
+  tempShape?: string
+  confirmInstanceName: string
+}
+
+export interface AsyncJobRefDTO {
+  jobId: string
+  job?: JobDTO
+}
+
+/* ---------- Wave 2: IDCS 身份域管理 & 批量抢机 ---------- */
+
+export interface IamUserDTO {
+  id: string
+  userName: string
+  displayName?: string
+  email?: string
+  active: boolean
+  domainName?: string
+  timeCreated?: string
+}
+
+export interface IamUserActionInput {
+  region: string
+  action: 'reset_password' | 'enable' | 'disable'
+}
+
+export interface IamUserActionResultDTO {
+  ok: boolean
+  message?: string
+  temporaryPassword?: string
+  password?: string
+}
+
+export interface IamSettingsDTO {
+  region?: string
+  domainName?: string
+  passwordNeverExpires: boolean
+  alertRecipients: string[]
+  supported?: boolean
+  notice?: string
+}
+
+export interface BatchHuntResultDTO {
+  items?: HuntTaskDTO[]
+  tasks?: HuntTaskDTO[]
+  created?: HuntTaskDTO[]
+  errors?: { index?: number; accountId?: string; message?: string; error?: string }[]
+  notice?: string
+}

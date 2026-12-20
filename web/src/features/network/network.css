@@ -6,8 +6,8 @@
 .row > span:not(.acct-bar), .head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .btn { justify-self: end; }
 
-.cols-vcn { grid-template-columns: minmax(160px, 1.4fr) 78px 150px 130px 90px 90px; }
-.cols-subnet { grid-template-columns: minmax(160px, 1.3fr) 78px 140px 130px 90px 140px; }
+.cols-vcn { grid-template-columns: minmax(160px, 1.4fr) 78px 150px 130px 90px 90px 92px; }
+.cols-subnet { grid-template-columns: minmax(160px, 1.3fr) 78px 140px 130px 90px 140px 92px; }
 .cols-tpl { grid-template-columns: 130px minmax(160px, 1fr) 260px 90px; }
 .cols-rule { grid-template-columns: 62px 78px 150px 120px minmax(140px, 1fr) 90px; }
 .cols-ip { grid-template-columns: 126px 136px 72px 124px minmax(120px, 1fr) 72px minmax(244px, 312px); }
