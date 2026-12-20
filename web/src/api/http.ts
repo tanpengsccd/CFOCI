@@ -182,9 +182,10 @@ async function send<T>(method: Method, path: string, opts: RequestOptions, dange
   if (dangerCode) headers[DANGER_CODE_HEADER] = dangerCode
 
   // 读操作不需要 CSRF 头，带上也无害，但保持与后端约定一致更清楚。
+  const isFormData = typeof FormData !== 'undefined' && opts.body instanceof FormData
   if (method !== 'GET') {
     headers[CSRF_HEADER] = CSRF_VALUE
-    if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
+    if (opts.body !== undefined && !isFormData) headers['Content-Type'] = 'application/json'
   }
 
   let response: Response
@@ -193,7 +194,11 @@ async function send<T>(method: Method, path: string, opts: RequestOptions, dange
       method,
       headers,
       credentials: 'same-origin',
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      body: opts.body === undefined
+        ? undefined
+        : isFormData
+          ? (opts.body as FormData)
+          : JSON.stringify(opts.body),
       signal: opts.signal
     })
   } catch (err) {

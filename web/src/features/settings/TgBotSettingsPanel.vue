@@ -1,0 +1,533 @@
+<script setup lang="ts">
+import { Icon } from '@iconify/vue'
+import { computed, onMounted, ref } from 'vue'
+import { errorText, proxies as proxiesApi, tgbot as tgbotApi } from '@/api'
+import type { ProxyDTO, TgBotConfigDTO, TgBotMode } from '@/api/types'
+import { fmtDateTime, locale } from '@/i18n'
+import { useStore } from '@/store'
+import { requestSecondaryPassword } from '@/store/secondaryAuth'
+import { validateChatIdToken } from '@/lib/tagChips'
+import {
+  COMMON_TIMEZONES,
+  parseTgChatIds,
+  validateTgBotForm,
+  type TgBotFormState
+} from '@/lib/wave3'
+import SectionCard from '@/components/SectionCard.vue'
+import SelectMenu from '@/components/SelectMenu.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
+import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
+import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
+
+const { toast, toastError } = useStore()
+const isEn = computed(() => locale.value === 'en')
+
+const loading = ref(false)
+const saving = ref(false)
+const testing = ref(false)
+const runningDaily = ref(false)
+const loadError = ref('')
+const formError = ref('')
+
+const config = ref<TgBotConfigDTO | null>(null)
+const proxyList = ref<ProxyDTO[]>([])
+
+const form = ref<TgBotFormState>({
+  enabled: false,
+  mode: 'polling',
+  botToken: '',
+  webhookUrl: '',
+  webhookSecret: '',
+  chatIdsText: '',
+  proxyId: '',
+  dailyReportEnabled: false,
+  dailyReportHour: 9,
+  dailyReportTimezone: 'Asia/Shanghai'
+})
+
+const modeOptions = computed(() => [
+  { value: 'polling', label: 'Long-Polling' },
+  { value: 'webhook', label: 'Webhook' }
+])
+
+const hourPresets = [8, 9, 12, 20, 22]
+
+const proxyGroups = computed(() => [{
+  label: isEn.value ? 'Outbound Egress Proxy' : '出口代理（可选）',
+  options: [
+    { value: '', label: isEn.value ? 'Direct connection (no proxy)' : '本机直连（不使用代理）' },
+    ...proxyList.value.map(p => ({
+      value: p.id,
+      label: `${p.label || p.host} (${p.scheme}://${p.host}:${p.port})`
+    }))
+  ]
+}])
+
+const timezoneGroups = computed(() => {
+  const list = new Set<string>(COMMON_TIMEZONES)
+  if (form.value.dailyReportTimezone) list.add(form.value.dailyReportTimezone)
+  return [{
+    label: isEn.value ? 'Timezone' : '日报时区',
+    options: [...list].map(tz => ({ value: tz, label: tz }))
+  }]
+})
+
+const depChips = computed<DepChipItem[]>(() => {
+  const c = config.value
+  const chatCount = parseTgChatIds(form.value.chatIdsText).length
+  return [
+    {
+      key: 'running',
+      label: c?.running
+        ? (isEn.value ? 'Bot Running' : 'Bot 运行中')
+        : (isEn.value ? 'Bot Stopped' : 'Bot 未运行'),
+      ok: Boolean(c?.running),
+      status: c?.running ? 'ok' : 'unknown'
+    },
+    {
+      key: 'token',
+      label: c?.hasBotToken
+        ? (isEn.value ? `Token Saved (${c.tokenHint || '***'})` : `已存 Token（${c.tokenHint || '***'}）`)
+        : (isEn.value ? 'Bot Token Missing' : '未配置 Bot Token'),
+      ok: Boolean(c?.hasBotToken || form.value.botToken.trim()),
+      status: c?.hasBotToken || form.value.botToken.trim() ? 'ok' : 'warning'
+    },
+    {
+      key: 'chats',
+      label: isEn.value ? `Chat Whitelist: ${chatCount}` : `白名单 Chat ID：${chatCount} 个`,
+      ok: chatCount > 0,
+      status: chatCount > 0 ? 'ok' : 'warning'
+    }
+  ]
+})
+
+const lastUpdateText = computed(() => {
+  const iso = config.value?.lastUpdateAt
+  if (!iso) return isEn.value ? 'Never' : '暂无记录'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : fmtDateTime(d).replace(/\//g, '-')
+})
+
+function syncFormFromConfig(cfg: TgBotConfigDTO) {
+  form.value = {
+    enabled: Boolean(cfg.enabled),
+    mode: cfg.mode === 'webhook' ? 'webhook' : 'polling',
+    botToken: '',
+    webhookUrl: cfg.webhookUrl || '',
+    webhookSecret: '',
+    chatIdsText: (cfg.chatIds ?? []).join(','),
+    proxyId: cfg.proxyId || '',
+    dailyReportEnabled: Boolean(cfg.dailyReportEnabled),
+    dailyReportHour: Number.isFinite(cfg.dailyReportHour) ? cfg.dailyReportHour : 9,
+    dailyReportTimezone: cfg.dailyReportTimezone || 'Asia/Shanghai'
+  }
+}
+
+async function loadData() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const [cfgRes, proxyRes] = await Promise.all([
+      tgbotApi.getConfig(),
+      proxiesApi.list().catch(() => ({ proxies: [] as ProxyDTO[] }))
+    ])
+    config.value = cfgRes
+    syncFormFromConfig(cfgRes)
+    proxyList.value = proxyRes.proxies ?? []
+  } catch (err) {
+    loadError.value = errorText(err)
+  } finally {
+    loading.value = false
+  }
+}
+
+function onModeChange(val: string | number | boolean) {
+  const next = String(val) as TgBotMode
+  form.value.mode = next
+  // 切换为 Long-Polling 时剥离 Webhook 脏字段
+  if (next === 'polling') {
+    form.value.webhookUrl = ''
+    form.value.webhookSecret = ''
+  }
+}
+
+async function saveConfig() {
+  formError.value = validateTgBotForm(form.value, {
+    hasExistingToken: Boolean(config.value?.hasBotToken),
+    lang: locale.value
+  })
+  if (formError.value) return
+
+  const verified = await requestSecondaryPassword({
+    title: isEn.value ? 'Save Telegram Bot Config (Tier 2)' : '保存 Telegram Bot 配置（Tier 2 验密）',
+    description: isEn.value
+      ? 'Updating Telegram Bot credentials, chat whitelist, or webhook settings requires Tier 2 administrator password verification.'
+      : '更新 Telegram Bot Token、指令白名单或 Webhook 配置属于 Tier 2 安全操作，请先验证管理员登录密码。',
+    force: true
+  })
+  if (!verified.verified || !verified.password) return
+
+  saving.value = true
+  try {
+    const res = await tgbotApi.updateConfig({
+      enabled: form.value.enabled,
+      mode: form.value.mode,
+      ...(form.value.botToken.trim() ? { botToken: form.value.botToken.trim() } : {}),
+      webhookUrl: form.value.mode === 'webhook' ? form.value.webhookUrl.trim() : '',
+      ...(form.value.mode === 'webhook' && form.value.webhookSecret.trim()
+        ? { webhookSecret: form.value.webhookSecret.trim() }
+        : {}),
+      chatIds: parseTgChatIds(form.value.chatIdsText),
+      proxyId: form.value.proxyId,
+      dailyReportEnabled: form.value.dailyReportEnabled,
+      dailyReportHour: Number(form.value.dailyReportHour),
+      dailyReportTimezone: form.value.dailyReportTimezone,
+      admin_password: verified.password
+    })
+    config.value = res.config
+    syncFormFromConfig(res.config)
+    toast({
+      tone: 'success',
+      title: isEn.value ? 'Telegram Bot configuration saved' : 'Telegram Bot 配置已保存'
+    })
+  } catch (err) {
+    toastError(isEn.value ? 'Failed to save Telegram Bot config' : '保存 Telegram Bot 配置失败', err)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function sendTestMessage() {
+  testing.value = true
+  try {
+    const res = await tgbotApi.test()
+    if (res.ok) {
+      toast({
+        tone: 'success',
+        title: isEn.value
+          ? `Telegram Bot test sent${res.botUsername ? ` (@${res.botUsername})` : ''}`
+          : `Telegram Bot 测试发送成功${res.botUsername ? `（@${res.botUsername}）` : ''}`,
+        body: res.sent !== undefined
+          ? (isEn.value ? `Delivered to ${res.sent} authorized chat(s).` : `已成功投递至 ${res.sent} 个白名单会话。`)
+          : undefined
+      })
+    } else {
+      toast({
+        tone: 'danger',
+        title: isEn.value ? 'Telegram Bot test failed' : 'Telegram Bot 测试失败',
+        body: res.error
+      })
+    }
+  } catch (err) {
+    toastError(isEn.value ? 'Telegram Bot test failed' : 'Telegram Bot 测试失败', err)
+  } finally {
+    testing.value = false
+  }
+}
+
+async function triggerDailyReportNow() {
+  runningDaily.value = true
+  try {
+    const res = await tgbotApi.runDailyReport()
+    toast({
+      tone: res.ok === false ? 'warning' : 'success',
+      title: isEn.value ? 'Daily report dispatched' : '已立即触发每日播报',
+      body: res.message
+    })
+  } catch (err) {
+    toastError(isEn.value ? 'Failed to send daily report' : '立即触发每日播报失败', err)
+  } finally {
+    runningDaily.value = false
+  }
+}
+
+onMounted(() => {
+  void loadData()
+})
+</script>
+
+<template>
+  <div data-setting-id="setting-tgbot" class="space-y-4">
+    <SectionCard
+      :title="isEn ? 'Telegram Bot Bidirectional Control & Daily Report' : 'Telegram Bot 双向指令与每日播报'"
+      :note="isEn ? 'Optional zero-config graceful degradation · Tier 2 verified updates' : '可选启用（未配置时零报错降级）· 凭据与白名单变更走 Tier 2 验密'"
+    >
+      <template #action>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="btn btn--sm" :disabled="loading" @click="loadData">
+            <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': loading }" />
+            <span>{{ isEn ? 'Refresh' : '刷新' }}</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn--sm"
+            :disabled="testing || !config?.hasBotToken"
+            @click="sendTestMessage"
+          >
+            <Icon icon="tabler:send" width="14" height="14" />
+            <span>{{ testing ? (isEn ? 'Testing…' : '测试中…') : (isEn ? 'Send Test' : '测试发送') }}</span>
+          </button>
+        </div>
+      </template>
+
+      <div class="space-y-4 p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/35 px-3.5 py-2.5">
+          <DependencyChips :items="depChips" />
+          <span class="mono text-xs text-muted-foreground">
+            {{ isEn ? `Last update: ${lastUpdateText}` : `最近心跳：${lastUpdateText}` }}
+          </span>
+        </div>
+
+        <div
+          v-if="loadError || config?.lastError"
+          role="alert"
+          class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          {{ loadError || config?.lastError }}
+        </div>
+
+        <form class="max-w-[640px] space-y-4" @submit.prevent="saveConfig">
+          <!-- 启用总开关 -->
+          <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-background p-3.5">
+            <input
+              v-model="form.enabled"
+              type="checkbox"
+              class="mt-0.5 size-4 accent-[var(--primary)]"
+            >
+            <span class="min-w-0 flex-1">
+              <span class="block text-sm font-semibold text-foreground">
+                {{ isEn ? 'Enable Telegram Bot Interactive Control' : '启用 Telegram Bot 双向交互控制' }}
+              </span>
+              <span class="mt-0.5 block text-xs text-muted-foreground">
+                {{ isEn
+                  ? 'Receive commands from authorized chat IDs to inspect accounts, instances, tasks, traffic, and trigger safe actions.'
+                  : '启用后仅响应白名单 Chat ID 发送的运维指令，高危实例操作将附带内联二次确认按钮。' }}
+              </span>
+            </span>
+          </label>
+
+          <!-- 运行模式 -->
+          <div class="field">
+            <div class="flex items-center gap-1.5">
+              <label>{{ isEn ? 'Update Delivery Mode' : '消息接收模式' }}</label>
+              <FieldHelpTip
+                :text="isEn
+                  ? 'Long-Polling works behind NAT with no public domain. Webhook requires a public HTTPS endpoint.'
+                  : 'Long-Polling 无需公网域名与反代开箱即用；Webhook 需要可被 Telegram 访问的公网 HTTPS 地址。'"
+              />
+            </div>
+            <SegmentedControl
+              :model-value="form.mode"
+              :options="modeOptions"
+              :aria-label="isEn ? 'Telegram Bot mode' : 'Telegram Bot 运行模式'"
+              @update:model-value="onModeChange"
+            />
+          </div>
+
+          <!-- Bot Token -->
+          <div class="field">
+            <div class="flex items-center gap-1.5">
+              <label for="tg-bot-token">Bot Token</label>
+              <FieldHelpTip
+                :text="isEn
+                  ? 'Issued by @BotFather. Encrypted at rest with AES-256-GCM; leave blank to keep existing token.'
+                  : '从 @BotFather 获取；服务端 AES-256-GCM 加密落库，编辑时留空保留原密文。'"
+              />
+            </div>
+            <input
+              id="tg-bot-token"
+              v-model="form.botToken"
+              type="password"
+              class="input mono"
+              autocomplete="new-password"
+              :placeholder="config?.hasBotToken
+                ? (isEn ? `Stored (${config.tokenHint || '***'}) — leave blank to keep` : `已保存密文（${config.tokenHint || '***'}），留空保持不变`)
+                : 'demo_token_placeholder'"
+            >
+          </div>
+
+          <!-- Webhook 专属字段（Long-Polling 模式下隐藏并自动清空脏值） -->
+          <template v-if="form.mode === 'webhook'">
+            <div class="field">
+              <label for="tg-webhook-url">Webhook URL (HTTPS)</label>
+              <input
+                id="tg-webhook-url"
+                v-model="form.webhookUrl"
+                type="url"
+                class="input mono"
+                placeholder="https://example.com/api/tgbot/webhook"
+              >
+            </div>
+            <div class="field">
+              <label for="tg-webhook-secret">{{ isEn ? 'Webhook Secret Token (Optional)' : 'Webhook 验签密钥（可选）' }}</label>
+              <input
+                id="tg-webhook-secret"
+                v-model="form.webhookSecret"
+                type="password"
+                class="input mono"
+                autocomplete="new-password"
+                :placeholder="config?.hasWebhookSecret
+                  ? (isEn ? 'Stored — leave blank to keep' : '已保存验签密钥，留空保持不变')
+                  : (isEn ? 'Used in X-Telegram-Bot-Api-Secret-Token header' : '用于校验 X-Telegram-Bot-Api-Secret-Token 请求头')"
+              >
+            </div>
+          </template>
+
+          <!-- Chat ID 白名单 TagChipInput -->
+          <div class="field">
+            <div class="flex items-center gap-1.5">
+              <label>{{ isEn ? 'Authorized Chat ID Whitelist' : '允许交互的 Chat ID 白名单' }}</label>
+              <FieldHelpTip
+                :text="isEn
+                  ? 'Only numeric Telegram user/group IDs in this list can execute commands or receive daily reports.'
+                  : '仅此白名单内的个人或群组数字 ID 可执行 Bot 指令并接收每日播报，支持多行粘贴自动拆分去重。'"
+              />
+            </div>
+            <TagChipInput
+              v-model="form.chatIdsText"
+              :validate="validateChatIdToken"
+              :label="isEn ? 'Authorized Telegram Chat IDs' : 'Telegram Chat ID 白名单'"
+              :placeholder="isEn ? 'Enter numeric Chat ID and press Enter' : '输入数字 Chat ID 后按回车、逗号或空格确认'"
+              :invalid-label="isEn ? 'Invalid Chat ID' : '无效 Chat ID'"
+            />
+          </div>
+
+          <!-- 可选出口代理 -->
+          <div class="field">
+            <label>{{ isEn ? 'Outbound Egress Proxy (Optional)' : 'Telegram API 出口代理（可选）' }}</label>
+            <SelectMenu
+              :model-value="form.proxyId"
+              :groups="proxyGroups"
+              @update:model-value="v => form.proxyId = String(v)"
+            />
+          </div>
+
+          <!-- 每日定时播报 -->
+          <div class="space-y-3 rounded-xl border border-border bg-muted/25 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="flex cursor-pointer items-center gap-2.5">
+                <input
+                  v-model="form.dailyReportEnabled"
+                  type="checkbox"
+                  class="size-4 accent-[var(--primary)]"
+                >
+                <span class="text-sm font-semibold text-foreground">
+                  {{ isEn ? 'Scheduled Daily Fleet Report' : '每日定时运维播报' }}
+                </span>
+              </label>
+
+              <button
+                type="button"
+                class="btn btn--xs"
+                :disabled="runningDaily || !config?.hasBotToken"
+                @click="triggerDailyReportNow"
+              >
+                <Icon icon="tabler:calendar-bolt" width="13" height="13" />
+                <span>{{ runningDaily ? (isEn ? 'Sending…' : '推送中…') : (isEn ? 'Send Daily Report Now' : '立即触发日报') }}</span>
+              </button>
+            </div>
+
+            <LockedControlGuard
+              :locked="!form.dailyReportEnabled"
+              :reason="isEn
+                ? 'Enable Scheduled Daily Fleet Report above to configure report hour and timezone.'
+                : '请先勾选开启上方「每日定时运维播报」以配置推送时间与时区。'"
+            >
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div class="field">
+                  <label for="tg-report-hour">{{ isEn ? 'Hour (0–23)' : '每日推送小时（0–23）' }}</label>
+                  <input
+                    id="tg-report-hour"
+                    v-model.number="form.dailyReportHour"
+                    type="number"
+                    min="0"
+                    max="23"
+                    step="1"
+                    class="input mono tabular-nums"
+                  >
+                  <div class="mt-1.5 flex flex-wrap gap-1">
+                    <button
+                      v-for="h in hourPresets"
+                      :key="h"
+                      type="button"
+                      class="pill"
+                      :class="{ 'is-active': form.dailyReportHour === h }"
+                      @click="form.dailyReportHour = h"
+                    >
+                      {{ String(h).padStart(2, '0') }}:00
+                    </button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>{{ isEn ? 'Report Timezone' : '播报时区' }}</label>
+                  <SelectMenu
+                    :model-value="form.dailyReportTimezone"
+                    :groups="timezoneGroups"
+                    @update:model-value="v => form.dailyReportTimezone = String(v)"
+                  />
+                </div>
+              </div>
+            </LockedControlGuard>
+          </div>
+
+          <div
+            v-if="formError"
+            role="alert"
+            class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            {{ formError }}
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button type="submit" class="btn btn--primary" :disabled="saving">
+              <Icon icon="tabler:shield-lock" width="15" height="15" />
+              <span>{{ saving ? (isEn ? 'Saving…' : '保存中…') : (isEn ? 'Verify & Save TG Bot' : 'Tier 2 验密并保存配置') }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </SectionCard>
+
+    <!-- 低频指令清单与安全说明默认折叠 -->
+    <CollapsibleSection
+      id="setting-tgbot-commands"
+      :title="isEn ? 'Telegram Bot Command Reference & Safety Guardrails' : 'Telegram Bot 指令清单与二次确认安全说明（默认折叠）'"
+      :subtitle="isEn ? '/start, /accounts, /instances, /tasks, /traffic and inline confirmation rules' : '内置指令列表、高危实例操作二次确认机制与审计标识说明'"
+      icon="tabler:brand-telegram"
+      :default-open="false"
+    >
+      <div class="space-y-3 text-xs leading-5 text-muted-foreground">
+        <div class="grid gap-2 sm:grid-cols-2">
+          <div class="rounded-lg border border-border bg-muted/35 p-2.5">
+            <code class="mono font-semibold text-foreground">/start</code>
+            <p class="m-0 mt-1">{{ isEn ? 'Show interactive control menu & bot identity.' : '唤出交互式快捷按钮菜单与当前面板状态概览。' }}</p>
+          </div>
+          <div class="rounded-lg border border-border bg-muted/35 p-2.5">
+            <code class="mono font-semibold text-foreground">/accounts</code>
+            <p class="m-0 mt-1">{{ isEn ? 'Inspect OCI account health & regions.' : '查询已接入 OCI 账号健康状态与订阅区域摘要。' }}</p>
+          </div>
+          <div class="rounded-lg border border-border bg-muted/35 p-2.5">
+            <code class="mono font-semibold text-foreground">/instances</code>
+            <p class="m-0 mt-1">{{ isEn ? 'List instances with safe inline actions.' : '列出跨账号实例并支持带二次确认的启停/重启/换 IP。' }}</p>
+          </div>
+          <div class="rounded-lg border border-border bg-muted/35 p-2.5">
+            <code class="mono font-semibold text-foreground">/tasks</code>
+            <p class="m-0 mt-1">{{ isEn ? 'Check hunt, resize, and IP rotation tasks.' : '查看抢机、定时升配与自动换 IP 队列运行进度。' }}</p>
+          </div>
+          <div class="rounded-lg border border-border bg-muted/35 p-2.5 sm:col-span-2">
+            <code class="mono font-semibold text-foreground">/traffic</code>
+            <p class="m-0 mt-1">{{ isEn ? 'Show 24h / 30d outbound traffic & 10TB free quota usage.' : '查询跨账号近期出站流量消耗与 10TB Always Free 额度占比。' }}</p>
+          </div>
+        </div>
+        <ul class="m-0 list-disc space-y-1 pl-5">
+          <li>{{ isEn ? 'All destructive or state-changing Bot commands require inline two-step button confirmation before execution.' : '所有高影响 Bot 指令（关机/重启/换 IP）均强制经 Telegram 内联二次确认按钮防误触。' }}</li>
+          <li>{{ isEn ? 'Every action triggered via Telegram Bot is recorded in Audit Logs with actor_kind="tgbot" (Telegram Bot).' : '通过机器人发起的每次操作均落库不可变审计日志，操作者来源标注为 Telegram Bot（actor_kind: tgbot）。' }}</li>
+        </ul>
+      </div>
+    </CollapsibleSection>
+  </div>
+</template>

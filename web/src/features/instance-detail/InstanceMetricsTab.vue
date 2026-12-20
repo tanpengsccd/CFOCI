@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { t } from '@/i18n'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { byteScale, formatBitRate, formatBits, formatBytes, formatPercent } from '@/lib/format'
 import { errorText, instances as instancesApi, type InstanceTrafficDTO, type MetricsDTO } from '@/api'
@@ -10,8 +10,11 @@ import CheckList from '@/components/CheckList.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
+const TrafficEChart = defineAsyncComponent(() => import('@/components/TrafficEChart.vue'))
+
 const props = defineProps<{ ctx: InstanceDetailWorkspace }>()
 const { toastError } = useStore()
+const isEn = computed(() => locale.value === 'en')
 
 const HIGH_USAGE = 90
 
@@ -199,6 +202,21 @@ watch(() => props.ctx.getId(), () => {
     <p v-if="metrics" class="t-2xs dim-3 tiles__foot">
       {{ t.instDrawer.statsOf(rangeText) }}{{ resolutionText ? ' · ' + resolutionText : '' }}{{ t.instDrawer.agentSource }}
     </p>
+
+    <SectionCard
+      :title="isEn ? 'Multi-Granularity Traffic Trend (ECharts 6)' : '分钟级多粒度流量趋势（ECharts 6）'"
+      :note="isEn ? 'Supports 1m / 5m / 1h / 1d granularity across 1h–30d windows' : '支持 1m / 5m / 1h / 1d 多粒度入站与出站流量曲线'"
+    >
+      <div class="pad">
+        <TrafficEChart
+          :account-id="ctx.inst.value.accountId"
+          :region="ctx.inst.value.region"
+          :instance-id="ctx.inst.value.id"
+          compact
+          :height="230"
+        />
+      </div>
+    </SectionCard>
 
     <SectionCard :title="t.instDrawer.netRate" :note="t.instDrawer.netRateNote(rangeText)">
       <SkeletonRows v-if="metricsLoading && !metrics" :rows="3" />

@@ -17,10 +17,9 @@ import { updateAdminActionDelay } from '@/store/data'
 import { useTheme, type ThemeMode } from '@/composables/useTheme'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { focusSettingTarget, normalizeSettingsSection, type SettingsSectionId } from '@/lib/navigation'
-import { validateChatIdToken } from '@/lib/tagChips'
 import { acctColor, copy } from '@/lib/format'
 import { auth, insights, http, type AuditEntryDTO } from '@/api'
-import { actionLabel, auditDetail, auditTarget } from '@/lib/audit'
+import { actionLabel, actorKindLabel, auditDetail, auditTarget } from '@/lib/audit'
 import MaskedText from '@/components/MaskedText.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SectionCard from '@/components/SectionCard.vue'
@@ -30,15 +29,15 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import QrCode from '@/components/QrCode.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
-import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
-import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
 const CloudAuditPanel = defineAsyncComponent(() => import('@/components/CloudAuditPanel.vue'))
 const NotificationsView = defineAsyncComponent(() => import('@/views/NotificationsView.vue'))
 const CloudflareSettingsPanel = defineAsyncComponent(() => import('@/features/settings/CloudflareSettingsPanel.vue'))
+const TgBotSettingsPanel = defineAsyncComponent(() => import('@/features/settings/TgBotSettingsPanel.vue'))
+const BackupRestorePanel = defineAsyncComponent(() => import('@/features/settings/BackupRestorePanel.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -380,26 +379,6 @@ async function testTier2Now() {
     toast({
       tone: 'success',
       title: isEn.value ? 'Tier 2 verification succeeded' : 'Tier 2 管理员密码校验通过'
-    })
-  }
-}
-
-/* ---------- TG Bot / Backup 就绪态数据 ---------- */
-
-const tgAllowedChats = ref('')
-
-async function testBackupTier2() {
-  const res = await requestSecondaryPassword({
-    title: isEn.value ? 'Verify Password for Encrypted Backup' : '备份恢复二次验密（Tier 2）',
-    description: isEn.value
-      ? 'Full backup restore requires Tier 2 administrator password verification and dry-run diff review.'
-      : '全量加密备份恢复前强制要求 Tier 2 管理员密码校验与 dry-run 差异核对。'
-  })
-  if (res.verified) {
-    toast({
-      tone: 'info',
-      title: isEn.value ? 'Tier 2 gate passed' : 'Tier 2 验密已通过',
-      body: isEn.value ? 'Encrypted backup & dry-run restore endpoints land in Wave 3.' : 'Wave 3 接入 backupsvc 后即可直接导出/预检恢复加密包。'
     })
   }
 }
@@ -951,67 +930,12 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
         <!-- 4. 通知渠道与 TG Bot -->
         <template v-else-if="section === 'notify'">
           <NotificationsView embedded />
-
-          <CollapsibleSection
-            id="setting-tgbot"
-            :title="isEn ? 'Telegram Bot Bidirectional Control & Daily Report (Wave 3)' : 'Telegram Bot 双向指令与每日播报（Wave 3 就绪）'"
-            :subtitle="isEn ? 'Long-Polling / Webhook dual mode with proxy support and danger confirmation buttons' : '支持长轮询 / Webhook 双模、独立代理出网与高危按钮二次确认'"
-            icon="tabler:brand-telegram"
-            badge="Wave 3"
-            :default-open="false"
-          >
-            <LockedControlGuard
-              :locked="true"
-              :reason="isEn ? 'Telegram Bot worker (internal/tgbot) lands in Wave 3. Existing Telegram push channel above works today.' : 'TG Bot 双向指令引擎将在 Wave 3 落地；上方既有 Telegram 单向通知渠道已可立即使用。'"
-            >
-              <div class="max-w-[34rem] space-y-3">
-                <div class="field">
-                  <label>{{ isEn ? 'Allowed Telegram Chat IDs' : '允许操作指令的 Chat ID 白名单' }}</label>
-                  <TagChipInput
-                    v-model="tgAllowedChats"
-                    :validate="validateChatIdToken"
-                    :placeholder="isEn ? 'Enter numeric Chat ID and press Enter' : '输入数字 Chat ID 后按回车生成胶囊'"
-                  />
-                </div>
-              </div>
-            </LockedControlGuard>
-          </CollapsibleSection>
+          <TgBotSettingsPanel />
         </template>
 
-        <!-- 5. 备份与数据恢复（Wave 3 就绪） -->
+        <!-- 5. 备份与数据恢复 -->
         <template v-else-if="section === 'backup'">
-          <SectionCard
-            :title="isEn ? 'Encrypted Backup Export & Dry-Run Restore' : '全量加密备份导出与 Dry-Run 预检恢复'"
-            :note="isEn ? 'HKDF + AES-256-GCM passphrase encryption; private keys are never exported in plaintext' : '强制用户口令 HKDF + AES-256-GCM 加密封装，恢复前必过 dry-run 差异核对与 Tier 2 验密'"
-          >
-            <div class="pad space-y-4">
-              <DependencyChips
-                :items="[
-                  { key: 'tier2', label: isEn ? 'Tier 2 Password Gate Ready' : 'Tier 2 恢复验密已就绪', ok: true },
-                  { key: 'tier0', label: isEn ? 'Self-Lockout Guard Active' : '防自锁保护生效', ok: true },
-                  { key: 'backupsvc', label: isEn ? 'backupsvc Engine (Wave 3)' : '加密备份引擎（Wave 3）', status: 'warning' }
-                ]"
-              />
-              <div class="flex flex-wrap gap-2">
-                <button type="button" class="btn btn--primary" @click="testBackupTier2">
-                  <Icon icon="tabler:shield-lock" width="16" height="16" />
-                  <span>{{ isEn ? 'Verify Tier 2 Gate' : '验证 Tier 2 恢复门禁' }}</span>
-                </button>
-              </div>
-            </div>
-          </SectionCard>
-
-          <CollapsibleSection
-            id="setting-backup-spec"
-            :title="isEn ? 'Encryption & Dry-Run Verification Format' : '加密封装格式与 Dry-Run 校验规范（默认折叠）'"
-            icon="tabler:lock-check"
-            :default-open="false"
-          >
-            <ul class="m-0 list-disc space-y-1.5 pl-5 text-xs leading-5 text-muted-foreground">
-              <li>{{ isEn ? 'Export files are encrypted with a user-supplied passphrase via HKDF-SHA256 + AES-256-GCM.' : '导出包使用用户口令经 HKDF-SHA256 派生密钥并以 AES-256-GCM 加密，绝不输出明文 OCI 私钥。' }}</li>
-              <li>{{ isEn ? 'Restore runs dry_run=true first to report record counts, conflicts, and schema compatibility before writing.' : '导入恢复先执行 dry_run=true 预校验并展示差异清单，确认无误再走事务写入。' }}</li>
-            </ul>
-          </CollapsibleSection>
+          <BackupRestorePanel />
         </template>
 
         <!-- 6. 审计日志 -->
@@ -1088,7 +1012,15 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                   <div v-for="r in audit" :key="r.id" class="row cols-audit">
                     <span class="acct-bar" :style="{ background: colorOf(r.accountId) }" />
                     <span class="mono t-xs dim tabular-nums">{{ auditTime(r.createdAt) }}</span>
-                    <span class="t-xs">{{ actionLabel(r.action) }}</span>
+                    <span class="t-xs">
+                      {{ actionLabel(r.action) }}
+                      <span
+                        v-if="r.actorKind && r.actorKind !== 'session'"
+                        class="ml-1 inline-block rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-foreground"
+                      >
+                        {{ actorKindLabel(r.actorKind) }}
+                      </span>
+                    </span>
                     <span class="mono t-xs" :style="{ color: colorOf(r.accountId), fontWeight: 600 }">{{ codeOf(r.accountId) }}</span>
                     <span class="mono t-xs dim" :title="r.target">{{ r.target ? auditTarget(r.target) : '—' }}</span>
                     <span class="t-xs dim-3" :title="auditDetail(r.detail)">{{ auditDetail(r.detail) }}</span>

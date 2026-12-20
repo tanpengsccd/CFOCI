@@ -1,19 +1,69 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { t } from '@/i18n'
+import { Icon } from '@iconify/vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
-import { instances as instancesApi } from '@/api'
+import { instances as instancesApi, terminal as terminalApi } from '@/api'
+import { buildCloudShellUrl } from '@/lib/wave3'
 import SectionCard from '@/components/SectionCard.vue'
 import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
 const props = defineProps<{ ctx: InstanceDetailWorkspace }>()
-const { toast, toastError } = useStore()
+const router = useRouter()
+const { closeDrawer, toast, toastError } = useStore()
+const isEn = computed(() => locale.value === 'en')
 
 const sshPublicKey = ref('')
 const consoleCreating = ref(false)
 const consoleResult = ref<{ serialConsoleCommand: string; vncConsoleCommand: string } | null>(null)
+const cloudShellUrl = ref('')
+
+const effectiveCloudShellUrl = computed(() =>
+  cloudShellUrl.value || buildCloudShellUrl(props.ctx.inst.value?.region)
+)
+
+async function loadCloudShellDeepLink() {
+  const inst = props.ctx.inst.value
+  if (!inst) return
+  try {
+    const res = await terminalApi.listConsoleConnections(inst.accountId, inst.id, inst.region)
+    if (res.cloudShellUrl) cloudShellUrl.value = res.cloudShellUrl
+  } catch {
+    // fallback to region-derived Cloud Shell URL
+  }
+}
+
+function openInWebSsh() {
+  const inst = props.ctx.inst.value
+  if (!inst) return
+  closeDrawer()
+  void router.push({
+    path: '/terminal',
+    query: {
+      tab: 'ssh',
+      accountId: inst.accountId,
+      instanceId: inst.id
+    }
+  })
+}
+
+function openInNoVnc() {
+  const inst = props.ctx.inst.value
+  if (!inst) return
+  closeDrawer()
+  void router.push({
+    path: '/terminal',
+    query: {
+      tab: 'vnc',
+      accountId: inst.accountId,
+      region: inst.region,
+      instanceId: inst.id
+    }
+  })
+}
 
 async function createConsole() {
   const key = sshPublicKey.value.trim()
@@ -41,10 +91,41 @@ async function createConsole() {
     consoleCreating.value = false
   }
 }
+
+onMounted(() => {
+  void loadCloudShellDeepLink()
+})
 </script>
 
 <template>
   <div class="tab-stack">
+    <SectionCard
+      :title="isEn ? 'Browser Workbench & Rescue Quick Access' : '控制台 / 救砖直达入口'"
+      :note="isEn ? 'Jump straight into WebSSH, noVNC rescue canvas, or Oracle Cloud Shell' : '一键进入浏览器 WebSSH 终端、noVNC 图形救砖或区域 Oracle Cloud Shell'"
+    >
+      <div class="pad">
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="btn btn--sm btn--primary" @click="openInWebSsh">
+            <Icon icon="tabler:terminal-2" width="15" height="15" />
+            <span>{{ isEn ? 'Open in WebSSH' : '在 WebSSH 中打开' }}</span>
+          </button>
+          <button type="button" class="btn btn--sm" @click="openInNoVnc">
+            <Icon icon="tabler:device-desktop-analytics" width="15" height="15" />
+            <span>{{ isEn ? 'Launch noVNC Rescue' : '启动 noVNC 救砖' }}</span>
+          </button>
+          <a
+            :href="effectiveCloudShellUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn--sm"
+          >
+            <Icon icon="tabler:cloud-computing" width="15" height="15" />
+            <span>{{ isEn ? 'Open Cloud Shell ↗' : '打开 Cloud Shell ↗' }}</span>
+          </a>
+        </div>
+      </div>
+    </SectionCard>
+
     <SectionCard :title="t.instDrawer.serialConsole" :note="t.instDrawer.serialNote">
       <CheckList :items="[
         { tone: 'info', text: t.instDrawer.serialInfo1 },

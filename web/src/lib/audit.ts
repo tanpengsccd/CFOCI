@@ -11,6 +11,13 @@ export function actionLabel(action: string): string {
   return t.enums.audit[action] ?? (action.startsWith('instance_bulk_') ? t.enums.auditBulk : action)
 }
 
+/** 审计操作者来源标签（session / api_token / oauth / tgbot）。 */
+export function actorKindLabel(kind?: string): string {
+  const key = (kind || '').trim()
+  if (!key) return ''
+  return t.enums.actorKind[key] ?? key
+}
+
 /**
  * 系统自己做的例行动作。审计日志里照常保留，但不进总览的「最近操作」——
  * 每个账号几小时一次的凭据复查会把用户真正做过的事挤出那 8 条。
