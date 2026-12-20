@@ -314,7 +314,11 @@ func buildHandler(api *httpapi.Server, cfg config.Config) (http.Handler, error) 
 	fileServer := http.FileServer(http.FS(assets))
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.Handler())
+	apiHandler := api.Handler()
+	mux.Handle("/api/", apiHandler)
+	mux.Handle("/.well-known/", apiHandler)
+	mux.Handle("/oauth/", apiHandler)
+	mux.Handle("/mcp", apiHandler)
 	mux.Handle("/", spaHandler(assets, fileServer))
 	return api.SecurityHeaders(mux), nil
 }

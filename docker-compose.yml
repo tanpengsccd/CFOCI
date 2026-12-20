@@ -1,47 +1,54 @@
 services:
-  ocicore:
-    # image 与 build 同时保留，两条路都能走：
-    #
-    #   docker compose pull && docker compose up -d   拉 GHCR 上由 CI 构建的镜像
-    #   docker compose up -d --build                  在本机构建，打成同一个名字
-    #
-    # 前者服务器上不需要 node 和 go，几秒钟的事；后者适合改了代码想立刻验证。
-    image: ghcr.io/jsongmax/oci-core:latest
+  cf-oci:
+    # 可直接拉取多架构镜像（linux/amd64, linux/arm64）或使用 --build 本地构建：
+    #   docker compose up -d --build
+    image: ghcr.io/example/cf-oci:latest
     build:
       context: .
+      dockerfile: Dockerfile
       args:
-        VERSION: "0.8.0"
-    container_name: ocicore
+        VERSION: "1.0.0"
+        GOPROXY: "https://proxy.golang.org,direct"
+    container_name: cf-oci
     restart: unless-stopped
 
-    # 只绑到宿主机回环。
-    #
-    # 这个面板持有你所有甲骨文账号的私钥，直接 "8080:8080" 就等于把它
-    # 挂到公网的 8080 上——任何人都能看到登录页并开始撞库。
-    # 正确做法是前面放一个带 TLS 的反向代理，或者本机 SSH 隧道过去：
-    #     ssh -L 8080:127.0.0.1:8080 你的服务器
+    # 默认仅绑定宿主机回环接口，建议前置 TLS 反向代理（Nginx / Caddy / Cloudflare Tunnel）。
     ports:
       - "127.0.0.1:8080:8080"
 
     environment:
+      # 监听地址（容器内需监听 0.0.0.0，对外暴露面由上方 ports 决定）
       OCICORE_ADDR: "0.0.0.0:8080"
-      OCICORE_DATA_DIR: "/app/data"
+      # 持久化数据目录（存放 oci-tools.db；若未设置 OCICORE_MASTER_KEY 亦存放 master.key）
+      OCICORE_DATA_DIR: "/data"
+      # 时区（影响日志时间与每日定时播报）
       TZ: "Asia/Shanghai"
-      # 会话有效期，每次请求滑动续期。
+      # 登录会话滑动有效期（最低 1m，默认 12h）
       OCICORE_SESSION_TTL: "12h"
-      # 只有确实在反向代理之后才开。开着而没有代理，等于让任何人
-      # 通过伪造 X-Forwarded-For 绕过登录失败限流。
+      # 日志级别与格式（debug|info|warn|error；text|json）
+      OCICORE_LOG_LEVEL: "info"
+      OCICORE_LOG_FORMAT: "text"
+      # 仅在部署于可信反向代理之后开启，用于正确识别 X-Forwarded-For / X-Forwarded-Proto /
+      # X-Forwarded-Host（WebAuthn Passkey RPID 与 OAuth 2.1 Discovery 依赖该项）：
       # OCICORE_TRUST_PROXY: "true"
       #
-      # 主密钥也可以由外部注入，此时数据目录里不再落 master.key。
-      # 适合用 docker secret / 云上的密钥管理来托管。
-      # OCICORE_MASTER_KEY: ""
+      # 可选：通过 64 位十六进制环境变量外置主密钥（此时 /data 下不再落盘 master.key）：
+      # OCICORE_MASTER_KEY: "demo_token_placeholder"
+      # 或指定只读挂载的独立密钥文件：
+      # OCICORE_MASTER_KEY_FILE: "/run/secrets/cfoci_master_key"
+      #
+      # 可选：固定首次初始化引导令牌（留空且监听非回环时将自动生成并写入 /data/setup.token）：
+      # OCICORE_SETUP_TOKEN: "demo_token_placeholder"
+      #
+      # 可选：代理池/通知出网私网白名单（公网监听默认禁止代理访问私网）：
+      # OCICORE_ALLOW_PRIVATE_PROXY: "false"
+      # OCICORE_PROXY_ALLOWED_NETS: "198.51.100.0/24"
+      # OCICORE_NOTIFY_ALLOWED_NETS: "198.51.100.0/24"
 
     volumes:
-      # 命名卷里有 master.key 与加密后的 OCI 私钥。
-      # 删掉这个卷 = 所有已保存的账号私钥永久解不开，只能重新添加。
-      # 备份时连 master.key 与数据库一起备，缺一个都还原不了。
-      - ocicore-data:/app/data
+      # 持久化卷：包含 SQLite 数据库与加密后的 OCI 私钥/API Token/Passkey 凭据。
+      # 切勿在未备份的情况下删除该卷。
+      - cfoci-data:/data
 
     security_opt:
       - no-new-privileges:true
@@ -52,4 +59,4 @@ services:
       - /tmp
 
 volumes:
-  ocicore-data:
+  cfoci-data:

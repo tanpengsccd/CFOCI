@@ -31,6 +31,7 @@ const (
 	aadTGBotWebhookSecret = "settings.tgbot.webhook_secret_enc"
 	aadSSHSecret          = "ssh_connections.secret:"
 	aadSSHPassphrase      = "ssh_connections.pass:"
+	aadOAuthSigningSecret = "settings.oauth.hmac_secret_enc"
 )
 
 // sealText 把 plain 加密成可存入 TEXT 列的形式：前缀 + base64(nonce ‖ 密文)。
