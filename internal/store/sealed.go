@@ -22,11 +22,15 @@ const sealedPrefix = "enc:v1:"
 // 各类密文的 AAD 前缀。AAD 再拼上行 ID：即使攻击者能写库，
 // 也无法把 A 用户的 TOTP 密文搬到 B 用户，或把渠道配置搬到另一个渠道上冒用。
 const (
-	aadTOTPSecret     = "users.totp_secret:"
-	aadChannelConfig  = "notification_channels.config:"
-	aadLegacyProxyURL = "accounts.proxy_url:"
-	aadHuntSpec       = "hunt_tasks.spec:"
-	aadCFAPIToken     = "settings.cf.api_token_enc"
+	aadTOTPSecret         = "users.totp_secret:"
+	aadChannelConfig      = "notification_channels.config:"
+	aadLegacyProxyURL     = "accounts.proxy_url:"
+	aadHuntSpec           = "hunt_tasks.spec:"
+	aadCFAPIToken         = "settings.cf.api_token_enc"
+	aadTGBotToken         = "settings.tgbot.bot_token_enc"
+	aadTGBotWebhookSecret = "settings.tgbot.webhook_secret_enc"
+	aadSSHSecret          = "ssh_connections.secret:"
+	aadSSHPassphrase      = "ssh_connections.pass:"
 )
 
 // sealText 把 plain 加密成可存入 TEXT 列的形式：前缀 + base64(nonce ‖ 密文)。

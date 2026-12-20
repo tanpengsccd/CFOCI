@@ -188,6 +188,7 @@ func run() error {
 	runLoop(api.RunHunter)
 	runLoop(api.RunAutomation)
 	runLoop(api.RunCapacityMonitor)
+	runLoop(api.RunTGBot)
 
 	// 进程重启会丢掉内存里的轮询协程。不恢复的话，那些停在"关机中"的行
 	// 要等到下一轮全量同步才会更新，用户会以为界面卡死了。

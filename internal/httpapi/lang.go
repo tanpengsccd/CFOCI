@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"bufio"
+	"errors"
+	"net"
 	"net/http"
 
 	"ocicore/internal/i18n"
@@ -23,6 +26,14 @@ func (w *langWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// Hijack 透传给底层，支持 WebSocket 升级。
+func (w *langWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return nil, nil, errors.New("httpapi: underlying ResponseWriter does not implement http.Hijacker")
 }
 
 // requestLang 取请求的语言：查询参数 lang 优先（EventSource 带不了请求头），
