@@ -195,9 +195,12 @@ func (s *Store) UpdateUserAdmin(ctx context.Context, actorID, targetID string, u
 			return fmt.Errorf("store: 更新用户状态失败: %w", err)
 		}
 
-		// 6. 禁用目标账号时，同一事务内原子删除其全部会话（即时失效）。
+		// 6. 禁用目标账号时，同一事务内原子删除其全部会话并吊销其活跃 API/OAuth 令牌（即时失效）。
 		if newDisabled {
 			if err := deleteUserSessionsTx(ctx, tx, target.ID); err != nil {
+				return err
+			}
+			if err := revokeUserAPITokensTx(ctx, tx, target.ID, now); err != nil {
 				return err
 			}
 		}
@@ -264,8 +267,12 @@ func (s *Store) DeleteUserAdmin(ctx context.Context, actorID, targetID string, a
 			return ErrActorInactive
 		}
 
-		// 5. 同一事务内原子删除其全部会话并删除用户。
+		// 5. 同一事务内原子删除其全部会话、吊销其活跃 API/OAuth 令牌并删除用户。
+		now := nowUnix()
 		if err := deleteUserSessionsTx(ctx, tx, target.ID); err != nil {
+			return err
+		}
+		if err := revokeUserAPITokensTx(ctx, tx, target.ID, now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, target.ID); err != nil {

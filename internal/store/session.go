@@ -67,6 +67,12 @@ func (s *Store) CreateTOTPVerifiedSession(ctx context.Context, userID, token, ip
 	return s.insertSession(ctx, token, ip, userAgent, ttl, true, `id = ? AND disabled = 0 AND totp_enabled = 1`, []any{userID})
 }
 
+// CreatePasskeySession 为已通过 WebAuthn Passkey 认证的活跃用户签发完整会话。
+// Passkey 本身具备强身份验证语义，签发后 totp_verified 置为 1；用户被禁用时返回 ErrAuthStateChanged。
+func (s *Store) CreatePasskeySession(ctx context.Context, userID, token, ip, userAgent string, ttl time.Duration) error {
+	return s.insertSession(ctx, token, ip, userAgent, ttl, true, `id = ? AND disabled = 0`, []any{userID})
+}
+
 // insertSession 仅当 users 中存在满足 cond 的行时插入会话。
 func (s *Store) insertSession(ctx context.Context, token, ip, userAgent string, ttl time.Duration, totpVerified bool, cond string, condArgs []any) error {
 	now := time.Now()

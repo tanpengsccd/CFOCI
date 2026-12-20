@@ -612,6 +612,56 @@ CREATE TABLE IF NOT EXISTS ssh_connections (
     updated_at    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ssh_connections_sort ON ssh_connections(sort_order ASC, created_at ASC);
+
+-- 1. API Token 与 OAuth 2.1 授权记录（Wave 4）
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    token_prefix  TEXT NOT NULL,
+    token_hash    TEXT NOT NULL UNIQUE,
+    kind          TEXT NOT NULL DEFAULT 'static' CHECK (kind IN ('static', 'oauth')),
+    scope         TEXT NOT NULL DEFAULT 'read' CHECK (scope IN ('read', 'full')),
+    account_ids   TEXT NOT NULL DEFAULT '[]',
+    client_id     TEXT NOT NULL DEFAULT '',
+    expires_at    INTEGER,
+    revoked_at    INTEGER,
+    last_used_at  INTEGER,
+    last_used_ip  TEXT NOT NULL DEFAULT '',
+    created_by    TEXT NOT NULL DEFAULT '',
+    created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_active ON api_tokens(revoked_at, expires_at);
+
+-- 2. OAuth 2.1 一次性授权码（PKCE S256 防重放单次消费）
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash       TEXT PRIMARY KEY,
+    client_id       TEXT NOT NULL,
+    redirect_uri    TEXT NOT NULL,
+    scope           TEXT NOT NULL,
+    code_challenge  TEXT NOT NULL,
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    used            INTEGER NOT NULL DEFAULT 0,
+    expires_at      INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL
+);
+
+-- 3. WebAuthn Passkey 凭据表（Wave 4）
+CREATE TABLE IF NOT EXISTS passkey_credentials (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id   BLOB NOT NULL UNIQUE,
+    public_key      BLOB NOT NULL,
+    attestation     TEXT NOT NULL DEFAULT '',
+    sign_count      INTEGER NOT NULL DEFAULT 0,
+    transports      TEXT NOT NULL DEFAULT '[]',
+    name            TEXT NOT NULL DEFAULT '',
+    backup_eligible INTEGER NOT NULL DEFAULT 0,
+    backup_state    INTEGER NOT NULL DEFAULT 0,
+    last_used_at    INTEGER,
+    created_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_passkey_user ON passkey_credentials(user_id);
 `
 
 // newID 生成 16 位十六进制的主键（8 字节 = 64 位熵）。对本工具的单机规模而言已足够避免碰撞。

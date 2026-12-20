@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"ocicore/internal/apiv1"
 	"ocicore/internal/auth"
 	"ocicore/internal/autosvc"
 	"ocicore/internal/billingsvc"
@@ -26,14 +27,17 @@ import (
 	"ocicore/internal/i18n"
 	"ocicore/internal/instancesvc"
 	"ocicore/internal/jobsvc"
+	"ocicore/internal/mcpserver"
 	"ocicore/internal/netguard"
 	"ocicore/internal/netsvc"
 	"ocicore/internal/notify"
+	"ocicore/internal/oauth21"
 	"ocicore/internal/ociclient"
 	"ocicore/internal/ociconn"
 	"ocicore/internal/store"
 	"ocicore/internal/terminal"
 	"ocicore/internal/tgbot"
+	wa "ocicore/internal/webauthn"
 )
 
 const (
@@ -78,6 +82,10 @@ type Server struct {
 	jobs      *jobsvc.Service
 	term      *terminal.Manager
 	tgbot     *tgbot.Engine
+	webauthn  *wa.Service
+	oauth     *oauth21.Server
+	v1        *apiv1.Server
+	mcp       *mcpserver.Server
 	started   time.Time
 
 	// elevations 记录通过了危险操作复核的会话，见 danger.go。
@@ -113,6 +121,7 @@ func New(deps Deps) *Server {
 		resources: newResourcesCache(),
 		notifier:  notify.NewDispatcher(deps.Store, notify.WithAllowedNets(deps.Config.NotifyAllowedNets)),
 		term:      terminal.NewManager(),
+		webauthn:  wa.New(wa.Config{TrustProxyHeaders: deps.Config.TrustProxyHeaders}),
 		started:   time.Now(),
 
 		elevations: newDangerElevations(),
@@ -215,6 +224,37 @@ func New(deps Deps) *Server {
 			return res.NewIP, nil
 		},
 	})
+	s.oauth = oauth21.New(oauth21.Deps{
+		Store:             s.st,
+		TrustProxyHeaders: s.cfg.TrustProxyHeaders,
+		ClientIP:          s.clientIP,
+		IsSecure:          s.isSecureRequest,
+	})
+	hooks := s.buildAPIHooks()
+	s.v1 = apiv1.New(apiv1.Deps{
+		Store:             s.st,
+		Conns:             s.conns,
+		Instances:         s.instances,
+		Billing:           s.billing,
+		Auto:              s.auto,
+		Notifier:          s.notifier,
+		Version:           func() string { return Version },
+		TrustProxyHeaders: s.cfg.TrustProxyHeaders,
+		ClientIP:          s.clientIP,
+		Hooks:             hooks,
+	})
+	s.mcp = mcpserver.New(mcpserver.Deps{
+		Store:             s.st,
+		Conns:             s.conns,
+		Instances:         s.instances,
+		Billing:           s.billing,
+		Auto:              s.auto,
+		Notifier:          s.notifier,
+		Version:           func() string { return Version },
+		TrustProxyHeaders: s.cfg.TrustProxyHeaders,
+		ClientIP:          s.clientIP,
+		Hooks:             hooks,
+	})
 	s.initSetupToken()
 	s.routes()
 	return s
@@ -296,11 +336,14 @@ func (s *Server) clearSetupToken() {
 }
 
 func (s *Server) routes() {
-	// 无需认证：存活探针、首次设置与登录。
+	// 无需认证：存活探针、首次设置、密码登录与 Passkey 登录。
 	s.mux.HandleFunc("GET /api/healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("POST /api/setup", s.guard(s.handleSetup))
 	s.mux.HandleFunc("POST /api/auth/login", s.guard(s.handleLogin))
+	s.mux.HandleFunc("GET /api/auth/passkey/status", s.handlePasskeyStatus)
+	s.mux.HandleFunc("POST /api/auth/passkey/login/options", s.guard(s.handlePasskeyLoginOptions))
+	s.mux.HandleFunc("POST /api/auth/passkey/login/verify", s.guard(s.handlePasskeyLoginVerify))
 
 	// 半登录即可访问：仅用于完成第二因子。
 	s.mux.HandleFunc("POST /api/auth/totp/verify", s.guard(s.requireSession(s.handleTOTPVerify)))
@@ -317,6 +360,19 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/auth/totp/enable", s.guard(s.requireAuth(s.handleTOTPEnable)))
 	s.mux.HandleFunc("POST /api/auth/totp/disable", s.guard(s.requireAuth(s.handleTOTPDisable)))
 	s.mux.HandleFunc("POST /api/auth/password", s.guard(s.requireAuth(s.handleChangePassword)))
+
+	// Wave 4：WebAuthn Passkey 管理（需登录，注册/删除需 Tier 2 管理员密码二次验证）。
+	s.mux.HandleFunc("GET /api/passkeys", s.requireAuth(s.handleListPasskeys))
+	s.mux.HandleFunc("POST /api/passkeys/register/options", s.guard(s.requireAuth(s.handlePasskeyRegisterOptions)))
+	s.mux.HandleFunc("POST /api/passkeys/register/verify", s.guard(s.requireAuth(s.handlePasskeyRegisterVerify)))
+	s.mux.HandleFunc("PATCH /api/passkeys/{id}", s.guard(s.requireAuth(s.handleUpdatePasskey)))
+	s.mux.HandleFunc("DELETE /api/passkeys/{id}", s.guard(s.requireAuth(s.handleDeletePasskey)))
+
+	// Wave 4：静态 API Token 与 OAuth 授权管理 + API/MCP 元信息。
+	s.mux.HandleFunc("GET /api/tokens", s.requireAuth(s.handleListAPITokens))
+	s.mux.HandleFunc("POST /api/tokens", s.guard(s.requireAuth(s.handleCreateAPIToken)))
+	s.mux.HandleFunc("DELETE /api/tokens/{id}", s.guard(s.requireAuth(s.handleRevokeAPIToken)))
+	s.mux.HandleFunc("GET /api/api-mcp/info", s.requireAuth(s.handleAPIMCPInfo))
 
 	// 管理员账户管理（Tier 0 事务护栏 + Tier 2 验密 + 不可变审计）。
 	s.mux.HandleFunc("GET /api/users", s.requireAuth(s.requireAdmin(s.handleListUsers)))
@@ -548,11 +604,22 @@ func (s *Server) routes() {
 
 	// 总览页数据。
 	s.mux.HandleFunc("GET /api/overview", s.requireAuth(s.handleOverview))
+
+	// Wave 4：REST API v1（/api/v1/* + OpenAPI 3.1）、OAuth 2.1（/.well-known/* + /oauth/*）与 Streamable HTTP /mcp。
+	if s.v1 != nil {
+		s.v1.RegisterRoutes(s.mux)
+	}
+	if s.oauth != nil {
+		s.oauth.RegisterRoutes(s.mux)
+	}
+	if s.mcp != nil {
+		s.mcp.RegisterRoutes(s.mux)
+	}
 }
 
 // Handler 返回带全局中间件的处理器。
 func (s *Server) Handler() http.Handler {
-	return s.SecurityHeaders(withRequestID(s.withAccessLog(withLang(withRecover(s.mux)))))
+	return s.SecurityHeaders(withRequestID(s.withAccessLog(withLang(withRecover(s.withTokenCredentialIsolation(s.mux))))))
 }
 
 // ServeHTTP 让 Server 本身可以作为 http.Handler 使用。

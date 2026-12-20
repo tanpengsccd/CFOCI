@@ -124,6 +124,18 @@ func TestBuildHandlerSecurityHeadersAndHealthz(t *testing.T) {
 	if hzRec.Header().Get("X-Request-ID") == "" {
 		t.Error("/api/healthz missing X-Request-ID header")
 	}
+
+	// 3. Wave 4 顶层路由（/.well-known/*、/oauth/*、/mcp）直达 API 处理器而非回落到 SPA HTML。
+	wkRec := httptest.NewRecorder()
+	handler.ServeHTTP(wkRec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil))
+	if wkRec.Code != http.StatusOK || !strings.Contains(wkRec.Body.String(), `"authorization_endpoint"`) {
+		t.Fatalf("GET /.well-known/oauth-authorization-server = %d body=%s", wkRec.Code, wkRec.Body.String())
+	}
+	mcpRec := httptest.NewRecorder()
+	handler.ServeHTTP(mcpRec, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)))
+	if mcpRec.Code != http.StatusUnauthorized || !strings.Contains(mcpRec.Header().Get("WWW-Authenticate"), "resource_metadata=") {
+		t.Fatalf("POST /mcp unauthenticated = %d www-auth=%q", mcpRec.Code, mcpRec.Header().Get("WWW-Authenticate"))
+	}
 }
 
 func TestNewLoggerFormatsLevelsAndI18nExpansion(t *testing.T) {
