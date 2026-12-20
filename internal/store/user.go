@@ -11,7 +11,37 @@ import (
 	"ocicore/internal/i18n"
 )
 
-// User 是面板的登录用户。P0 只支持单用户；多用户与 RBAC 在路线图后段。
+// 用户角色枚举。
+const (
+	RoleAdmin    = "admin"
+	RoleOperator = "operator"
+	RoleViewer   = "viewer"
+	RoleUser     = "user"
+)
+
+// ValidUserRole 判断角色名是否合法。
+func ValidUserRole(role string) bool {
+	switch role {
+	case RoleAdmin, RoleOperator, RoleViewer, RoleUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Tier 0 防自锁死与用户管理哨兵错误。
+var (
+	// ErrSelfLockoutBlocked 表示尝试禁用、删除或降权当前登录管理员自身。
+	ErrSelfLockoutBlocked = errors.New("store: 不能禁用、删除或降权当前登录管理员自身")
+	// ErrLastAdminProtected 表示尝试禁用、删除或降权系统最后一名活跃管理员。
+	ErrLastAdminProtected = errors.New("store: 系统至少需保留一名活跃管理员，操作已拦截")
+	// ErrInvalidUserRole 表示提交了不支持的用户角色。
+	ErrInvalidUserRole = errors.New("store: 无效的用户角色")
+	// ErrActorInactive 表示操作发起者在事务执行时已不再是活跃管理员。
+	ErrActorInactive = errors.New("store: 当前操作者已失去活跃管理员权限")
+)
+
+// User 是面板的登录用户。
 //
 // TOTPSecret 在库里是 AES-GCM 密文，这里是解密后的明文。
 // PasswordHash 与 TOTPSecret 会出现在这个结构里，因此它**不能**被直接序列化成
@@ -20,6 +50,8 @@ type User struct {
 	ID              string
 	Username        string
 	PasswordHash    string
+	Role            string
+	Disabled        bool
 	TOTPSecret      string
 	TOTPEnabled     bool
 	TOTPLastCounter int64
@@ -27,7 +59,7 @@ type User struct {
 	UpdatedAt       time.Time
 }
 
-const userColumns = `id, username, password_hash, totp_secret, totp_enabled, totp_last_counter, created_at, updated_at`
+const userColumns = `id, username, password_hash, role, disabled, totp_secret, totp_enabled, totp_last_counter, created_at, updated_at`
 
 // CountUsers 返回用户总数。为 0 时说明还没初始化，应引导用户走首次设置流程。
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
@@ -39,11 +71,23 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// CreateUser 创建用户。passwordHash 必须是 auth.HashPassword 的输出。
+// CreateUser 创建默认管理员用户。passwordHash 必须是 auth.HashPassword 的输出。
 func (s *Store) CreateUser(ctx context.Context, username, passwordHash string) (*User, error) {
+	return s.CreateUserWithRole(ctx, username, passwordHash, RoleAdmin)
+}
+
+// CreateUserWithRole 创建指定角色的用户。
+func (s *Store) CreateUserWithRole(ctx context.Context, username, passwordHash, role string) (*User, error) {
 	name := strings.TrimSpace(username)
 	if name == "" {
 		return nil, i18n.Err("store.username_required")
+	}
+	role = strings.TrimSpace(role)
+	if role == "" {
+		role = RoleAdmin
+	}
+	if !ValidUserRole(role) {
+		return nil, ErrInvalidUserRole
 	}
 	id, err := newID()
 	if err != nil {
@@ -51,8 +95,8 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash string) (
 	}
 	now := nowUnix()
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO users (id, username, password_hash, created_at, updated_at)
-		VALUES (?,?,?,?,?)`, id, name, passwordHash, now, now)
+		INSERT INTO users (id, username, password_hash, role, disabled, created_at, updated_at)
+		VALUES (?,?,?,?,0,?,?)`, id, name, passwordHash, role, now, now)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, fmt.Errorf("%w: %s", ErrConflict, i18n.M("store.username_taken"))
@@ -60,6 +104,193 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash string) (
 		return nil, fmt.Errorf("store: 创建用户失败: %w", err)
 	}
 	return s.GetUser(ctx, id)
+}
+
+// ListUsers 按创建时间正序返回全部用户。
+func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
+	rows, err := s.reader().QueryContext(ctx, `SELECT `+userColumns+` FROM users ORDER BY created_at ASC, id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: 查询用户列表失败: %w", err)
+	}
+	defer rows.Close()
+
+	users := make([]*User, 0)
+	for rows.Next() {
+		u, err := s.scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
+// UserAdminUpdate 描述管理员状态与角色变更。nil 字段保持不变。
+type UserAdminUpdate struct {
+	Role     *string
+	Disabled *bool
+}
+
+// UpdateUserAdmin 在 IMMEDIATE 事务内修改目标用户的角色或禁用态，强制执行 Tier 0 防自锁死与最后管理员保护，
+// 合法禁用时在同一事务内原子删除目标用户的全部 sessions，并写入不可变 audit_logs。
+func (s *Store) UpdateUserAdmin(ctx context.Context, actorID, targetID string, up UserAdminUpdate, audit AuditEntry) (*User, error) {
+	if up.Role != nil && !ValidUserRole(strings.TrimSpace(*up.Role)) {
+		return nil, ErrInvalidUserRole
+	}
+
+	var updated *User
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		// 1. 读取目标用户。
+		target, err := s.scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, targetID))
+		if err != nil {
+			return err
+		}
+
+		newRole := target.Role
+		if up.Role != nil {
+			newRole = strings.TrimSpace(*up.Role)
+		}
+		newDisabled := target.Disabled
+		if up.Disabled != nil {
+			newDisabled = *up.Disabled
+		}
+
+		// 2. Tier 0 防自锁死：严禁管理员禁用或降权自身。
+		if target.ID == actorID && (newDisabled || newRole != RoleAdmin) {
+			return ErrSelfLockoutBlocked
+		}
+
+		// 3. Tier 0 最后活跃管理员保护：若目标原为活跃 admin 且变更后不再是活跃 admin，必须保证其余活跃 admin >= 1。
+		wasActiveAdmin := target.Role == RoleAdmin && !target.Disabled
+		willBeActiveAdmin := newRole == RoleAdmin && !newDisabled
+		if wasActiveAdmin && !willBeActiveAdmin {
+			var otherActiveAdmins int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM users WHERE role = ? AND disabled = 0 AND id != ?`,
+				RoleAdmin, target.ID).Scan(&otherActiveAdmins); err != nil {
+				return fmt.Errorf("store: 统计活跃管理员失败: %w", err)
+			}
+			if otherActiveAdmins < 1 {
+				return ErrLastAdminProtected
+			}
+		}
+
+		// 4. 核验发起者在事务加锁瞬间仍为活跃管理员，防止被并发禁用的管理员继续改写其他账号。
+		actor, err := s.scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, actorID))
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return ErrActorInactive
+			}
+			return err
+		}
+		if actor.Disabled || actor.Role != RoleAdmin {
+			return ErrActorInactive
+		}
+
+		// 5. 原子落库状态变更。
+		now := nowUnix()
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE users SET role = ?, disabled = ?, updated_at = ? WHERE id = ?`,
+			newRole, boolToInt(newDisabled), now, target.ID); err != nil {
+			return fmt.Errorf("store: 更新用户状态失败: %w", err)
+		}
+
+		// 6. 禁用目标账号时，同一事务内原子删除其全部会话（即时失效）。
+		if newDisabled {
+			if err := deleteUserSessionsTx(ctx, tx, target.ID); err != nil {
+				return err
+			}
+		}
+
+		// 7. 同一事务内写入不可变审计日志。
+		audit.UserID = actorID
+		if audit.Target == "" {
+			audit.Target = target.Username
+		}
+		if audit.Action == "" {
+			audit.Action = "user_update"
+		}
+		if err := insertAuditTx(ctx, tx, audit); err != nil {
+			return err
+		}
+
+		updated, err = s.scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, target.ID))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// DeleteUserAdmin 在 IMMEDIATE 事务内删除目标用户，强制执行 Tier 0 防自锁死与最后管理员保护，
+// 并在同一事务内原子删除其 sessions、删除用户记录及写入不可变 audit_logs。
+func (s *Store) DeleteUserAdmin(ctx context.Context, actorID, targetID string, audit AuditEntry) (*User, error) {
+	var deleted *User
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		// 1. 读取目标用户。
+		target, err := s.scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, targetID))
+		if err != nil {
+			return err
+		}
+
+		// 2. Tier 0 防自锁死：严禁管理员删除自身。
+		if target.ID == actorID {
+			return ErrSelfLockoutBlocked
+		}
+
+		// 3. Tier 0 最后活跃管理员保护。
+		if target.Role == RoleAdmin && !target.Disabled {
+			var otherActiveAdmins int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM users WHERE role = ? AND disabled = 0 AND id != ?`,
+				RoleAdmin, target.ID).Scan(&otherActiveAdmins); err != nil {
+				return fmt.Errorf("store: 统计活跃管理员失败: %w", err)
+			}
+			if otherActiveAdmins < 1 {
+				return ErrLastAdminProtected
+			}
+		}
+
+		// 4. 核验发起者在事务加锁瞬间仍为活跃管理员。
+		actor, err := s.scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, actorID))
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return ErrActorInactive
+			}
+			return err
+		}
+		if actor.Disabled || actor.Role != RoleAdmin {
+			return ErrActorInactive
+		}
+
+		// 5. 同一事务内原子删除其全部会话并删除用户。
+		if err := deleteUserSessionsTx(ctx, tx, target.ID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, target.ID); err != nil {
+			return fmt.Errorf("store: 删除用户失败: %w", err)
+		}
+
+		// 6. 同一事务内写入不可变审计日志。
+		audit.UserID = actorID
+		if audit.Target == "" {
+			audit.Target = target.Username
+		}
+		if audit.Action == "" {
+			audit.Action = "user_delete"
+		}
+		if err := insertAuditTx(ctx, tx, audit); err != nil {
+			return err
+		}
+
+		deleted = target
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return deleted, nil
 }
 
 // ErrAlreadyInitialized 表示系统里已经有用户，首次设置不再可用。
@@ -239,12 +470,13 @@ func (s *Store) ConsumeTOTPCounter(ctx context.Context, userID string, counter i
 
 func (s *Store) scanUser(sc rowScanner) (*User, error) {
 	var (
-		u       User
-		enabled int
-		created int64
-		updated int64
+		u        User
+		disabled int
+		enabled  int
+		created  int64
+		updated  int64
 	)
-	err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.TOTPSecret, &enabled, &u.TOTPLastCounter, &created, &updated)
+	err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &u.TOTPSecret, &enabled, &u.TOTPLastCounter, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -256,6 +488,10 @@ func (s *Store) scanUser(sc rowScanner) (*User, error) {
 	if u.TOTPSecret, err = s.openText(u.TOTPSecret, aadTOTPSecret+u.ID); err != nil {
 		return nil, fmt.Errorf("store: 解密 TOTP 密钥失败（主密钥是否换过？）: %w", err)
 	}
+	if u.Role == "" {
+		u.Role = RoleAdmin
+	}
+	u.Disabled = disabled != 0
 	u.TOTPEnabled = enabled != 0
 	u.CreatedAt = unixToTime(created)
 	u.UpdatedAt = unixToTime(updated)

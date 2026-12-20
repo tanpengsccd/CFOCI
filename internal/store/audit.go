@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,14 @@ const (
 	ResultFail = "fail"
 )
 
+// 审计操作者来源类型。
+const (
+	ActorKindSession  = "session"
+	ActorKindAPIToken = "api_token"
+	ActorKindOAuth    = "oauth"
+	ActorKindTGBot    = "tgbot"
+)
+
 // AuditEntry 是一条操作审计记录。
 //
 // 这个面板持有所有租户的完整控制权，"谁在什么时候对哪个账号做了什么"
@@ -20,6 +29,8 @@ const (
 type AuditEntry struct {
 	ID        int64     `json:"id"`
 	UserID    string    `json:"userId"`
+	ActorKind string    `json:"actorKind"`
+	TokenID   string    `json:"tokenId,omitempty"`
 	Action    string    `json:"action"`
 	AccountID string    `json:"accountId"`
 	Target    string    `json:"target"`
@@ -29,18 +40,38 @@ type AuditEntry struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+func normalizeAuditEntry(e AuditEntry) AuditEntry {
+	if e.Result == "" {
+		e.Result = ResultOK
+	}
+	if e.ActorKind == "" {
+		e.ActorKind = ActorKindSession
+	}
+	return e
+}
+
 // Audit 写入一条审计记录。
 //
 // 刻意不返回 error 之外的东西，也不让调用方阻塞在这里：审计写失败不应
 // 中断用户的正常操作，但必须能被上层记录到日志里。
 func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
-	if e.Result == "" {
-		e.Result = ResultOK
-	}
+	e = normalizeAuditEntry(e)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO audit_logs (user_id, action, account_id, target, detail, ip, result, created_at)
-		VALUES (?,?,?,?,?,?,?,?)`,
-		e.UserID, e.Action, e.AccountID, e.Target, e.Detail, e.IP, e.Result, nowUnix())
+		INSERT INTO audit_logs (user_id, actor_kind, token_id, action, account_id, target, detail, ip, result, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		e.UserID, e.ActorKind, e.TokenID, e.Action, e.AccountID, e.Target, e.Detail, e.IP, e.Result, nowUnix())
+	if err != nil {
+		return fmt.Errorf("store: 写入审计日志失败: %w", err)
+	}
+	return nil
+}
+
+func insertAuditTx(ctx context.Context, tx *sql.Tx, e AuditEntry) error {
+	e = normalizeAuditEntry(e)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO audit_logs (user_id, actor_kind, token_id, action, account_id, target, detail, ip, result, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		e.UserID, e.ActorKind, e.TokenID, e.Action, e.AccountID, e.Target, e.Detail, e.IP, e.Result, nowUnix())
 	if err != nil {
 		return fmt.Errorf("store: 写入审计日志失败: %w", err)
 	}
@@ -50,6 +81,7 @@ func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 // AuditFilter 是审计查询条件。零值表示不过滤。
 type AuditFilter struct {
 	UserID    string
+	ActorKind string
 	AccountID string
 	Action    string
 	Limit     int
@@ -70,6 +102,10 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, boo
 	if f.UserID != "" {
 		where = append(where, "user_id = ?")
 		args = append(args, f.UserID)
+	}
+	if f.ActorKind != "" {
+		where = append(where, "actor_kind = ?")
+		args = append(args, f.ActorKind)
 	}
 	if f.AccountID != "" {
 		where = append(where, "account_id = ?")
@@ -92,7 +128,7 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, boo
 	args = append(args, limit+1)
 
 	rows, err := s.reader().QueryContext(ctx, `
-		SELECT id, user_id, action, account_id, target, detail, ip, result, created_at
+		SELECT id, user_id, actor_kind, token_id, action, account_id, target, detail, ip, result, created_at
 		FROM audit_logs WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY id DESC LIMIT ?`, args...)
 	if err != nil {
@@ -106,9 +142,12 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, boo
 			e       AuditEntry
 			created int64
 		)
-		if err := rows.Scan(&e.ID, &e.UserID, &e.Action, &e.AccountID, &e.Target,
+		if err := rows.Scan(&e.ID, &e.UserID, &e.ActorKind, &e.TokenID, &e.Action, &e.AccountID, &e.Target,
 			&e.Detail, &e.IP, &e.Result, &created); err != nil {
 			return nil, false, err
+		}
+		if e.ActorKind == "" {
+			e.ActorKind = ActorKindSession
 		}
 		e.CreatedAt = unixToTime(created)
 		entries = append(entries, e)
@@ -136,6 +175,10 @@ func (s *Store) EachAudit(ctx context.Context, f AuditFilter, fn func(AuditEntry
 		where = append(where, "user_id = ?")
 		args = append(args, f.UserID)
 	}
+	if f.ActorKind != "" {
+		where = append(where, "actor_kind = ?")
+		args = append(args, f.ActorKind)
+	}
 	if f.AccountID != "" {
 		where = append(where, "account_id = ?")
 		args = append(args, f.AccountID)
@@ -146,7 +189,7 @@ func (s *Store) EachAudit(ctx context.Context, f AuditFilter, fn func(AuditEntry
 	}
 
 	rows, err := s.reader().QueryContext(ctx, `
-		SELECT id, user_id, action, account_id, target, detail, ip, result, created_at
+		SELECT id, user_id, actor_kind, token_id, action, account_id, target, detail, ip, result, created_at
 		FROM audit_logs WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY id DESC`, args...)
 	if err != nil {
@@ -159,9 +202,12 @@ func (s *Store) EachAudit(ctx context.Context, f AuditFilter, fn func(AuditEntry
 			e       AuditEntry
 			created int64
 		)
-		if err := rows.Scan(&e.ID, &e.UserID, &e.Action, &e.AccountID, &e.Target,
+		if err := rows.Scan(&e.ID, &e.UserID, &e.ActorKind, &e.TokenID, &e.Action, &e.AccountID, &e.Target,
 			&e.Detail, &e.IP, &e.Result, &created); err != nil {
 			return err
+		}
+		if e.ActorKind == "" {
+			e.ActorKind = ActorKindSession
 		}
 		e.CreatedAt = unixToTime(created)
 		if err := fn(e); err != nil {
@@ -178,6 +224,10 @@ func (s *Store) CountAudit(ctx context.Context, f AuditFilter) (int64, error) {
 	if f.UserID != "" {
 		where = append(where, "user_id = ?")
 		args = append(args, f.UserID)
+	}
+	if f.ActorKind != "" {
+		where = append(where, "actor_kind = ?")
+		args = append(args, f.ActorKind)
 	}
 	if f.AccountID != "" {
 		where = append(where, "account_id = ?")

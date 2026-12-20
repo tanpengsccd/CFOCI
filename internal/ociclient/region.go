@@ -33,6 +33,9 @@ var (
 	// 云端审计日志。实测 audit.{region}.oraclecloud.com/20190901/auditEvents 可直接连通，
 	// 每个区域独立存储该区域的审计事件，IAM/账号级事件通常记录在主区域（Home Region）。
 	ServiceAudit = Service{Host: "audit", Version: "20190901"}
+	// 网络负载均衡器（Network Load Balancer），用于免费 AMD 500Mbps 解锁与只读权限探测。
+	// 官方端点格式：https://network-load-balancer-api.{region}.oci.oraclecloud.com/20200501/...
+	ServiceNLB = Service{Host: "network-load-balancer-api", Version: "20200501", OCIInfix: true}
 )
 
 // realmOf 返回区域所属 realm 的域名后缀。绝大多数商业区域属于 OC1。

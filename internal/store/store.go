@@ -253,6 +253,16 @@ var migrations = []string{
 	`CREATE INDEX IF NOT EXISTS idx_audit_action_id ON audit_logs(action, id DESC)`,
 	`CREATE INDEX IF NOT EXISTS idx_accounts_proxy ON accounts(proxy_id)`,
 	`CREATE INDEX IF NOT EXISTS idx_instances_boot_volume ON instances(boot_volume_id)`,
+	// Wave 1 安全与审计增量列：管理员角色/禁用态、会话二次验密提权戳、审计操作者来源与令牌 ID。
+	`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'`,
+	`ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE sessions ADD COLUMN password_verified_until INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE audit_logs ADD COLUMN actor_kind TEXT NOT NULL DEFAULT 'session'`,
+	`ALTER TABLE audit_logs ADD COLUMN token_id TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX IF NOT EXISTS idx_audit_actor_kind ON audit_logs(actor_kind, id DESC)`,
+	// 默认高危操作延迟撤回秒数（10 秒，合法范围 0..60）。
+	`INSERT OR IGNORE INTO settings (key, value, updated_at)
+	 VALUES ('security.admin_action_delay_secs', '10', strftime('%s', 'now'))`,
 }
 
 func migrate(db *sql.DB) error {

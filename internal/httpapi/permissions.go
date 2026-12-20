@@ -13,6 +13,11 @@ import (
 	"ocicore/internal/store"
 )
 
+// handlePermissionsCatalog 返回全量能力的单源权限依赖元数据清单，供前端离线展示与依赖门禁使用。
+func (s *Server) handlePermissionsCatalog(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"items": permsvc.Catalog()})
+}
+
 // handleGetPermissions 返回最近一次权限自检的完整报告。从未自检时 report 为 null。
 func (s *Server) handleGetPermissions(w http.ResponseWriter, r *http.Request) {
 	report, err := s.st.AccountPermissions(r.Context(), r.PathValue("id"))

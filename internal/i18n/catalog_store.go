@@ -25,6 +25,7 @@ func init() {
 		"store.sync_interval_range":    {"同步间隔必须在 2–1440 分钟之间，当前 %d", "Sync interval must be 2–1440 minutes (got %d)"},
 		"store.check_interval_range":   {"校验间隔必须是 0（关闭）或 1–168 小时，当前 %d", "Check interval must be 0 (off) or 1–168 hours (got %d)"},
 		"store.retention_range":        {"审计保留天数必须是 0（永久）或 7–3650 天，当前 %d", "Audit retention must be 0 (forever) or 7–3650 days (got %d)"},
+		"store.delay_secs_range":       {"高危操作延迟撤回秒数必须在 0–60 之间，当前 %d", "Admin action delay must be between 0 and 60 seconds (got %d)"},
 		"store.language_invalid":       {"不支持的语言 %q", "Unsupported language %q"},
 		"store.username_required":      {"用户名不能为空", "Username is required"},
 		"store.username_taken":         {"用户名已存在", "Username already exists"},

@@ -227,10 +227,17 @@ func (s *Server) routes() {
 	// 打开时要求附带验证码。只在部分参数下才危险的接口（强制关机、批量操作、
 	// 启停账号与轮换密钥、放宽策略的设置）在处理器里自己判断。
 	s.mux.HandleFunc("GET /api/auth/me", s.requireAuth(s.handleMe))
+	s.mux.HandleFunc("POST /api/auth/verify-password", s.guard(s.requireAuth(s.handleVerifyAdminPassword)))
 	s.mux.HandleFunc("POST /api/auth/totp/setup", s.guard(s.requireAuth(s.handleTOTPSetup)))
 	s.mux.HandleFunc("POST /api/auth/totp/enable", s.guard(s.requireAuth(s.handleTOTPEnable)))
 	s.mux.HandleFunc("POST /api/auth/totp/disable", s.guard(s.requireAuth(s.handleTOTPDisable)))
 	s.mux.HandleFunc("POST /api/auth/password", s.guard(s.requireAuth(s.handleChangePassword)))
+
+	// 管理员账户管理（Tier 0 事务护栏 + Tier 2 验密 + 不可变审计）。
+	s.mux.HandleFunc("GET /api/users", s.requireAuth(s.requireAdmin(s.handleListUsers)))
+	s.mux.HandleFunc("POST /api/users", s.guard(s.requireAuth(s.requireAdmin(s.handleCreateUser))))
+	s.mux.HandleFunc("PATCH /api/users/{id}", s.guard(s.requireAuth(s.requireAdmin(s.handleUpdateUser))))
+	s.mux.HandleFunc("DELETE /api/users/{id}", s.guard(s.requireAuth(s.requireAdmin(s.handleDeleteUser))))
 
 	s.mux.HandleFunc("GET /api/accounts", s.requireAuth(s.handleListAccounts))
 	s.mux.HandleFunc("POST /api/accounts", s.guard(s.requireAuth(s.handleCreateAccount)))
@@ -238,6 +245,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PATCH /api/accounts/{id}", s.guard(s.requireAuth(s.handleUpdateAccount)))
 	s.mux.HandleFunc("DELETE /api/accounts/{id}", s.guard(s.requireAuth(s.danger(s.handleDeleteAccount))))
 	s.mux.HandleFunc("POST /api/accounts/{id}/check", s.guard(s.requireAuth(s.handleCheckAccount)))
+	s.mux.HandleFunc("GET /api/permissions/catalog", s.requireAuth(s.handlePermissionsCatalog))
 	s.mux.HandleFunc("GET /api/accounts/{id}/permissions", s.requireAuth(s.handleGetPermissions))
 	s.mux.HandleFunc("POST /api/accounts/{id}/permissions", s.guard(s.requireAuth(s.handleCheckPermissions)))
 	s.mux.HandleFunc("GET /api/accounts/{id}/regions", s.requireAuth(s.handleAccountRegions))
@@ -505,7 +513,7 @@ func (s *Server) loadSession(r *http.Request) (*store.Session, *store.User, stri
 		return nil, nil, "", false
 	}
 	user, err := s.st.GetUser(r.Context(), sess.UserID)
-	if err != nil {
+	if err != nil || user.Disabled {
 		return nil, nil, "", false
 	}
 	return sess, user, cookie.Value, true

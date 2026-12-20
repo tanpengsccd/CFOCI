@@ -21,7 +21,15 @@ const (
 	SettingCheckIntervalHours   = "check.interval_hours"
 	SettingAuditRetentionDays   = "audit.retention_days"
 	SettingLanguage             = "ui.language"
+	SettingAdminActionDelaySecs = "security.admin_action_delay_secs"
+
+	DefaultAdminActionDelaySecs = 10
+	MinAdminActionDelaySecs     = 0
+	MaxAdminActionDelaySecs     = 60
 )
+
+// ErrInvalidDelaySecs 表示高危操作延迟撤回秒数超出 0..60 合法范围。
+var ErrInvalidDelaySecs = errors.New("store: 高危操作延迟撤回秒数必须在 0–60 之间")
 
 // Settings 是操作策略与运行参数。
 //
@@ -52,6 +60,43 @@ type Settings struct {
 	// 界面语言跟着各自的浏览器走，存在前端；但推送到 Telegram 等渠道的消息
 	// 没有「读者的浏览器」可问，只能按这里的设置写。
 	Language string `json:"language"`
+	// AdminActionDelaySecs 是 Tier 1 高危操作全局延迟撤回倒计时秒数（默认 10，合法范围 0..60）。
+	AdminActionDelaySecs int `json:"admin_action_delay_secs"`
+}
+
+// MarshalJSON 同时输出 admin_action_delay_secs 与 adminActionDelaySecs，兼容 snake_case 契约与现有 camelCase 客户端。
+func (s Settings) MarshalJSON() ([]byte, error) {
+	type alias Settings
+	return json.Marshal(struct {
+		alias
+		AdminActionDelaySecsCamel int `json:"adminActionDelaySecs"`
+	}{
+		alias:                     alias(s),
+		AdminActionDelaySecsCamel: s.AdminActionDelaySecs,
+	})
+}
+
+// UnmarshalJSON 同时兼容 admin_action_delay_secs 与 adminActionDelaySecs 两种 JSON 键名，
+// 并保留 *s 中预先填充的默认值（如 GetSettingJSON 读取旧版部分字段 JSON 时）。
+func (s *Settings) UnmarshalJSON(data []byte) error {
+	type alias Settings
+	raw := struct {
+		alias
+		AdminActionDelaySecsSnake *int `json:"admin_action_delay_secs"`
+		AdminActionDelaySecsCamel *int `json:"adminActionDelaySecs"`
+	}{
+		alias: alias(*s),
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*s = Settings(raw.alias)
+	if raw.AdminActionDelaySecsSnake != nil {
+		s.AdminActionDelaySecs = *raw.AdminActionDelaySecsSnake
+	} else if raw.AdminActionDelaySecsCamel != nil {
+		s.AdminActionDelaySecs = *raw.AdminActionDelaySecsCamel
+	}
+	return nil
 }
 
 // DefaultSettings 返回出厂默认值。
@@ -66,8 +111,9 @@ func DefaultSettings() Settings {
 		// 每次只发两个只读请求，对 API 配额和风控都无关痛痒。
 		CheckIntervalHours: 6,
 		// 0 = 永久保留。见字段注释。
-		AuditRetentionDays: 0,
-		Language:           string(i18n.Default),
+		AuditRetentionDays:   0,
+		Language:             string(i18n.Default),
+		AdminActionDelaySecs: DefaultAdminActionDelaySecs,
 	}
 }
 
@@ -112,6 +158,10 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 			if i18n.Valid(value) {
 				out.Language = value
 			}
+		case SettingAdminActionDelaySecs:
+			if n, err := strconv.Atoi(value); err == nil && n >= MinAdminActionDelaySecs && n <= MaxAdminActionDelaySecs {
+				out.AdminActionDelaySecs = n
+			}
 		}
 	}
 	return out, rows.Err()
@@ -127,6 +177,7 @@ type SettingsUpdate struct {
 	CheckIntervalHours   *int
 	AuditRetentionDays   *int
 	Language             *string
+	AdminActionDelaySecs *int
 }
 
 // UpdateSettings 写入设置并返回更新后的完整配置。
@@ -208,6 +259,16 @@ func (s *Store) UpdateSettings(ctx context.Context, up SettingsUpdate) (Settings
 			return Settings{}, i18n.Err("store.language_invalid", *up.Language)
 		}
 		if err := put(SettingLanguage, *up.Language); err != nil {
+			return Settings{}, fmt.Errorf("store: 写入设置失败: %w", err)
+		}
+	}
+
+	if up.AdminActionDelaySecs != nil {
+		n := *up.AdminActionDelaySecs
+		if n < MinAdminActionDelaySecs || n > MaxAdminActionDelaySecs {
+			return Settings{}, fmt.Errorf("%w: %s", ErrInvalidDelaySecs, i18n.M("store.delay_secs_range", n))
+		}
+		if err := put(SettingAdminActionDelaySecs, strconv.Itoa(n)); err != nil {
 			return Settings{}, fmt.Errorf("store: 写入设置失败: %w", err)
 		}
 	}
