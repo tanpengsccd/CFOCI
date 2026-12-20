@@ -115,6 +115,13 @@ export async function refreshInstances(): Promise<void> {
   }
 }
 
+export function normalizeAdminActionDelay(raw: unknown, fallback = 10): number {
+  if (raw === undefined || raw === null || raw === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.max(0, Math.min(60, Math.round(n)))
+}
+
 function applySettingsDTO(s: {
   allowTerminate: boolean
   allowBulkActions: boolean
@@ -124,6 +131,8 @@ function applySettingsDTO(s: {
   checkIntervalHours: number
   auditRetentionDays: number
   language?: string
+  admin_action_delay_secs?: number
+  adminActionDelaySecs?: number
 }): void {
   state.options.allowTerminate = s.allowTerminate
   state.options.allowBulk = s.allowBulkActions
@@ -133,6 +142,10 @@ function applySettingsDTO(s: {
   state.options.checkIntervalHours = s.checkIntervalHours
   state.options.auditRetentionDays = s.auditRetentionDays
   state.options.notifyLanguage = s.language || 'zh-CN'
+  state.options.adminActionDelaySecs = normalizeAdminActionDelay(
+    s.admin_action_delay_secs ?? s.adminActionDelaySecs,
+    10
+  )
 }
 
 export async function loadSettings(): Promise<void> {
@@ -153,6 +166,7 @@ export async function updateOptions(patch: {
   checkIntervalHours?: number
   auditRetentionDays?: number
   language?: string
+  admin_action_delay_secs?: number
 }): Promise<void> {
   try {
     const { settings: s, notice } = await settingsApi.update(patch)

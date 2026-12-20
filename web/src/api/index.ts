@@ -38,8 +38,15 @@ export const auth = {
   totpDisable: (password: string, code: string) =>
     http.post<{ ok: boolean; message: string }>('/api/auth/totp/disable', { password, code }),
 
-  changePassword: (current: string, next: string) =>
-    http.post<{ ok: boolean; message: string }>('/api/auth/password', { current, new: next })
+  verifyPassword: (password: string) =>
+    http.post<D.VerifyPasswordResultDTO>('/api/auth/verify-password', { password }),
+
+  changePassword: (current: string, next: string, adminPassword?: string) =>
+    http.post<{ ok: boolean; message: string }>('/api/auth/password', {
+      current,
+      new: next,
+      ...(adminPassword ? { admin_password: adminPassword } : {})
+    })
 }
 
 /* ---------- 账号 ---------- */

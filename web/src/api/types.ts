@@ -396,6 +396,12 @@ export interface OverviewDTO {
   attention: AttentionItemDTO[] | null
 }
 
+export interface VerifyPasswordResultDTO {
+  ok: boolean
+  verified_until?: string
+  ttl_seconds?: number
+}
+
 export interface SettingsDTO {
   allowTerminate: boolean
   allowBulkActions: boolean
@@ -408,6 +414,9 @@ export interface SettingsDTO {
   auditRetentionDays: number
   /** 通知与后台任务文案的语言（zh-CN / en）。旧后端没有这个字段 */
   language?: string
+  /** 全局管理员高危操作延迟撤回秒数（默认 10，范围 0..60） */
+  admin_action_delay_secs?: number
+  adminActionDelaySecs?: number
 }
 
 export interface ChannelDTO {

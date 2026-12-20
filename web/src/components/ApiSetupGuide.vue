@@ -23,6 +23,7 @@ const subject = computed(() => {
 const GRANTS = [
   'manage instance-family',
   'manage virtual-network-family',
+  'manage network-load-balancers',
   'manage volume-family',
   'manage compute-capacity-reports',
   'read metrics',
@@ -30,6 +31,7 @@ const GRANTS = [
   'read resource-availability',
   'read usage-report',
   'read audit-events',
+  'inspect domains',
   'inspect policies',
   'inspect users',
   'inspect groups'

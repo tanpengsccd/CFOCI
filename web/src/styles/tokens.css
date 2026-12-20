@@ -1,34 +1,183 @@
-/* §5 设计令牌 —— 唯一色值来源，组件内禁止硬编码色值 */
-:root,
+/* CFSMX OKLCH 翡翠语义双主题 Token + 兼容映射层 */
+
+:root {
+  color-scheme: light;
+  --inverse-bg: #172033;
+  --inverse-fg: #f8fafc;
+
+  /* CFSMX 四级表面与翡翠语义（浅色） */
+  --background: oklch(0.99 0.002 247);
+  --foreground: oklch(0.145 0.008 265);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0.008 265);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0.008 265);
+
+  /* 主操作按钮深翡翠底配纯白字（实测对比度 >= 5.4:1，满足 WCAG AA） */
+  --primary: oklch(0.50 0.145 162);
+  --primary-hover: oklch(0.45 0.145 162);
+  --primary-foreground: oklch(0.99 0 0);
+
+  --secondary: oklch(0.962 0.005 260);
+  --secondary-foreground: oklch(0.21 0.008 265);
+  --muted: oklch(0.955 0.005 260);
+  --muted-foreground: oklch(0.46 0.014 265);
+  --accent: var(--primary);
+  --accent-surface: oklch(0.945 0.024 162);
+  --accent-foreground: oklch(0.26 0.065 162);
+
+  --destructive: oklch(0.54 0.21 25);
+  --destructive-foreground: oklch(0.99 0 0);
+  --warning: oklch(0.62 0.155 68);
+  --success: oklch(0.50 0.145 162);
+  --info: oklch(0.52 0.16 250);
+
+  --border: oklch(0.90 0.006 260);
+  --border-control: oklch(0.76 0.01 260);
+  --input: oklch(0.86 0.008 260);
+  --ring: oklch(0.55 0.15 162);
+  --radius: 0.625rem;
+
+  /* 自托管可变字体栈 */
+  --font-sans: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular,
+    Menlo, Monaco, Consolas, monospace;
+  --font-ui: var(--font-sans);
+
+  /* 既有组件语义桥接（浅色） */
+  --bg-base: var(--background);
+  --bg-surface: var(--card);
+  --bg-elevated: var(--popover);
+  --bg-inset: oklch(0.96 0.004 255);
+  --bg-hover: oklch(0.948 0.006 255);
+
+  --border-subtle: oklch(0.925 0.005 260);
+  --border-default: var(--border);
+  --border-strong: var(--border-control);
+
+  --text-primary: var(--foreground);
+  --text-secondary: var(--muted-foreground);
+  --text-tertiary: oklch(0.52 0.012 265);
+
+  --accent-brand: var(--primary);
+  --danger: var(--destructive);
+  --transition-color: var(--primary);
+  --neutral: oklch(0.55 0.01 260);
+
+  --accent-soft: color-mix(in oklch, var(--primary) 12%, transparent);
+  --success-soft: oklch(0.95 0.03 162);
+  --warning-soft: oklch(0.96 0.05 82);
+  --danger-soft: oklch(0.95 0.035 20);
+  --info-soft: oklch(0.95 0.03 245);
+
+  --acct-1: #e11d48;
+  --acct-2: #d97706;
+  --acct-3: #4d7c0f;
+  --acct-4: #047857;
+  --acct-5: #2563eb;
+  --acct-6: #7c3aed;
+  --acct-7: #c026d3;
+  --acct-8: #475569;
+
+  --glass-bg: color-mix(in oklch, var(--card) 86%, transparent);
+  --glass-border: var(--border);
+  --scrim: rgba(15, 23, 42, 0.36);
+
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-2: 0 4px 12px rgba(15, 23, 42, 0.07);
+  --shadow-3: 0 12px 28px rgba(15, 23, 42, 0.11);
+  --shadow-4: 0 24px 56px rgba(15, 23, 42, 0.16);
+  --glow-accent: 0 0 0 2px color-mix(in oklch, var(--ring) 32%, transparent);
+  --glow-success: 0 0 0 1px color-mix(in oklch, var(--success) 35%, transparent);
+  --glow-danger: 0 0 0 1px color-mix(in oklch, var(--destructive) 35%, transparent);
+
+  /* 空间尺寸与动效节奏 */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-full: 9999px;
+
+  --sidebar-w: 240px;
+  --sidebar-w-collapsed: 64px;
+  --topbar-h: 56px;
+  --drawer-narrow: 480px;
+  --drawer-wide: 640px;
+  --content-max: 1560px;
+
+  --dur-instant: 100ms;
+  --dur-fast: 150ms;
+  --dur-normal: 220ms;
+  --dur-slow: 360ms;
+  --dur-deliberate: 650ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-decelerate: cubic-bezier(0, 0, 0.2, 1);
+  --ease-accelerate: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.dark,
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg-base: #0a0b0f;
-  --bg-surface: #12141a;
-  --bg-elevated: #1a1d26;
-  --bg-inset: #08090c;
-  --bg-hover: #1f2330;
 
-  --border-subtle: #1e2129;
-  --border-default: #2a2e3a;
-  --border-strong: #3a3f4f;
+  /* CFSMX 四级表面与高对比翡翠语义（深色） */
+  --background: oklch(0.135 0.008 265);
+  --foreground: oklch(0.97 0.004 260);
+  --card: oklch(0.185 0.009 265);
+  --card-foreground: oklch(0.97 0.004 260);
+  --popover: oklch(0.21 0.01 265);
+  --popover-foreground: oklch(0.97 0.004 260);
 
-  --text-primary: #e8eaf0;
-  --text-secondary: #9aa0ae;
-  --text-tertiary: #5f6674;
+  /* 深色主操作按钮：高亮翡翠底配深墨字（对比度 >= 7.8:1，满足 WCAG AAA） */
+  --primary: oklch(0.74 0.16 162);
+  --primary-hover: oklch(0.79 0.155 162);
+  --primary-foreground: oklch(0.14 0.02 165);
 
-  --accent: #22d3ee;
-  --success: #10b981;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --info: #3b82f6;
-  --transition-color: var(--accent);
-  --neutral: #6b7280;
+  --secondary: oklch(0.24 0.01 265);
+  --secondary-foreground: oklch(0.97 0.004 260);
+  --muted: oklch(0.235 0.01 265);
+  --muted-foreground: oklch(0.72 0.014 265);
+  --accent: var(--primary);
+  --accent-surface: oklch(0.25 0.038 162);
+  --accent-foreground: oklch(0.86 0.12 162);
 
-  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-  --success-soft: rgba(16, 185, 129, 0.12);
-  --warning-soft: rgba(245, 158, 11, 0.12);
-  --danger-soft: rgba(239, 68, 68, 0.1);
-  --info-soft: rgba(59, 130, 246, 0.12);
+  --destructive: oklch(0.70 0.19 24);
+  --destructive-foreground: oklch(0.14 0.02 24);
+  --warning: oklch(0.80 0.155 75);
+  --success: oklch(0.74 0.16 162);
+  --info: oklch(0.74 0.14 245);
+
+  --border: oklch(1 0 0 / 11%);
+  --border-control: oklch(1 0 0 / 22%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.70 0.15 162);
+
+  /* 既有组件语义桥接（深色） */
+  --bg-base: var(--background);
+  --bg-surface: var(--card);
+  --bg-elevated: var(--popover);
+  --bg-inset: oklch(0.155 0.008 265);
+  --bg-hover: oklch(0.23 0.012 265);
+
+  --border-subtle: oklch(1 0 0 / 8%);
+  --border-default: var(--border);
+  --border-strong: var(--border-control);
+
+  --text-primary: var(--foreground);
+  --text-secondary: var(--muted-foreground);
+  --text-tertiary: oklch(0.66 0.014 265);
+
+  --accent-brand: var(--primary);
+  --danger: var(--destructive);
+  --transition-color: var(--primary);
+  --neutral: oklch(0.65 0.012 260);
+
+  --accent-soft: color-mix(in oklch, var(--primary) 15%, transparent);
+  --success-soft: oklch(0.24 0.045 162);
+  --warning-soft: oklch(0.26 0.05 75);
+  --danger-soft: oklch(0.25 0.055 24);
+  --info-soft: oklch(0.25 0.045 245);
 
   --acct-1: #fb7185;
   --acct-2: #fbbf24;
@@ -39,104 +188,15 @@
   --acct-7: #e879f9;
   --acct-8: #94a3b8;
 
-  --glass-bg: rgba(18, 20, 26, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.06);
-  --scrim: rgba(4, 5, 8, 0.62);
+  --glass-bg: color-mix(in oklch, var(--card) 82%, transparent);
+  --glass-border: var(--border);
+  --scrim: rgba(4, 7, 12, 0.64);
 
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.35);
-  --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.45);
-  --shadow-4: 0 24px 64px rgba(0, 0, 0, 0.55);
-  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent), 0 0 24px color-mix(in srgb, var(--accent) 16%, transparent);
-  --glow-success: 0 0 0 1px rgba(16, 185, 129, 0.3), 0 0 32px rgba(16, 185, 129, 0.2);
-  --glow-danger: 0 0 0 1px rgba(239, 68, 68, 0.3), 0 0 24px rgba(239, 68, 68, 0.18);
-}
-
-:root[data-theme='light'] {
-  color-scheme: light;
-  --bg-base: #f7f8fa;
-  --bg-surface: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-inset: #edeff3;
-  --bg-hover: #f0f2f6;
-
-  --border-subtle: #e8ebf0;
-  --border-default: #d8dce4;
-  --border-strong: #b8bfcc;
-
-  --text-primary: #0f1419;
-  --text-secondary: #5a6472;
-  --text-tertiary: #8a93a3;
-
-  --accent: #0e7490;
-  --success: #059669;
-  --warning: #d97706;
-  --danger: #dc2626;
-  --info: #2563eb;
-  --neutral: #9ca3af;
-
-  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
-  --success-soft: rgba(5, 150, 105, 0.1);
-  --warning-soft: rgba(217, 119, 6, 0.1);
-  --danger-soft: rgba(220, 38, 38, 0.08);
-  --info-soft: rgba(37, 99, 235, 0.1);
-
-  --acct-1: #e11d48;
-  --acct-2: #d97706;
-  --acct-3: #65a30d;
-  --acct-4: #059669;
-  --acct-5: #2563eb;
-  --acct-6: #7c3aed;
-  --acct-7: #c026d3;
-  --acct-8: #475569;
-
-  --glass-bg: rgba(255, 255, 255, 0.78);
-  --glass-border: rgba(15, 20, 25, 0.06);
-  --scrim: rgba(15, 20, 25, 0.28);
-
-  --shadow-1: 0 1px 2px rgba(15, 20, 25, 0.06);
-  --shadow-2: 0 4px 12px rgba(15, 20, 25, 0.08);
-  --shadow-3: 0 12px 32px rgba(15, 20, 25, 0.1);
-  --shadow-4: 0 24px 64px rgba(15, 20, 25, 0.14);
-  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent), 0 0 20px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-/* 可选强调色（§5.3），设置 → 外观中切换；浅色主题单独取深色阶以满足 WCAG AA >= 4.5:1 对比度 */
-:root[data-accent='sky'] { --accent: #38bdf8; }
-:root[data-accent='emerald'] { --accent: #34d399; }
-:root[data-accent='violet'] { --accent: #a78bfa; }
-:root[data-theme='light'][data-accent='sky'] { --accent: #0369a1; }
-:root[data-theme='light'][data-accent='emerald'] { --accent: #047857; }
-:root[data-theme='light'][data-accent='violet'] { --accent: #6d28d9; }
-
-:root {
-  /* 全部走系统字体，不引任何外部字体（理由见 index.html）。
-     Inter / JetBrains Mono 若本机装了会优先用上，没装则依次回落。 */
-  --font-ui: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
-  --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas,
-    'DejaVu Sans Mono', monospace;
-
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
-  --radius-full: 9999px;
-
-  --sidebar-w: 240px;
-  --sidebar-w-collapsed: 64px;
-  --topbar-h: 56px;
-  --drawer-narrow: 520px;
-  --drawer-wide: 720px;
-  --content-max: 1600px;
-
-  --dur-instant: 100ms;
-  --dur-fast: 160ms;
-  --dur-normal: 240ms;
-  --dur-slow: 400ms;
-  --dur-deliberate: 700ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-decelerate: cubic-bezier(0, 0, 0.2, 1);
-  --ease-accelerate: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.42);
+  --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-4: 0 24px 64px rgba(0, 0, 0, 0.62);
+  --glow-accent: 0 0 0 2px color-mix(in oklch, var(--ring) 38%, transparent);
+  --glow-success: 0 0 0 1px color-mix(in oklch, var(--success) 38%, transparent);
+  --glow-danger: 0 0 0 1px color-mix(in oklch, var(--destructive) 38%, transparent);
 }

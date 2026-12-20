@@ -1,9 +1,14 @@
+import '@fontsource-variable/geist'
+import '@fontsource-variable/jetbrains-mono'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router, { resetAuthProbe } from './router'
 import { useStore } from './store'
+import { useTheme } from './composables/useTheme'
 import { AUTH_REQUIRED_EVENT, isSessionAuthCode } from './api'
 import './styles/base.css'
+
+useTheme()
 
 const app = createApp(App)
 

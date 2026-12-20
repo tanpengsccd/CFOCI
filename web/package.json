@@ -12,13 +12,19 @@
     "build:demo": "vue-tsc --noEmit && vite build --mode demo --outDir dist-demo --emptyOutDir"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@iconify/vue": "^5.0.6",
     "qrcode-generator": "2.0.4",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"
   },
   "devDependencies": {
+    "@iconify-json/tabler": "^1.2.53",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.2.0",
     "@vitejs/plugin-vue": "^5.2.1",
+    "tailwindcss": "^4.3.5",
     "typescript": "~5.7.2",
     "vite": "^6.0.7",
     "vue-tsc": "^2.2.0"

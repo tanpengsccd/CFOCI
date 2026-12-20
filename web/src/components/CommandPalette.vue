@@ -1,51 +1,80 @@
 <script setup lang="ts">
-/** §3.3 全局搜索：跨账号搜实例名 / OCID / IP / 账号别名，结果带身份色条 */
-import { t } from '@/i18n'
+/**
+ * ⌘K / Ctrl+K 全局命令面板（CFSMX 标准）：
+ * - 索引：全部三级导航页面、高频设置项（带 data-setting-id 滚动高亮定位）、实例（名称/IP/OCID）、账号（别名/代号/OCID）
+ * - 严格中文 IME isComposing 保护
+ * - 搜索结果绝不直接触发危险写操作
+ */
+import { Icon } from '@iconify/vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useOverlayStack } from '@/composables/useOverlayStack'
-import MaskedText from '@/components/MaskedText.vue'
+import { buildCommandCatalog, focusSettingTarget, type CommandCatalogItem } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
+import MaskedText from '@/components/MaskedText.vue'
 
 const router = useRouter()
 const { state, accountById, openDrawer } = useStore()
+
 const query = ref('')
-const input = ref<HTMLInputElement | null>(null)
+const composing = ref(false)
+const inputRef = ref<HTMLInputElement | null>(null)
 const palRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
 const activeIndex = ref(0)
+
+const isEn = computed(() => locale.value === 'en')
+const catalog = buildCommandCatalog()
 
 useOverlayStack({
   active: () => state.paletteOpen,
   getContainer: () => palRef.value,
   onEscape: () => { state.paletteOpen = false },
-  trapFocus: true
+  trapFocus: true,
+  lockBackground: true
 })
 
 watch(() => state.paletteOpen, open => {
   activeIndex.value = 0
-  if (open) requestAnimationFrame(() => input.value?.focus())
+  if (open) requestAnimationFrame(() => inputRef.value?.focus())
   else query.value = ''
 }, { immediate: true })
 
 const q = computed(() => query.value.trim().toLowerCase())
 watch(q, () => { activeIndex.value = 0 })
 
+const navHits = computed(() => {
+  if (!q.value) return catalog.slice(0, 8)
+  const terms = q.value.split(/\s+/).filter(Boolean)
+  return catalog.filter((item) => {
+    const hay = `${item.titleZh} ${item.titleEn} ${item.pathZh} ${item.pathEn} ${item.keywords}`.toLowerCase()
+    return terms.every(term => hay.includes(term))
+  }).slice(0, 8)
+})
+
 const instanceHits = computed(() => {
   const list = state.instances.filter(i =>
-    // 用完整 OCID 而不是 ocidTail：搜索框上写着"OCID"，粘贴一整条
-    // ocid1.instance.oc1... 却搜不到——尾巴装不下整条 OCID。
-    !q.value || `${i.name}${i.publicIp}${i.privateIp}${i.ipv6.join(' ')}${i.id}`.toLowerCase().includes(q.value))
-  return list.slice(0, 6)
+    !q.value || `${i.name} ${i.publicIp} ${i.privateIp} ${i.ipv6.join(' ')} ${i.id}`.toLowerCase().includes(q.value)
+  )
+  return list.slice(0, 5)
 })
+
 const accountHits = computed(() => {
   const list = state.accounts.filter(a =>
-    !q.value || `${a.alias}${a.code}${a.email}${a.tenancyOcid}${a.tenancyTail}`.toLowerCase().includes(q.value))
+    !q.value || `${a.alias} ${a.code} ${a.email} ${a.tenancyOcid} ${a.tenancyTail}`.toLowerCase().includes(q.value)
+  )
   return list.slice(0, 4)
 })
 
-const flatHits = computed(() => [
+type Hit =
+  | { kind: 'nav'; item: CommandCatalogItem }
+  | { kind: 'instance'; id: string }
+  | { kind: 'account'; id: string }
+
+const flatHits = computed<Hit[]>(() => [
+  ...navHits.value.map(item => ({ kind: 'nav' as const, item })),
   ...instanceHits.value.map(i => ({ kind: 'instance' as const, id: i.id })),
   ...accountHits.value.map(a => ({ kind: 'account' as const, id: a.id }))
 ])
@@ -57,7 +86,27 @@ function scrollActiveIntoView() {
   })
 }
 
+async function goNav(item: CommandCatalogItem) {
+  state.paletteOpen = false
+  await router.push(item.to)
+  if (item.settingId) {
+    await nextTick()
+    setTimeout(() => focusSettingTarget(item.settingId!), 120)
+  }
+}
+
+function goInstance(id: string) {
+  state.paletteOpen = false
+  void router.push('/instances').then(() => openDrawer({ kind: 'instance', id }))
+}
+
+function goAccount(id: string) {
+  state.paletteOpen = false
+  void router.push('/accounts').then(() => openDrawer({ kind: 'account', id }))
+}
+
 function onPaletteKeydown(e: KeyboardEvent) {
+  if (e.isComposing || composing.value || e.keyCode === 229) return
   const total = flatHits.value.length
   if (e.key === 'ArrowDown') {
     e.preventDefault()
@@ -75,111 +124,149 @@ function onPaletteKeydown(e: KeyboardEvent) {
     }
     return
   }
-  if (e.key === 'Enter' && document.activeElement === input.value) {
+  if (e.key === 'Enter') {
     const hit = flatHits.value[activeIndex.value]
     if (!hit) return
     e.preventDefault()
-    if (hit.kind === 'instance') goInstance(hit.id)
+    if (hit.kind === 'nav') void goNav(hit.item)
+    else if (hit.kind === 'instance') goInstance(hit.id)
     else goAccount(hit.id)
   }
-}
-
-function goInstance(id: string) {
-  state.paletteOpen = false
-  router.push('/instances').then(() => openDrawer({ kind: 'instance', id }))
-}
-function goAccount(id: string) {
-  state.paletteOpen = false
-  router.push('/accounts').then(() => openDrawer({ kind: 'account', id }))
 }
 </script>
 
 <template>
-  <Transition name="scrim">
-    <div v-if="state.paletteOpen" class="scrim" @click.self="state.paletteOpen = false">
-      <div ref="palRef" class="pal" role="dialog" aria-modal="true" :aria-label="t.ui.paletteLabel"
-           @keydown="onPaletteKeydown">
-        <div class="pal__head">
-          <span class="dim-3">⌕</span>
-          <input ref="input" v-model="query" class="pal__input" :placeholder="t.ui.palettePlaceholder" />
-          <span class="pal__kbd mono">ESC</span>
-          <button type="button" class="pal__close" :aria-label="t.common.close" @click="state.paletteOpen = false">✕</button>
-        </div>
-        <div ref="bodyRef" class="pal__body" role="listbox">
-          <template v-if="instanceHits.length">
-            <p class="pal__group">{{ t.ui.paletteInstances }}</p>
-            <button v-for="(i, idx) in instanceHits" :key="i.id" type="button" role="option"
-                    class="pal__row" :class="{ 'is-active': activeIndex === idx }"
-                    :aria-selected="activeIndex === idx"
-                    @mouseenter="activeIndex = idx" @click="goInstance(i.id)">
-              <span class="pal__bar" :style="{ background: acctColor(accountById(i.accountId).colorIndex) }" />
-              <span class="pal__title">{{ i.name }}</span>
-              <span class="pal__sub mono"><MaskedText :value="i.publicIp" kind="ip" /></span>
-              <span class="pal__code mono" :style="{ color: acctColor(accountById(i.accountId).colorIndex) }">
-                {{ accountById(i.accountId).code }}
-              </span>
+  <Teleport to="body">
+    <Transition name="scrim">
+      <div
+        v-if="state.paletteOpen"
+        class="fixed inset-0 z-[70] flex items-start justify-center bg-black/50 px-4 pt-[11vh] backdrop-blur-[3px]"
+        style="-webkit-backdrop-filter: blur(3px)"
+        @click.self="state.paletteOpen = false"
+      >
+        <div
+          ref="palRef"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="t.ui.paletteLabel"
+          class="w-full max-w-[38rem] overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl"
+          @keydown="onPaletteKeydown"
+        >
+          <div class="flex h-13 items-center gap-2.5 border-b border-border px-4">
+            <Icon icon="tabler:search" width="18" height="18" class="shrink-0 text-muted-foreground" />
+            <input
+              ref="inputRef"
+              v-model="query"
+              type="text"
+              :placeholder="isEn ? 'Search views, settings, instances, IPs or accounts…' : '搜索页面、设置项、实例名、IP、OCID 或账号…'"
+              class="h-full min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+              @compositionstart="composing = true"
+              @compositionend="composing = false"
+            >
+            <button
+              v-if="query"
+              type="button"
+              class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
+              :aria-label="t.common.close"
+              @click="query = ''"
+            >
+              <Icon icon="tabler:x" width="14" height="14" />
             </button>
-          </template>
-          <template v-if="accountHits.length">
-            <p class="pal__group">{{ t.ui.paletteAccounts }}</p>
-            <button v-for="(a, idx) in accountHits" :key="a.id" type="button" role="option"
-                    class="pal__row" :class="{ 'is-active': activeIndex === instanceHits.length + idx }"
-                    :aria-selected="activeIndex === instanceHits.length + idx"
-                    @mouseenter="activeIndex = instanceHits.length + idx" @click="goAccount(a.id)">
-              <span class="pal__bar" :style="{ background: acctColor(a.colorIndex) }" />
-              <span class="pal__title">{{ a.alias }}</span>
-              <span class="pal__sub mono"><MaskedText :value="a.tenancyOcid || `ocid1…${a.tenancyTail}`" kind="ocid" /></span>
-              <span class="pal__code mono" :style="{ color: acctColor(a.colorIndex) }">{{ a.code }}</span>
-            </button>
-          </template>
-          <p v-if="!instanceHits.length && !accountHits.length" class="pal__empty">
-            {{ t.ui.paletteEmpty }}
-          </p>
+            <kbd class="hidden rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-block">
+              Esc
+            </kbd>
+          </div>
+
+          <div ref="bodyRef" role="listbox" class="max-h-[56dvh] overflow-y-auto p-2">
+            <!-- 页面与设置 -->
+            <template v-if="navHits.length">
+              <div class="px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
+                {{ isEn ? 'Navigation & Settings' : '页面与设置定位' }}
+              </div>
+              <button
+                v-for="(item, idx) in navHits"
+                :key="item.id"
+                type="button"
+                role="option"
+                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left transition-colors"
+                :class="activeIndex === idx ? 'is-active bg-accent text-accent-foreground' : 'bg-transparent text-foreground hover:bg-muted'"
+                :aria-selected="activeIndex === idx"
+                @mouseenter="activeIndex = idx"
+                @click="goNav(item)"
+              >
+                <span class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-primary">
+                  <Icon :icon="item.icon" width="16" height="16" />
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-xs font-semibold">{{ isEn ? item.titleEn : item.titleZh }}</div>
+                  <div class="truncate text-[11px] text-muted-foreground">{{ isEn ? item.pathEn : item.pathZh }}</div>
+                </div>
+                <span class="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                  {{ item.badgeType === 'setting' ? (isEn ? 'Setting' : '设置') : (isEn ? 'View' : '页面') }}
+                </span>
+              </button>
+            </template>
+
+            <!-- 实例 -->
+            <template v-if="instanceHits.length">
+              <div class="mt-1 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
+                {{ t.ui.paletteInstances }}
+              </div>
+              <button
+                v-for="(inst, idx) in instanceHits"
+                :key="inst.id"
+                type="button"
+                role="option"
+                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left transition-colors"
+                :class="activeIndex === navHits.length + idx ? 'is-active bg-accent text-accent-foreground' : 'bg-transparent text-foreground hover:bg-muted'"
+                :aria-selected="activeIndex === navHits.length + idx"
+                @mouseenter="activeIndex = navHits.length + idx"
+                @click="goInstance(inst.id)"
+              >
+                <span class="h-5 w-1 shrink-0 rounded-full" :style="{ background: acctColor(accountById(inst.accountId).colorIndex) }" />
+                <span class="min-w-0 truncate text-xs font-semibold">{{ inst.name }}</span>
+                <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                  <MaskedText :value="inst.publicIp" kind="ip" />
+                </span>
+                <span class="shrink-0 font-mono text-[11px] font-semibold" :style="{ color: acctColor(accountById(inst.accountId).colorIndex) }">
+                  {{ accountById(inst.accountId).code }}
+                </span>
+              </button>
+            </template>
+
+            <!-- 账号 -->
+            <template v-if="accountHits.length">
+              <div class="mt-1 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
+                {{ t.ui.paletteAccounts }}
+              </div>
+              <button
+                v-for="(acc, idx) in accountHits"
+                :key="acc.id"
+                type="button"
+                role="option"
+                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left transition-colors"
+                :class="activeIndex === navHits.length + instanceHits.length + idx ? 'is-active bg-accent text-accent-foreground' : 'bg-transparent text-foreground hover:bg-muted'"
+                :aria-selected="activeIndex === navHits.length + instanceHits.length + idx"
+                @mouseenter="activeIndex = navHits.length + instanceHits.length + idx"
+                @click="goAccount(acc.id)"
+              >
+                <span class="h-5 w-1 shrink-0 rounded-full" :style="{ background: acctColor(acc.colorIndex) }" />
+                <span class="min-w-0 truncate text-xs font-semibold">{{ acc.alias }}</span>
+                <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                  <MaskedText :value="acc.tenancyOcid || `ocid1…${acc.tenancyTail}`" kind="ocid" />
+                </span>
+                <span class="shrink-0 font-mono text-[11px] font-semibold" :style="{ color: acctColor(acc.colorIndex) }">
+                  {{ acc.code }}
+                </span>
+              </button>
+            </template>
+
+            <p v-if="flatHits.length === 0" class="py-10 text-center text-xs text-muted-foreground">
+              {{ t.ui.paletteEmpty }}
+            </p>
+          </div>
         </div>
       </div>
-    </div>
-  </Transition>
+    </Transition>
+  </Teleport>
 </template>
-
-<style scoped>
-.scrim {
-  position: fixed; inset: 0; z-index: 52; display: flex; align-items: flex-start; justify-content: center;
-  padding: 13vh 16px 16px; background: var(--scrim); backdrop-filter: blur(3px);
-}
-.pal {
-  width: 620px; max-width: 100%; border-radius: var(--radius-xl); border: 1px solid var(--glass-border);
-  background: var(--bg-elevated); box-shadow: var(--shadow-4); overflow: hidden;
-  animation: rise 200ms var(--ease-decelerate);
-}
-.pal__head { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 52px; border-bottom: 1px solid var(--border-subtle); }
-.pal__input { flex: 1 1 auto; min-width: 0; height: 32px; border: 0; background: transparent; color: var(--text-primary); font-size: 14px; outline: none; }
-.pal__kbd { font-size: 11px; color: var(--text-tertiary); padding: 1px 5px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
-.pal__close {
-  display: none; width: 32px; height: 32px; flex: 0 0 auto; align-items: center; justify-content: center;
-  border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-secondary);
-  font-size: 14px; cursor: pointer;
-}
-.pal__body { max-height: 52vh; overflow-y: auto; padding: 8px; }
-.pal__group { margin: 8px 10px 4px; font-size: 11px; color: var(--text-tertiary); font-weight: 500; }
-.pal__row {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 6px 10px;
-  border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); cursor: pointer; text-align: left;
-}
-.pal__row:hover, .pal__row.is-active { background: var(--bg-hover); }
-.pal__bar { width: 3px; height: 22px; border-radius: var(--radius-full); flex: 0 0 auto; }
-.pal__title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pal__sub { font-size: 11px; color: var(--text-tertiary); flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pal__code { font-size: 11px; font-weight: 600; flex: 0 0 auto; }
-.pal__empty { padding: 24px 10px; text-align: center; font-size: 12px; color: var(--text-tertiary); }
-
-@media (max-width: 767px) {
-  .scrim { padding: 16px 12px; }
-  .pal { border-radius: var(--radius-lg); }
-  .pal__head { padding: 0 10px 0 14px; }
-  .pal__input { font-size: 16px; }
-  .pal__kbd { display: none; }
-  .pal__close { display: inline-flex; }
-  .pal__body { max-height: 68dvh; }
-  .pal__row { min-height: 44px; gap: 10px; }
-}
-</style>

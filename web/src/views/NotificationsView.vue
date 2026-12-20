@@ -18,6 +18,7 @@ import CheckList from '@/components/CheckList.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const { toast, toastError, ask } = useStore()
 
 const channels = ref<ChannelDTO[]>([])
@@ -187,10 +188,11 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page">
-    <header class="page-head">
+  <div :class="props.embedded ? 'space-y-4' : 'page'">
+    <header :class="props.embedded ? 'flex flex-wrap items-center justify-between gap-3' : 'page-head'">
       <div>
-        <h1 class="page-title">{{ t.capNotify.ntf.title }}</h1>
+        <h2 v-if="props.embedded" class="m-0 text-base font-semibold text-foreground">{{ t.capNotify.ntf.title }}</h2>
+        <h1 v-else class="page-title">{{ t.capNotify.ntf.title }}</h1>
         <p class="page-sub">{{ t.capNotify.ntf.subtitle }}</p>
       </div>
       <button class="btn btn--primary" @click="openCreate()">{{ t.capNotify.ntf.addChannel }}</button>

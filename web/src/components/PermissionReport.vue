@@ -5,12 +5,13 @@
  * 缺失项直接展开修复所需的策略语句——这是用户唯一需要动手的地方；
  * 每项所需的权限明细与依据收在「详情」里，供核对。
  */
-import { t } from '@/i18n'
+import { t, locale } from '@/i18n'
 import { computed, ref } from 'vue'
 import { relativeTime } from '@/lib/adapt'
 import type { PermItemDTO, PermReportDTO, PermStatusDTO } from '@/api'
 import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
+import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import type { CheckItem } from '@/types'
 
 const props = defineProps<{
@@ -30,6 +31,27 @@ function toggle(key: string) {
   else next.add(key)
   open.value = next
 }
+
+const EXTENDED_KEYS = [
+  { key: 'nlb', zh: 'NLB 500M 权限', en: 'NLB (500Mbps)' },
+  { key: 'monitoring', zh: 'Monitoring 监控', en: 'Monitoring' },
+  { key: 'identity_domains', zh: 'Identity Domains 身份域', en: 'Identity Domains' }
+] as const
+
+const capabilityChips = computed<DepChipItem[]>(() => {
+  const items = props.report?.items ?? []
+  const byKey = new Map(items.map(i => [i.key, i]))
+  const isEn = locale.value === 'en'
+  return EXTENDED_KEYS.map((ext) => {
+    const found = byKey.get(ext.key) ?? (ext.key === 'monitoring' ? byKey.get('account.metrics') : undefined)
+    const status: DepChipItem['status'] = found ? found.status : 'unknown'
+    return {
+      key: ext.key,
+      label: isEn ? ext.en : ext.zh,
+      status
+    }
+  })
+})
 
 const groups = computed(() => {
   const items = props.report?.items ?? []
@@ -76,6 +98,10 @@ function basis(n: PermItemDTO['needs'][number]): string {
       <span class="pill pill--missing">{{ report.summary.missing }} {{ t.perm.status.missing }}</span>
       <span class="pill pill--unknown">{{ report.summary.unknown }} {{ t.perm.status.unknown }}</span>
       <span class="perm__when t-2xs dim-3">{{ t.perm.checkedAt(relativeTime(report.checkedAt)) }}</span>
+    </div>
+
+    <div class="px-4 pt-2.5">
+      <DependencyChips :items="capabilityChips" />
     </div>
 
     <CheckList :items="sourceNotes" />

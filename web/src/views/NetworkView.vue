@@ -5,7 +5,8 @@
  * 具体各页签与跨账号 AbortController 扇出调度拆至 @/features/network/*，
  * 各页签按需异步加载，首屏只挂当前激活页签。
  */
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { t } from '@/i18n'
 import { useStore } from '@/store'
 import PageTabs from '@/components/PageTabs.vue'
@@ -19,9 +20,22 @@ const BoundPublicIpsTab = defineAsyncComponent(() => import('@/features/network/
 const ReservedIpsTab = defineAsyncComponent(() => import('@/features/network/ReservedIpsTab.vue'))
 const Ipv6PrefixesTab = defineAsyncComponent(() => import('@/features/network/Ipv6PrefixesTab.vue'))
 
+const route = useRoute()
+const router = useRouter()
 const { state } = useStore()
 const TABS = ['vcn', 'subnet', 'rules', 'publicIp', 'reservedIp', 'ipv6']
-const active = ref('vcn')
+const initialTab = typeof route.query.tab === 'string' && TABS.includes(route.query.tab) ? route.query.tab : 'vcn'
+const active = ref(initialTab)
+watch(() => route.query.tab, (tab) => {
+  if (typeof tab === 'string' && TABS.includes(tab) && tab !== active.value) {
+    active.value = tab
+  }
+})
+watch(active, (tab) => {
+  if (route.query.tab !== tab) {
+    void router.replace({ path: '/network', query: tab === 'vcn' ? {} : { tab } })
+  }
+})
 const ws = useNetworkWorkspace(active)
 
 const groupable = computed(() => active.value !== 'rules')

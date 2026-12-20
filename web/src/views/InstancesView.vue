@@ -387,7 +387,7 @@ const bootTone = (i: Instance) =>
     <div v-if="!isMobile" class="card table">
       <div class="table-head cols" :style="{ gridTemplateColumns: cols.template.value }">
         <span v-for="c in cols.visible.value" :key="c.key" class="th"
-              :class="{ table__right: c.key === 'actions' }"
+              :class="{ table__right: c.key === 'actions' || c.key === 'boot' || c.key === 'uptime' }"
               :aria-sort="SORTABLE.has(c.key) ? ariaSort(c.key as SortKey) : undefined">
           <template v-if="c.key === 'check'">
             <input v-if="state.options.allowBulk && filteredInstances.length > 0" type="checkbox"
@@ -480,7 +480,7 @@ const bootTone = (i: Instance) =>
                       @click.stop="copyIp(i.publicIp)">⧉</button>
             </span>
 
-            <span v-if="cols.has('boot')" class="cell cell--boot" :style="{ order: cols.pos('boot') }">
+            <span v-if="cols.has('boot')" class="cell cell--boot num-col" :style="{ order: cols.pos('boot') }">
               <!-- 0 表示还没查到（实例刚创建），不是真的 0 GB -->
               <template v-if="i.bootGb > 0">
                 <span class="mono t-xs" :style="{ color: bootTone(i) }">{{ i.bootGb }} GB</span>
@@ -501,7 +501,7 @@ const bootTone = (i: Instance) =>
                 {{ i.note || '＋' }}
               </button>
             </span>
-            <span v-if="cols.has('uptime')" class="cell mono t-xs dim col-uptime" :style="{ order: cols.pos('uptime') }"
+            <span v-if="cols.has('uptime')" class="cell mono t-xs dim col-uptime num-col" :style="{ order: cols.pos('uptime') }"
                   :title="instanceUptime(i).approx
                     ? t.instancesPage.uptimeApprox
                     : t.instancesPage.uptimeExact">

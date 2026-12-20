@@ -1,0 +1,93 @@
+<script setup lang="ts">
+import { Icon } from '@iconify/vue'
+import { toast } from '@/store/ui'
+import FieldHelpTip from './FieldHelpTip.vue'
+
+const props = withDefaults(defineProps<{
+  locked: boolean
+  reason: string
+  block?: boolean
+  actionLabel?: string
+  action?: () => void
+  href?: string
+  secondaryLabel?: string
+  secondaryAction?: () => void
+  visibleReason?: boolean
+}>(), {
+  block: true,
+  visibleReason: true
+})
+
+function notifyLocked() {
+  toast({ tone: 'warning', title: props.reason })
+}
+</script>
+
+<template>
+  <div
+    class="min-w-0 max-w-full"
+    :class="block ? 'block w-full' : 'inline-block'"
+    :data-locked="locked ? 'true' : undefined"
+  >
+    <div class="relative" :class="{ 'pr-8': locked }">
+      <fieldset
+        :disabled="locked"
+        :inert="locked"
+        class="m-0 min-w-0 border-0 p-0"
+        :class="{ 'pointer-events-none select-none opacity-60': locked }"
+      >
+        <slot />
+      </fieldset>
+      <FieldHelpTip v-if="locked" block class="absolute inset-0" :text="reason">
+        <button
+          type="button"
+          data-lock-trigger
+          class="flex size-full cursor-not-allowed justify-end rounded-lg bg-transparent p-1"
+          :class="block ? 'items-start' : 'items-center'"
+          :aria-label="reason"
+          @click.stop.prevent="notifyLocked"
+        >
+          <span class="inline-flex items-center justify-center rounded-md bg-amber-500/15 p-1 text-amber-800 dark:text-amber-300">
+            <Icon icon="tabler:lock" width="15" height="15" />
+          </span>
+        </button>
+      </FieldHelpTip>
+    </div>
+
+    <div
+      v-if="locked && (visibleReason || actionLabel || secondaryLabel)"
+      data-lock-reason
+      class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5 break-words"
+    >
+      <span v-if="visibleReason" class="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
+        <Icon icon="tabler:info-circle" width="14" height="14" class="shrink-0" />
+        <span>{{ reason }}</span>
+      </span>
+      <a
+        v-if="href && actionLabel"
+        class="inline-flex min-h-8 items-center rounded-md font-semibold text-primary hover:underline"
+        :href="href"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {{ actionLabel }} ↗
+      </a>
+      <button
+        v-else-if="action && actionLabel"
+        type="button"
+        class="inline-flex min-h-8 cursor-pointer items-center rounded-md border-0 bg-transparent p-0 font-semibold text-primary hover:underline"
+        @click.stop="action()"
+      >
+        {{ actionLabel }} ↗
+      </button>
+      <button
+        v-if="secondaryAction && secondaryLabel"
+        type="button"
+        class="inline-flex min-h-8 cursor-pointer items-center rounded-md border-0 bg-transparent p-0 font-semibold text-primary hover:underline"
+        @click.stop="secondaryAction()"
+      >
+        {{ secondaryLabel }} ↗
+      </button>
+    </div>
+  </div>
+</template>

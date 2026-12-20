@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
+import { Icon } from '@iconify/vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { locale, setLocale, t } from '@/i18n'
 import { useStore } from '@/store'
+import { useTheme } from '@/composables/useTheme'
+import { resolveBreadcrumbs } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
-import { pageTitle } from '@/router'
 import AccountChip from './AccountChip.vue'
 
 const route = useRoute()
@@ -14,6 +16,8 @@ const {
   toggleAccountFilter, selectAllAccounts,
   toggleRegionFilter, clearRegionFilter, logout
 } = useStore()
+
+const { themeMode, cycleThemeMode } = useTheme()
 
 type PopKind = 'account' | 'region' | 'user'
 const openPop = ref<PopKind | null>(null)
@@ -68,7 +72,21 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportChange)
 })
 
-const crumb = computed(() => pageTitle(route.name))
+const breadcrumbs = computed(() =>
+  resolveBreadcrumbs(route.path, route.query as Record<string, unknown>, locale.value)
+)
+
+const themeMeta = computed(() => {
+  const isEn = locale.value === 'en'
+  if (themeMode.value === 'dark') {
+    return { icon: 'tabler:moon-stars', label: isEn ? 'Theme: Dark' : '外观：深色' }
+  }
+  if (themeMode.value === 'light') {
+    return { icon: 'tabler:sun', label: isEn ? 'Theme: Light' : '外观：浅色' }
+  }
+  return { icon: 'tabler:device-desktop', label: isEn ? 'Theme: System' : '外观：跟随系统' }
+})
+
 const allSelected = computed(() => state.accountFilter.size === state.accounts.length)
 const filterLabel = computed(() =>
   allSelected.value ? t.ui.allAccounts : t.ui.nAccounts(state.accountFilter.size)
@@ -76,64 +94,115 @@ const filterLabel = computed(() =>
 const dots = computed(() =>
   state.accounts.filter(a => state.accountFilter.has(a.id)).map(a => acctColor(a.colorIndex))
 )
-
-/** 区域筛选：空集即"全部区域"。 */
 const regionLabel = computed(() =>
   state.regionFilter.size === 0 ? t.ui.allRegions : t.ui.nRegions(state.regionFilter.size)
 )
-
 const initial = computed(() => (state.username || 'A').charAt(0).toUpperCase())
 
 async function doLogout() {
   closePop()
   await logout()
-  router.push('/login')
+  await router.push('/login')
 }
 </script>
 
 <template>
   <header class="top glass">
-    <button type="button" class="top__menu" :aria-label="t.nav.openMenu"
-            :aria-expanded="state.mobileNavOpen" @click="state.mobileNavOpen = !state.mobileNavOpen">
-      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-        <path d="M2.5 4.5h13M2.5 9h13M2.5 13.5h13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-      </svg>
+    <!-- 移动端抽屉触发器 -->
+    <button
+      type="button"
+      class="top__menu"
+      :aria-label="t.nav.openMenu"
+      :aria-expanded="state.mobileNavOpen"
+      @click="state.mobileNavOpen = !state.mobileNavOpen"
+    >
+      <Icon icon="tabler:menu-2" width="18" height="18" />
     </button>
 
+    <!-- 全路径可点击面包屑（窄屏隐藏中段，永不挤掉末级） -->
     <nav class="top__crumbs" :aria-label="t.ui.breadcrumb">
-      <span class="dim top__crumb-root">OCI Core</span>
-      <span class="dim-3 top__crumb-sep">/</span>
-      <span class="top__here">{{ crumb }}</span>
-    </nav>
+      <template v-for="(seg, idx) in breadcrumbs" :key="`${seg.label}-${idx}`">
+        <span
+          v-if="idx > 0"
+          class="top__sep-slash"
+          :class="{ 'top__crumb-mid': idx < breadcrumbs.length - 1 }"
+          aria-hidden="true"
+        >/</span>
 
-    <button class="top__search" :aria-label="t.ui.paletteLabel" @click="state.paletteOpen = true">
-      <span>⌕</span>
-      <span class="top__search-label">{{ t.ui.searchHint }}</span>
-      <span class="top__kbd mono">⌘K</span>
-    </button>
+        <RouterLink
+          v-if="!seg.current && seg.to"
+          :to="seg.to"
+          class="top__crumb-link"
+          :class="{ 'top__crumb-mid': idx < breadcrumbs.length - 1 && idx > 0, 'top__crumb-root': idx === 0 }"
+        >
+          {{ seg.label }}
+        </RouterLink>
+        <span
+          v-else
+          class="top__here"
+          aria-current="page"
+        >
+          {{ seg.label }}
+        </span>
+      </template>
+    </nav>
 
     <span class="top__spacer" />
 
+    <!-- ⌘K 全局命令面板触发胶囊 -->
+    <button
+      type="button"
+      class="top__search"
+      :aria-label="t.ui.paletteLabel"
+      @click="state.paletteOpen = true"
+    >
+      <Icon icon="tabler:search" width="14" height="14" class="shrink-0" />
+      <span class="top__search-label">{{ t.ui.searchHint }}</span>
+      <kbd class="top__kbd mono">⌘K</kbd>
+    </button>
+
+    <!-- 全局账号筛选 -->
     <div class="top__filter-wrap">
-      <button ref="accountBtn" class="top__control" :class="{ 'is-active': !allSelected }" @click="togglePop('account')"
-              aria-haspopup="listbox" :aria-expanded="openPop === 'account'">
+      <button
+        ref="accountBtn"
+        type="button"
+        class="top__control"
+        :class="{ 'is-active': !allSelected }"
+        aria-haspopup="listbox"
+        :aria-expanded="openPop === 'account'"
+        @click="togglePop('account')"
+      >
         <span class="top__dots">
           <span v-for="c in dots" :key="c" class="top__dot" :style="{ background: c }" />
         </span>
         <span class="top__control-label">{{ filterLabel }}</span>
-        <span class="dim-3">▾</span>
+        <Icon icon="tabler:chevron-down" width="13" height="13" class="shrink-0 opacity-65" />
       </button>
     </div>
 
+    <!-- 全局区域筛选 -->
     <div class="top__filter-wrap">
-      <button ref="regionBtn" class="top__control" :class="{ 'is-active': state.regionFilter.size > 0 }"
-              @click="togglePop('region')" aria-haspopup="listbox" :aria-expanded="openPop === 'region'">
-        <span class="top__control-label">{{ regionLabel }}</span><span class="dim-3">▾</span>
+      <button
+        ref="regionBtn"
+        type="button"
+        class="top__control"
+        :class="{ 'is-active': state.regionFilter.size > 0 }"
+        aria-haspopup="listbox"
+        :aria-expanded="openPop === 'region'"
+        @click="togglePop('region')"
+      >
+        <span class="top__control-label">{{ regionLabel }}</span>
+        <Icon icon="tabler:chevron-down" width="13" height="13" class="shrink-0 opacity-65" />
       </button>
     </div>
 
-    <button v-if="transitioning.length" class="top__transitions"
-            @click="state.stateFilter = 'transition'; router.push('/instances')">
+    <!-- 过渡态实例实时指示 -->
+    <button
+      v-if="transitioning.length"
+      type="button"
+      class="top__transitions"
+      @click="state.stateFilter = 'transition'; router.push('/instances')"
+    >
       <span class="top__pulse"><span /></span>
       <span class="mono">{{ transitioning.length }}</span>
       <span class="top__trans-label">{{ t.ui.transitioning }}</span>
@@ -141,142 +210,348 @@ async function doLogout() {
 
     <span class="top__sep" />
 
+    <!-- 三态主题切换（system / light / dark） -->
+    <button
+      type="button"
+      class="top__icon-btn"
+      data-theme-toggle
+      :title="themeMeta.label"
+      :aria-label="themeMeta.label"
+      @click="cycleThemeMode()"
+    >
+      <Icon :icon="themeMeta.icon" width="16" height="16" />
+    </button>
+
+    <!-- 语言切换 -->
+    <button
+      type="button"
+      class="top__icon-btn mono top__lang-btn"
+      :title="t.common.language"
+      :aria-label="t.nav.switchLanguage"
+      @click="setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN')"
+    >
+      {{ locale === 'zh-CN' ? 'EN' : '中' }}
+    </button>
+
+    <!-- 用户菜单 -->
     <div class="top__filter-wrap">
-      <button ref="userBtn" class="top__avatar" :title="state.username" @click="togglePop('user')">
+      <button
+        ref="userBtn"
+        type="button"
+        class="top__avatar"
+        :title="state.username"
+        :aria-label="state.username || t.ui.settings"
+        @click="togglePop('user')"
+      >
         {{ initial }}
       </button>
     </div>
   </header>
 
-  <!-- Teleport 到 body：.top.glass 带 backdrop-filter，会截获后代 fixed 定位的包含块，
-       不脱离出来的话遮罩层只覆盖 56px 顶栏，点击页面主体关不掉弹层。 -->
   <Teleport to="body">
     <div v-if="openPop" class="top__scrim" @click="closePop()" />
 
-    <div v-if="openPop === 'account'" class="top__pop" role="listbox"
-         :style="{ '--pop-top': `${popPos.top}px`, '--pop-right': `${popPos.right}px` }">
-      <button class="top__pop-all" @click="selectAllAccounts()">{{ t.ui.selectAll }} <span class="mono">{{ state.accounts.length }}</span></button>
-      <hr />
-      <button v-for="a in state.accounts" :key="a.id" class="top__pop-row"
-              role="option" :aria-selected="state.accountFilter.has(a.id)"
-              @click="toggleAccountFilter(a.id)">
+    <div
+      v-if="openPop === 'account'"
+      class="top__pop"
+      role="listbox"
+      :style="{ '--pop-top': `${popPos.top}px`, '--pop-right': `${popPos.right}px` }"
+    >
+      <button type="button" class="top__pop-all" @click="selectAllAccounts()">
+        {{ t.ui.selectAll }} <span class="mono">{{ state.accounts.length }}</span>
+      </button>
+      <hr>
+      <button
+        v-for="a in state.accounts"
+        :key="a.id"
+        type="button"
+        class="top__pop-row"
+        role="option"
+        :aria-selected="state.accountFilter.has(a.id)"
+        @click="toggleAccountFilter(a.id)"
+      >
         <span class="top__check" :class="{ 'is-on': state.accountFilter.has(a.id) }">✓</span>
         <AccountChip :account="a" variant="full" />
       </button>
     </div>
 
-    <div v-if="openPop === 'region'" class="top__pop" role="listbox"
-         :style="{ '--pop-top': `${popPos.top}px`, '--pop-right': `${popPos.right}px` }">
-      <button class="top__pop-all" @click="clearRegionFilter()">
+    <div
+      v-if="openPop === 'region'"
+      class="top__pop"
+      role="listbox"
+      :style="{ '--pop-top': `${popPos.top}px`, '--pop-right': `${popPos.right}px` }"
+    >
+      <button type="button" class="top__pop-all" @click="clearRegionFilter()">
         {{ t.ui.allRegions }} <span class="mono">{{ allRegions.length }}</span>
       </button>
-      <hr />
-      <button v-for="r in allRegions" :key="r" class="top__pop-row"
-              role="option" :aria-selected="state.regionFilter.has(r)"
-              @click="toggleRegionFilter(r)">
+      <hr>
+      <button
+        v-for="r in allRegions"
+        :key="r"
+        type="button"
+        class="top__pop-row"
+        role="option"
+        :aria-selected="state.regionFilter.has(r)"
+        @click="toggleRegionFilter(r)"
+      >
         <span class="top__check" :class="{ 'is-on': state.regionFilter.has(r) }">✓</span>
         <span class="mono t-xs">{{ r }}</span>
       </button>
     </div>
 
-    <div v-if="openPop === 'user'" class="top__pop top__pop--user"
-         :style="{ '--pop-top': `${popPos.top}px`, '--pop-right': `${popPos.right}px` }">
+    <div
+      v-if="openPop === 'user'"
+      class="top__pop top__pop--user"
+      :style="{ '--pop-top': `${popPos.top}px`, '--pop-right': `${popPos.right}px` }"
+    >
       <p class="top__user">{{ state.username || t.ui.notSignedIn }}</p>
-      <hr />
-      <button class="top__pop-row" @click="closePop(); router.push('/settings')">{{ t.ui.settings }}</button>
-      <button class="top__pop-row" @click="doLogout()">{{ t.ui.signOut }}</button>
+      <hr>
+      <button
+        type="button"
+        class="top__pop-row"
+        @click="closePop(); router.push({ path: '/settings', query: { section: 'auth' } })"
+      >
+        <Icon icon="tabler:shield-lock" width="15" height="15" />
+        <span>{{ t.ui.settings }}</span>
+      </button>
+      <button type="button" class="top__pop-row top__pop-row--danger" @click="doLogout()">
+        <Icon icon="tabler:logout" width="15" height="15" />
+        <span>{{ t.ui.signOut }}</span>
+      </button>
     </div>
   </Teleport>
 </template>
 
 <style scoped>
 .top {
-  height: var(--topbar-h); flex: 0 0 auto; display: flex; align-items: center; gap: 12px;
-  padding: 0 20px; border: 0; border-bottom: 1px solid var(--border-subtle);
-  position: sticky; top: 0; z-index: 20; min-width: 0;
+  height: var(--topbar-h);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 18px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  min-width: 0;
 }
 .top__menu {
-  display: none; width: 36px; height: 36px; flex: 0 0 auto; align-items: center; justify-content: center;
-  border: 1px solid var(--border-default); border-radius: var(--radius-md);
-  background: var(--bg-inset); color: var(--text-primary); cursor: pointer; padding: 0;
+  display: none;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--foreground);
+  cursor: pointer;
+  padding: 0;
 }
-.top__menu:hover { border-color: var(--border-strong); background: var(--bg-hover); }
-.top__crumbs { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
-.top__here { color: var(--text-primary); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top__menu:hover { border-color: var(--border-control); background: var(--bg-hover); }
+
+.top__crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  min-width: 0;
+}
+.top__crumb-link {
+  color: var(--muted-foreground);
+  text-decoration: none;
+  white-space: nowrap;
+  border-radius: 5px;
+  padding: 2px 4px;
+}
+.top__crumb-link:hover {
+  color: var(--foreground);
+  background: var(--muted);
+  text-decoration: none;
+}
+.top__sep-slash { color: var(--text-tertiary); font-size: 12px; }
+.top__here {
+  color: var(--foreground);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .top__spacer { flex: 1 1 auto; }
 
 .top__search {
-  display: flex; align-items: center; gap: 10px; width: 250px; height: 32px; padding: 0 10px;
-  border-radius: var(--radius-md); border: 1px solid var(--border-default);
-  background: var(--bg-inset); color: var(--text-tertiary); font-size: 12px; cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 220px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  cursor: pointer;
 }
-.top__search:hover { border-color: var(--border-strong); }
+.top__search:hover { border-color: var(--border-control); color: var(--foreground); }
 .top__search-label { flex: 1 1 auto; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.top__kbd { font-size: 11px; padding: 1px 5px; border-radius: var(--radius-sm); border: 1px solid var(--border-default); }
+.top__kbd {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
 
 .top__control {
-  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; max-width: 100%;
-  border-radius: var(--radius-md); border: 1px solid var(--border-default);
-  background: var(--bg-inset); color: var(--text-primary); font-size: 12px; cursor: pointer; white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
 }
-.top__control:hover { border-color: var(--border-strong); }
-.top__control.is-active { border-color: var(--accent); }
+.top__control:hover { border-color: var(--border-control); background: var(--bg-hover); }
+.top__control.is-active { border-color: var(--primary); background: var(--accent-surface); color: var(--accent-foreground); }
 .top__control-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .top__dots { display: flex; gap: 3px; }
 .top__dot { width: 6px; height: 6px; border-radius: var(--radius-full); }
 
+.top__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  padding: 0;
+}
+.top__icon-btn:hover { color: var(--foreground); border-color: var(--border-control); background: var(--bg-hover); }
+.top__lang-btn { font-size: 11px; font-weight: 600; }
+
 .top__filter-wrap { position: relative; min-width: 0; }
 .top__scrim { position: fixed; inset: 0; z-index: 42; }
 .top__pop {
-  position: fixed; z-index: 43; top: var(--pop-top); right: var(--pop-right);
-  width: 268px; max-width: calc(100vw - 24px); max-height: 70vh; overflow-y: auto; padding: 6px;
-  border-radius: var(--radius-md); border: 1px solid var(--border-default);
-  background: var(--bg-elevated); box-shadow: var(--shadow-3);
-  animation: rise var(--dur-fast) var(--ease-decelerate);
+  position: fixed;
+  z-index: 43;
+  top: var(--pop-top);
+  right: var(--pop-right);
+  width: 268px;
+  max-width: calc(100vw - 24px);
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-3);
 }
 .top__pop hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 4px 0; }
 .top__pop-all, .top__pop-row {
-  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 10px;
-  border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary);
-  font-size: 12px; cursor: pointer; text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
 }
-.top__pop-all { min-height: 30px; color: var(--accent); justify-content: space-between; }
-.top__pop-row:hover, .top__pop-all:hover { background: var(--bg-hover); }
+.top__pop-all { min-height: 30px; color: var(--primary); font-weight: 600; justify-content: space-between; }
+.top__pop-row:hover, .top__pop-all:hover { background: var(--muted); }
+.top__pop-row--danger:hover { background: var(--danger-soft); color: var(--destructive); }
 .top__check {
-  width: 14px; height: 14px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
-  border-radius: 4px; border: 1px solid var(--border-strong); color: transparent; font-size: 9px;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid var(--border-control);
+  color: transparent;
+  font-size: 10px;
 }
-.top__check.is-on { background: var(--accent); border-color: var(--accent); color: var(--bg-base); }
+.top__check.is-on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
 
 .top__transitions {
-  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; flex: 0 0 auto;
-  border-radius: var(--radius-full); border: 1px solid var(--accent);
-  background: var(--accent-soft); color: var(--accent);
-  font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--primary);
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
 }
 .top__pulse { position: relative; width: 6px; height: 6px; flex: 0 0 auto; }
 .top__pulse::before, .top__pulse > span {
-  content: ''; position: absolute; inset: 0; border-radius: var(--radius-full); background: var(--accent);
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-full);
+  background: var(--primary);
 }
 .top__pulse::before { animation: pulse 2s ease-in-out infinite; }
 .top__pulse > span { animation: ring 2s ease-out infinite; }
 
-.top__sep { width: 1px; height: 22px; flex: 0 0 auto; background: var(--border-subtle); }
-.top__pop--user { min-width: 168px; width: 188px; }
-.top__user { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--text-secondary); }
+.top__sep { width: 1px; height: 22px; flex: 0 0 auto; background: var(--border); }
+.top__pop--user { min-width: 176px; width: 196px; }
+.top__user { margin: 0; padding: 8px 10px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
 .top__avatar {
-  width: 28px; height: 28px; flex: 0 0 auto; border: 0; border-radius: var(--radius-full);
-  background: var(--acct-5); color: #fff; font-size: 11px; font-weight: 600;
-  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
   padding: 0;
 }
 
 @media (max-width: 1023px) {
-  .top { padding: 0 14px; gap: 8px; }
+  .top { padding: 0 12px; gap: 6px; }
   .top__menu { display: inline-flex; }
-  .top__crumb-root, .top__crumb-sep { display: none; }
-  .top__here { font-size: 14px; font-weight: 600; }
-  .top__search { width: 180px; }
+  .top__crumb-root, .top__crumb-mid { display: none; }
+  .top__search { width: 150px; }
   .top__kbd { display: none; }
 }
 
@@ -284,17 +559,15 @@ async function doLogout() {
   .top { padding: 0 10px; gap: 6px; }
   .top__crumbs { flex: 1 1 auto; }
   .top__spacer { display: none; }
-  .top__search { width: 34px; height: 34px; padding: 0; justify-content: center; flex: 0 0 auto; font-size: 15px; }
+  .top__search { width: 40px; height: 40px; padding: 0; justify-content: center; flex: 0 0 auto; }
   .top__search-label { display: none; }
-  .top__control { height: 34px; padding: 0 8px; gap: 5px; font-size: 11px; }
-  .top__control-label { max-width: 66px; }
-  .top__dots { display: none; }
-  .top__transitions { height: 34px; padding: 0 8px; gap: 5px; }
-  .top__trans-label { display: none; }
-  .top__sep { display: none; }
-  .top__avatar { width: 32px; height: 32px; font-size: 12px; }
+  .top__control { height: 40px; padding: 0 8px; gap: 4px; font-size: 12px; }
+  .top__control-label { max-width: 62px; }
+  .top__dots, .top__trans-label, .top__sep { display: none; }
+  .top__icon-btn { width: 40px; height: 40px; }
+  .top__avatar { width: 34px; height: 34px; }
   .top__pop { left: 12px; right: 12px; width: auto; max-width: none; max-height: 65dvh; }
   .top__pop--user { left: auto; right: 10px; width: 196px; }
-  .top__pop-row, .top__pop-all { min-height: 40px; font-size: 13px; }
+  .top__pop-row, .top__pop-all { min-height: 44px; font-size: 13px; }
 }
 </style>

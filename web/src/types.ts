@@ -132,20 +132,26 @@ export interface ConfirmL2 {
   level: 2
   title: string
   body: string
+  /** 受影响目标对象摘要（可选，CFSMX 风格等宽卡片展示） */
+  target?: string
   okLabel: string
-  onConfirm: () => void
+  /** 是否允许进入全局延迟撤回条（默认 true，立即执行类操作可传 false） */
+  undoable?: boolean
+  onConfirm: () => void | Promise<void>
 }
 
 export interface ConfirmL3 {
   level: 3
   title: string
   body: string
-  /** 必须手动输入的资源全名 */
+  target?: string
+  /** 必须手动输入的资源全名（confirmPhrase） */
   noun: string
   nounLabel: string
   losses: string[]
   okLabel: string
-  onConfirm: () => void
+  undoable?: boolean
+  onConfirm: () => void | Promise<void>
 }
 
 export type ConfirmRequest = ConfirmL2 | ConfirmL3

@@ -633,6 +633,13 @@ on('POST', '/api/auth/totp/setup', () => unsupported(L('绑定两步验证', 'se
 on('POST', '/api/auth/totp/enable', () => unsupported(L('绑定两步验证', 'setting up 2FA')))
 on('POST', '/api/auth/totp/disable', () => unsupported(L('关闭两步验证', 'disabling 2FA')))
 on('POST', '/api/auth/totp/verify', () => ({ ok: true }))
+on('POST', '/api/auth/verify-password', (_, __, b) => {
+  const pw = String((b as { password?: string } | undefined)?.password ?? '').trim()
+  if (!pw || pw === 'wrong') {
+    fail(403, 'invalid_admin_password', L('管理员密码校验失败', 'Invalid admin password'))
+  }
+  return { ok: true, verified_until: iso(Date.now() + 300_000), ttl_seconds: 300 }
+})
 on('POST', '/api/auth/password', () => unsupported(L('修改口令', 'changing the password')))
 on('POST', '/api/auth/sessions/revoke-all', () => ({ ok: true }))
 

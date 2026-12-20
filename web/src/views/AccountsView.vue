@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** §4.3 账号管理：卡片网格 + 四种连通性状态 */
-import { t } from '@/i18n'
+import { t, locale } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor, pct, usageTone } from '@/lib/format'
@@ -10,6 +10,9 @@ import MaskedText from '@/components/MaskedText.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
+import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
+import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import { isMobile } from '@/lib/columns'
 
 const { state, matchesGlobalFilters, openDrawer } = useStore()
@@ -84,8 +87,46 @@ const view = ref<AccountView>(
   (localStorage.getItem('oci.accountView') as AccountView) ?? 'card'
 )
 watch(view, v => localStorage.setItem('oci.accountView', v))
-/** 移动端强制使用卡片视图，不动用户在桌面端持久化的 oci.accountView 偏好 */
 const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : view.value))
+
+const viewOptions = computed(() => [
+  { value: 'card', label: t.accountsPage.cards },
+  { value: 'list', label: t.accountsPage.list }
+])
+
+/** 账号三态权限依赖芯片（含 Wave 1 扩展权限域：nlb / monitoring / identity_domains） */
+function accountDepChips(a: Account): DepChipItem[] {
+  const isEn = locale.value === 'en'
+  const p = a.permissions
+  if (!p) {
+    return [
+      { key: 'unchecked', label: isEn ? 'Permissions unchecked' : '尚未执行权限体检', status: 'warning' },
+      { key: 'ext', label: 'NLB · Monitoring · IDCS', status: 'unknown' }
+    ]
+  }
+  const chips: DepChipItem[] = [
+    {
+      key: 'ok',
+      label: isEn ? `${p.ok} OK` : `${p.ok} 项可用`,
+      status: 'ok'
+    }
+  ]
+  if (p.missing > 0) {
+    chips.push({
+      key: 'missing',
+      label: isEn ? `${p.missing} Missing` : `缺 ${p.missing} 项`,
+      status: 'missing'
+    })
+  }
+  if (p.unknown > 0) {
+    chips.push({
+      key: 'unknown',
+      label: isEn ? `${p.unknown} Unknown` : `${p.unknown} 项未知`,
+      status: 'unknown'
+    })
+  }
+  return chips
+}
 </script>
 
 <template>
@@ -96,12 +137,13 @@ const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : vie
         <p class="page-sub">{{ summary }}</p>
       </div>
       <div class="head-actions">
-        <div v-if="!isMobile" class="segmented" role="group" :aria-label="t.accountsPage.viewSwitch">
-          <button class="segmented__btn" :class="{ 'is-on': view === 'card' }"
-                  :aria-pressed="view === 'card'" @click="view = 'card'">{{ t.accountsPage.cards }}</button>
-          <button class="segmented__btn" :class="{ 'is-on': view === 'list' }"
-                  :aria-pressed="view === 'list'" @click="view = 'list'">{{ t.accountsPage.list }}</button>
-        </div>
+        <SegmentedControl
+          v-if="!isMobile"
+          :model-value="view"
+          :options="viewOptions"
+          :aria-label="t.accountsPage.viewSwitch"
+          @update:model-value="v => (view = v as AccountView)"
+        />
         <button class="btn btn--primary" @click="openDrawer({ kind: 'add-account' })">{{ t.accountsPage.addAccount }}</button>
       </div>
     </header>
@@ -147,7 +189,10 @@ const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : vie
           </header>
 
           <p class="acct__mail"><MaskedText :value="a.email" kind="email" /></p>
-          <p class="acct__ocid mono">ocid1.tenancy…<MaskedText :value="a.tenancyTail" /></p>
+          <p class="acct__ocid mono flex items-center gap-1">
+            <span>ocid1.tenancy…<MaskedText :value="a.tenancyTail" /></span>
+            <FieldHelpTip :text="locale === 'en' ? 'OCID (Oracle Cloud Identifier) uniquely identifies this tenancy.' : 'OCID 为 Oracle Cloud 租户全局唯一标识符，隐私模式下仅显示末尾校验段。'" />
+          </p>
 
           <div class="acct__tier">
             <span class="acct__tag" :class="`is-${a.tier}`">{{ t.accountsPage.tier[a.tier] }}</span>
@@ -191,6 +236,10 @@ const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : vie
             </span>
           </div>
 
+          <div class="mt-3" @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'permissions' })">
+            <DependencyChips :items="accountDepChips(a)" />
+          </div>
+
           <footer class="acct__foot">
             <span class="acct__foot-status" :style="{ color: lampTone[a.status] }">
               <span>{{ checkIcon[a.status] }}</span><span>{{ accountStatusText(a) }}</span>
@@ -207,7 +256,7 @@ const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : vie
     <div v-else class="card table reveal">
       <div class="table-head acols">
         <span>{{ t.accountsPage.colAccount }}</span><span>{{ t.accountsPage.colTier }}</span><span class="col-region">{{ t.accountsPage.colRegion }}</span>
-        <span class="col-count">{{ t.accountsPage.colInstances }}</span><span class="col-quota">{{ t.accountsPage.colQuota }}</span>
+        <span class="col-count num-col">{{ t.accountsPage.colInstances }}</span><span class="col-quota num-col">{{ t.accountsPage.colQuota }}</span>
         <span>{{ t.accountsPage.colChecked }}</span><span></span>
       </div>
       <div v-for="a in visibleAccounts" :key="a.id" class="table-row acols"
@@ -239,7 +288,7 @@ const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : vie
           {{ a.regions.slice(0, 2).join(' · ') }}<template v-if="a.regions.length > 2"> +{{ a.regions.length - 2 }}</template>
         </span>
 
-        <span class="cell mono t-xs col-count">
+        <span class="cell mono t-xs col-count num-col">
           {{ instancesOf(a.id).length }}
           <span class="dim-3">{{ t.accountsPage.runningOf(instancesOf(a.id).filter(i => i.state === 'RUNNING').length) }}</span>
         </span>

@@ -6,18 +6,32 @@
  * 做成一个视图而不是四个路由，是因为它们共用同一套外壳与动画，
  * 拆开只会让"设置完自动进入绑定"这类衔接变得别扭。
  */
+import { Icon } from '@iconify/vue'
 import { t, locale, setLocale } from '@/i18n'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
+import { useTheme } from '@/composables/useTheme'
 import { auth, ApiError, errorText } from '@/api'
 import { copy } from '@/lib/format'
+import BrandMark from '@/components/BrandMark.vue'
 import QrCode from '@/components/QrCode.vue'
 
 type Mode = 'setup' | 'login' | 'totp' | 'enroll'
 
 const router = useRouter()
 const { state, afterLogin, toast } = useStore()
+const { themeMode, cycleThemeMode } = useTheme()
+
+const themeIcon = computed(() =>
+  themeMode.value === 'dark' ? 'tabler:moon-stars' : themeMode.value === 'light' ? 'tabler:sun' : 'tabler:device-desktop'
+)
+const themeLabel = computed(() => {
+  const isEn = locale.value === 'en'
+  if (themeMode.value === 'dark') return isEn ? 'Theme: Dark' : '外观：深色'
+  if (themeMode.value === 'light') return isEn ? 'Theme: Light' : '外观：浅色'
+  return isEn ? 'Theme: System' : '外观：跟随系统'
+})
 
 const mode = ref<Mode>('login')
 const username = ref('admin')
@@ -192,7 +206,21 @@ function onTotpPaste(e: ClipboardEvent) {
     </div>
 
     <div :key="shakeKey" class="login__card glass" :class="{ 'is-shaking': error }">
-      <div class="login__brand"><span class="login__mark" /><span>OCI Core</span></div>
+      <div class="login__brand">
+        <span class="login__mark">
+          <BrandMark :size="16" />
+        </span>
+        <span class="flex-1">CF-OCI</span>
+        <button
+          type="button"
+          class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+          :title="themeLabel"
+          :aria-label="themeLabel"
+          @click="cycleThemeMode()"
+        >
+          <Icon :icon="themeIcon" width="16" height="16" />
+        </button>
+      </div>
 
       <!-- 首次设置 -->
       <form v-if="mode === 'setup'" class="login__form" @submit.prevent="doSetup">
@@ -340,8 +368,12 @@ function onTotpPaste(e: ClipboardEvent) {
   border-radius: var(--radius-xl); box-shadow: var(--shadow-4);
 }
 .login__card.is-shaking { animation: shake var(--dur-slow) var(--ease-standard); }
-.login__brand { display: flex; align-items: center; gap: 9px; margin-bottom: 26px; font-size: 16px; font-weight: 600; }
-.login__mark { width: 22px; height: 22px; border-radius: var(--radius-sm); background: var(--accent); opacity: 0.9; }
+.login__brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-size: 16px; font-weight: 700; }
+.login__mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 9px;
+  background: var(--accent-surface); color: var(--primary);
+}
 .login__form { display: flex; flex-direction: column; gap: 14px; }
 .login__submit { margin-top: 6px; height: 40px; }
 .login__skip { margin-top: 2px; height: 34px; font-size: 12px; }

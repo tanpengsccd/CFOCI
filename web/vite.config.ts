@@ -1,18 +1,24 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
+import { localIcons } from './scripts/local-icons'
+
+const srcDir = fileURLToPath(new URL('./src', import.meta.url))
 
 // 产物 embed 进 Go 单二进制：输出到 ../internal/web/dist，相对路径引用
 export default defineConfig({
   root: fileURLToPath(new URL('./', import.meta.url)),
-  plugins: [vue()],
+  plugins: [localIcons(srcDir), vue(), tailwindcss()],
   base: './',
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: { alias: { '@': srcDir } },
   build: {
     outDir: '../internal/web/dist',
     emptyOutDir: true,
     assetsDir: 'assets',
-    chunkSizeWarningLimit: 500,
+    // 禁止将自托管字体内联为 data:font/woff2，确保独立输出至 assets/ 兼容严格 CSP font-src 'self'
+    assetsInlineLimit: (filePath: string) => (/\.woff2?$/i.test(filePath) ? false : undefined),
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         manualChunks(id) {
