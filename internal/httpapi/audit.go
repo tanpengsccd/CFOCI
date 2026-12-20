@@ -18,6 +18,7 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	beforeID, _ := strconv.ParseInt(q.Get("beforeId"), 10, 64)
 
 	filter := store.AuditFilter{
+		ActorKind: q.Get("actorKind"),
 		AccountID: q.Get("accountId"),
 		Action:    q.Get("action"),
 		Limit:     limit,
@@ -46,6 +47,7 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := store.AuditFilter{
+		ActorKind: q.Get("actorKind"),
 		AccountID: q.Get("accountId"),
 		Action:    q.Get("action"),
 	}

@@ -108,6 +108,16 @@ var (
 	pMetricRead      = perm("METRIC_READ", "metrics", VerbRead)
 	pUsageReportRead = Need{Perm: "read usage-report", Type: "usage-report", Verb: VerbRead, TenancyOnly: true}
 	pAuditEventsRead = perm("AUDIT_EVENT_READ", "audit-events", VerbRead)
+
+	// OCI Network Load Balancer（免费 AMD 500Mbps 解锁）：standalone 资源类型 network-load-balancers。
+	pNLBInspect = perm("NETWORK_LOAD_BALANCER_INSPECT", "network-load-balancers", VerbInspect)
+	pNLBCreate  = perm("NETWORK_LOAD_BALANCER_CREATE", "network-load-balancers", VerbManage)
+	pNLBDelete  = perm("NETWORK_LOAD_BALANCER_DELETE", "network-load-balancers", VerbManage)
+
+	// OCI Identity Domains（IDCS 用户与密码永不过期策略）：租户级 domains 资源类型。
+	pDomainInspect = Need{Perm: "DOMAIN_INSPECT", Type: "domains", Verb: VerbInspect, TenancyOnly: true}
+	pDomainRead    = Need{Perm: "DOMAIN_READ", Type: "domains", Verb: VerbRead, TenancyOnly: true}
+	pDomainUpdate  = Need{Perm: "DOMAIN_UPDATE", Type: "domains", Verb: VerbUse, TenancyOnly: true}
 )
 
 // families 是聚合资源类型包含的单项资源类型（官方文档"Resource-Types"一节）。
@@ -205,6 +215,9 @@ var capabilities = []Capability{
 	// AttachVnic：INSTANCE_ATTACH_SECONDARY_VNIC + VNIC_ATTACH + VNIC_CREATE + SUBNET_ATTACH；DetachVnic 对应 DETACH/DELETE
 	{Key: "network.vnic", Category: "network",
 		Needs: []Need{pInstanceAttachVN, pInstanceDetachVN, pVnicCreate, pVnicDelete, pVnicAttach, pVnicDetach, pSubnetAttach, pSubnetDetach}},
+	// Network Load Balancer（用于免费 AMD 500Mbps 解锁）：ListNetworkLoadBalancers 需 INSPECT，创建/删除需 MANAGE
+	{Key: "nlb", Category: "network", Probe: probeNLB,
+		Needs: []Need{pNLBInspect, pNLBCreate, pNLBDelete}},
 
 	// ListBootVolumes / ListVolumes / GetBootVolume：VOLUME_INSPECT
 	{Key: "storage.view", Category: "storage", Probe: probeVolumes, Needs: []Need{pVolumeInspect}},
@@ -218,9 +231,14 @@ var capabilities = []Capability{
 
 	{Key: "account.quota", Category: "account", Probe: probeLimits, Needs: []Need{pLimitsInspect, pAvailRead}},
 	// SummarizeMetricsData：METRIC_INSPECT + METRIC_READ（read metrics）
-	{Key: "account.metrics", Category: "account", Needs: []Need{pMetricRead}},
+	{Key: "account.metrics", Category: "account", Probe: probeMonitoring, Needs: []Need{pMetricRead}},
+	// Monitoring（用于分钟级 VCN 流量查询与监控曲线）：SummarizeMetricsData 需 METRIC_READ（read metrics）
+	{Key: "monitoring", Category: "account", Probe: probeMonitoring, Needs: []Need{pMetricRead}},
 	// Usage API：read usage-report in tenancy
 	{Key: "account.billing", Category: "account", Probe: probeUsage, Needs: []Need{pUsageReportRead}},
 	// Audit ListEvents：read audit-events（AUDIT_EVENT_READ）
 	{Key: "account.audit", Category: "account", Probe: probeAudit, Needs: []Need{pAuditEventsRead}},
+	// Identity Domains（IDCS 用户与密码永不过期管理）：ListDomains 需 DOMAIN_INSPECT，管理策略需 DOMAIN_READ + DOMAIN_UPDATE
+	{Key: "identity_domains", Category: "account", Probe: probeIdentityDomains,
+		Needs: []Need{pDomainInspect, pDomainRead, pDomainUpdate}},
 }

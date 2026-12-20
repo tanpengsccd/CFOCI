@@ -231,6 +231,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
+	if user.Disabled {
+		_ = s.st.Audit(r.Context(), store.AuditEntry{
+			UserID: user.ID, Action: "login", Target: user.Username, Detail: "disabled", IP: ip, Result: store.ResultFail,
+		})
+		writeError(w, http.StatusForbidden, "account_disabled", "该管理员账号已被禁用")
+		return
+	}
 
 	token, err := auth.NewToken()
 	if err != nil {
@@ -374,17 +381,30 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // meResponse 是用户信息的对外视图。
 // 刻意与 store.User 分开：后者含有口令散列与 TOTP 密钥，绝不能直接序列化出去。
 type meResponse struct {
-	Username    string    `json:"username"`
-	TOTPEnabled bool      `json:"totpEnabled"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID                    string    `json:"id"`
+	Username              string    `json:"username"`
+	Role                  string    `json:"role"`
+	Disabled              bool      `json:"disabled"`
+	TOTPEnabled           bool      `json:"totpEnabled"`
+	PasswordVerifiedUntil int64     `json:"passwordVerifiedUntil,omitempty"`
+	CreatedAt             time.Time `json:"createdAt"`
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	user := userFrom(r.Context())
+	sess := sessionFrom(r.Context())
+	var verifiedUntil int64
+	if sess != nil && sess.PasswordVerifiedUntil > time.Now().Unix() {
+		verifiedUntil = sess.PasswordVerifiedUntil
+	}
 	writeJSON(w, http.StatusOK, meResponse{
-		Username:    user.Username,
-		TOTPEnabled: user.TOTPEnabled,
-		CreatedAt:   user.CreatedAt,
+		ID:                    user.ID,
+		Username:              user.Username,
+		Role:                  user.Role,
+		Disabled:              user.Disabled,
+		TOTPEnabled:           user.TOTPEnabled,
+		PasswordVerifiedUntil: verifiedUntil,
+		CreatedAt:             user.CreatedAt,
 	})
 }
 
@@ -573,8 +593,17 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 // ---- 改密 ----
 
 type changePasswordRequest struct {
-	Current string `json:"current"`
-	New     string `json:"new"`
+	Current            string `json:"current"`
+	New                string `json:"new"`
+	AdminPassword      string `json:"admin_password"`
+	AdminPasswordCamel string `json:"adminPassword"`
+}
+
+func (r changePasswordRequest) adminPassword() string {
+	if r.AdminPassword != "" {
+		return r.AdminPassword
+	}
+	return r.AdminPasswordCamel
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -584,20 +613,27 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if allowed, _ := s.logins.Reserve("pwchange:" + user.ID); !allowed {
-		writeError(w, http.StatusTooManyRequests, "rate_limited", i18n.M("api.rate_limited"))
-		return
+	if req.Current != "" {
+		if allowed, _ := s.logins.Reserve("pwchange:" + user.ID); !allowed {
+			writeError(w, http.StatusTooManyRequests, "rate_limited", i18n.M("api.rate_limited"))
+			return
+		}
+		ok, err := auth.VerifyPassword(req.Current, user.PasswordHash)
+		if err != nil {
+			writeHashError(w, "校验口令失败", err)
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "invalid_credentials", i18n.M("api.wrong_current_password"))
+			return
+		}
+		s.logins.Reset("pwchange:" + user.ID)
+	} else {
+		// 支持 Tier 2 二次验密提权（5 分钟 session 提权戳或请求体 admin_password 字段直验）。
+		if !s.VerifyAdminPassword(w, r, req.adminPassword()) {
+			return
+		}
 	}
-	ok, err := auth.VerifyPassword(req.Current, user.PasswordHash)
-	if err != nil {
-		writeHashError(w, "校验口令失败", err)
-		return
-	}
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "invalid_credentials", i18n.M("api.wrong_current_password"))
-		return
-	}
-	s.logins.Reset("pwchange:" + user.ID)
 	if len([]rune(req.New)) < minPasswordLen {
 		writeError(w, http.StatusBadRequest, "weak_password", i18n.M("api.new_password_short"))
 		return

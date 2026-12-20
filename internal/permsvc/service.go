@@ -13,31 +13,44 @@ import (
 
 // 只读探测的名字。每个探测调一个只读接口，成功即证明对应权限存在。
 const (
-	probeInstances = "instances"
-	probeVcns      = "vcns"
-	probeVolumes   = "volumes"
-	probeCapacity  = "capacity"
-	probeLimits    = "limits"
-	probeUsage     = "usage"
-	probeAudit     = "audit"
+	probeInstances       = "instances"
+	probeVcns            = "vcns"
+	probeVolumes         = "volumes"
+	probeCapacity        = "capacity"
+	probeLimits          = "limits"
+	probeUsage           = "usage"
+	probeAudit           = "audit"
+	probeNLB             = "nlb"
+	probeMonitoring      = "monitoring"
+	probeIdentityDomains = "identity_domains"
 )
 
 // probeProves 是每个探测能直接证明的权限（官方文档里该接口要求的权限）。
 var probeProves = map[string]Need{
-	probeInstances: pInstanceRead,   // ListInstances：INSTANCE_READ
-	probeVcns:      pVcnRead,        // ListVcns：VCN_READ
-	probeVolumes:   pVolumeInspect,  // ListVolumes：VOLUME_INSPECT
-	probeCapacity:  pCapacityReport, // CreateComputeCapacityReport：COMPUTE_CAPACITY_REPORT_CREATE
-	probeLimits:    pLimitsInspect,  // ListLimitValues：inspect limits
-	probeUsage:     pUsageReportRead,
-	probeAudit:     pAuditEventsRead, // ListEvents：AUDIT_EVENT_READ
+	probeInstances:       pInstanceRead,   // ListInstances：INSTANCE_READ
+	probeVcns:            pVcnRead,        // ListVcns：VCN_READ
+	probeVolumes:         pVolumeInspect,  // ListVolumes：VOLUME_INSPECT
+	probeCapacity:        pCapacityReport, // CreateComputeCapacityReport：COMPUTE_CAPACITY_REPORT_CREATE
+	probeLimits:          pLimitsInspect,  // ListLimitValues：inspect limits
+	probeUsage:           pUsageReportRead,
+	probeAudit:           pAuditEventsRead, // ListEvents：AUDIT_EVENT_READ
+	probeNLB:             pNLBInspect,      // ListNetworkLoadBalancers：NETWORK_LOAD_BALANCER_INSPECT
+	probeMonitoring:      pMetricRead,      // SummarizeMetricsData：METRIC_READ
+	probeIdentityDomains: pDomainInspect,   // ListDomains：DOMAIN_INSPECT
 }
 
 // probeAPI 是探测调用的接口名，展示给用户核对。
 var probeAPI = map[string]string{
-	probeInstances: "ListInstances", probeVcns: "ListVcns", probeVolumes: "ListVolumes",
-	probeCapacity: "CreateComputeCapacityReport", probeLimits: "ListLimitValues",
-	probeUsage: "RequestSummarizedUsages", probeAudit: "ListEvents",
+	probeInstances:       "ListInstances",
+	probeVcns:            "ListVcns",
+	probeVolumes:         "ListVolumes",
+	probeCapacity:        "CreateComputeCapacityReport",
+	probeLimits:          "ListLimitValues",
+	probeUsage:           "RequestSummarizedUsages",
+	probeAudit:           "ListEvents",
+	probeNLB:             "ListNetworkLoadBalancers",
+	probeMonitoring:      "SummarizeMetricsData",
+	probeIdentityDomains: "ListDomains",
 }
 
 // checkTimeout 是一次权限自检的上限。探测与读策略并发进行，正常几秒内完成。
@@ -65,13 +78,50 @@ type Summary struct {
 
 // Item 是一项功能的结论。
 type Item struct {
-	Key      string       `json:"key"`
-	Category string       `json:"category"`
-	Label    string       `json:"label"`
-	Status   Status       `json:"status"`
-	Reason   string       `json:"reason,omitempty"`
-	Fix      []string     `json:"fix,omitempty"`
-	Needs    []NeedResult `json:"needs"`
+	Key         string       `json:"key"`
+	Category    string       `json:"category"`
+	Label       string       `json:"label"`
+	Description string       `json:"description,omitempty"`
+	Status      Status       `json:"status"`
+	Reason      string       `json:"reason,omitempty"`
+	Fix         []string     `json:"fix,omitempty"`
+	Needs       []NeedResult `json:"needs"`
+}
+
+// CapabilitySpec 是单源权限依赖元数据，供前后端共享展示每项能力的说明、探测来源与标准修复 IAM 策略。
+type CapabilitySpec struct {
+	Key            string   `json:"key"`
+	Category       string   `json:"category"`
+	Label          string   `json:"label"`
+	Description    string   `json:"description"`
+	Probe          string   `json:"probe,omitempty"`
+	RecommendedFix []string `json:"recommendedFix"`
+}
+
+// Catalog 返回全量能力的单源依赖元数据清单。
+func Catalog() []CapabilitySpec {
+	out := make([]CapabilitySpec, 0, len(capabilities))
+	for _, capb := range capabilities {
+		reqs := map[string]Verb{}
+		for _, n := range capb.Needs {
+			fam := n.Type
+			if f, ok := suggestFamily[n.Type]; ok {
+				fam = f
+			}
+			if reqs[fam] < n.Verb {
+				reqs[fam] = n.Verb
+			}
+		}
+		out = append(out, CapabilitySpec{
+			Key:            capb.Key,
+			Category:       capb.Category,
+			Label:          i18n.M("perm.cap." + capb.Key),
+			Description:    i18n.M("perm.desc." + capb.Key),
+			Probe:          capb.Probe,
+			RecommendedFix: fixStatements(reqs, nil),
+		})
+	}
+	return out
 }
 
 // NeedResult 是功能所需的一项权限的结论。
@@ -232,6 +282,26 @@ func probeFuncs(client *ociclient.Client, tenancy, compartment string) map[strin
 			})
 			return err
 		},
+		probeNLB: func(ctx context.Context) error {
+			_, err := client.ListNetworkLoadBalancersLimit(ctx, "", compartment, 1)
+			return err
+		},
+		probeMonitoring: func(ctx context.Context) error {
+			now := time.Now().UTC()
+			_, err := client.SummarizeMetrics(ctx, ociclient.MetricQuery{
+				CompartmentID: compartment,
+				Namespace:     ociclient.NamespaceVCN,
+				Query:         "VnicToNetworkBytes[1m].sum()",
+				StartTime:     now.Add(-5 * time.Minute),
+				EndTime:       now,
+				Resolution:    "1m",
+			})
+			return err
+		},
+		probeIdentityDomains: func(ctx context.Context) error {
+			_, err := client.ListDomainsLimit(ctx, "", tenancy, 1)
+			return err
+		},
 	}
 }
 
@@ -325,13 +395,16 @@ func loadPolicies(ctx context.Context, client *ociclient.Client, tenancy, compar
 // 功能整体：有一项缺失即缺失，全部可用才算可用，其余为无法判断。
 func evaluateCapability(capb Capability, pv *policyView, policyOK bool, probes map[string]probeResult, groups []string) Item {
 	item := Item{
-		Key: capb.Key, Category: capb.Category,
-		Label: i18n.M("perm.cap." + capb.Key),
-		Needs: make([]NeedResult, 0, len(capb.Needs)),
+		Key:         capb.Key,
+		Category:    capb.Category,
+		Label:       i18n.M("perm.cap." + capb.Key),
+		Description: i18n.M("perm.desc." + capb.Key),
+		Needs:       make([]NeedResult, 0, len(capb.Needs)),
 	}
 	missing := map[string]Verb{}
 	allOK, anyMissing := true, false
 	var firstReason string
+	var firstMissingReason string
 
 	for _, n := range capb.Needs {
 		nr := NeedResult{Perm: n.Perm, Type: n.Type, Verb: n.Verb.String(), Status: StatusUnknown}
@@ -368,6 +441,9 @@ func evaluateCapability(capb Capability, pv *policyView, policyOK bool, probes m
 		case StatusMissing:
 			anyMissing = true
 			allOK = false
+			if firstMissingReason == "" && nr.Reason != "" {
+				firstMissingReason = nr.Reason
+			}
 			fam := n.Type
 			if f, ok := suggestFamily[n.Type]; ok {
 				fam = f
@@ -386,7 +462,19 @@ func evaluateCapability(capb Capability, pv *policyView, policyOK bool, probes m
 
 	switch {
 	case anyMissing:
+		// 若仅靠只读探测判定某资源类型缺失（策略未读到），自动补齐该能力在同一资源类型上所需的最高动词，
+		// 避免用户按修复语句补了 inspect 后执行写操作再次被拒。
+		for _, n := range capb.Needs {
+			fam := n.Type
+			if f, ok := suggestFamily[n.Type]; ok {
+				fam = f
+			}
+			if cur, exists := missing[fam]; exists && cur < n.Verb {
+				missing[fam] = n.Verb
+			}
+		}
 		item.Status = StatusMissing
+		item.Reason = firstMissingReason
 		item.Fix = fixStatements(missing, groups)
 	case allOK:
 		item.Status = StatusOK

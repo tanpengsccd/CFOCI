@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -27,11 +28,44 @@ type updateSettingsRequest struct {
 	AuditRetentionDays   *int  `json:"auditRetentionDays"`
 	// Language 是通知与后台任务文案的语言，见 store.Settings.Language。
 	Language *string `json:"language"`
+	// AdminActionDelaySecs 接受 snake_case 与 camelCase 两种写法，合法范围 0..60。
+	AdminActionDelaySecs      *int   `json:"admin_action_delay_secs"`
+	AdminActionDelaySecsCamel *int   `json:"adminActionDelaySecs"`
+	AdminPassword             string `json:"admin_password"`
+	AdminPasswordCamel        string `json:"adminPassword"`
+}
+
+func (r updateSettingsRequest) resolvedDelaySecs() (*int, bool) {
+	if r.AdminActionDelaySecs != nil && r.AdminActionDelaySecsCamel != nil &&
+		*r.AdminActionDelaySecs != *r.AdminActionDelaySecsCamel {
+		return nil, false
+	}
+	if r.AdminActionDelaySecs != nil {
+		return r.AdminActionDelaySecs, true
+	}
+	return r.AdminActionDelaySecsCamel, true
+}
+
+func (r updateSettingsRequest) adminPassword() string {
+	if r.AdminPassword != "" {
+		return r.AdminPassword
+	}
+	return r.AdminPasswordCamel
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req updateSettingsRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+
+	delaySecs, delayConsistent := req.resolvedDelaySecs()
+	if !delayConsistent {
+		writeError(w, http.StatusUnprocessableEntity, "invalid_delay_secs", "高危操作延迟撤回秒数字段取值冲突")
+		return
+	}
+	if delaySecs != nil && (*delaySecs < store.MinAdminActionDelaySecs || *delaySecs > store.MaxAdminActionDelaySecs) {
+		writeError(w, http.StatusUnprocessableEntity, "invalid_delay_secs", i18n.M("store.delay_secs_range", *delaySecs))
 		return
 	}
 
@@ -46,6 +80,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "totp_not_enabled",
 			i18n.M("api.totp_before_reauth"))
 		return
+	}
+	// 修改全局延迟撤回秒数（或显式附带 admin_password 时）走 Tier 2 管理员密码二次验证。
+	if delaySecs != nil || req.adminPassword() != "" {
+		if !s.VerifyAdminPassword(w, r, req.adminPassword()) {
+			return
+		}
 	}
 	if loosensDangerPolicy(current, req) {
 		// 账户没绑两步验证时复核本来就无从执行，这时允许直接关掉开关，
@@ -66,8 +106,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		CheckIntervalHours:   req.CheckIntervalHours,
 		AuditRetentionDays:   req.AuditRetentionDays,
 		Language:             req.Language,
+		AdminActionDelaySecs: delaySecs,
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrInvalidDelaySecs) {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_delay_secs", err.Error())
+			return
+		}
 		writeChannelError(w, err)
 		return
 	}

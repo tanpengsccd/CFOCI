@@ -15,12 +15,13 @@ import (
 // TOTPVerified 为 false 表示只通过了口令这一因子，此时会话仅允许调用
 // TOTP 校验接口，其余全部拒绝。这样"半登录"状态是显式的，不会漏判。
 type Session struct {
-	UserID       string
-	TOTPVerified bool
-	IP           string
-	UserAgent    string
-	CreatedAt    time.Time
-	ExpiresAt    time.Time
+	UserID                string
+	TOTPVerified          bool
+	PasswordVerifiedUntil int64
+	IP                    string
+	UserAgent             string
+	CreatedAt             time.Time
+	ExpiresAt             time.Time
 }
 
 // hashToken 计算令牌指纹。库里只存指纹，即使数据库泄露也无法拼出可用的 Cookie。
@@ -41,7 +42,7 @@ var ErrAuthStateChanged = errors.New("store: 认证状态已变化")
 // 或在刚校验过验证码之后用 CreateTOTPVerifiedSession。
 // 条件不满足（含用户不存在）时返回 ErrAuthStateChanged。
 func (s *Store) CreateSession(ctx context.Context, userID, token, ip, userAgent string, ttl time.Duration, totpVerified bool) error {
-	cond := `id = ?`
+	cond := `id = ? AND disabled = 0`
 	args := []any{userID}
 	if totpVerified {
 		cond += ` AND totp_enabled = 0`
@@ -51,19 +52,19 @@ func (s *Store) CreateSession(ctx context.Context, userID, token, ip, userAgent 
 
 // CreateLoginSession 为一次口令登录签发会话，并要求用户状态仍与 snapshot 一致。
 //
-// 登录在 Argon2 校验之前读出用户，校验要花上百毫秒。这期间若用户启用了 TOTP 或改了口令，
+// 登录在 Argon2 校验之前读出用户，校验要花上百毫秒。这期间若用户启用了 TOTP、改了口令或被禁用，
 // 按旧快照签发的会话就会绕过新状态（例如 totp_verified=1 却面对已启用 TOTP 的用户）。
-// 这里把快照里的 totp_enabled 与 password_hash 一并写进插入条件，状态已变则返回 ErrAuthStateChanged。
+// 这里把快照里的 totp_enabled、disabled=0 与 password_hash 一并写进插入条件，状态已变则返回 ErrAuthStateChanged。
 func (s *Store) CreateLoginSession(ctx context.Context, snapshot *User, token, ip, userAgent string, ttl time.Duration) error {
 	return s.insertSession(ctx, token, ip, userAgent, ttl, !snapshot.TOTPEnabled,
-		`id = ? AND totp_enabled = ? AND password_hash = ?`,
+		`id = ? AND disabled = 0 AND totp_enabled = ? AND password_hash = ?`,
 		[]any{snapshot.ID, boolToInt(snapshot.TOTPEnabled), snapshot.PasswordHash})
 }
 
 // CreateTOTPVerifiedSession 为已启用 TOTP、且本次请求刚校验过一次新鲜验证码的用户签发完整会话。
-// 用户此刻未启用 TOTP 时返回 ErrAuthStateChanged。
+// 用户此刻未启用 TOTP 或已被禁用时返回 ErrAuthStateChanged。
 func (s *Store) CreateTOTPVerifiedSession(ctx context.Context, userID, token, ip, userAgent string, ttl time.Duration) error {
-	return s.insertSession(ctx, token, ip, userAgent, ttl, true, `id = ? AND totp_enabled = 1`, []any{userID})
+	return s.insertSession(ctx, token, ip, userAgent, ttl, true, `id = ? AND disabled = 0 AND totp_enabled = 1`, []any{userID})
 }
 
 // insertSession 仅当 users 中存在满足 cond 的行时插入会话。
@@ -86,7 +87,7 @@ func (s *Store) insertSession(ctx context.Context, token, ip, userAgent string, 
 func (s *Store) GetSession(ctx context.Context, token string) (*Session, error) {
 	hash := hashToken(token)
 	row := s.db.QueryRowContext(ctx, `
-		SELECT user_id, totp_verified, ip, user_agent, created_at, expires_at
+		SELECT user_id, totp_verified, password_verified_until, ip, user_agent, created_at, expires_at
 		FROM sessions WHERE token_hash = ?`, hash)
 
 	var (
@@ -95,7 +96,7 @@ func (s *Store) GetSession(ctx context.Context, token string) (*Session, error) 
 		created  int64
 		expires  int64
 	)
-	err := row.Scan(&sess.UserID, &verified, &sess.IP, &sess.UserAgent, &created, &expires)
+	err := row.Scan(&sess.UserID, &verified, &sess.PasswordVerifiedUntil, &sess.IP, &sess.UserAgent, &created, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -112,6 +113,20 @@ func (s *Store) GetSession(ctx context.Context, token string) (*Session, error) 
 	sess.CreatedAt = unixToTime(created)
 	sess.ExpiresAt = unixToTime(expires)
 	return &sess, nil
+}
+
+// MarkPasswordVerified 记录当前会话的 Tier 2 管理员密码二次校验提权截止时间。
+func (s *Store) MarkPasswordVerified(ctx context.Context, token string, until time.Time) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET password_verified_until = ? WHERE token_hash = ?`,
+		until.Unix(), hashToken(token))
+	if err != nil {
+		return fmt.Errorf("store: 写入会话验密提权戳失败: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // MarkTOTPVerified 把半登录会话提升为完整会话。

@@ -31,6 +31,7 @@ var instanceLockWait = 3 * time.Second
 type errorBody struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Error   string `json:"error,omitempty"`
 	OciCode string `json:"ociCode,omitempty"`
 	Advice  string `json:"advice,omitempty"`
 }
@@ -67,7 +68,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorBody{Code: code, Message: message})
+	writeJSON(w, status, errorBody{Code: code, Message: message, Error: message})
 }
 
 // writeStoreError 把持久层错误映射成合适的 HTTP 状态码。

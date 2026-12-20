@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"ocicore/internal/i18n"
 )
@@ -85,6 +86,36 @@ func (c *Client) ListDomains(ctx context.Context, region, compartmentID string) 
 		return nil, err
 	}
 	return all, nil
+}
+
+// ListDomainsLimit 单页列出租户下的活跃身份域，供只读权限探测使用（不跟随分页游标）。
+func (c *Client) ListDomainsLimit(ctx context.Context, region, compartmentID string, limit int) ([]Domain, error) {
+	if compartmentID == "" {
+		compartmentID = c.creds.TenancyOCID
+	}
+	if limit <= 0 {
+		limit = 1
+	}
+	query := url.Values{}
+	query.Set("compartmentId", compartmentID)
+	query.Set("lifecycleState", "ACTIVE")
+	query.Set("limit", strconv.Itoa(limit))
+
+	var out []Domain
+	_, err := c.Do(ctx, Request{
+		Method:  http.MethodGet,
+		Service: ServiceIdentity,
+		Path:    "/domains",
+		Region:  region,
+		Query:   query,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return []Domain{}, nil
+	}
+	return out, nil
 }
 
 // PasswordPolicy 是身份域的密码策略。
