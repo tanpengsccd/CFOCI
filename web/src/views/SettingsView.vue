@@ -38,6 +38,7 @@ const NotificationsView = defineAsyncComponent(() => import('@/views/Notificatio
 const CloudflareSettingsPanel = defineAsyncComponent(() => import('@/features/settings/CloudflareSettingsPanel.vue'))
 const TgBotSettingsPanel = defineAsyncComponent(() => import('@/features/settings/TgBotSettingsPanel.vue'))
 const BackupRestorePanel = defineAsyncComponent(() => import('@/features/settings/BackupRestorePanel.vue'))
+const PasskeySettingsPanel = defineAsyncComponent(() => import('@/features/settings/PasskeySettingsPanel.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -906,20 +907,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             </div>
           </SectionCard>
 
-          <CollapsibleSection
-            id="setting-passkey"
-            :title="isEn ? 'WebAuthn Passkeys (Wave 4)' : 'WebAuthn Passkey 通行密钥（Wave 4 就绪）'"
-            :subtitle="isEn ? 'Touch ID / Face ID / hardware security keys' : '支持指纹 / 面容 / 硬件安全密钥免密登录'"
-            icon="tabler:fingerprint"
-            badge="Wave 4"
-            :default-open="false"
-          >
-            <p class="m-0 text-xs leading-5 text-muted-foreground">
-              {{ isEn
-                ? 'Passkey registration and challenge endpoints (go-webauthn) will be unlocked in Wave 4 with Tier 2 password verification.'
-                : 'Wave 4 将接入 go-webauthn 凭据注册与多设备管理，新增/移除 Passkey 同样受 Tier 2 二次验密保护。' }}
-            </p>
-          </CollapsibleSection>
+          <PasskeySettingsPanel />
         </template>
 
         <!-- 3. Cloudflare 凭据（Wave 2 全功能落地） -->

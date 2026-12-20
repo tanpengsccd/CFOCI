@@ -12,8 +12,9 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
-import { auth, ApiError, errorText } from '@/api'
+import { auth, passkeys, ApiError, errorText } from '@/api'
 import { copy } from '@/lib/format'
+import { isPasskeySupported, mapPasskeyError, unwrapWebAuthnOptions } from '@/lib/wave4'
 import BrandMark from '@/components/BrandMark.vue'
 import QrCode from '@/components/QrCode.vue'
 
@@ -42,8 +43,17 @@ const totpCode = ref('')
 const totpInput = ref<HTMLInputElement | null>(null)
 const totpFocused = ref(false)
 const error = ref('')
+const passkeyHint = ref('')
 const busy = ref(false)
+const passkeyBusy = ref(false)
+const passkeyAvailable = ref(false)
 const shakeKey = ref(0)
+
+const isEn = computed(() => locale.value === 'en')
+const passkeySupport = computed(() => isPasskeySupported(undefined, locale.value))
+const canUsePasskey = computed(() =>
+  mode.value === 'login' && passkeyAvailable.value && passkeySupport.value.supported
+)
 
 /** 当前输入焦点所在的视觉格下标（0..5） */
 const activeSlot = computed(() => Math.min(totpCode.value.length, 5))
@@ -62,6 +72,14 @@ onMounted(async () => {
   mode.value = state.setupRequired ? 'setup' : state.totpRequired ? 'totp' : 'login'
   await nextTick()
   if (mode.value === 'totp') totpInput.value?.focus()
+  if (mode.value === 'login' && passkeySupport.value.supported) {
+    try {
+      const status = await passkeys.status()
+      passkeyAvailable.value = Boolean(status.available && (status.count ?? 0) > 0)
+    } catch {
+      passkeyAvailable.value = false
+    }
+  }
 })
 
 function fail(message: string) {
@@ -110,6 +128,7 @@ async function doSetup() {
 
 async function doLogin() {
   error.value = ''
+  passkeyHint.value = ''
   if (!username.value || !password.value) { fail(t.loginPage.credentialsRequired); return }
 
   busy.value = true
@@ -130,6 +149,46 @@ async function doLogin() {
     fail(errorText(err))
   } finally {
     busy.value = false
+  }
+}
+
+/* ---------- WebAuthn Passkey 快捷登录 ---------- */
+
+async function doPasskeyLogin() {
+  if (busy.value || passkeyBusy.value) return
+  error.value = ''
+  passkeyHint.value = ''
+
+  if (!passkeySupport.value.supported) {
+    passkeyHint.value = passkeySupport.value.reason
+    return
+  }
+
+  passkeyBusy.value = true
+  let stage: 'options' | 'ceremony' | 'verify' = 'options'
+  try {
+    const challenge = await passkeys.loginOptions()
+    if (!challenge?.challengeId || !challenge?.options) {
+      throw new Error('Missing passkey challenge')
+    }
+    const optionsJSON = unwrapWebAuthnOptions(challenge.options)
+    stage = 'ceremony'
+    const { startAuthentication } = await import('@simplewebauthn/browser')
+    const credential = await startAuthentication({
+      optionsJSON: optionsJSON as unknown as Parameters<typeof startAuthentication>[0]['optionsJSON']
+    })
+    stage = 'verify'
+    await passkeys.loginVerify(challenge.challengeId, credential)
+    await enter()
+  } catch (err) {
+    const mapped = mapPasskeyError(err, stage, locale.value)
+    if (mapped.cancelled) {
+      passkeyHint.value = mapped.message
+    } else {
+      fail(mapped.message)
+    }
+  } finally {
+    passkeyBusy.value = false
   }
 }
 
@@ -261,9 +320,30 @@ function onTotpPaste(e: ClipboardEvent) {
           <input id="p3" v-model="password" type="password" class="input" autocomplete="current-password" />
         </div>
         <p v-if="error" class="login__error" role="alert">{{ error }}</p>
-        <button class="btn btn--primary login__submit" type="submit" :disabled="busy">
+        <p v-else-if="passkeyHint" class="login__passkey-hint" role="status">{{ passkeyHint }}</p>
+        <button class="btn btn--primary login__submit" type="submit" :disabled="busy || passkeyBusy">
           {{ busy ? t.loginPage.signingIn : t.loginPage.signIn }}
         </button>
+
+        <template v-if="canUsePasskey">
+          <div class="login__divider" aria-hidden="true">
+            <span>{{ isEn ? 'or' : '或' }}</span>
+          </div>
+          <button
+            type="button"
+            class="btn login__passkey"
+            :disabled="busy || passkeyBusy"
+            @click="doPasskeyLogin"
+          >
+            <span v-if="passkeyBusy" class="btn-spin" aria-hidden="true" />
+            <Icon v-else icon="tabler:fingerprint" width="16" height="16" />
+            <span>
+              {{ passkeyBusy
+                ? (isEn ? 'Waiting for Passkey…' : '等待设备验证 Passkey…')
+                : (isEn ? 'Sign in with Passkey' : '使用 Passkey 快捷登录') }}
+            </span>
+          </button>
+        </template>
       </form>
 
       <!-- 绑定验证器 -->
@@ -378,6 +458,24 @@ function onTotpPaste(e: ClipboardEvent) {
 }
 .login__form { display: flex; flex-direction: column; gap: 14px; }
 .login__submit { margin-top: 6px; height: 40px; }
+.login__divider {
+  display: flex; align-items: center; gap: 10px;
+  margin: 2px 0; font-size: 12px; color: var(--text-tertiary);
+}
+.login__divider::before,
+.login__divider::after {
+  content: ''; flex: 1 1 0; height: 1px; background: var(--border-subtle);
+}
+.login__passkey {
+  height: 40px; width: 100%;
+  border-color: var(--border-control);
+  background: var(--bg-inset);
+}
+.login__passkey-hint {
+  margin: 0; padding: 8px 12px; border-radius: var(--radius-md);
+  border: 1px solid var(--border); background: var(--bg-inset); color: var(--text-secondary);
+  font-size: 12px; line-height: 18px;
+}
 .login__skip { margin-top: 2px; height: 34px; font-size: 12px; }
 .login__step-title { margin: 0; font-size: 14px; font-weight: 500; }
 .login__step-sub { margin: -8px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 18px; }

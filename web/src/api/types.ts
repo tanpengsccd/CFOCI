@@ -1652,3 +1652,100 @@ export interface BackupImportResultDTO {
   ok: boolean
   restored: Record<string, number>
 }
+
+/* ---------- Wave 4: WebAuthn Passkey ---------- */
+
+export interface PasskeyStatusDTO {
+  available: boolean
+  count: number
+}
+
+export interface PasskeyChallengeOptionsDTO {
+  challengeId: string
+  options: Record<string, unknown>
+}
+
+export interface PasskeyLoginVerifyResultDTO {
+  ok: boolean
+  user?: {
+    id?: string
+    username?: string
+    role?: string
+  }
+}
+
+export interface PasskeyCredentialDTO {
+  id: string
+  name: string
+  transports: string[]
+  backupEligible: boolean
+  backupState: boolean
+  lastUsedAt?: string | null
+  createdAt: string
+}
+
+/* ---------- Wave 4: API Token & /api-mcp 控制台 ---------- */
+
+export type ApiTokenKind = 'static' | 'oauth'
+export type ApiTokenScope = 'read' | 'full'
+
+export interface ApiTokenDTO {
+  id: string
+  name: string
+  tokenPrefix: string
+  kind: ApiTokenKind
+  scope: ApiTokenScope
+  accountIds: string[]
+  clientId: string
+  expiresAt?: string | null
+  revokedAt?: string | null
+  lastUsedAt?: string | null
+  lastUsedIp: string
+  createdBy: string
+  createdAt: string
+  active: boolean
+}
+
+export interface CreateApiTokenInput {
+  name: string
+  scope: ApiTokenScope
+  accountIds?: string[]
+  expiresInDays?: number
+  admin_password: string
+}
+
+export interface CreateApiTokenResultDTO {
+  item: ApiTokenDTO
+  token: string
+}
+
+export interface McpToolInfoDTO {
+  name: string
+  scope: string
+  description: string
+}
+
+export interface McpResourceInfoDTO {
+  uri: string
+  name: string
+  description: string
+}
+
+export interface McpPromptInfoDTO {
+  name: string
+  description: string
+}
+
+export interface ApiMcpInfoDTO {
+  version: string
+  mcpEndpoint: string
+  openapiUrl: string
+  oauthProtectedResourceUrl: string
+  oauthAuthServerUrl: string
+  toolCount: number
+  resourceCount: number
+  promptCount: number
+  tools: McpToolInfoDTO[]
+  resources: McpResourceInfoDTO[]
+  prompts: McpPromptInfoDTO[]
+}

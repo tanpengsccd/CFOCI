@@ -67,13 +67,24 @@ const zh = {
     tgbot_daily_report: '发送 Telegram 每日播报',
     backup_export: '导出加密全量备份',
     backup_import: '执行加密备份恢复',
+    passkey_login: 'Passkey 登录',
+    passkey_register: '绑定 Passkey',
+    passkey_delete: '移除 Passkey',
+    api_token_create: '签发 API 令牌',
+    api_token_revoke: '吊销 API 令牌',
+    oauth_authorize: 'OAuth 2.1 授权',
+    oauth_token_issue: '签发 OAuth 令牌',
+    oauth_token_revoke: '吊销 OAuth 令牌',
+    mcp_tool_call: 'MCP 工具调用',
+    api_v1_write: 'REST API v1 写操作',
     settings_update: '修改设置',
     channel_create: '添加通知渠道', channel_update: '修改通知渠道', channel_delete: '删除通知渠道'
   } as Record<string, string>,
   actorKind: {
     session: '控制台会话',
-    api_token: 'API Token',
-    oauth: 'OAuth 授权',
+    api_token: 'API 令牌',
+    oauth: 'OAuth 2.1',
+    passkey: 'Passkey',
     tgbot: 'Telegram Bot'
   } as Record<string, string>,
   auditDetail: {

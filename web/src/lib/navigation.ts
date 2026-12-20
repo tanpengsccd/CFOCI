@@ -286,8 +286,7 @@ export const NAV_TREE: NavNode[] = [
     icon: 'tabler:plug-connected',
     labelZh: 'API / MCP 与生态',
     labelEn: 'API / MCP & Ecosystem',
-    keywords: 'api v1 openapi mcp oauth 2.1 utools token stdio bridge 生态 接口',
-    waveTag: 'W4'
+    keywords: 'api v1 openapi mcp oauth 2.1 utools token stdio bridge 生态 接口'
   },
   {
     id: 'settings',
@@ -561,6 +560,19 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       icon: 'tabler:lock-password',
       to: { path: '/settings', query: { section: 'auth', focus: 'setting-password' } },
       settingId: 'setting-password'
+    },
+    {
+      id: 'setting:passkey',
+      titleZh: 'WebAuthn Passkey 通行密钥管理',
+      titleEn: 'WebAuthn Passkeys Management',
+      groupZh: '设置项快捷定位',
+      groupEn: 'Settings Shortcuts',
+      pathZh: '系统设置 / 账号安全与认证 / Passkey',
+      pathEn: 'System Settings / Auth & Security / Passkeys',
+      keywords: 'passkey webauthn touchid faceid fido2 yubikey 通行密钥 生物识别 免密',
+      icon: 'tabler:fingerprint',
+      to: { path: '/settings', query: { section: 'auth', focus: 'setting-passkey' } },
+      settingId: 'setting-passkey'
     },
     {
       id: 'setting:tgbot',

@@ -66,6 +66,16 @@ export const en: TopicMessages = {
     tgbot_daily_report: 'Send Telegram daily report',
     backup_export: 'Export encrypted backup',
     backup_import: 'Restore encrypted backup',
+    passkey_login: 'Passkey sign in',
+    passkey_register: 'Register Passkey',
+    passkey_delete: 'Delete Passkey',
+    api_token_create: 'Create API token',
+    api_token_revoke: 'Revoke API token',
+    oauth_authorize: 'OAuth 2.1 authorize',
+    oauth_token_issue: 'Issue OAuth token',
+    oauth_token_revoke: 'Revoke OAuth token',
+    mcp_tool_call: 'MCP tool call',
+    api_v1_write: 'REST API v1 write',
     settings_update: 'Change settings',
     channel_create: 'Add notification channel', channel_update: 'Edit notification channel',
     channel_delete: 'Delete notification channel'
@@ -74,6 +84,7 @@ export const en: TopicMessages = {
     session: 'Web Session',
     api_token: 'API Token',
     oauth: 'OAuth 2.1',
+    passkey: 'Passkey',
     tgbot: 'Telegram Bot'
   },
   auditDetail: {
