@@ -350,10 +350,14 @@ defineExpose({ reload: loadSeries })
 
       <div
         v-else-if="!hasPoints"
-        class="flex h-full flex-col items-center justify-center gap-1 text-center text-xs text-muted-foreground"
+        class="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center text-xs text-muted-foreground"
       >
         <Icon icon="tabler:chart-area-line" width="22" height="22" class="opacity-60" />
-        <span>{{ isEn ? 'No traffic samples in this window yet.' : '当前时间窗内暂无流量采样点。' }}</span>
+        <span>
+          {{ props.instanceId
+            ? (isEn ? 'No traffic samples for this instance in the selected window.' : '该实例在当前时间窗内暂无流量采样点。')
+            : (isEn ? 'No aggregated traffic samples in this window yet.' : '当前范围时间窗内暂无流量采样点，待同步实例监控指标后自动展示。') }}
+        </span>
       </div>
 
       <VChart

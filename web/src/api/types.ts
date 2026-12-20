@@ -1601,8 +1601,9 @@ export interface TgBotTestResultDTO {
 
 export interface TgBotDailyReportRunDTO {
   ok: boolean
-  message?: string
   sent?: number
+  report?: string
+  message?: string
 }
 
 /* ---------- Wave 3: AES-256-GCM 加密备份与 dry-run 恢复 ---------- */
@@ -1623,13 +1624,19 @@ export interface BackupDryRunInput {
   mode: BackupRestoreMode
 }
 
+export interface BackupConflictItemDTO {
+  entity: string
+  key: string
+  action: 'overwrite' | 'replace' | 'skip' | string
+}
+
 export interface BackupDryRunResultDTO {
   ok: boolean
   version: string
   exportedAt: string
   mode: BackupRestoreMode | string
   counts: Record<string, number>
-  conflicts: string[]
+  conflicts: Array<BackupConflictItemDTO | string>
   warnings: string[]
 }
 

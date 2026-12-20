@@ -97,11 +97,11 @@ onMounted(() => {
 
 <template>
   <SectionCard
-    :title="isEn ? 'Cross-Account Real-Time Traffic & 10TB Free Quota' : '跨账号 / 跨区域实时流量监控与 10TB 免费额度'"
-    :note="isEn ? 'ECharts 6 multi-granularity monitor (1m / 5m / 1h / 1d)' : 'ECharts 6 响应式多粒度流量分析（支持 1m / 5m / 1h / 1d）'"
+    :title="isEn ? 'Cross-Account Traffic & 10TB Free Quota' : '跨账号实时流量监控与 10TB 免费额度'"
+    :note="isEn ? 'Multi-granularity (1m / 5m / 1h / 1d)' : '多粒度分析（1m / 5m / 1h / 1d）'"
   >
     <template #action>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex max-w-full flex-wrap items-center gap-2 md:shrink-0 md:flex-nowrap">
         <SelectMenu
           :model-value="selectedAccountId"
           :groups="accountGroups"
@@ -118,8 +118,9 @@ onMounted(() => {
         />
         <button
           type="button"
-          class="btn btn--sm"
+          class="btn btn--sm shrink-0"
           :disabled="summaryLoading"
+          :aria-label="isEn ? 'Refresh traffic summary' : '刷新流量汇总'"
           @click="loadSummary"
         >
           <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': summaryLoading }" />

@@ -17,7 +17,9 @@ import {
   BACKUP_RESTORE_PHRASE,
   evaluateBackupRestoreGate,
   evaluatePassphraseStrength,
+  formatBackupEntityLabel,
   formatBackupFilename,
+  normalizeBackupConflict,
   parseBackupJsonText
 } from '@/lib/wave3'
 import SectionCard from '@/components/SectionCard.vue'
@@ -44,6 +46,11 @@ const passphraseMatches = computed(() =>
 )
 
 const strengthLabel = computed(() => {
+  if (strength.value.length === 0) {
+    return isEn.value
+      ? `Enter a passphrase of at least ${BACKUP_MIN_PASSPHRASE_LEN} characters`
+      : `请设置至少 ${BACKUP_MIN_PASSPHRASE_LEN} 位加密口令`
+  }
   switch (strength.value.level) {
     case 'too-short':
       return isEn.value
@@ -56,6 +63,12 @@ const strengthLabel = computed(() => {
     case 'strong':
       return isEn.value ? 'Strong passphrase' : '强口令'
   }
+})
+
+const strengthTextClass = computed(() => {
+  if (strength.value.length === 0) return 'text-muted-foreground'
+  if (!strength.value.valid) return 'font-medium text-amber-700 dark:text-amber-300'
+  return 'font-medium text-emerald-700 dark:text-emerald-300'
 })
 
 const strengthBarColor = computed(() => {
@@ -166,6 +179,10 @@ const dryRunCountEntries = computed(() =>
   Object.entries(dryRunResult.value?.counts ?? {})
 )
 
+const normalizedConflicts = computed(() =>
+  (dryRunResult.value?.conflicts ?? []).map(item => normalizeBackupConflict(item, locale.value))
+)
+
 const restoredEntries = computed(() =>
   Object.entries(restoreResult.value?.restored ?? {})
 )
@@ -216,31 +233,17 @@ function formatIso(iso?: string): string {
 }
 
 function entityLabel(key: string): string {
-  const zhMap: Record<string, string> = {
-    accounts: 'OCI 账号',
-    proxies: '代理池条目',
-    settings: '系统设置项',
-    notification_channels: '通知渠道',
-    hunt_tasks: '抢机守候任务',
-    capacity_watches: '容量监控任务',
-    automation_tasks: '自动化换 IP/升配任务',
-    ssh_connections: 'SSH 连接档案',
-    instance_notes: '实例备注',
-    audit_logs: '审计日志'
+  return formatBackupEntityLabel(key, locale.value)
+}
+
+function conflictActionBadgeClass(tone: 'warning' | 'danger' | 'muted'): string {
+  if (tone === 'danger') {
+    return 'border-destructive/30 bg-destructive/10 text-destructive'
   }
-  const enMap: Record<string, string> = {
-    accounts: 'OCI Accounts',
-    proxies: 'Proxy Pool Items',
-    settings: 'Settings Entries',
-    notification_channels: 'Notification Channels',
-    hunt_tasks: 'Hunt Tasks',
-    capacity_watches: 'Capacity Watches',
-    automation_tasks: 'Automation Tasks',
-    ssh_connections: 'SSH Connections',
-    instance_notes: 'Instance Notes',
-    audit_logs: 'Audit Logs'
+  if (tone === 'muted') {
+    return 'border-border bg-muted text-muted-foreground'
   }
-  return (isEn.value ? enMap[key] : zhMap[key]) ?? key
+  return 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
 }
 
 async function runDryRun() {
@@ -332,12 +335,12 @@ async function executeRestore() {
     <SectionCard
       data-setting-id="setting-backup-export"
       :title="isEn ? 'Encrypted Full Backup Export' : 'AES-256-GCM 加密全量备份导出'"
-      :note="isEn ? 'HKDF-SHA256 + AES-256-GCM · Private keys are never exported in plaintext' : '用户口令经 HKDF-SHA256 派生密钥加密封装，绝不裸导 OCI / SSH 私钥'"
+      :note="isEn ? 'Argon2id + AES-256-GCM · Private keys are never exported in plaintext' : '用户口令经 Argon2id 派生密钥并以 AES-256-GCM 加密封装，绝不裸导 OCI / SSH 私钥'"
     >
       <div class="space-y-4 p-4 sm:p-5">
         <DependencyChips
           :items="[
-            { key: 'cipher', label: 'HKDF-SHA256 + AES-256-GCM', ok: true },
+            { key: 'cipher', label: 'Argon2id + AES-256-GCM', ok: true },
             { key: 'tier2', label: isEn ? 'Tier 2 Password Required' : 'Tier 2 管理员二次验密', ok: true }
           ]"
         />
@@ -371,7 +374,7 @@ async function executeRestore() {
                 />
               </div>
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span :class="strength.valid ? 'text-muted-foreground' : 'font-medium text-destructive'">
+                <span :class="strengthTextClass">
                   {{ strengthLabel }}
                 </span>
                 <span class="mono text-muted-foreground tabular-nums">
@@ -550,13 +553,33 @@ async function executeRestore() {
             </table>
           </div>
 
-          <div v-if="(dryRunResult.conflicts?.length ?? 0) > 0" class="space-y-1">
+          <div v-if="normalizedConflicts.length > 0" class="space-y-1.5">
             <div class="text-xs font-semibold text-destructive">
-              {{ isEn ? `Conflicts (${dryRunResult.conflicts.length})` : `冲突项（${dryRunResult.conflicts.length}）` }}
+              {{ isEn ? `Conflicts (${normalizedConflicts.length})` : `冲突项（${normalizedConflicts.length}）` }}
             </div>
-            <ul class="m-0 list-disc space-y-1 pl-5 text-xs text-destructive">
-              <li v-for="(item, i) in dryRunResult.conflicts" :key="i">{{ item }}</li>
-            </ul>
+            <div class="overflow-hidden rounded-lg border border-destructive/25 bg-card">
+              <ul class="m-0 divide-y divide-border/70 p-0 list-none">
+                <li
+                  v-for="(item, i) in normalizedConflicts"
+                  :key="`${item.entity}-${item.key}-${i}`"
+                  class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                >
+                  <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    <span class="shrink-0 rounded border border-border bg-muted/70 px-1.5 py-0.5 font-medium text-foreground">
+                      {{ item.entityLabel }}
+                    </span>
+                    <span class="mono min-w-0 break-all text-foreground">{{ item.key }}</span>
+                  </div>
+                  <span
+                    v-if="item.isStructured && item.actionLabel"
+                    class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    :class="conflictActionBadgeClass(item.tone)"
+                  >
+                    {{ item.actionLabel }}
+                  </span>
+                </li>
+              </ul>
+            </div>
           </div>
 
           <div v-if="(dryRunResult.warnings?.length ?? 0) > 0" class="space-y-1">
@@ -668,7 +691,7 @@ async function executeRestore() {
       :default-open="false"
     >
       <ul class="m-0 list-disc space-y-1.5 pl-5 text-xs leading-5 text-muted-foreground">
-        <li>{{ isEn ? 'Export files derive an encryption key from your ≥12-char passphrase via HKDF-SHA256 and seal the payload with AES-256-GCM.' : '导出文件使用 ≥12 位用户口令经 HKDF-SHA256 派生密钥，并以 AES-256-GCM 认证加密封装，服务端不保存导出密码。' }}</li>
+        <li>{{ isEn ? 'Export files derive an encryption key from your ≥12-char passphrase via Argon2id and seal the payload with AES-256-GCM.' : '导出文件使用 ≥12 位用户口令经 Argon2id 派生密钥，并以 AES-256-GCM 认证加密封装，服务端不保存导出密码。' }}</li>
         <li>{{ isEn ? 'Wrong passphrases or tampered ciphertext fail AEAD tag verification immediately during dry-run with zero database mutations.' : '口令错误或文件被篡改会在第 1 步 Dry-Run 认证标签校验阶段直接拒收，绝不触碰数据库。' }}</li>
         <li>{{ isEn ? 'Both export and restore operations are logged into immutable audit_logs (backup_export / backup_import).' : '加密导出与恢复操作均强制经 Tier 2 管理员密码校验并写入不可变审计日志（backup_export / backup_import）。' }}</li>
       </ul>

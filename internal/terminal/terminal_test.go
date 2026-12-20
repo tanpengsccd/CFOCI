@@ -450,6 +450,52 @@ func TestSFTPLifecycleAndTruncation(t *testing.T) {
 	}
 }
 
+func TestSFTPUploadNonRootDirectoryAndFullPath(t *testing.T) {
+	srv := startEmbeddedSSHServer(t, "sftpuser", "sftp-pass-999", nil, "")
+	cfg := SSHAuthConfig{
+		Host:     srv.host,
+		Port:     srv.port,
+		Username: "sftpuser",
+		AuthType: "password",
+		Secret:   "sftp-pass-999",
+	}
+	ctx := context.Background()
+
+	workDir := filepath.ToSlash(srv.rootDir)
+	subDir := workDir + "/sub"
+	if _, err := SFTPMkdir(ctx, cfg, subDir); err != nil {
+		t.Fatalf("SFTPMkdir: %v", err)
+	}
+
+	// 1. 传入非根目录路径（无尾 /），自动识别目标为目录并拼接文件名
+	gotDirPath, n1, err := SFTPUpload(ctx, cfg, subDir, bytes.NewReader([]byte("via-dir-path")), "dir-target.txt")
+	if err != nil {
+		t.Fatalf("SFTPUpload dir path failed: %v", err)
+	}
+	wantDirPath := subDir + "/dir-target.txt"
+	if gotDirPath != wantDirPath || n1 != int64(len("via-dir-path")) {
+		t.Fatalf("SFTPUpload dir path = (%q, %d), want (%q, %d)", gotDirPath, n1, wantDirPath, len("via-dir-path"))
+	}
+	prev1, err := SFTPReadPreview(ctx, cfg, wantDirPath)
+	if err != nil || prev1.Content != "via-dir-path" {
+		t.Fatalf("preview dir upload = (%+v, %v)", prev1, err)
+	}
+
+	// 2. 传入完整目标文件路径（/sub/a.txt）
+	fullPath := subDir + "/a.txt"
+	gotFullPath, n2, err := SFTPUpload(ctx, cfg, fullPath, bytes.NewReader([]byte("via-full-path")), "ignored.txt")
+	if err != nil {
+		t.Fatalf("SFTPUpload full path failed: %v", err)
+	}
+	if gotFullPath != fullPath || n2 != int64(len("via-full-path")) {
+		t.Fatalf("SFTPUpload full path = (%q, %d), want (%q, %d)", gotFullPath, n2, fullPath, len("via-full-path"))
+	}
+	prev2, err := SFTPReadPreview(ctx, cfg, fullPath)
+	if err != nil || prev2.Content != "via-full-path" {
+		t.Fatalf("preview full upload = (%+v, %v)", prev2, err)
+	}
+}
+
 func TestNoVNCBridgeDirectTCPIPAndShutdown(t *testing.T) {
 	// 启动模拟 RFB VNC TCP 服务端
 	vncLn, err := net.Listen("tcp", "127.0.0.1:0")

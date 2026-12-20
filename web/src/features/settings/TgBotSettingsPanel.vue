@@ -228,14 +228,33 @@ async function sendTestMessage() {
   }
 }
 
+const hasSavedToken = computed(() => Boolean(config.value?.hasBotToken))
+
+const tokenMissingReason = computed(() =>
+  isEn.value
+    ? 'Save a valid Bot Token below first to unlock Test Send and Run Daily Report.'
+    : '请先在下方填写并保存 Bot Token 后再使用「测试发送」或「立即触发日报」。'
+)
+
+function focusBotTokenInput() {
+  const el = document.getElementById('tg-bot-token')
+  if (el instanceof HTMLInputElement) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el.focus()
+  }
+}
+
 async function triggerDailyReportNow() {
   runningDaily.value = true
   try {
     const res = await tgbotApi.runDailyReport()
+    const sent = res.sent ?? 0
     toast({
       tone: res.ok === false ? 'warning' : 'success',
       title: isEn.value ? 'Daily report dispatched' : '已立即触发每日播报',
-      body: res.message
+      body: isEn.value
+        ? `Delivered to ${sent} authorized chat(s).`
+        : `已向 ${sent} 个白名单会话投递`
     })
   } catch (err) {
     toastError(isEn.value ? 'Failed to send daily report' : '立即触发每日播报失败', err)
@@ -261,15 +280,22 @@ onMounted(() => {
             <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': loading }" />
             <span>{{ isEn ? 'Refresh' : '刷新' }}</span>
           </button>
-          <button
-            type="button"
-            class="btn btn--sm"
-            :disabled="testing || !config?.hasBotToken"
-            @click="sendTestMessage"
+          <LockedControlGuard
+            :locked="!hasSavedToken"
+            :block="false"
+            :visible-reason="false"
+            :reason="tokenMissingReason"
           >
-            <Icon icon="tabler:send" width="14" height="14" />
-            <span>{{ testing ? (isEn ? 'Testing…' : '测试中…') : (isEn ? 'Send Test' : '测试发送') }}</span>
-          </button>
+            <button
+              type="button"
+              class="btn btn--sm"
+              :disabled="testing"
+              @click="sendTestMessage"
+            >
+              <Icon icon="tabler:send" width="14" height="14" />
+              <span>{{ testing ? (isEn ? 'Testing…' : '测试中…') : (isEn ? 'Send Test' : '测试发送') }}</span>
+            </button>
+          </LockedControlGuard>
         </div>
       </template>
 
@@ -279,6 +305,23 @@ onMounted(() => {
           <span class="mono text-xs text-muted-foreground">
             {{ isEn ? `Last update: ${lastUpdateText}` : `最近心跳：${lastUpdateText}` }}
           </span>
+        </div>
+
+        <div
+          v-if="!loading && !hasSavedToken"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <span class="inline-flex items-center gap-1.5">
+            <Icon icon="tabler:lock" width="14" height="14" class="shrink-0" />
+            <span>{{ tokenMissingReason }}</span>
+          </span>
+          <button
+            type="button"
+            class="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-primary hover:underline"
+            @click="focusBotTokenInput"
+          >
+            {{ isEn ? 'Fill Bot Token ↗' : '前往填写 Token ↗' }}
+          </button>
         </div>
 
         <div
@@ -419,15 +462,22 @@ onMounted(() => {
                 </span>
               </label>
 
-              <button
-                type="button"
-                class="btn btn--xs"
-                :disabled="runningDaily || !config?.hasBotToken"
-                @click="triggerDailyReportNow"
+              <LockedControlGuard
+                :locked="!hasSavedToken"
+                :block="false"
+                :visible-reason="false"
+                :reason="tokenMissingReason"
               >
-                <Icon icon="tabler:calendar-bolt" width="13" height="13" />
-                <span>{{ runningDaily ? (isEn ? 'Sending…' : '推送中…') : (isEn ? 'Send Daily Report Now' : '立即触发日报') }}</span>
-              </button>
+                <button
+                  type="button"
+                  class="btn btn--xs"
+                  :disabled="runningDaily"
+                  @click="triggerDailyReportNow"
+                >
+                  <Icon icon="tabler:calendar-bolt" width="13" height="13" />
+                  <span>{{ runningDaily ? (isEn ? 'Sending…' : '推送中…') : (isEn ? 'Send Daily Report Now' : '立即触发日报') }}</span>
+                </button>
+              </LockedControlGuard>
             </div>
 
             <LockedControlGuard

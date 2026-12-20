@@ -7,6 +7,7 @@
  * 5. AES-256-GCM 加密备份口令强度校验与 dry-run -> RESTORE 两阶段门禁
  */
 import type {
+  BackupConflictItemDTO,
   BackupDryRunResultDTO,
   BackupRestoreMode,
   SshAuthType,
@@ -494,4 +495,140 @@ export function evaluateBackupRestoreGate(opts: {
     }
   }
   return { allowed: true, reason: '' }
+}
+
+const BACKUP_ENTITY_ZH: Record<string, string> = {
+  // camelCase 复数（store.BackupCounts 主键）
+  accounts: 'OCI 账号',
+  proxies: '代理池条目',
+  notifyChannels: '通知渠道',
+  automationTasks: '自动化换 IP/升配任务',
+  huntTasks: '抢机守候任务',
+  capacityWatches: '容量监控任务',
+  sshConnections: 'SSH 连接档案',
+  settings: '系统设置项',
+  auditLogs: '审计日志',
+  instanceNotes: '实例备注',
+  // camelCase 单数（backupsvc.ConflictItem.Entity）
+  account: 'OCI 账号',
+  proxy: '代理池条目',
+  notifyChannel: '通知渠道',
+  automationTask: '自动化换 IP/升配任务',
+  huntTask: '抢机守候任务',
+  capacityWatch: '容量监控任务',
+  sshConnection: 'SSH 连接档案',
+  setting: '系统设置项',
+  auditLog: '审计日志',
+  // snake_case 历史兼容
+  notification_channels: '通知渠道',
+  notification_channel: '通知渠道',
+  automation_tasks: '自动化换 IP/升配任务',
+  automation_task: '自动化换 IP/升配任务',
+  hunt_tasks: '抢机守候任务',
+  hunt_task: '抢机守候任务',
+  capacity_watches: '容量监控任务',
+  capacity_watch: '容量监控任务',
+  ssh_connections: 'SSH 连接档案',
+  ssh_connection: 'SSH 连接档案',
+  audit_logs: '审计日志',
+  audit_log: '审计日志',
+  instance_notes: '实例备注'
+}
+
+const BACKUP_ENTITY_EN: Record<string, string> = {
+  accounts: 'OCI Accounts',
+  proxies: 'Proxy Pool Items',
+  notifyChannels: 'Notification Channels',
+  automationTasks: 'Automation Tasks',
+  huntTasks: 'Hunt Tasks',
+  capacityWatches: 'Capacity Watches',
+  sshConnections: 'SSH Connections',
+  settings: 'Settings Entries',
+  auditLogs: 'Audit Logs',
+  instanceNotes: 'Instance Notes',
+  account: 'OCI Account',
+  proxy: 'Proxy Pool Item',
+  notifyChannel: 'Notification Channel',
+  automationTask: 'Automation Task',
+  huntTask: 'Hunt Task',
+  capacityWatch: 'Capacity Watch',
+  sshConnection: 'SSH Connection',
+  setting: 'Setting Entry',
+  auditLog: 'Audit Log',
+  notification_channels: 'Notification Channels',
+  notification_channel: 'Notification Channel',
+  automation_tasks: 'Automation Tasks',
+  automation_task: 'Automation Task',
+  hunt_tasks: 'Hunt Tasks',
+  hunt_task: 'Hunt Task',
+  capacity_watches: 'Capacity Watches',
+  capacity_watch: 'Capacity Watch',
+  ssh_connections: 'SSH Connections',
+  ssh_connection: 'SSH Connection',
+  audit_logs: 'Audit Logs',
+  audit_log: 'Audit Log',
+  instance_notes: 'Instance Notes'
+}
+
+export function formatBackupEntityLabel(key: string, lang: Lang = 'zh-CN'): string {
+  const map = lang === 'en' ? BACKUP_ENTITY_EN : BACKUP_ENTITY_ZH
+  return map[key] ?? key
+}
+
+export interface NormalizedBackupConflict {
+  entity: string
+  entityLabel: string
+  key: string
+  action: string
+  actionLabel: string
+  tone: 'warning' | 'danger' | 'muted'
+  isStructured: boolean
+}
+
+export function formatBackupConflictAction(
+  action: string,
+  lang: Lang = 'zh-CN'
+): { label: string; tone: 'warning' | 'danger' | 'muted' } {
+  const isEn = lang === 'en'
+  const norm = String(action || '').trim().toLowerCase()
+  if (norm === 'overwrite') {
+    return { label: isEn ? 'Overwrite' : '覆盖', tone: 'warning' }
+  }
+  if (norm === 'replace') {
+    return { label: isEn ? 'Replace' : '替换', tone: 'danger' }
+  }
+  if (norm === 'skip') {
+    return { label: isEn ? 'Skip' : '跳过', tone: 'muted' }
+  }
+  return { label: action || (isEn ? 'Conflict' : '冲突'), tone: 'warning' }
+}
+
+export function normalizeBackupConflict(
+  item: BackupConflictItemDTO | string,
+  lang: Lang = 'zh-CN'
+): NormalizedBackupConflict {
+  if (typeof item === 'string') {
+    return {
+      entity: '',
+      entityLabel: lang === 'en' ? 'Notice' : '冲突项',
+      key: item,
+      action: '',
+      actionLabel: '',
+      tone: 'warning',
+      isStructured: false
+    }
+  }
+  const entity = String(item.entity ?? '').trim()
+  const key = String(item.key ?? '').trim()
+  const action = String(item.action ?? '').trim()
+  const act = formatBackupConflictAction(action, lang)
+  return {
+    entity,
+    entityLabel: entity ? formatBackupEntityLabel(entity, lang) : (lang === 'en' ? 'Item' : '条目'),
+    key: key || '—',
+    action,
+    actionLabel: act.label,
+    tone: act.tone,
+    isStructured: true
+  }
 }

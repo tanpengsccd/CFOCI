@@ -76,8 +76,8 @@ const sectionMeta = computed(() => {
     backup: {
       title: isEn.value ? 'Backup & Data Restore' : '备份与数据恢复',
       sub: isEn.value
-        ? 'Passphrase-encrypted full export (HKDF + AES-256-GCM) and dry-run verified transactional restore.'
-        : '支持导出口令 HKDF + AES-256-GCM 全量加密备份（绝不裸导私钥）与 dry-run 差异预检恢复。'
+        ? 'Passphrase-encrypted full export (Argon2id + AES-256-GCM) and dry-run verified transactional restore.'
+        : '支持导出口令 Argon2id + AES-256-GCM 全量加密备份（绝不裸导私钥）与 dry-run 差异预检恢复。'
     },
     audit: {
       title: isEn.value ? 'Audit Logs' : '审计日志',

@@ -241,11 +241,12 @@ async function onFileSelected(ev: Event) {
   if (!file || !selectedId.value) return
   uploading.value = true
   try {
-    await terminalApi.uploadFile(selectedId.value, currentPath.value, file)
+    const targetPath = joinSftpPath(currentPath.value, file.name)
+    const res = await terminalApi.uploadFile(selectedId.value, currentPath.value, file)
     toast({
       tone: 'success',
       title: isEn.value ? 'File uploaded' : '文件上传成功',
-      body: joinSftpPath(currentPath.value, file.name)
+      body: res.path || targetPath
     })
     void loadDir(currentPath.value)
   } catch (err) {

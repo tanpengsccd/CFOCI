@@ -581,9 +581,9 @@ func (s *Server) handleSftpUpload(w http.ResponseWriter, r *http.Request) {
 	if rawPath == "" {
 		rawPath = strings.TrimSpace(r.URL.Query().Get("path"))
 	}
+	baseName := path.Base(strings.ReplaceAll(strings.TrimSpace(hdr.Filename), "\\", "/"))
 	if rawPath == "" || strings.HasSuffix(rawPath, "/") {
-		baseName := path.Base(strings.ReplaceAll(hdr.Filename, "\\", "/"))
-		if baseName == "." || baseName == "/" || baseName == "" {
+		if baseName == "." || baseName == ".." || baseName == "/" || baseName == "" {
 			writeError(w, http.StatusUnprocessableEntity, "invalid_path", terminal.ErrInvalidRemotePath.Error())
 			return
 		}
@@ -592,7 +592,7 @@ func (s *Server) handleSftpUpload(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	clean, size, err := terminal.SFTPUpload(ctx, cfg, rawPath, file)
+	clean, size, err := terminal.SFTPUpload(ctx, cfg, rawPath, file, baseName)
 	if err != nil {
 		writeSFTPError(w, err)
 		return

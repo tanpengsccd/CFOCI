@@ -1,6 +1,7 @@
 /** 按业务域分组的后端接口。所有函数直接返回 DTO，转换交给 @/lib/adapt。 */
 import { http } from './http'
 import type * as D from './types'
+import { joinSftpPath } from '@/lib/wave3'
 
 export * from './http'
 export type * from './types'
@@ -863,9 +864,9 @@ export const terminal = {
 
   uploadFile: (id: string, dirPath: string, file: File) => {
     const formData = new FormData()
-    formData.append('path', dirPath)
+    formData.append('path', joinSftpPath(dirPath, file.name))
     formData.append('file', file)
-    return http.post<{ ok?: boolean; path?: string }>(
+    return http.post<{ ok?: boolean; path?: string; size?: number }>(
       `/api/ssh/connections/${encodeURIComponent(id)}/files/upload`,
       formData
     )

@@ -57,6 +57,9 @@ import {
   serializeSshPingFrame,
   serializeSshResizeFrame,
   splitSftpBreadcrumbs,
+  formatBackupConflictAction,
+  formatBackupEntityLabel,
+  normalizeBackupConflict,
   validateSftpEntryName,
   validateSshConnectionForm,
   validateTgBotForm
@@ -1043,6 +1046,81 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
 
     setLocale('zh-CN')
   })
+
+  it('maps all BackupCounts camelCase, singular conflict, and snake_case entity keys without leaking raw keys', () => {
+    const camelPluralKeys = [
+      'accounts',
+      'proxies',
+      'notifyChannels',
+      'automationTasks',
+      'huntTasks',
+      'capacityWatches',
+      'sshConnections',
+      'settings',
+      'auditLogs'
+    ]
+    const camelSingularKeys = [
+      'account',
+      'proxy',
+      'notifyChannel',
+      'automationTask',
+      'huntTask',
+      'capacityWatch',
+      'sshConnection',
+      'setting'
+    ]
+    const legacySnakeKeys = [
+      'notification_channels',
+      'automation_tasks',
+      'hunt_tasks',
+      'capacity_watches',
+      'ssh_connections',
+      'audit_logs'
+    ]
+
+    for (const key of [...camelPluralKeys, ...camelSingularKeys, ...legacySnakeKeys]) {
+      const zh = formatBackupEntityLabel(key, 'zh-CN')
+      assert.notEqual(zh, key, `zh-CN backup entity key ${key} must not leak raw English key`)
+      assert.ok(!/[a-z][A-Z]|_/.test(zh), `zh-CN label for ${key} should be localized, got ${zh}`)
+
+      const en = formatBackupEntityLabel(key, 'en')
+      assert.notEqual(en, key, `en backup entity key ${key} must be formatted`)
+      assert.ok(!en.includes('_'), `en label for ${key} must not contain underscore, got ${en}`)
+    }
+  })
+
+  it('normalizes structured BackupConflictItemDTO and legacy string conflicts cleanly without raw JSON', () => {
+    const cOverwrite = normalizeBackupConflict(
+      { entity: 'sshConnection', key: 'Backup Seed Host', action: 'overwrite' },
+      'zh-CN'
+    )
+    assert.equal(cOverwrite.isStructured, true)
+    assert.equal(cOverwrite.entityLabel, 'SSH 连接档案')
+    assert.equal(cOverwrite.key, 'Backup Seed Host')
+    assert.equal(cOverwrite.actionLabel, '覆盖')
+    assert.equal(cOverwrite.tone, 'warning')
+
+    const cReplace = normalizeBackupConflict(
+      { entity: 'account', key: 'prod-jp (JP1)', action: 'replace' },
+      'zh-CN'
+    )
+    assert.equal(cReplace.entityLabel, 'OCI 账号')
+    assert.equal(cReplace.actionLabel, '替换')
+    assert.equal(cReplace.tone, 'danger')
+
+    const cSkip = normalizeBackupConflict(
+      { entity: 'notifyChannel', key: 'ops-tg', action: 'skip' },
+      'en'
+    )
+    assert.equal(cSkip.entityLabel, 'Notification Channel')
+    assert.equal(cSkip.actionLabel, 'Skip')
+    assert.equal(cSkip.tone, 'muted')
+
+    const legacyStr = normalizeBackupConflict('legacy conflict text', 'zh-CN')
+    assert.equal(legacyStr.isStructured, false)
+    assert.equal(legacyStr.key, 'legacy conflict text')
+    assert.equal(formatBackupConflictAction('overwrite', 'en').label, 'Overwrite')
+  })
 })
 
 describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i18n', () => {
@@ -1100,6 +1178,8 @@ describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i
     assert.equal(normalizeSftpPath('///etc//nginx/./sites-enabled/../nginx.conf'), '/etc/nginx/nginx.conf')
     assert.equal(normalizeSftpPath('/../../../../../etc/passwd'), '/etc/passwd')
     assert.equal(joinSftpPath('/var/log/', 'syslog'), '/var/log/syslog')
+    assert.equal(joinSftpPath('/tmp', 'report.bin'), '/tmp/report.bin')
+    assert.equal(joinSftpPath('/etc/nginx', 'site.conf'), '/etc/nginx/site.conf')
     assert.equal(joinSftpPath('/', 'root'), '/root')
     assert.equal(parentSftpPath('/etc/nginx/nginx.conf'), '/etc/nginx')
     assert.equal(parentSftpPath('/etc'), '/')
@@ -1270,5 +1350,80 @@ describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i
     assert.equal(actorKindLabel('tgbot'), 'Telegram Bot')
 
     setLocale('zh-CN')
+  })
+
+  it('maps all BackupCounts camelCase, singular conflict, and snake_case entity keys without leaking raw keys', () => {
+    const camelPluralKeys = [
+      'accounts',
+      'proxies',
+      'notifyChannels',
+      'automationTasks',
+      'huntTasks',
+      'capacityWatches',
+      'sshConnections',
+      'settings',
+      'auditLogs'
+    ]
+    const camelSingularKeys = [
+      'account',
+      'proxy',
+      'notifyChannel',
+      'automationTask',
+      'huntTask',
+      'capacityWatch',
+      'sshConnection',
+      'setting'
+    ]
+    const legacySnakeKeys = [
+      'notification_channels',
+      'automation_tasks',
+      'hunt_tasks',
+      'capacity_watches',
+      'ssh_connections',
+      'audit_logs'
+    ]
+
+    for (const key of [...camelPluralKeys, ...camelSingularKeys, ...legacySnakeKeys]) {
+      const zh = formatBackupEntityLabel(key, 'zh-CN')
+      assert.notEqual(zh, key, `zh-CN backup entity key ${key} must not leak raw English key`)
+      assert.ok(!/[a-z][A-Z]|_/.test(zh), `zh-CN label for ${key} should be localized, got ${zh}`)
+
+      const en = formatBackupEntityLabel(key, 'en')
+      assert.notEqual(en, key, `en backup entity key ${key} must be formatted`)
+      assert.ok(!en.includes('_'), `en label for ${key} must not contain underscore, got ${en}`)
+    }
+  })
+
+  it('normalizes structured BackupConflictItemDTO and legacy string conflicts cleanly without raw JSON', () => {
+    const cOverwrite = normalizeBackupConflict(
+      { entity: 'sshConnection', key: 'Backup Seed Host', action: 'overwrite' },
+      'zh-CN'
+    )
+    assert.equal(cOverwrite.isStructured, true)
+    assert.equal(cOverwrite.entityLabel, 'SSH 连接档案')
+    assert.equal(cOverwrite.key, 'Backup Seed Host')
+    assert.equal(cOverwrite.actionLabel, '覆盖')
+    assert.equal(cOverwrite.tone, 'warning')
+
+    const cReplace = normalizeBackupConflict(
+      { entity: 'account', key: 'prod-jp (JP1)', action: 'replace' },
+      'zh-CN'
+    )
+    assert.equal(cReplace.entityLabel, 'OCI 账号')
+    assert.equal(cReplace.actionLabel, '替换')
+    assert.equal(cReplace.tone, 'danger')
+
+    const cSkip = normalizeBackupConflict(
+      { entity: 'notifyChannel', key: 'ops-tg', action: 'skip' },
+      'en'
+    )
+    assert.equal(cSkip.entityLabel, 'Notification Channel')
+    assert.equal(cSkip.actionLabel, 'Skip')
+    assert.equal(cSkip.tone, 'muted')
+
+    const legacyStr = normalizeBackupConflict('legacy conflict text', 'zh-CN')
+    assert.equal(legacyStr.isStructured, false)
+    assert.equal(legacyStr.key, 'legacy conflict text')
+    assert.equal(formatBackupConflictAction('overwrite', 'en').label, 'Overwrite')
   })
 })

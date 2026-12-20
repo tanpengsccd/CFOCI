@@ -314,7 +314,7 @@ func TestWave3TerminalWebSSHAndSFTP(t *testing.T) {
 		t.Fatalf("unexpected sftp view: %+v", viewOut)
 	}
 
-	// Upload multipart
+	// Upload multipart（完整目标文件路径）
 	var mp bytes.Buffer
 	mw := multipart.NewWriter(&mp)
 	_ = mw.WriteField("path", workDir+"/dir1/up.bin")
@@ -330,6 +330,30 @@ func TestWave3TerminalWebSSHAndSFTP(t *testing.T) {
 	}
 	expectStatus(t, upResp, http.StatusOK)
 	upResp.Body.Close()
+
+	// Upload multipart（非根目录路径无尾 / 兼容，自动拼接文件名）
+	var mpDir bytes.Buffer
+	mwDir := multipart.NewWriter(&mpDir)
+	_ = mwDir.WriteField("path", workDir+"/dir1")
+	fwDir, _ := mwDir.CreateFormFile("file", "from-dir.bin")
+	_, _ = fwDir.Write([]byte("uploaded-via-dir-path"))
+	mwDir.Close()
+	upDirReq, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/api/ssh/connections/"+connID+"/files/upload", &mpDir)
+	upDirReq.Header.Set("Content-Type", mwDir.FormDataContentType())
+	upDirReq.Header.Set(csrfHeader, csrfValue)
+	upDirResp, err := h.client.Do(upDirReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, upDirResp, http.StatusOK)
+	upDirOut := decode[struct {
+		OK   bool   `json:"ok"`
+		Path string `json:"path"`
+		Size int64  `json:"size"`
+	}](t, upDirResp)
+	if !upDirOut.OK || upDirOut.Path != workDir+"/dir1/from-dir.bin" || upDirOut.Size != int64(len("uploaded-via-dir-path")) {
+		t.Fatalf("unexpected dir upload response: %+v", upDirOut)
+	}
 
 	// Download
 	dlResp := h.get("/api/ssh/connections/" + connID + "/files/download?path=" + url.QueryEscape(workDir+"/dir1/up.bin"))
@@ -353,8 +377,8 @@ func TestWave3TerminalWebSSHAndSFTP(t *testing.T) {
 		Path  string                  `json:"path"`
 		Items []terminal.SFTPFileItem `json:"items"`
 	}](t, resp)
-	if len(listOut.Items) != 2 {
-		t.Fatalf("expected 2 items in dir1, got %+v", listOut.Items)
+	if len(listOut.Items) != 3 {
+		t.Fatalf("expected 3 items in dir1, got %+v", listOut.Items)
 	}
 
 	resp = h.do(http.MethodDelete, "/api/ssh/connections/"+connID+"/files?path="+url.QueryEscape(workDir+"/dir1/b.txt"), nil, true)
@@ -613,6 +637,114 @@ func TestWave3TrafficSeriesAndSummary(t *testing.T) {
 	}](t, resp)
 	if sum.FreeQuotaBytes != 10995116277760 || len(sum.Items) != 1 || sum.TotalInBytes != 36000 || sum.TotalOutBytes != 18000 {
 		t.Fatalf("unexpected traffic summary: %+v", sum)
+	}
+}
+
+func TestWave3TrafficSeriesAggregateEmptyAndMultiInstance(t *testing.T) {
+	// 1. 空库（无账号/无活跃实例）请求空 instanceId 应返回 200 与合法空点集
+	emptyH := newHarness(t)
+	emptyH.setupAndLogin()
+
+	resp := emptyH.get("/api/traffic/series?granularity=1h&window=24h")
+	expectStatus(t, resp, http.StatusOK)
+	emptyOut := decode[struct {
+		AccountID     string               `json:"accountId"`
+		Region        string               `json:"region"`
+		InstanceID    string               `json:"instanceId"`
+		Granularity   string               `json:"granularity"`
+		Window        string               `json:"window"`
+		Points        []trafficSeriesPoint `json:"points"`
+		TotalInBytes  float64              `json:"totalInBytes"`
+		TotalOutBytes float64              `json:"totalOutBytes"`
+		PeakInBps     float64              `json:"peakInBps"`
+		PeakOutBps    float64              `json:"peakOutBps"`
+	}](t, resp)
+	if emptyOut.InstanceID != "" || emptyOut.Granularity != "1h" || emptyOut.Window != "24h" ||
+		emptyOut.Points == nil || len(emptyOut.Points) != 0 ||
+		emptyOut.TotalInBytes != 0 || emptyOut.TotalOutBytes != 0 ||
+		emptyOut.PeakInBps != 0 || emptyOut.PeakOutBps != 0 {
+		t.Fatalf("unexpected empty aggregate series: %+v", emptyOut)
+	}
+
+	// 2. 多实例聚合返回 200 汇总曲线
+	h := newHarness(t)
+	h.setupAndLogin()
+
+	baseTS := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	acc := attachMockOCI(t, h, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/metrics/actions/summarizeMetricsData"):
+			var body struct {
+				Query string `json:"query"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			isV2 := strings.Contains(body.Query, "ocid1.vnic.oc1..v2")
+			isIn := strings.HasPrefix(body.Query, ociclient.MetricVnicFromNetworkBytes)
+			val := 1000.0
+			if isV2 {
+				val = 2000.0
+			}
+			if isIn {
+				val *= 3
+			}
+			_ = json.NewEncoder(w).Encode([]ociclient.MetricSeries{{
+				Namespace: ociclient.NamespaceVCN,
+				AggregatedDatapoints: []ociclient.Datapoint{
+					{Timestamp: baseTS, Value: val},
+					{Timestamp: baseTS.Add(5 * time.Minute), Value: val * 2},
+				},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	for _, inst := range []store.Instance{
+		{
+			ID: "ocid1.instance.oc1..agg1", AccountID: acc.ID, Region: "ap-tokyo-1",
+			CompartmentID: acc.TenancyOCID, DisplayName: "vm-agg-1",
+			LifecycleState: "RUNNING", VnicID: "ocid1.vnic.oc1..v1",
+		},
+		{
+			ID: "ocid1.instance.oc1..agg2", AccountID: acc.ID, Region: "ap-osaka-1",
+			CompartmentID: acc.TenancyOCID, DisplayName: "vm-agg-2",
+			LifecycleState: "RUNNING", VnicID: "ocid1.vnic.oc1..v2",
+		},
+	} {
+		if err := h.store.UpsertInstance(context.Background(), inst); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 全量聚合：v1(out=1000+2000=3000, in=9000) + v2(out=2000+4000=6000, in=18000) => out=9000, in=27000
+	resp = h.get("/api/traffic/series?granularity=5m&window=24h")
+	expectStatus(t, resp, http.StatusOK)
+	aggAll := decode[struct {
+		InstanceID    string               `json:"instanceId"`
+		Points        []trafficSeriesPoint `json:"points"`
+		TotalInBytes  float64              `json:"totalInBytes"`
+		TotalOutBytes float64              `json:"totalOutBytes"`
+		PeakInBps     float64              `json:"peakInBps"`
+		PeakOutBps    float64              `json:"peakOutBps"`
+	}](t, resp)
+	if aggAll.InstanceID != "" || len(aggAll.Points) != 2 || aggAll.TotalOutBytes != 9000 || aggAll.TotalInBytes != 27000 || aggAll.PeakInBps <= 0 || aggAll.PeakOutBps <= 0 {
+		t.Fatalf("unexpected full aggregate series: %+v", aggAll)
+	}
+
+	// 按 accountId + region 过滤聚合（仅 ap-tokyo-1 => v1: out=3000, in=9000）
+	resp = h.get("/api/traffic/series?accountId=" + acc.ID + "&region=ap-tokyo-1&granularity=5m&window=24h")
+	expectStatus(t, resp, http.StatusOK)
+	aggRegion := decode[struct {
+		AccountID     string               `json:"accountId"`
+		Region        string               `json:"region"`
+		InstanceID    string               `json:"instanceId"`
+		Points        []trafficSeriesPoint `json:"points"`
+		TotalInBytes  float64              `json:"totalInBytes"`
+		TotalOutBytes float64              `json:"totalOutBytes"`
+	}](t, resp)
+	if aggRegion.AccountID != acc.ID || aggRegion.Region != "ap-tokyo-1" || aggRegion.InstanceID != "" ||
+		len(aggRegion.Points) != 2 || aggRegion.TotalOutBytes != 3000 || aggRegion.TotalInBytes != 9000 {
+		t.Fatalf("unexpected region-filtered aggregate series: %+v", aggRegion)
 	}
 }
 

@@ -206,7 +206,7 @@ func (s *Server) ociClientForAccount(ctx context.Context, acc *store.Account) (*
 	return s.conns.For(ctx, acc)
 }
 
-// handleTrafficSeries 查询单实例分钟级/多粒度出入站流量时间序列。
+// handleTrafficSeries 查询单实例或全量/账号级聚合的分钟级/多粒度出入站流量时间序列。
 //
 // GET /api/traffic/series?accountId=&region=&instanceId=&granularity=1m|5m|1h|1d&window=1h|6h|24h|7d|30d
 func (s *Server) handleTrafficSeries(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +234,7 @@ func (s *Server) handleTrafficSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if instanceID == "" {
-		writeError(w, http.StatusUnprocessableEntity, "missing_instance_id", "缺少 instanceId 参数")
+		s.handleAggregateTrafficSeries(w, r, accountID, region, granularity, window, mqlInterval, stepSeconds, winDur)
 		return
 	}
 
@@ -304,6 +304,144 @@ func (s *Server) handleTrafficSeries(w http.ResponseWriter, r *http.Request) {
 		"peakOutBps":    peakOutBps,
 	}
 	if failed > 0 {
+		resp["error"] = firstErr
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleAggregateTrafficSeries 按可选 accountId/region 聚合当前缓存活跃实例的 VNIC 流量时间序列。
+// 当无账号或无活跃实例时返回 200 及合法空点集，避免前端汇总视图报错。
+func (s *Server) handleAggregateTrafficSeries(
+	w http.ResponseWriter,
+	r *http.Request,
+	accountID, region, granularity, window, mqlInterval string,
+	stepSeconds float64,
+	winDur time.Duration,
+) {
+	accounts, err := s.st.ListAccounts(r.Context())
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	accMap := make(map[string]store.Account, len(accounts))
+	for _, a := range accounts {
+		accMap[a.ID] = a
+	}
+	if accountID != "" {
+		if _, exists := accMap[accountID]; !exists {
+			writeError(w, http.StatusNotFound, "not_found", i18n.M("api.not_found"))
+			return
+		}
+	}
+
+	filter := store.InstanceFilter{}
+	if accountID != "" {
+		filter.AccountIDs = []string{accountID}
+	}
+	if region != "" {
+		filter.Regions = []string{region}
+	}
+	instances, err := s.st.ListInstances(r.Context(), filter)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+
+	if len(instances) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"accountId":     accountID,
+			"region":        region,
+			"instanceId":    "",
+			"granularity":   granularity,
+			"window":        window,
+			"points":        []trafficSeriesPoint{},
+			"totalInBytes":  0,
+			"totalOutBytes": 0,
+			"peakInBps":     0,
+			"peakOutBps":    0,
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+
+	now := time.Now().UTC()
+	start := now.Add(-winDur)
+
+	var (
+		mu        sync.Mutex
+		wg        sync.WaitGroup
+		sem       = make(chan struct{}, 6)
+		allInPts  []ociclient.Datapoint
+		allOutPts []ociclient.Datapoint
+		firstErr  string
+		failedCnt int
+	)
+
+	for _, inst := range instances {
+		acc, ok := accMap[inst.AccountID]
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(inst store.Instance, acc store.Account) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+
+			client, err := s.ociClientForAccount(ctx, &acc)
+			if err != nil {
+				return
+			}
+			compartment := orText(inst.CompartmentID, orText(acc.CompartmentOCID, acc.TenancyOCID))
+			var vnics []string
+			if inst.VnicID != "" {
+				vnics = []string{inst.VnicID}
+			} else if atts, err := client.ListVnicAttachments(ctx, inst.Region, compartment, inst.ID); err == nil {
+				for _, att := range atts {
+					if att.VnicID != "" && att.LifecycleState != "ATTACHING" {
+						vnics = append(vnics, att.VnicID)
+					}
+				}
+			}
+			if len(vnics) == 0 {
+				return
+			}
+
+			outPts, inPts, errMsg, failed, _ := queryVnicMetrics(ctx, client, inst.Region, compartment, vnics, mqlInterval, start, now)
+			mu.Lock()
+			allInPts = append(allInPts, inPts...)
+			allOutPts = append(allOutPts, outPts...)
+			if failed > 0 {
+				failedCnt += failed
+				if firstErr == "" {
+					firstErr = errMsg
+				}
+			}
+			mu.Unlock()
+		}(inst, acc)
+	}
+	wg.Wait()
+
+	points, totalIn, totalOut, peakInBps, peakOutBps := buildTrafficSeries(allInPts, allOutPts, stepSeconds)
+	resp := map[string]any{
+		"accountId":     accountID,
+		"region":        region,
+		"instanceId":    "",
+		"granularity":   granularity,
+		"window":        window,
+		"points":        points,
+		"totalInBytes":  totalIn,
+		"totalOutBytes": totalOut,
+		"peakInBps":     peakInBps,
+		"peakOutBps":    peakOutBps,
+	}
+	if failedCnt > 0 && firstErr != "" {
 		resp["error"] = firstErr
 	}
 	writeJSON(w, http.StatusOK, resp)

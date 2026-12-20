@@ -261,17 +261,54 @@ func SFTPRemove(ctx context.Context, cfg SSHAuthConfig, rawPath string) (string,
 	return clean, err
 }
 
+func sanitizeUploadFilename(raw string) (string, bool) {
+	if strings.ContainsAny(raw, "\x00\r\n") {
+		return "", false
+	}
+	base := path.Base(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"))
+	if base == "" || base == "." || base == ".." || base == "/" {
+		return "", false
+	}
+	return base, true
+}
+
 // SFTPUpload 流式上传单个文件到远端指定路径（单文件严格限制 20MB）。
-func SFTPUpload(ctx context.Context, cfg SSHAuthConfig, rawPath string, src io.Reader) (string, int64, error) {
+// 兼容传入完整文件路径或已存在的远端目录路径（当目标已是目录时，自动拼接 fallbackNames 中的文件名）。
+func SFTPUpload(ctx context.Context, cfg SSHAuthConfig, rawPath string, src io.Reader, fallbackNames ...string) (string, int64, error) {
 	clean, err := CleanRemotePath(rawPath)
 	if err != nil {
 		return "", 0, err
 	}
-	if clean == "/" {
-		return "", 0, ErrInvalidRemotePath
+	var fallbackBase string
+	for _, candidate := range fallbackNames {
+		if base, ok := sanitizeUploadFilename(candidate); ok {
+			fallbackBase = base
+			break
+		}
 	}
+	if clean == "/" {
+		if fallbackBase == "" {
+			return "", 0, ErrInvalidRemotePath
+		}
+		clean, err = CleanRemotePath(path.Join("/", fallbackBase))
+		if err != nil {
+			return "", 0, err
+		}
+	}
+
 	var written int64
 	err = withSFTP(ctx, cfg, func(sc *sftp.Client) error {
+		if info, statErr := sc.Stat(clean); statErr == nil && info.IsDir() {
+			if fallbackBase == "" {
+				return ErrInvalidRemotePath
+			}
+			joined, joinErr := CleanRemotePath(path.Join(clean, fallbackBase))
+			if joinErr != nil {
+				return joinErr
+			}
+			clean = joined
+		}
+
 		f, err := sc.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 		if err != nil {
 			return fmt.Errorf("terminal: 打开上传目标文件失败: %w", err)

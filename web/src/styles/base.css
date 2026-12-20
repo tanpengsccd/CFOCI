@@ -136,73 +136,75 @@
   border: 1px solid var(--glass-border);
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex-shrink: 0;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-control);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex-shrink: 0;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-control);
+    background: var(--card);
+    color: var(--foreground);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .btn--primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+    font-weight: 600;
+  }
+  .btn--primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+    color: var(--primary-foreground);
+  }
+  .btn--danger {
+    border-color: color-mix(in oklch, var(--destructive) 55%, var(--border));
+    color: var(--destructive);
+    background: var(--danger-soft);
+  }
+  .btn--danger:hover:not(:disabled) {
+    border-color: var(--destructive);
+  }
+  .btn--danger-solid {
+    background: var(--destructive);
+    border-color: var(--destructive);
+    color: var(--destructive-foreground);
+    font-weight: 600;
+  }
+  .btn--warning {
+    border-color: color-mix(in oklch, var(--warning) 55%, var(--border));
+    color: var(--warning);
+    background: var(--warning-soft);
+  }
+  .btn--ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted-foreground);
+  }
+  .btn--ghost:hover:not(:disabled) {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+  .btn--sm { height: 32px; padding: 0 12px; font-size: 12px; }
+  .btn--xs { height: 28px; padding: 0 10px; font-size: 12px; border-radius: var(--radius-sm); }
+  .btn[disabled], .btn.is-disabled { opacity: 0.48; cursor: not-allowed; }
 }
-.btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-}
-.btn:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.btn--primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground);
-  font-weight: 600;
-}
-.btn--primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  border-color: var(--primary-hover);
-  color: var(--primary-foreground);
-}
-.btn--danger {
-  border-color: color-mix(in oklch, var(--destructive) 55%, var(--border));
-  color: var(--destructive);
-  background: var(--danger-soft);
-}
-.btn--danger:hover:not(:disabled) {
-  border-color: var(--destructive);
-}
-.btn--danger-solid {
-  background: var(--destructive);
-  border-color: var(--destructive);
-  color: var(--destructive-foreground);
-  font-weight: 600;
-}
-.btn--warning {
-  border-color: color-mix(in oklch, var(--warning) 55%, var(--border));
-  color: var(--warning);
-  background: var(--warning-soft);
-}
-.btn--ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted-foreground);
-}
-.btn--ghost:hover:not(:disabled) {
-  background: var(--muted);
-  color: var(--foreground);
-}
-.btn--sm { height: 32px; padding: 0 12px; font-size: 12px; }
-.btn--xs { height: 28px; padding: 0 10px; font-size: 12px; border-radius: var(--radius-sm); }
-.btn[disabled], .btn.is-disabled { opacity: 0.48; cursor: not-allowed; }
 
 .icon-btn {
   width: 30px;

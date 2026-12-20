@@ -551,6 +551,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="btn btn--xs lg:hidden"
+            :aria-label="mobileListOpen ? (isEn ? 'Collapse SSH profile list' : '收起 SSH 连接档案列表') : (isEn ? 'Expand SSH profile list' : '展开 SSH 连接档案列表')"
             :aria-expanded="mobileListOpen"
             @click="mobileListOpen = !mobileListOpen"
           >
