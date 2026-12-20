@@ -464,6 +464,8 @@ export interface NotifyEventDTO {
 export interface AuditEntryDTO {
   id: number
   userId: string
+  actorKind?: string
+  tokenId?: string
   action: string
   accountId: string
   target: string
@@ -1402,4 +1404,244 @@ export interface BatchHuntResultDTO {
   created?: HuntTaskDTO[]
   errors?: { index?: number; accountId?: string; message?: string; error?: string }[]
   notice?: string
+}
+
+/* ---------- Wave 3: WebSSH / SFTP / noVNC ---------- */
+
+export interface TerminalStatusDTO {
+  websshEnabled: boolean
+  activeSshSessions: number
+  activeVncSessions: number
+}
+
+export interface TerminalConfigInput {
+  websshEnabled: boolean
+  admin_password: string
+}
+
+export type SshAuthType = 'password' | 'key'
+
+export interface SshConnectionDTO {
+  id: string
+  name: string
+  accountId: string
+  instanceId: string
+  host: string
+  port: number
+  username: string
+  authType: SshAuthType
+  hasSecret: boolean
+  hasPassphrase: boolean
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SshConnectionInput {
+  name: string
+  accountId?: string
+  instanceId?: string
+  host: string
+  port: number
+  username: string
+  authType: SshAuthType
+  secret?: string
+  passphrase?: string
+}
+
+export interface SshSessionTicketDTO {
+  ticket: string
+  expiresAt: string
+  connectionId: string
+}
+
+export interface SftpEntryDTO {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+  mode: string
+  modTime: string
+}
+
+export interface SftpListDTO {
+  path: string
+  items: SftpEntryDTO[]
+}
+
+export interface SftpFileViewDTO {
+  path: string
+  size: number
+  content: string
+  truncated: boolean
+}
+
+export interface InstanceConsoleConnectionItemDTO {
+  id: string
+  instanceId: string
+  compartmentId?: string
+  lifecycleState: string
+  fingerprint?: string
+  connectionString?: string
+  vncConnectionString?: string
+  serialConsoleCommand?: string
+  vncConsoleCommand?: string
+  timeCreated?: string
+}
+
+export interface InstanceConsoleListDTO {
+  items: InstanceConsoleConnectionItemDTO[]
+  cloudShellUrl: string
+}
+
+export interface CreateConsoleConnectionResultDTO {
+  item: InstanceConsoleConnectionItemDTO
+  vncSessionId?: string
+}
+
+export interface VncStartInput {
+  accountId: string
+  region: string
+  instanceId: string
+  connectionId?: string
+  vncConnectionString?: string
+  vncSessionId?: string
+  privateKey?: string
+}
+
+export interface VncSessionTicketDTO {
+  ticket: string
+  expiresAt: string
+}
+
+/* ---------- Wave 3: 分钟级多粒度流量监控 ---------- */
+
+export type TrafficGranularity = '1m' | '5m' | '1h' | '1d'
+export type TrafficWindow = '1h' | '6h' | '24h' | '7d' | '30d'
+export type TrafficSummaryWindow = '24h' | '7d' | '30d'
+
+export interface TrafficPointDTO {
+  ts: string
+  inBytes: number
+  outBytes: number
+}
+
+export interface TrafficSeriesDTO {
+  accountId: string
+  region: string
+  instanceId: string
+  granularity: TrafficGranularity
+  window: TrafficWindow
+  points: TrafficPointDTO[]
+  totalInBytes: number
+  totalOutBytes: number
+  peakInBps: number
+  peakOutBps: number
+}
+
+export interface TrafficSummaryItemDTO {
+  accountId: string
+  accountName: string
+  region: string
+  instanceId: string
+  instanceName: string
+  inBytes: number
+  outBytes: number
+}
+
+export interface TrafficSummaryDTO {
+  window: TrafficSummaryWindow
+  totalInBytes: number
+  totalOutBytes: number
+  freeQuotaBytes: number
+  items: TrafficSummaryItemDTO[]
+}
+
+/* ---------- Wave 3: Telegram Bot 双向控制与每日播报 ---------- */
+
+export type TgBotMode = 'polling' | 'webhook'
+
+export interface TgBotConfigDTO {
+  enabled: boolean
+  mode: TgBotMode
+  hasBotToken: boolean
+  tokenHint: string
+  webhookUrl: string
+  hasWebhookSecret: boolean
+  chatIds: string[]
+  proxyId: string
+  running: boolean
+  lastUpdateAt: string | null
+  lastError: string
+  dailyReportEnabled: boolean
+  dailyReportHour: number
+  dailyReportTimezone: string
+}
+
+export interface TgBotConfigUpdateInput {
+  enabled: boolean
+  mode: TgBotMode
+  botToken?: string
+  webhookUrl?: string
+  webhookSecret?: string
+  chatIds: string[]
+  proxyId?: string
+  dailyReportEnabled: boolean
+  dailyReportHour: number
+  dailyReportTimezone: string
+  admin_password: string
+}
+
+export interface TgBotTestResultDTO {
+  ok: boolean
+  sent?: number
+  botUsername?: string
+  error?: string
+}
+
+export interface TgBotDailyReportRunDTO {
+  ok: boolean
+  message?: string
+  sent?: number
+}
+
+/* ---------- Wave 3: AES-256-GCM 加密备份与 dry-run 恢复 ---------- */
+
+export type BackupRestoreMode = 'merge' | 'replace'
+
+export interface BackupExportInput {
+  passphrase: string
+  includeAuditLogs: boolean
+  admin_password: string
+}
+
+export type BackupEnvelopeDTO = Record<string, unknown>
+
+export interface BackupDryRunInput {
+  backup: BackupEnvelopeDTO
+  passphrase: string
+  mode: BackupRestoreMode
+}
+
+export interface BackupDryRunResultDTO {
+  ok: boolean
+  version: string
+  exportedAt: string
+  mode: BackupRestoreMode | string
+  counts: Record<string, number>
+  conflicts: string[]
+  warnings: string[]
+}
+
+export interface BackupImportInput {
+  backup: BackupEnvelopeDTO
+  passphrase: string
+  mode: BackupRestoreMode
+  confirmPhrase: 'RESTORE'
+  admin_password: string
+}
+
+export interface BackupImportResultDTO {
+  ok: boolean
+  restored: Record<string, number>
 }

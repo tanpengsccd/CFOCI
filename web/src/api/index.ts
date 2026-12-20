@@ -800,3 +800,147 @@ export const iam = {
       body
     )
 }
+
+/* ---------- Wave 3: WebSSH / SFTP / noVNC 终端 ---------- */
+
+export const terminal = {
+  status: () => http.get<D.TerminalStatusDTO>('/api/terminal/status'),
+
+  updateConfig: (body: D.TerminalConfigInput) =>
+    http.put<D.TerminalStatusDTO>('/api/terminal/config', body),
+
+  listConnections: () =>
+    http.get<{ items: D.SshConnectionDTO[] }>('/api/ssh/connections'),
+
+  createConnection: (body: D.SshConnectionInput) =>
+    http.post<{ item: D.SshConnectionDTO }>('/api/ssh/connections', body)
+      .then(res => res.item),
+
+  updateConnection: (id: string, body: D.SshConnectionInput) =>
+    http.put<{ item: D.SshConnectionDTO }>(`/api/ssh/connections/${encodeURIComponent(id)}`, body)
+      .then(res => res.item),
+
+  deleteConnection: (id: string) =>
+    http.del<{ ok: boolean }>(`/api/ssh/connections/${encodeURIComponent(id)}`),
+
+  reorderConnections: (ids: string[]) =>
+    http.post<{ ids: string[] }>('/api/ssh/connections/reorder', { ids }),
+
+  openSshSession: (id: string) =>
+    http.post<D.SshSessionTicketDTO>(`/api/ssh/connections/${encodeURIComponent(id)}/session`),
+
+  listFiles: (id: string, path = '/') =>
+    http.get<D.SftpListDTO>(`/api/ssh/connections/${encodeURIComponent(id)}/files`, {
+      query: { path }
+    }),
+
+  viewFile: (id: string, path: string) =>
+    http.get<D.SftpFileViewDTO>(`/api/ssh/connections/${encodeURIComponent(id)}/files/view`, {
+      query: { path }
+    }),
+
+  writeFile: (id: string, path: string, content: string) =>
+    http.put<{ ok?: boolean; path?: string }>(`/api/ssh/connections/${encodeURIComponent(id)}/files/write`, {
+      path,
+      content
+    }),
+
+  mkdir: (id: string, path: string) =>
+    http.post<{ ok?: boolean; path?: string }>(`/api/ssh/connections/${encodeURIComponent(id)}/files/mkdir`, {
+      path
+    }),
+
+  renameFile: (id: string, oldPath: string, newPath: string) =>
+    http.post<{ ok?: boolean }>(`/api/ssh/connections/${encodeURIComponent(id)}/files/rename`, {
+      oldPath,
+      newPath
+    }),
+
+  deleteFile: (id: string, path: string) =>
+    http.del<{ ok?: boolean }>(`/api/ssh/connections/${encodeURIComponent(id)}/files`, {
+      query: { path }
+    }),
+
+  uploadFile: (id: string, dirPath: string, file: File) => {
+    const formData = new FormData()
+    formData.append('path', dirPath)
+    formData.append('file', file)
+    return http.post<{ ok?: boolean; path?: string }>(
+      `/api/ssh/connections/${encodeURIComponent(id)}/files/upload`,
+      formData
+    )
+  },
+
+  downloadUrl: (id: string, path: string) =>
+    `/api/ssh/connections/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(path)}`,
+
+  listConsoleConnections: (accountId: string, instanceId: string, region: string) =>
+    http.get<D.InstanceConsoleListDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/console-connections`,
+      { query: { region } }
+    ),
+
+  createConsoleConnection: (
+    accountId: string,
+    instanceId: string,
+    body: { region: string; sshPublicKey?: string }
+  ) =>
+    http.post<D.CreateConsoleConnectionResultDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/console-connections`,
+      body
+    ),
+
+  deleteConsoleConnection: (accountId: string, instanceId: string, connId: string, region: string) =>
+    http.del<{ ok?: boolean }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/console-connections/${encodeURIComponent(connId)}`,
+      { query: { region } }
+    ),
+
+  startVnc: (body: D.VncStartInput) =>
+    http.post<D.VncSessionTicketDTO>('/api/vnc/start', body)
+}
+
+/* ---------- Wave 3: 分钟级多粒度流量监控 ---------- */
+
+export const traffic = {
+  series: (query: {
+    accountId?: string
+    region?: string
+    instanceId?: string
+    granularity?: D.TrafficGranularity
+    window?: D.TrafficWindow
+  } = {}) =>
+    http.get<D.TrafficSeriesDTO>('/api/traffic/series', { query }),
+
+  summary: (query: {
+    accountId?: string
+    window?: D.TrafficSummaryWindow
+  } = {}) =>
+    http.get<D.TrafficSummaryDTO>('/api/traffic/summary', { query })
+}
+
+/* ---------- Wave 3: Telegram Bot 双向控制与每日播报 ---------- */
+
+export const tgbot = {
+  getConfig: () => http.get<D.TgBotConfigDTO>('/api/tgbot/config'),
+
+  updateConfig: (body: D.TgBotConfigUpdateInput) =>
+    http.put<{ config: D.TgBotConfigDTO }>('/api/tgbot/config', body),
+
+  test: () => http.post<D.TgBotTestResultDTO>('/api/tgbot/test'),
+
+  runDailyReport: () => http.post<D.TgBotDailyReportRunDTO>('/api/tgbot/daily-report/run')
+}
+
+/* ---------- Wave 3: AES-256-GCM 加密全量备份与 dry-run 恢复 ---------- */
+
+export const backup = {
+  exportEncrypted: (body: D.BackupExportInput) =>
+    http.post<D.BackupEnvelopeDTO>('/api/backup/export', body),
+
+  dryRunImport: (body: D.BackupDryRunInput) =>
+    http.post<D.BackupDryRunResultDTO>('/api/backup/import/dry-run', body),
+
+  importEncrypted: (body: D.BackupImportInput) =>
+    http.post<D.BackupImportResultDTO>('/api/backup/import', body)
+}

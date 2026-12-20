@@ -31,7 +31,36 @@ import {
   resolveDocumentTitle,
   resolveVisibleBreadcrumbTokens
 } from '@/lib/navigation'
-import { actionLabel, auditDetail } from '@/lib/audit'
+import { actionLabel, actorKindLabel, auditDetail } from '@/lib/audit'
+import {
+  BACKUP_MIN_PASSPHRASE_LEN,
+  BACKUP_RESTORE_PHRASE,
+  buildCloudShellUrl,
+  buildWsUrl,
+  computeFreeQuotaPercent,
+  evaluateBackupRestoreGate,
+  evaluatePassphraseStrength,
+  evaluateTerminalGate,
+  formatBackupFilename,
+  formatTrafficBps,
+  formatTrafficBytes,
+  formatTrafficTimestamp,
+  joinSftpPath,
+  normalizeSftpPath,
+  OCI_FREE_EGRESS_BYTES,
+  parentSftpPath,
+  parseBackupJsonText,
+  parseSshWsFrame,
+  parseTgChatIds,
+  recommendedGranularityForWindow,
+  serializeSshInputFrame,
+  serializeSshPingFrame,
+  serializeSshResizeFrame,
+  splitSftpBreadcrumbs,
+  validateSftpEntryName,
+  validateSshConnectionForm,
+  validateTgBotForm
+} from '@/lib/wave3'
 import { setLocale } from '@/i18n'
 import {
   formatTagSummary,
@@ -1011,6 +1040,234 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
       assert.notEqual(label, key, `en audit key ${key} must be translated`)
       assert.ok(!label.includes('_'), `en audit key ${key} must not contain raw underscore`)
     }
+
+    setLocale('zh-CN')
+  })
+})
+
+describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i18n', () => {
+  it('evaluates terminal master switch gate, SSH form validation, Cloud Shell URL, and WS frame codec', () => {
+    const locked = evaluateTerminalGate({ websshEnabled: false, activeSshSessions: 0, activeVncSessions: 0 }, 'zh-CN')
+    assert.equal(locked.enabled, false)
+    assert.equal(locked.locked, true)
+    assert.ok(locked.reason.includes('Tier 2'))
+
+    const unlocked = evaluateTerminalGate({ websshEnabled: true, activeSshSessions: 2, activeVncSessions: 1 }, 'en')
+    assert.equal(unlocked.enabled, true)
+    assert.equal(unlocked.locked, false)
+    assert.equal(unlocked.activeTotal, 3)
+
+    assert.equal(
+      buildWsUrl('/api/ssh/ws', { ticket: 'tk_123' }, { protocol: 'https:', host: 'example.com' }),
+      'wss://example.com/api/ssh/ws?ticket=tk_123'
+    )
+    assert.equal(
+      buildWsUrl('/api/vnc/ws', { ticket: 'vnc_456' }, { protocol: 'http:', host: '127.0.0.1:8080' }),
+      'ws://127.0.0.1:8080/api/vnc/ws?ticket=vnc_456'
+    )
+
+    assert.deepEqual(parseSshWsFrame('{"type":"ready","host":"192.0.2.10:22"}'), { type: 'ready', host: '192.0.2.10:22' })
+    assert.deepEqual(parseSshWsFrame('{"type":"output","data":"hello\\r\\n"}'), { type: 'output', data: 'hello\r\n' })
+    assert.deepEqual(parseSshWsFrame('{"type":"error","message":"auth failed"}'), { type: 'error', message: 'auth failed' })
+    assert.deepEqual(parseSshWsFrame('{"type":"closed"}'), { type: 'closed' })
+    assert.equal(parseSshWsFrame('invalid-json'), null)
+    assert.equal(parseSshWsFrame('{"type":"unknown"}'), null)
+
+    assert.deepEqual(JSON.parse(serializeSshInputFrame('ls -la\n')), { type: 'input', data: 'ls -la\n' })
+    assert.deepEqual(JSON.parse(serializeSshResizeFrame(120, 40)), { type: 'resize', cols: 120, rows: 40 })
+    assert.deepEqual(JSON.parse(serializeSshResizeFrame(2, 1)), { type: 'resize', cols: 10, rows: 4 })
+    assert.deepEqual(JSON.parse(serializeSshPingFrame()), { type: 'ping' })
+
+    assert.equal(
+      buildCloudShellUrl('ap-tokyo-1'),
+      'https://cloud.oracle.com/?region=ap-tokyo-1&cloudshell=true'
+    )
+
+    // SSH connection form validation
+    assert.ok(validateSshConnectionForm({
+      name: 'Demo', accountId: '', instanceId: '', host: '192.0.2.1', port: 22,
+      username: 'ubuntu', authType: 'key', secret: '', passphrase: ''
+    }, { isEdit: false, lang: 'zh-CN' }).length > 0)
+
+    assert.equal(validateSshConnectionForm({
+      name: 'Demo', accountId: '', instanceId: '', host: '192.0.2.1', port: 22,
+      username: 'ubuntu', authType: 'key', secret: '', passphrase: ''
+    }, { isEdit: true, hasExistingSecret: true, lang: 'zh-CN' }), '')
+  })
+
+  it('normalizes SFTP paths, blocks traversal above root, builds breadcrumbs, and validates entry names', () => {
+    assert.equal(normalizeSftpPath(''), '/')
+    assert.equal(normalizeSftpPath('///etc//nginx/./sites-enabled/../nginx.conf'), '/etc/nginx/nginx.conf')
+    assert.equal(normalizeSftpPath('/../../../../../etc/passwd'), '/etc/passwd')
+    assert.equal(joinSftpPath('/var/log/', 'syslog'), '/var/log/syslog')
+    assert.equal(joinSftpPath('/', 'root'), '/root')
+    assert.equal(parentSftpPath('/etc/nginx/nginx.conf'), '/etc/nginx')
+    assert.equal(parentSftpPath('/etc'), '/')
+    assert.equal(parentSftpPath('/'), '/')
+
+    assert.deepEqual(splitSftpBreadcrumbs('/etc/nginx/conf.d'), [
+      { label: '/', path: '/' },
+      { label: 'etc', path: '/etc' },
+      { label: 'nginx', path: '/etc/nginx' },
+      { label: 'conf.d', path: '/etc/nginx/conf.d' }
+    ])
+    assert.deepEqual(splitSftpBreadcrumbs('/'), [{ label: '/', path: '/' }])
+
+    assert.equal(validateSftpEntryName('app.conf', 'zh-CN'), '')
+    assert.ok(validateSftpEntryName('..', 'zh-CN').length > 0)
+    assert.ok(validateSftpEntryName('bad/name', 'en').length > 0)
+  })
+
+  it('handles traffic granularity recommendations, bytes/bps formatting, and 10TB free quota calculation', () => {
+    assert.equal(recommendedGranularityForWindow('1h'), '1m')
+    assert.equal(recommendedGranularityForWindow('6h'), '5m')
+    assert.equal(recommendedGranularityForWindow('24h'), '1h')
+    assert.equal(recommendedGranularityForWindow('7d'), '1h')
+    assert.equal(recommendedGranularityForWindow('30d'), '1d')
+
+    assert.equal(formatTrafficBytes(0), '0 B')
+    assert.equal(formatTrafficBytes(1024 ** 3), '1 GB')
+    assert.equal(formatTrafficBytes(OCI_FREE_EGRESS_BYTES), '10 TB')
+    assert.equal(formatTrafficBps(0), '0 bps')
+    assert.equal(formatTrafficBps(12_500_000), '12.5 Mbps')
+
+    assert.equal(computeFreeQuotaPercent(0), 0)
+    assert.equal(computeFreeQuotaPercent(OCI_FREE_EGRESS_BYTES / 2), 50)
+    assert.equal(computeFreeQuotaPercent(OCI_FREE_EGRESS_BYTES * 2), 100)
+
+    assert.match(formatTrafficTimestamp('2026-12-21T08:30:00Z', '1d'), /^\d{2}-\d{2}$/)
+    assert.match(formatTrafficTimestamp('2026-12-21T08:30:00Z', '1m'), /^\d{2}-\d{2} \d{2}:\d{2}$/)
+  })
+
+  it('validates Telegram Bot form modes, HTTPS webhook URL, daily report hour, and chatIds chips', () => {
+    assert.deepEqual(parseTgChatIds('123456789, -1001987654321\n123456789'), ['123456789', '-1001987654321'])
+    assert.equal(validateChatIdToken('-1001987654321'), true)
+    assert.equal(validateChatIdToken('not_a_chat_id'), false)
+
+    // Missing token when enabling without stored token
+    assert.ok(validateTgBotForm({
+      enabled: true, mode: 'polling', botToken: '', webhookUrl: '', webhookSecret: '',
+      chatIdsText: '123456789', proxyId: '', dailyReportEnabled: false,
+      dailyReportHour: 9, dailyReportTimezone: 'Asia/Shanghai'
+    }, { hasExistingToken: false, lang: 'zh-CN' }).length > 0)
+
+    // Missing chatIds when enabling
+    assert.ok(validateTgBotForm({
+      enabled: true, mode: 'polling', botToken: 'demo_token_placeholder', webhookUrl: '', webhookSecret: '',
+      chatIdsText: '', proxyId: '', dailyReportEnabled: false,
+      dailyReportHour: 9, dailyReportTimezone: 'Asia/Shanghai'
+    }, { hasExistingToken: false, lang: 'zh-CN' }).length > 0)
+
+    // Non-HTTPS webhook rejected
+    assert.ok(validateTgBotForm({
+      enabled: true, mode: 'webhook', botToken: '', webhookUrl: 'http://example.com/hook', webhookSecret: '',
+      chatIdsText: '123456789', proxyId: '', dailyReportEnabled: false,
+      dailyReportHour: 9, dailyReportTimezone: 'Asia/Shanghai'
+    }, { hasExistingToken: true, lang: 'en' }).includes('https://'))
+
+    // Valid polling config with daily report
+    assert.equal(validateTgBotForm({
+      enabled: true, mode: 'polling', botToken: '', webhookUrl: '', webhookSecret: '',
+      chatIdsText: '123456789,-1001987654321', proxyId: '', dailyReportEnabled: true,
+      dailyReportHour: 20, dailyReportTimezone: 'Asia/Shanghai'
+    }, { hasExistingToken: true, lang: 'zh-CN' }), '')
+
+    // Invalid daily report hour rejected
+    assert.ok(validateTgBotForm({
+      enabled: false, mode: 'polling', botToken: '', webhookUrl: '', webhookSecret: '',
+      chatIdsText: '', proxyId: '', dailyReportEnabled: true,
+      dailyReportHour: 25, dailyReportTimezone: 'Asia/Shanghai'
+    }, { hasExistingToken: false, lang: 'zh-CN' }).length > 0)
+  })
+
+  it('enforces >=12 char backup passphrase and strict two-phase dry-run -> RESTORE gate', () => {
+    assert.equal(BACKUP_MIN_PASSPHRASE_LEN, 12)
+    assert.equal(evaluatePassphraseStrength('short123').valid, false)
+    assert.equal(evaluatePassphraseStrength('short123').level, 'too-short')
+
+    const strong = evaluatePassphraseStrength('DemoBackup#2026!Safe')
+    assert.equal(strong.valid, true)
+    assert.equal(strong.level, 'strong')
+    assert.equal(strong.score, 4)
+
+    assert.equal(formatBackupFilename(new Date(2026, 11, 21)), 'cf-oci-backup-2026-12-21.enc.json')
+    assert.equal(parseBackupJsonText('{"version":"1"}').ok, true)
+    assert.equal(parseBackupJsonText('[1,2,3]').ok, false)
+    assert.equal(parseBackupJsonText('{bad').ok, false)
+
+    // Blocked before dry-run
+    assert.equal(evaluateBackupRestoreGate({
+      dryRun: null, mode: 'merge', acknowledged: true, confirmPhrase: BACKUP_RESTORE_PHRASE, lang: 'zh-CN'
+    }).allowed, false)
+
+    const okDryRun = {
+      ok: true,
+      version: '1',
+      exportedAt: '2026-12-21T00:00:00Z',
+      mode: 'merge' as const,
+      counts: { accounts: 2, ssh_connections: 3 },
+      conflicts: [],
+      warnings: []
+    }
+
+    // Blocked when mode mismatches dry-run
+    assert.equal(evaluateBackupRestoreGate({
+      dryRun: okDryRun, mode: 'replace', acknowledged: true, confirmPhrase: BACKUP_RESTORE_PHRASE, lang: 'zh-CN'
+    }).allowed, false)
+
+    // Blocked when RESTORE phrase mismatches
+    assert.equal(evaluateBackupRestoreGate({
+      dryRun: okDryRun, mode: 'merge', acknowledged: true, confirmPhrase: 'restore', lang: 'zh-CN'
+    }).allowed, false)
+
+    // Blocked when checkbox unacknowledged
+    assert.equal(evaluateBackupRestoreGate({
+      dryRun: okDryRun, mode: 'merge', acknowledged: false, confirmPhrase: BACKUP_RESTORE_PHRASE, lang: 'zh-CN'
+    }).allowed, false)
+
+    // Allowed when all two-phase gates satisfied
+    assert.equal(evaluateBackupRestoreGate({
+      dryRun: okDryRun, mode: 'merge', acknowledged: true, confirmPhrase: BACKUP_RESTORE_PHRASE, lang: 'en'
+    }).allowed, true)
+  })
+
+  it('translates all Wave 3 audit action keys and actor_kind=tgbot in zh-CN and en', async () => {
+    const wave3AuditKeys = [
+      'terminal_config_update',
+      'ssh_conn_create',
+      'ssh_conn_update',
+      'ssh_conn_delete',
+      'ssh_session_open',
+      'sftp_write',
+      'sftp_mkdir',
+      'sftp_rename',
+      'sftp_delete',
+      'sftp_upload',
+      'vnc_console_create',
+      'vnc_console_delete',
+      'vnc_session_open',
+      'tgbot_config_update',
+      'tgbot_daily_report',
+      'backup_export',
+      'backup_import'
+    ]
+
+    setLocale('zh-CN')
+    for (const key of wave3AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `zh-CN Wave 3 audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `zh-CN Wave 3 audit key ${key} must not leak raw underscore`)
+    }
+    assert.equal(actorKindLabel('tgbot'), 'Telegram Bot')
+
+    setLocale('en')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    for (const key of wave3AuditKeys) {
+      const label = actionLabel(key)
+      assert.notEqual(label, key, `en Wave 3 audit key ${key} must be translated`)
+      assert.ok(!label.includes('_'), `en Wave 3 audit key ${key} must not leak raw underscore`)
+    }
+    assert.equal(actorKindLabel('tgbot'), 'Telegram Bot')
 
     setLocale('zh-CN')
   })

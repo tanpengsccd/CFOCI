@@ -112,8 +112,7 @@ export const SETTINGS_SECTIONS: NavLeafItem[] = [
     icon: 'tabler:database-export',
     labelZh: '备份与数据恢复',
     labelEn: 'Backup & Restore',
-    keywords: 'backup restore export import aes-gcm dry-run 备份 恢复 导出 导入 加密',
-    waveTag: 'W3'
+    keywords: 'backup restore export import aes-gcm dry-run 备份 恢复 导出 导入 加密'
   },
   {
     id: 'settings-audit',
@@ -227,8 +226,7 @@ export const NAV_TREE: NavNode[] = [
         icon: 'tabler:terminal-2',
         labelZh: 'WebSSH 与 noVNC',
         labelEn: 'WebSSH & noVNC',
-        keywords: 'webssh ssh sftp novnc console rescue 终端 救砖 控制台',
-        waveTag: 'W3'
+        keywords: 'webssh ssh sftp novnc console rescue 终端 救砖 控制台'
       },
       {
         id: 'jobs',
@@ -563,6 +561,32 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       icon: 'tabler:lock-password',
       to: { path: '/settings', query: { section: 'auth', focus: 'setting-password' } },
       settingId: 'setting-password'
+    },
+    {
+      id: 'setting:tgbot',
+      titleZh: 'Telegram Bot 双向指令与每日播报',
+      titleEn: 'Telegram Bot Commands & Daily Report',
+      groupZh: '设置项快捷定位',
+      groupEn: 'Settings Shortcuts',
+      pathZh: '系统设置 / 通知渠道与 TG Bot / Telegram Bot',
+      pathEn: 'System Settings / Notifications & TG Bot / Telegram Bot',
+      keywords: 'telegram bot polling webhook chat id daily report tgbot 机器人 日报',
+      icon: 'tabler:brand-telegram',
+      to: { path: '/settings', query: { section: 'notify', focus: 'setting-tgbot' } },
+      settingId: 'setting-tgbot'
+    },
+    {
+      id: 'setting:backup',
+      titleZh: 'AES-256-GCM 加密备份与 Dry-Run 恢复',
+      titleEn: 'AES-256-GCM Encrypted Backup & Dry-Run Restore',
+      groupZh: '设置项快捷定位',
+      groupEn: 'Settings Shortcuts',
+      pathZh: '系统设置 / 备份与数据恢复',
+      pathEn: 'System Settings / Backup & Restore',
+      keywords: 'backup restore export import aes-256-gcm dry-run passphrase 备份 恢复 加密 口令',
+      icon: 'tabler:database-export',
+      to: { path: '/settings', query: { section: 'backup', focus: 'setting-backup-export' } },
+      settingId: 'setting-backup-export'
     }
   ]
 
