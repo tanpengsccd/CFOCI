@@ -384,13 +384,13 @@ onMounted(() => {
       </article>
 
       <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-3.5">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-1.5">
           <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:plug-connected" width="15" height="15" class="shrink-0 text-primary" />
             <span class="truncate">Streamable /mcp</span>
           </span>
           <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-            {{ formatDisplayVersion(info?.version || state.version) || 'JSON-RPC 2.0' }}
+            {{ formatDisplayVersion(info?.version || state.version) || 'RPC 2.0' }}
           </span>
         </div>
         <div
