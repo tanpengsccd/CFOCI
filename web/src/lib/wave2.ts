@@ -263,8 +263,8 @@ export function validateIpRotateTaskForm(
   if (!draft.instanceId.trim()) {
     errors.push(isEn ? 'Please select a target instance.' : '请选择目标实例。')
   }
-  if (!Number.isFinite(draft.intervalSec) || draft.intervalSec < 30 || draft.intervalSec > 86400) {
-    errors.push(isEn ? 'Interval must be between 30 and 86400 seconds.' : '执行间隔需介于 30 到 86400 秒之间。')
+  if (!Number.isFinite(draft.intervalSec) || draft.intervalSec < 60 || draft.intervalSec > 86400) {
+    errors.push(isEn ? 'Interval must be between 60 and 86400 seconds (Cloudflare Workers Cron minimum granularity is 60s).' : '执行间隔需介于 60 到 86400 秒之间（Cloudflare Workers Cron 最小调度粒度为 60 秒）。')
   }
   if (!['ipv4', 'ipv6', 'reserved'].includes(draft.ipVersion)) {
     errors.push(isEn ? 'Invalid IP version selected.' : '无效的 IP 轮换类型。')
@@ -338,8 +338,8 @@ export function validateResizeTaskForm(
   if (!Number.isFinite(draft.targetMemoryGb) || draft.targetMemoryGb <= 0 || draft.targetMemoryGb > 1024) {
     errors.push(isEn ? 'Memory (GB) must be between 1 and 1024.' : '内存（GB）需在 1 到 1024 之间。')
   }
-  if (!Number.isFinite(draft.intervalSec) || draft.intervalSec < 30 || draft.intervalSec > 86400) {
-    errors.push(isEn ? 'Interval must be between 30 and 86400 seconds.' : '重试间隔需在 30 到 86400 秒之间。')
+  if (!Number.isFinite(draft.intervalSec) || draft.intervalSec < 60 || draft.intervalSec > 86400) {
+    errors.push(isEn ? 'Interval must be between 60 and 86400 seconds (Cloudflare Workers Cron minimum granularity is 60s).' : '重试间隔需在 60 到 86400 秒之间（Cloudflare Workers Cron 最小调度粒度为 60 秒）。')
   }
   if (draft.targetCount !== undefined && (!Number.isFinite(draft.targetCount) || draft.targetCount < 1 || draft.targetCount > 10)) {
     errors.push(isEn ? 'Target count must be between 1 and 10.' : '目标次数需在 1 到 10 之间。')

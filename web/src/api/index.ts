@@ -1,7 +1,6 @@
 /** 按业务域分组的后端接口。所有函数直接返回 DTO，转换交给 @/lib/adapt。 */
 import { http } from './http'
 import type * as D from './types'
-import { joinSftpPath } from '@/lib/wave3'
 
 export * from './http'
 export type * from './types'
@@ -62,9 +61,6 @@ export interface CreateAccountInput {
   privateKeyPem: string
   defaultRegion: string
   compartmentOcid?: string
-  proxyUrl?: string
-  /** 代理池里的代理，创建时就绑上 */
-  proxyId?: string
   skipCheck?: boolean
 }
 
@@ -136,16 +132,12 @@ export const accounts = {
 
   checkDraft: (draft: {
     tenancyOcid: string; userOcid: string; fingerprint: string
-    privateKeyPem: string; region: string; proxyUrl?: string
-    /** 由服务端解析代理地址，带密码的 URL 不经过前端 */
-    proxyId?: string
+    privateKeyPem: string; region: string
   }) => http.post<D.CheckResultDTO>('/api/accounts/check-draft', draft),
   /** 保存前对草稿凭据做权限自检，结果不落库 */
   checkDraftPermissions: (draft: {
     tenancyOcid: string; userOcid: string; fingerprint: string
-    privateKeyPem: string; region: string; proxyUrl?: string
-    /** 由服务端解析代理地址，带密码的 URL 不经过前端 */
-    proxyId?: string
+    privateKeyPem: string; region: string
   }) =>
     http.post<{ report: D.PermReportDTO }>('/api/accounts/check-draft/permissions', draft)
 }
@@ -627,30 +619,6 @@ export const billing = {
     })
 }
 
-/* ---------- 代理池 ---------- */
-
-export const proxies = {
-  list: () => http.get<D.ProxyListDTO>('/api/proxies'),
-
-  /** dryRun 为真时只解析不落库，用于导入前预览 */
-  import: (text: string, dryRun = false) =>
-    http.post<D.ProxyImportResultDTO>('/api/proxies/import', { text, dryRun }),
-
-  update: (id: string, patch: { label?: string; enabled?: boolean; password?: string }) =>
-    http.patch<{ proxy: D.ProxyDTO }>(`/api/proxies/${id}`, patch),
-
-  remove: (id: string) => http.del<{ ok: boolean }>(`/api/proxies/${id}`),
-
-  /** proxyId 为空串表示解绑，回到本机直连 */
-  bind: (accountId: string, proxyId: string) =>
-    http.post<{ ok: boolean }>('/api/proxies/bind', { accountId, proxyId }),
-
-  /** 不传 id 时检测全部 */
-  check: (id?: string) =>
-    http.post<{ results: D.ProxyCheckRowDTO[] }>(
-      id ? `/api/proxies/${id}/check` : '/api/proxies/check')
-}
-
 /* ---------- 身份域密码策略 ---------- */
 
 export const passwordPolicy = {
@@ -802,79 +770,9 @@ export const iam = {
     )
 }
 
-/* ---------- Wave 3: WebSSH / SFTP / noVNC 终端 ---------- */
+/* ---------- Cloud Shell 与 OCI 实例控制台连接 ---------- */
 
 export const terminal = {
-  status: () => http.get<D.TerminalStatusDTO>('/api/terminal/status'),
-
-  updateConfig: (body: D.TerminalConfigInput) =>
-    http.put<D.TerminalStatusDTO>('/api/terminal/config', body),
-
-  listConnections: () =>
-    http.get<{ items: D.SshConnectionDTO[] }>('/api/ssh/connections'),
-
-  createConnection: (body: D.SshConnectionInput) =>
-    http.post<{ item: D.SshConnectionDTO }>('/api/ssh/connections', body)
-      .then(res => res.item),
-
-  updateConnection: (id: string, body: D.SshConnectionInput) =>
-    http.put<{ item: D.SshConnectionDTO }>(`/api/ssh/connections/${encodeURIComponent(id)}`, body)
-      .then(res => res.item),
-
-  deleteConnection: (id: string) =>
-    http.del<{ ok: boolean }>(`/api/ssh/connections/${encodeURIComponent(id)}`),
-
-  reorderConnections: (ids: string[]) =>
-    http.post<{ ids: string[] }>('/api/ssh/connections/reorder', { ids }),
-
-  openSshSession: (id: string) =>
-    http.post<D.SshSessionTicketDTO>(`/api/ssh/connections/${encodeURIComponent(id)}/session`),
-
-  listFiles: (id: string, path = '/') =>
-    http.get<D.SftpListDTO>(`/api/ssh/connections/${encodeURIComponent(id)}/files`, {
-      query: { path }
-    }),
-
-  viewFile: (id: string, path: string) =>
-    http.get<D.SftpFileViewDTO>(`/api/ssh/connections/${encodeURIComponent(id)}/files/view`, {
-      query: { path }
-    }),
-
-  writeFile: (id: string, path: string, content: string) =>
-    http.put<{ ok?: boolean; path?: string }>(`/api/ssh/connections/${encodeURIComponent(id)}/files/write`, {
-      path,
-      content
-    }),
-
-  mkdir: (id: string, path: string) =>
-    http.post<{ ok?: boolean; path?: string }>(`/api/ssh/connections/${encodeURIComponent(id)}/files/mkdir`, {
-      path
-    }),
-
-  renameFile: (id: string, oldPath: string, newPath: string) =>
-    http.post<{ ok?: boolean }>(`/api/ssh/connections/${encodeURIComponent(id)}/files/rename`, {
-      oldPath,
-      newPath
-    }),
-
-  deleteFile: (id: string, path: string) =>
-    http.del<{ ok?: boolean }>(`/api/ssh/connections/${encodeURIComponent(id)}/files`, {
-      query: { path }
-    }),
-
-  uploadFile: (id: string, dirPath: string, file: File) => {
-    const formData = new FormData()
-    formData.append('path', joinSftpPath(dirPath, file.name))
-    formData.append('file', file)
-    return http.post<{ ok?: boolean; path?: string; size?: number }>(
-      `/api/ssh/connections/${encodeURIComponent(id)}/files/upload`,
-      formData
-    )
-  },
-
-  downloadUrl: (id: string, path: string) =>
-    `/api/ssh/connections/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(path)}`,
-
   listConsoleConnections: (accountId: string, instanceId: string, region: string) =>
     http.get<D.InstanceConsoleListDTO>(
       `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/console-connections`,
@@ -895,10 +793,7 @@ export const terminal = {
     http.del<{ ok?: boolean }>(
       `/api/accounts/${encodeURIComponent(accountId)}/instances/${encodeURIComponent(instanceId)}/console-connections/${encodeURIComponent(connId)}`,
       { query: { region } }
-    ),
-
-  startVnc: (body: D.VncStartInput) =>
-    http.post<D.VncSessionTicketDTO>('/api/vnc/start', body)
+    )
 }
 
 /* ---------- Wave 3: 分钟级多粒度流量监控 ---------- */
@@ -920,13 +815,16 @@ export const traffic = {
     http.get<D.TrafficSummaryDTO>('/api/traffic/summary', { query })
 }
 
-/* ---------- Wave 3: Telegram Bot 双向控制与每日播报 ---------- */
+/* ---------- Wave 3: Telegram Bot 双向控制与每日播报（Workers Webhook 原生模式） ---------- */
 
 export const tgbot = {
   getConfig: () => http.get<D.TgBotConfigDTO>('/api/tgbot/config'),
 
   updateConfig: (body: D.TgBotConfigUpdateInput) =>
     http.put<{ config: D.TgBotConfigDTO }>('/api/tgbot/config', body),
+
+  registerWebhook: (body?: { webhookUrl?: string }) =>
+    http.post<D.TgBotRegisterWebhookResultDTO>('/api/tgbot/register-webhook', body ?? {}),
 
   test: () => http.post<D.TgBotTestResultDTO>('/api/tgbot/test'),
 

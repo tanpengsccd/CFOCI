@@ -77,8 +77,8 @@ const sectionMeta = computed(() => {
     backup: {
       title: isEn.value ? 'Backup & Data Restore' : '备份与数据恢复',
       sub: isEn.value
-        ? 'Passphrase-encrypted full export (Argon2id + AES-256-GCM) and dry-run verified transactional restore.'
-        : '支持导出口令 Argon2id + AES-256-GCM 全量加密备份（绝不裸导私钥）与 dry-run 差异预检恢复。'
+        ? 'Passphrase-encrypted full export (PBKDF2-SHA256 + AES-256-GCM) and dry-run verified transactional restore.'
+        : '支持导出口令 PBKDF2-SHA256 + AES-256-GCM 全量加密备份（绝不裸导私钥）与 dry-run 差异预检恢复。'
     },
     audit: {
       title: isEn.value ? 'Audit Logs' : '审计日志',
@@ -201,9 +201,8 @@ const displayVersion = computed(() => formatDisplayVersion(state.version))
 
 const aboutItems = computed(() => [
   { k: t.settingsPage.kVersion, v: displayVersion.value || (isEn.value ? 'Self-Hosted' : '自托管发行版'), mono: Boolean(displayVersion.value) },
-  { k: t.settingsPage.kHome, v: 'github.com/jsongmax/oci-core', href: 'https://github.com/jsongmax/oci-core', mono: true },
-  { k: t.settingsPage.kFrontend, v: 'Vue 3 + Tailwind CSS v4 (CFSMX Emerald)' },
-  { k: t.settingsPage.kDb, v: 'SQLite (WAL)', mono: true },
+  { k: isEn.value ? 'Tech Stack' : '技术栈', v: 'Cloudflare Workers + D1 + Vue 3 (Emerald)' },
+  { k: t.settingsPage.kDb, v: 'Cloudflare D1', mono: true },
   { k: t.settingsPage.kSync, v: t.settingsPage.vSync(state.options.syncIntervalMinutes) },
   {
     k: t.settingsPage.kCheck,
@@ -988,9 +987,28 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
               @action="clearAuditFilters"
             />
             <template v-else>
-              <div class="table-scroll">
+              <ul class="m-0 list-none divide-y divide-border p-0 sm:hidden">
+                <li v-for="r in audit" :key="r.id" class="space-y-2 px-4 py-3 text-xs [overflow-wrap:anywhere]">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <strong class="text-sm">{{ actionLabel(r.action) }}</strong>
+                    <span v-if="r.actorKind" class="rounded-md bg-muted px-2 py-1 text-muted-foreground">{{ actorKindLabel(r.actorKind) }}</span>
+                    <span
+                      class="ml-auto rounded-md px-2 py-1 font-semibold"
+                      :class="r.result === 'ok' ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-800 dark:text-rose-200'"
+                    >{{ r.result === 'ok' ? t.settingsPage.ok : t.settingsPage.failed }}</span>
+                  </div>
+                  <div class="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+                    <time :datetime="r.createdAt" class="tabular-nums">{{ auditTime(r.createdAt) }}</time>
+                    <span v-if="r.accountId">{{ codeOf(r.accountId) }}</span>
+                    <MaskedText v-if="r.ip" :value="r.ip" kind="ip" />
+                  </div>
+                  <div v-if="r.target">{{ auditTarget(r.target) }}</div>
+                  <div class="leading-5 text-muted-foreground">{{ auditDetail(r.detail) }}</div>
+                </li>
+              </ul>
+              <div class="hidden max-h-[65vh] overflow-auto sm:block">
                 <div class="table-scroll__inner" style="min-width: 860px">
-                  <div class="head cols-audit">
+                  <div class="head cols-audit sticky top-0 z-10">
                     <span>{{ t.settingsPage.colTime }}</span>
                     <span>{{ t.settingsPage.colAction }}</span>
                     <span>{{ t.settingsPage.colAccount }}</span>

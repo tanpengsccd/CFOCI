@@ -224,9 +224,9 @@ export const NAV_TREE: NavNode[] = [
         path: '/terminal',
         routeName: 'terminal',
         icon: 'tabler:terminal-2',
-        labelZh: 'WebSSH 与 noVNC',
-        labelEn: 'WebSSH & noVNC',
-        keywords: 'webssh ssh sftp novnc console rescue 终端 救砖 控制台'
+        labelZh: 'Cloud Shell 与救砖',
+        labelEn: 'Cloud Shell & Console',
+        keywords: 'cloud shell console connection serial vnc ssh rescue 救砖 控制台 串行'
       },
       {
         id: 'jobs',
@@ -257,15 +257,6 @@ export const NAV_TREE: NavNode[] = [
         labelEn: 'OCI Accounts & IAM',
         keywords: 'accounts tenancy iam permissions nlb monitoring identity_domains 账号 租户 权限',
         badgeKey: 'accounts'
-      },
-      {
-        id: 'proxies',
-        path: '/proxies',
-        routeName: 'proxies',
-        icon: 'tabler:route-2',
-        labelZh: '代理池管理',
-        labelEn: 'Proxy Pool',
-        keywords: 'proxy socks5 http egress isolation 代理 出口 隔离'
       },
       {
         id: 'billing',
@@ -576,26 +567,26 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
     },
     {
       id: 'setting:tgbot',
-      titleZh: 'Telegram Bot 双向指令与每日播报',
-      titleEn: 'Telegram Bot Commands & Daily Report',
+      titleZh: 'Telegram Bot Webhook 双向指令与每日播报',
+      titleEn: 'Telegram Bot Webhook Commands & Daily Report',
       groupZh: '设置项快捷定位',
       groupEn: 'Settings Shortcuts',
       pathZh: '系统设置 / 通知渠道与 TG Bot / Telegram Bot',
       pathEn: 'System Settings / Notifications & TG Bot / Telegram Bot',
-      keywords: 'telegram bot polling webhook chat id daily report tgbot 机器人 日报',
+      keywords: 'telegram bot webhook secret register chat id daily report tgbot 机器人 日报',
       icon: 'tabler:brand-telegram',
       to: { path: '/settings', query: { section: 'notify', focus: 'setting-tgbot' } },
       settingId: 'setting-tgbot'
     },
     {
       id: 'setting:backup',
-      titleZh: 'AES-256-GCM 加密备份与 Dry-Run 恢复',
-      titleEn: 'AES-256-GCM Encrypted Backup & Dry-Run Restore',
+      titleZh: 'PBKDF2-SHA256 + AES-256-GCM 加密备份与 Dry-Run 恢复',
+      titleEn: 'PBKDF2-SHA256 + AES-256-GCM Backup & Dry-Run Restore',
       groupZh: '设置项快捷定位',
       groupEn: 'Settings Shortcuts',
       pathZh: '系统设置 / 备份与数据恢复',
       pathEn: 'System Settings / Backup & Restore',
-      keywords: 'backup restore export import aes-256-gcm dry-run passphrase 备份 恢复 加密 口令',
+      keywords: 'backup restore export import pbkdf2 aes-256-gcm dry-run passphrase 备份 恢复 加密 口令',
       icon: 'tabler:database-export',
       to: { path: '/settings', query: { section: 'backup', focus: 'setting-backup-export' } },
       settingId: 'setting-backup-export'

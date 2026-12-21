@@ -231,15 +231,18 @@ test.describe.serial('CF-OCI Wave 6 E2E Smoke Suite', () => {
     guard.assertClean('command-palette')
   })
 
-  test('4. TG Bot 未配 Token 强依赖锁定（fieldset[disabled][inert]）与 Passkey 裸 IP 折叠门禁', async ({ page }) => {
+  test('4. TG Bot Webhook 强依赖锁定（含注册 Webhook 的 fieldset[disabled][inert]）与 Passkey 裸 IP 折叠门禁', async ({ page }) => {
     const guard = attachTelemetryGuard(page)
     await page.setViewportSize({ width: 1440, height: 900 })
     await ensureSignedIn(page)
 
-    // 检查 TG Bot 未配 Token 时启用交互控制与日报区块存在真实 fieldset[disabled][inert]
+    // 检查 TG Bot 仅暴露 Workers 原生 Webhook 模式（无 Long-Polling 开关），且未配 Token 时启用交互控制、注册 Webhook 与日报区块均存在真实 fieldset[disabled][inert]
     await page.goto('/#/settings?section=notify', { waitUntil: 'domcontentloaded' })
     const tgSection = page.locator('[data-setting-id="setting-tgbot"]')
     await expect(tgSection).toBeVisible()
+    await expect(tgSection).not.toContainText('Long-Polling')
+    await expect(tgSection.locator('#tg-webhook-url')).toHaveValue(/\/api\/tgbot\/webhook$/)
+    await expect(tgSection.locator('[data-tgbot-register-guard]')).toBeVisible()
     const lockedFieldsets = tgSection.locator('[data-locked="true"] fieldset[disabled][inert]')
     await expect(lockedFieldsets.first()).toBeVisible()
 
@@ -259,8 +262,8 @@ test.describe.serial('CF-OCI Wave 6 E2E Smoke Suite', () => {
       }
       return { fieldsetCount: fieldsets.length, inspected, focusedCount }
     })
-    expect(focusCheck.fieldsetCount).toBeGreaterThanOrEqual(2)
-    expect(focusCheck.inspected).toBeGreaterThanOrEqual(2)
+    expect(focusCheck.fieldsetCount).toBeGreaterThanOrEqual(3)
+    expect(focusCheck.inspected).toBeGreaterThanOrEqual(3)
     expect(focusCheck.focusedCount).toBe(0)
 
     // 检查 Passkey 在 127.0.0.1 裸 IP 下的折叠门禁锁定（阻止展开）
@@ -274,64 +277,54 @@ test.describe.serial('CF-OCI Wave 6 E2E Smoke Suite', () => {
     await passkeyTrigger.click({ force: true })
     await expect(passkeyTrigger).toHaveAttribute('aria-expanded', 'false')
 
-    guard.assertClean('tgbot-lock-and-passkey-gate')
+    guard.assertClean('tgbot-webhook-lock-and-passkey-gate')
   })
 
-  test('5. SSH 新建表单安全模板复用顶部提示条、一键「恢复默认空白」与零敏感字段持久化', async ({ page }) => {
+  test('5. Cloud Shell 与控制台救砖页 + Hunt / IpRotate 安全模板复用与一键重置', async ({ page }) => {
     const guard = attachTelemetryGuard(page)
     await page.setViewportSize({ width: 1440, height: 900 })
     await ensureSignedIn(page)
 
+    // 5a. 验证 Cloud Shell 与控制台救砖页（0 账号时展示清晰空态引导 + 控制台操作区真实 LockedControlGuard）
     await page.goto('/#/terminal', { waitUntil: 'domcontentloaded' })
-    await page.evaluate(() => localStorage.removeItem('cfoci_tpl_v1:ssh_connection'))
+    await expect(page.locator('h1.page-title')).toContainText(/Cloud Shell/, { timeout: 10_000 })
+    const lockedConsole = page.locator('.page [data-locked="true"] fieldset[disabled][inert]').first()
+    await expect(lockedConsole).toBeVisible()
 
-    // 打开新建 SSH 档案抽屉并创建一条包含密码的档案
-    const newBtn = page.locator('section.card button', { hasText: /新建|New/ }).first()
-    await expect(newBtn).toBeVisible()
-    await newBtn.click()
+    // 5b. 验证 Hunt / CreateInstanceDrawer 安全模板复用顶部提示条、60s Cron 下限与一键「恢复默认空白」
+    await page.goto('/#/hunt', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.page')).toContainText(/60/)
 
-    await expect(page.locator('#ssh-name')).toBeVisible()
-    await expect(page.locator('[data-template-banner]')).toHaveCount(0)
+    await page.evaluate(() => {
+      localStorage.setItem('cfoci_tpl_v1:create_instance', JSON.stringify({
+        v: 1,
+        savedAt: Date.now(),
+        data: {
+          shape: 'VM.Standard.A1.Flex',
+          ocpu: 2,
+          memGb: 12,
+          bootGb: 60,
+          huntIntervalSeconds: 30,
+          sshKey: 'should-be-scrubbed',
+          cloudInit: 'should-be-scrubbed'
+        }
+      }))
+    })
 
-    const secretPass = 'DemoSshSecret#9876'
-    await page.locator('#ssh-name').fill('smoke-ssh-profile')
-    await page.locator('#ssh-host').fill('198.51.100.10')
-    await page.locator('#ssh-port').fill('2222')
-    await page.locator('#ssh-user').fill('opc')
-    // 切换为密码登录
-    await page.locator('[role="radio"]', { hasText: /密码|Password/ }).click()
-    await page.locator('#ssh-password').fill(secretPass)
-    await page.locator('form button[type="submit"]').click()
+    // 打开「新建任务」抽屉，验证顶部安全模板提示条与一键重置
+    const newHuntBtn = page.locator('header.page-head button.btn--primary').first()
+    await expect(newHuntBtn).toBeVisible()
+    await newHuntBtn.click()
 
-    // 等待抽屉关闭并检查 localStorage 模板已保存且零敏感字段
-    await expect(page.locator('#ssh-name')).toHaveCount(0)
-    const storedRaw = await page.evaluate(() => localStorage.getItem('cfoci_tpl_v1:ssh_connection'))
-    expect(storedRaw).toBeTruthy()
-    expect(storedRaw!).not.toContain(secretPass)
-    expect(storedRaw!).not.toContain('smoke-ssh-profile')
-    expect(storedRaw!).not.toContain('198.51.100.10')
-    expect(storedRaw!).not.toContain('"secret"')
-    expect(storedRaw!).not.toContain('"passphrase"')
-
-    // 再次打开新建 SSH 档案抽屉：验证顶部安全模板提示条 + 名称/主机/密码清空 + 通用参数复用
-    await newBtn.click()
     await expect(page.locator('[data-template-banner]')).toBeVisible()
-    await expect(page.locator('#ssh-name')).toHaveValue('')
-    await expect(page.locator('#ssh-host')).toHaveValue('')
-    await expect(page.locator('#ssh-port')).toHaveValue('2222')
-    await expect(page.locator('#ssh-user')).toHaveValue('opc')
-    await expect(page.locator('#ssh-password')).toHaveValue('')
-
-    // 点击一键「恢复默认空白」
     await page.locator('[data-template-reset]').click()
     await expect(page.locator('[data-template-banner]')).toHaveCount(0)
-    await expect(page.locator('#ssh-port')).toHaveValue('22')
-    await expect(page.locator('#ssh-user')).toHaveValue('ubuntu')
-    const afterReset = await page.evaluate(() => localStorage.getItem('cfoci_tpl_v1:ssh_connection'))
+
+    const afterReset = await page.evaluate(() => localStorage.getItem('cfoci_tpl_v1:create_instance'))
     expect(afterReset).toBeNull()
 
     await page.keyboard.press('Escape')
-    guard.assertClean('ssh-form-template-reuse')
+    guard.assertClean('cloudshell-and-form-template-reuse')
   })
 
   test('6. /api-mcp 页面正常加载且 KPI 卡片零报错', async ({ page }) => {
@@ -349,6 +342,77 @@ test.describe.serial('CF-OCI Wave 6 E2E Smoke Suite', () => {
     await expect(page.locator('.page')).toContainText('Streamable HTTP /mcp')
     await expect(page.locator('.page')).toContainText('OAuth 2.1 PKCE S256')
 
+    const trigger = page.locator('header button.btn--primary').first()
+    const drawer = page.locator('aside[role="dialog"]')
+    await trigger.click()
+    await page.locator('#token-name').fill('demo-read')
+    await drawer.locator('[type="submit"]').click()
+    await expect(page.locator('#issue-password')).toBeFocused()
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+
+    for (const name of ['demo-inline', 'demo-session']) {
+      await trigger.click()
+      await page.locator('#token-name').fill(name)
+      await drawer.locator('[type="submit"]').click()
+      await expect(page.locator('#issue-review')).toContainText(name)
+      if (name === 'demo-inline') {
+        await drawer.locator('footer [type="button"]').click()
+        await expect(page.locator('#token-name')).toHaveValue(name)
+        await drawer.locator('[type="submit"]').click()
+        await page.locator('#issue-password').fill(ADMIN_PASS)
+      } else {
+        await expect(page.locator('#issue-password')).toHaveCount(0)
+      }
+      const issued = page.waitForResponse(r => r.url().endsWith('/api/tokens') && r.request().method() === 'POST')
+      await drawer.locator('[type="submit"]').click()
+      expect((await issued).status()).toBe(201)
+      await expect(drawer).toHaveCount(0)
+      await expect(page.locator('code.select-all')).toBeVisible()
+    }
+
     guard.assertClean('api-mcp-page')
+  })
+
+  test('7. 窄屏 Webhook 与审计摘要、桌面长列表吸顶', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await ensureSignedIn(page)
+    await page.route('**/api/audit?*', route => route.fulfill({ json: {
+      entries: Array.from({ length: 35 }, (_, id) => ({
+        id: id + 1, action: 'login', actorKind: 'session', result: 'ok',
+        detail: 'demo'.repeat(20), createdAt: new Date().toISOString()
+      })), hasMore: false
+    } }))
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+      await page.goto('/#/settings?section=notify')
+      const register = page.locator('[data-tgbot-register-guard] fieldset button')
+      await expect(register).toBeVisible()
+      expect(await register.evaluate(el => el.getBoundingClientRect().top >= el.previousElementSibling!.getBoundingClientRect().bottom)).toBe(true)
+      for (const selector of ['[data-theme-toggle]', '.top__avatar']) {
+        const target = page.locator(selector)
+        await expect(target).toBeVisible()
+        expect(await target.evaluate(el => {
+          const rect = el.getBoundingClientRect()
+          return [-21, 21].every(dx => [-21, 21].every(dy =>
+            el.contains(document.elementFromPoint(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy))))
+        })).toBe(true)
+      }
+      await page.goto('/#/settings?section=audit')
+      await expect(page.locator('li time[datetime]')).toHaveCount(35)
+      await expect(page.locator('.cols-audit.head')).toBeHidden()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const header = page.locator('.cols-audit.head')
+    await expect(header).toBeVisible()
+    const scroll = header.locator('xpath=../..')
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+    expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expect.poll(() => header.evaluate(el =>
+      Math.abs(el.getBoundingClientRect().top - el.parentElement!.parentElement!.getBoundingClientRect().top)
+    )).toBeLessThan(2)
+    guard.assertClean('responsive-settings')
   })
 })

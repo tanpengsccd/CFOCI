@@ -848,13 +848,13 @@ async function submitTask() {
               <div class="field">
                 <div class="flex items-center gap-1.5">
                   <label for="rot-interval">{{ isEn ? 'Interval (sec)' : '轮换间隔（秒）' }}</label>
-                  <FieldHelpTip :text="isEn ? 'Minimum 30s. Avoid aggressive intervals to prevent OCI 429 throttling.' : '最小 30 秒，建议 ≥ 120 秒降低 OCI 429 限流风险。'" />
+                  <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s. Recommended >=120s to avoid OCI 429 throttling.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒，建议 ≥ 120 秒降低 OCI 429 限流风险。'" />
                 </div>
                 <input
                   id="rot-interval"
                   v-model.number="form.intervalSec"
                   type="number"
-                  min="30"
+                  min="60"
                   max="86400"
                   class="input mono w-full tabular-nums"
                 >
@@ -889,7 +889,7 @@ async function submitTask() {
                 v-model="form.cidrRaw"
                 :validate="validateCidrToken"
                 :label="isEn ? 'Target CIDRs' : '目标 CIDR'"
-                :placeholder="isEn ? 'e.g. 129.146.0.0/16, 132.145.0.0/16' : '输入目标 CIDR，如 129.146.0.0/16'"
+                :placeholder="isEn ? 'e.g. 192.0.2.0/24, 203.0.113.0/24' : '输入目标 CIDR，如 192.0.2.0/24'"
               />
 
               <p v-if="ociCidrsError" class="m-0 text-xs text-rose-700 dark:text-rose-300">{{ ociCidrsError }}</p>

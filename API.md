@@ -4,9 +4,11 @@
 
 CF-OCI 提供面向脚本、自动化平台、uTools 桌面插件与第三方集成的 **REST API v1（`/api/v1/*`）** 以及实时生成的 **OpenAPI 3.1 规范（`/api/v1/openapi.json`）**，并与无状态 Streamable HTTP `/mcp`（详见 [AI & MCP 接入指南](docs/AI-MCP.md)）共用同一套细粒度令牌与安全护栏体系。
 
-> 本文档示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、`198.51.100.x` 与 `cfoci_demo_token_placeholder`。
+> 本文档示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、`198.51.100.x` 与 `demo_token_placeholder`。
 
 ---
+
+v2 在 Cloudflare 和 Docker 中共用 [REST 路由表](worker/src/apiv1/routes.ts)。使用站点根地址拼接路径。`GET /api/health` 用于探活，`GET /api/v1/me` 用于验证令牌。未知 API 返回 JSON 404。
 
 ## 1. 认证方式、令牌类型与作用域
 
@@ -15,13 +17,13 @@ CF-OCI 提供面向脚本、自动化平台、uTools 桌面插件与第三方集
 所有受保护的 `/api/v1/*` 端点同时接受以下任一请求头：
 
 ```http
-Authorization: Bearer cfoci_demo_token_placeholder
+Authorization: Bearer demo_token_placeholder
 ```
 
 或：
 
 ```http
-X-API-Key: cfoci_demo_token_placeholder
+X-API-Key: demo_token_placeholder
 ```
 
 ### 1.2 令牌前缀规范
@@ -59,7 +61,7 @@ X-API-Key: cfoci_demo_token_placeholder
 {
   "ok": false,
   "code": "credential_modification_forbidden",
-  "error": "API/OAuth 令牌禁止修改管理员凭据、管理令牌或执行系统恢复"
+  "error": "API/OAuth 令牌禁止修改管理员凭据、管理令牌、导出私钥或执行系统恢复"
 }
 ```
 
@@ -147,9 +149,9 @@ curl -sS "https://oci.example.com/api/v1/openapi.json"
 
 | 方法 | 路径 | Scope | 说明 |
 | :--- | :--- | :---: | :--- |
-| `GET` / `POST` | `/api/v1/hunt` | `read` / `full` | 列出或创建定时抢机任务 |
+| `GET` / `POST` | `/api/v1/hunt` | `read` / `full` | 列出或创建定时抢机任务，intervalSeconds 默认 60 秒，不足 60 秒按 60 秒保存 |
 | `POST` | `/api/v1/hunt/{id}/{action}` | `full` | 控制抢机任务（`pause` / `resume`） |
-| `GET` / `POST` | `/api/v1/ip-tasks` | `read` / `full` | 列出或创建按目标 CIDR 定时换 IP 任务 |
+| `GET` / `POST` | `/api/v1/ip-tasks` | `read` / `full` | 列出或创建按目标 CIDR 定时换 IP 任务，intervalSec 默认 60 秒，不足 60 秒按 60 秒保存 |
 | `POST` | `/api/v1/ip-tasks/{id}/{action}` | `full` | 控制换 IP 任务（`pause` / `resume` / `start` / `run`） |
 | `GET` / `POST` | `/api/v1/capacity` | `read` / `full` | 列出或新增只读容量守候监控 |
 | `GET` | `/api/v1/jobs` | `read` | 查询后台异步作业队列与执行步骤 |
@@ -177,22 +179,24 @@ curl -sS "https://oci.example.com/api/v1/openapi.json"
 
 ---
 
+管理操作使用面板会话并携带 `X-OCI-Tools: 1`。`POST /api/auth/verify-password` 成功后返回的 `verified_until` 为 Unix 秒，`ttl_seconds` 为 300。令牌管理也支持 `/api/api-mcp/tokens`，OAuth 授权管理使用 `/api/api-mcp/oauth-clients`。示例见[集成测试](worker/test/integration-full.test.ts)。
+
 ## 7. 快速调用示例（curl）
 
 ```bash
 # 1. 自检令牌身份与响应头（验证 X-CFOCI-Token-Scope）
-curl -i -H "Authorization: Bearer cfoci_demo_token_placeholder" \
+curl -i -H "Authorization: Bearer demo_token_placeholder" \
   "https://oci.example.com/api/v1/me"
 
 # 2. 使用弱 ETag 条件拉取实例列表
-curl -i -H "X-API-Key: cfoci_demo_token_placeholder" \
+curl -i -H "X-API-Key: demo_token_placeholder" \
   -H 'If-None-Match: W/"demo-etag"' \
   "https://oci.example.com/api/v1/instances"
 
 # 3. 触发实例重启（需 full 作用域）
 curl -sS -X POST \
-  -H "Authorization: Bearer cfoci_demo_token_placeholder" \
+  -H "Authorization: Bearer demo_token_placeholder" \
   -H "Content-Type: application/json" \
   -d '{"action":"SOFTRESET"}' \
-  "https://oci.example.com/api/v1/instances/ocid1.instance.oc1.ap-tokyo-1.demo001/action"
+  "https://oci.example.com/api/v1/instances/demo-instance/action"
 ```

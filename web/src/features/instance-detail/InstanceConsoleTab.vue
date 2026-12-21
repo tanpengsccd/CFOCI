@@ -36,28 +36,13 @@ async function loadCloudShellDeepLink() {
   }
 }
 
-function openInWebSsh() {
+function openConsoleRescueCenter() {
   const inst = props.ctx.inst.value
   if (!inst) return
   closeDrawer()
   void router.push({
     path: '/terminal',
     query: {
-      tab: 'ssh',
-      accountId: inst.accountId,
-      instanceId: inst.id
-    }
-  })
-}
-
-function openInNoVnc() {
-  const inst = props.ctx.inst.value
-  if (!inst) return
-  closeDrawer()
-  void router.push({
-    path: '/terminal',
-    query: {
-      tab: 'vnc',
       accountId: inst.accountId,
       region: inst.region,
       instanceId: inst.id
@@ -100,28 +85,24 @@ onMounted(() => {
 <template>
   <div class="tab-stack">
     <SectionCard
-      :title="isEn ? 'Browser Workbench & Rescue Quick Access' : '控制台 / 救砖直达入口'"
-      :note="isEn ? 'Jump straight into WebSSH, noVNC rescue canvas, or Oracle Cloud Shell' : '一键进入浏览器 WebSSH 终端、noVNC 图形救砖或区域 Oracle Cloud Shell'"
+      :title="isEn ? 'Cloud Shell & Console Rescue' : 'Cloud Shell 与控制台救砖'"
+      :note="isEn ? 'Open Oracle Cloud Shell in this region or manage console connections in the rescue center' : '一键打开当前区域 Oracle Cloud Shell，或前往控制台救砖中心管理串行/VNC 连接'"
     >
       <div class="pad">
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" class="btn btn--sm btn--primary" @click="openInWebSsh">
-            <Icon icon="tabler:terminal-2" width="15" height="15" />
-            <span>{{ isEn ? 'Open in WebSSH' : '在 WebSSH 中打开' }}</span>
-          </button>
-          <button type="button" class="btn btn--sm" @click="openInNoVnc">
-            <Icon icon="tabler:device-desktop-analytics" width="15" height="15" />
-            <span>{{ isEn ? 'Launch noVNC Rescue' : '启动 noVNC 救砖' }}</span>
-          </button>
           <a
             :href="effectiveCloudShellUrl"
             target="_blank"
             rel="noopener noreferrer"
-            class="btn btn--sm"
+            class="btn btn--sm btn--primary"
           >
             <Icon icon="tabler:cloud-computing" width="15" height="15" />
             <span>{{ isEn ? 'Open Cloud Shell ↗' : '打开 Cloud Shell ↗' }}</span>
           </a>
+          <button type="button" class="btn btn--sm" @click="openConsoleRescueCenter">
+            <Icon icon="tabler:terminal-2" width="15" height="15" />
+            <span>{{ isEn ? 'Console Rescue Center' : '控制台救砖中心' }}</span>
+          </button>
         </div>
       </div>
     </SectionCard>

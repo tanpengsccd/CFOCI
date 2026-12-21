@@ -200,11 +200,11 @@ const INSTANCE_COLUMNS: ColumnDef[] = [
   { key: 'name', get label() { return t.instancesPage.col.name },       width: 'minmax(148px, 1.5fr)',  fixed: true, minWidth: 120 },
   { key: 'account', get label() { return t.instancesPage.col.account }, width: '68px' },
   { key: 'region', get label() { return t.instancesPage.col.region },   width: '134px',                 minViewport: 1024 },
-  { key: 'shape', get label() { return t.instancesPage.col.shape },     width: 'minmax(144px, 1.2fr)',  minViewport: 1024 },
+  { key: 'shape', get label() { return t.instancesPage.col.shape },     width: 'minmax(174px, 1.2fr)',  minViewport: 1024 },
   // 152px 放得下最长的 IPv4（15 位）+ 展开按钮 + 复制按钮，同时确保 1440px 展开侧栏时「操作」列首屏完整可见。
   { key: 'ip', get label() { return t.instancesPage.col.ip },           width: '152px' },
   { key: 'boot', get label() { return t.instancesPage.col.boot },       width: '74px',                  minViewport: 1280 },
-  { key: 'note', get label() { return t.instancesPage.col.note },       width: 'minmax(92px, 1fr)',     minViewport: 1280 },
+  { key: 'note', get label() { return t.instancesPage.col.note },       width: 'minmax(92px, 1fr)',     minViewport: 1400 },
   { key: 'uptime', get label() { return t.instancesPage.col.uptime },   width: '84px',                  minViewport: 1600 },
   { key: 'actions', get label() { return t.instancesPage.col.actions }, width: '136px',                 fixed: true, minWidth: 0 }
 ]
@@ -819,6 +819,7 @@ const bootTone = (i: Instance) =>
 .cell--check { padding-left: 14px; justify-content: flex-start; }
 .cell--check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
 .cell--name, .cell--shape, .cell--boot { flex-direction: column; align-items: flex-start; gap: 0; }
+.cell--shape > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell--actions { justify-content: flex-end; padding-right: 10px; }
 
 .name {

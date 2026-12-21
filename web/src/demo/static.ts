@@ -287,7 +287,7 @@ const ZH = {
   ],
   "huntLimits": {
     "defaultIntervalSeconds": 60,
-    "minIntervalSeconds": 30,
+    "minIntervalSeconds": 60,
     "warnIntervalSeconds": 60
   },
   "probeIntervalSeconds": 300,
@@ -571,7 +571,7 @@ const EN = {
   ],
   "huntLimits": {
     "defaultIntervalSeconds": 60,
-    "minIntervalSeconds": 30,
+    "minIntervalSeconds": 60,
     "warnIntervalSeconds": 60
   },
   "probeIntervalSeconds": 300,

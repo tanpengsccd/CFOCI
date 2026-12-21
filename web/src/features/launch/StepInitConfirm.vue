@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { acctColor } from '@/lib/format'
 import { baselineText, shortAd } from '@/lib/adapt'
 import SectionCard from '@/components/SectionCard.vue'
 import SwitchRow from '@/components/SwitchRow.vue'
 import CheckList from '@/components/CheckList.vue'
 import KeyValueList from '@/components/KeyValueList.vue'
+import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import type { LaunchDraft } from './useLaunchDraft'
 
 defineProps<{ d: LaunchDraft }>()
@@ -51,7 +52,10 @@ defineProps<{ d: LaunchDraft }>()
     <SectionCard v-if="d.mode.value === 'hunt'" :title="t.createInst.huntParams" :note="t.createInst.huntParamsNote">
       <div class="pad">
         <div class="field">
-          <label for="hi">{{ t.createInst.interval }}</label>
+          <div class="flex items-center gap-1.5">
+            <label for="hi">{{ t.createInst.interval }}</label>
+            <FieldHelpTip :text="locale === 'en' ? 'Cloudflare Workers Cron minimum schedule granularity is 60 seconds.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。'" />
+          </div>
           <input id="hi" v-model.number="d.huntForm.intervalSeconds" class="input mono"
                  type="number" :min="d.minInterval.value" max="3600" step="10" />
           <p class="hint" :style="{ color: d.intervalTooFast.value ? 'var(--warning)' : undefined }">

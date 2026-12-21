@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref, watch } from 'vue'
-import { errorText, proxies as proxiesApi, tgbot as tgbotApi } from '@/api'
-import type { ProxyDTO, TgBotConfigDTO, TgBotMode } from '@/api/types'
+import { errorText, tgbot as tgbotApi } from '@/api'
+import type { TgBotConfigDTO } from '@/api/types'
 import { fmtDateTime, locale } from '@/i18n'
 import { useStore } from '@/store'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
+import { copy } from '@/lib/format'
 import { validateChatIdToken } from '@/lib/tagChips'
 import {
+  buildTgWebhookUrl,
   COMMON_TIMEZONES,
   evaluateTgBotGuards,
+  generateWebhookSecret,
   parseTgChatIds,
   validateTgBotForm,
   type TgBotFormState
@@ -20,7 +23,6 @@ import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
-import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
 const { toast, toastError } = useStore()
@@ -28,44 +30,29 @@ const isEn = computed(() => locale.value === 'en')
 
 const loading = ref(false)
 const saving = ref(false)
+const registering = ref(false)
 const testing = ref(false)
 const runningDaily = ref(false)
 const loadError = ref('')
 const formError = ref('')
+const revealGeneratedSecret = ref(false)
 
 const config = ref<TgBotConfigDTO | null>(null)
-const proxyList = ref<ProxyDTO[]>([])
 
 const form = ref<TgBotFormState>({
   enabled: false,
-  mode: 'polling',
   botToken: '',
-  webhookUrl: '',
   webhookSecret: '',
   chatIdsText: '',
-  proxyId: '',
   dailyReportEnabled: false,
   dailyReportHour: 9,
   dailyReportTimezone: 'Asia/Shanghai'
 })
 
-const modeOptions = computed(() => [
-  { value: 'polling', label: 'Long-Polling' },
-  { value: 'webhook', label: 'Webhook' }
-])
+const autoWebhookUrl = computed(() => buildTgWebhookUrl())
+const isHttpsOrigin = computed(() => autoWebhookUrl.value.startsWith('https://'))
 
 const hourPresets = [8, 9, 12, 20, 22]
-
-const proxyGroups = computed(() => [{
-  label: isEn.value ? 'Outbound Egress Proxy' : '出口代理（可选）',
-  options: [
-    { value: '', label: isEn.value ? 'Direct connection (no proxy)' : '本机直连（不使用代理）' },
-    ...proxyList.value.map(p => ({
-      value: p.id,
-      label: `${p.label || p.host} (${p.scheme}://${p.host}:${p.port})`
-    }))
-  ]
-}])
 
 const timezoneGroups = computed(() => {
   const list = new Set<string>(COMMON_TIMEZONES)
@@ -81,10 +68,16 @@ const depChips = computed<DepChipItem[]>(() => {
   const chatCount = parseTgChatIds(form.value.chatIdsText).length
   return [
     {
+      key: 'mode',
+      label: isEn.value ? 'Mode: Workers Webhook' : '模式：Workers Webhook',
+      ok: true,
+      status: 'ok'
+    },
+    {
       key: 'running',
       label: c?.running
-        ? (isEn.value ? 'Bot Running' : 'Bot 运行中')
-        : (isEn.value ? 'Bot Stopped' : 'Bot 未运行'),
+        ? (isEn.value ? 'Webhook Active' : 'Webhook 已启用')
+        : (isEn.value ? 'Webhook Inactive' : 'Webhook 未启用'),
       ok: Boolean(c?.running),
       status: c?.running ? 'ok' : 'unknown'
     },
@@ -115,29 +108,23 @@ const lastUpdateText = computed(() => {
 function syncFormFromConfig(cfg: TgBotConfigDTO) {
   form.value = {
     enabled: Boolean(cfg.enabled),
-    mode: cfg.mode === 'webhook' ? 'webhook' : 'polling',
     botToken: '',
-    webhookUrl: cfg.webhookUrl || '',
     webhookSecret: '',
     chatIdsText: (cfg.chatIds ?? []).join(','),
-    proxyId: cfg.proxyId || '',
     dailyReportEnabled: Boolean(cfg.dailyReportEnabled),
     dailyReportHour: Number.isFinite(cfg.dailyReportHour) ? cfg.dailyReportHour : 9,
     dailyReportTimezone: cfg.dailyReportTimezone || 'Asia/Shanghai'
   }
+  revealGeneratedSecret.value = false
 }
 
 async function loadData() {
   loading.value = true
   loadError.value = ''
   try {
-    const [cfgRes, proxyRes] = await Promise.all([
-      tgbotApi.getConfig(),
-      proxiesApi.list().catch(() => ({ proxies: [] as ProxyDTO[] }))
-    ])
+    const cfgRes = await tgbotApi.getConfig()
     config.value = cfgRes
     syncFormFromConfig(cfgRes)
-    proxyList.value = proxyRes.proxies ?? []
   } catch (err) {
     loadError.value = errorText(err)
   } finally {
@@ -145,14 +132,24 @@ async function loadData() {
   }
 }
 
-function onModeChange(val: string | number | boolean) {
-  const next = String(val) as TgBotMode
-  form.value.mode = next
-  // 切换为 Long-Polling 时剥离 Webhook 脏字段
-  if (next === 'polling') {
-    form.value.webhookUrl = ''
-    form.value.webhookSecret = ''
-  }
+async function copyWebhookUrl() {
+  await copy(autoWebhookUrl.value)
+  toast({
+    tone: 'success',
+    title: isEn.value ? 'Webhook URL copied' : 'Webhook 回调地址已复制'
+  })
+}
+
+function onGenerateWebhookSecret() {
+  form.value.webhookSecret = generateWebhookSecret(32)
+  revealGeneratedSecret.value = true
+  toast({
+    tone: 'info',
+    title: isEn.value ? 'Random Webhook Secret generated' : '已生成随机 Webhook 验签密钥',
+    body: isEn.value
+      ? 'Save the configuration below, then click Register Webhook to sync with Telegram.'
+      : '请先点击下方保存配置，再执行「注册 Webhook 到 Telegram」使新密钥生效。'
+  })
 }
 
 async function saveConfig() {
@@ -165,8 +162,8 @@ async function saveConfig() {
   const verified = await requestSecondaryPassword({
     title: isEn.value ? 'Save Telegram Bot Config (Tier 2)' : '保存 Telegram Bot 配置（Tier 2 验密）',
     description: isEn.value
-      ? 'Updating Telegram Bot credentials, chat whitelist, or webhook settings requires Tier 2 administrator password verification.'
-      : '更新 Telegram Bot Token、指令白名单或 Webhook 配置属于 Tier 2 安全操作，请先验证管理员登录密码。',
+      ? 'Updating Telegram Bot credentials, chat whitelist, or webhook secret requires Tier 2 administrator password verification.'
+      : '更新 Telegram Bot Token、指令白名单或 Webhook 验签密钥属于 Tier 2 安全操作，请先验证管理员登录密码。',
     force: true
   })
   if (!verified.verified || !verified.password) return
@@ -175,14 +172,11 @@ async function saveConfig() {
   try {
     const res = await tgbotApi.updateConfig({
       enabled: form.value.enabled,
-      mode: form.value.mode,
+      mode: 'webhook',
       ...(form.value.botToken.trim() ? { botToken: form.value.botToken.trim() } : {}),
-      webhookUrl: form.value.mode === 'webhook' ? form.value.webhookUrl.trim() : '',
-      ...(form.value.mode === 'webhook' && form.value.webhookSecret.trim()
-        ? { webhookSecret: form.value.webhookSecret.trim() }
-        : {}),
+      webhookUrl: autoWebhookUrl.value,
+      ...(form.value.webhookSecret.trim() ? { webhookSecret: form.value.webhookSecret.trim() } : {}),
       chatIds: parseTgChatIds(form.value.chatIdsText),
-      proxyId: form.value.proxyId,
       dailyReportEnabled: form.value.dailyReportEnabled,
       dailyReportHour: Number(form.value.dailyReportHour),
       dailyReportTimezone: form.value.dailyReportTimezone,
@@ -198,6 +192,31 @@ async function saveConfig() {
     toastError(isEn.value ? 'Failed to save Telegram Bot config' : '保存 Telegram Bot 配置失败', err)
   } finally {
     saving.value = false
+  }
+}
+
+async function registerWebhook() {
+  registering.value = true
+  try {
+    const res = await tgbotApi.registerWebhook({ webhookUrl: autoWebhookUrl.value })
+    if (res.ok) {
+      toast({
+        tone: 'success',
+        title: isEn.value ? 'Webhook registered with Telegram' : '已成功注册 Webhook 到 Telegram',
+        body: res.webhookUrl || autoWebhookUrl.value
+      })
+      void loadData()
+    } else {
+      toast({
+        tone: 'danger',
+        title: isEn.value ? 'Webhook registration failed' : '注册 Webhook 到 Telegram 失败',
+        body: res.error || res.description
+      })
+    }
+  } catch (err) {
+    toastError(isEn.value ? 'Webhook registration failed' : '注册 Webhook 到 Telegram 失败', err)
+  } finally {
+    registering.value = false
   }
 }
 
@@ -293,8 +312,8 @@ onMounted(() => {
 <template>
   <div data-setting-id="setting-tgbot" class="space-y-4">
     <SectionCard
-      :title="isEn ? 'Telegram Bot Bidirectional Control & Daily Report' : 'Telegram Bot 双向指令与每日播报'"
-      :note="isEn ? 'Optional zero-config graceful degradation · Tier 2 verified updates' : '可选启用（未配置时零报错降级）· 凭据与白名单变更走 Tier 2 验密'"
+      :title="isEn ? 'Telegram Bot Webhook Control & Daily Report' : 'Telegram Bot Webhook 双向控制与每日播报'"
+      :note="isEn ? 'Cloudflare Workers native HTTPS Webhook (zero polling cost) · Tier 2 verified updates' : 'Cloudflare Workers 原生 HTTPS Webhook 模式（零后台轮询额度消耗）· 凭据变更走 Tier 2 验密'"
     >
       <template #action>
         <div class="flex flex-wrap items-center gap-2">
@@ -338,11 +357,11 @@ onMounted(() => {
         </div>
 
         <form class="max-w-[640px] space-y-5" @submit.prevent="saveConfig">
-          <!-- Step 1：前置凭据、白名单与接收模式 -->
+          <!-- Step 1：基础凭据、授权白名单与 Webhook 回调配置 -->
           <div class="space-y-4">
             <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
               <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">1</span>
-              <span>{{ isEn ? 'Bot Credentials, Chat Whitelist & Delivery Mode' : '基础凭据、授权白名单与接收模式' }}</span>
+              <span>{{ isEn ? 'Bot Credentials, Chat Whitelist & Webhook Endpoint' : '基础凭据、授权白名单与 Webhook 回调配置' }}</span>
             </div>
 
             <!-- Bot Token -->
@@ -386,67 +405,78 @@ onMounted(() => {
               />
             </div>
 
-            <!-- 运行模式（紧凑 w-fit，不拉满整行） -->
+            <!-- 只读自动拼装 Webhook 回调地址 -->
             <div class="field">
               <div class="flex items-center gap-1.5">
-                <label>{{ isEn ? 'Update Delivery Mode' : '消息接收模式' }}</label>
+                <label for="tg-webhook-url">{{ isEn ? 'Webhook Callback URL (Auto-assembled)' : 'Webhook 回调地址（自动拼装）' }}</label>
                 <FieldHelpTip
                   :text="isEn
-                    ? 'Long-Polling works behind NAT with no public domain. Webhook requires a public HTTPS endpoint.'
-                    : 'Long-Polling 无需公网域名与反代开箱即用；Webhook 需要可被 Telegram 访问的公网 HTTPS 地址。'"
+                    ? 'Automatically derived from your current Workers origin. Telegram delivers updates here over HTTPS.'
+                    : '根据当前 Workers 站点域名自动拼装，Telegram 官方服务器将通过 HTTPS 推送更新至此端点。'"
                 />
               </div>
-              <SegmentedControl
-                :model-value="form.mode"
-                :options="modeOptions"
-                :aria-label="isEn ? 'Telegram Bot mode' : 'Telegram Bot 运行模式'"
-                @update:model-value="onModeChange"
-              />
-            </div>
-
-            <!-- Webhook 专属字段（场景 A：Long-Polling 模式下隐藏并在切换/保存时剥离脏值） -->
-            <template v-if="form.mode === 'webhook'">
-              <div class="field">
-                <label for="tg-webhook-url">Webhook URL (HTTPS)</label>
+              <div class="flex items-center gap-2">
                 <input
                   id="tg-webhook-url"
-                  v-model="form.webhookUrl"
+                  :value="autoWebhookUrl"
                   type="url"
-                  class="input mono"
-                  placeholder="https://example.com/api/tgbot/webhook"
+                  readonly
+                  class="input mono min-w-0 flex-1 bg-muted/45 text-muted-foreground"
                 >
+                <button
+                  type="button"
+                  class="btn btn--sm shrink-0"
+                  @click="copyWebhookUrl"
+                >
+                  <Icon icon="tabler:copy" width="14" height="14" />
+                  <span>{{ isEn ? 'Copy' : '复制' }}</span>
+                </button>
               </div>
-              <div class="field">
-                <label for="tg-webhook-secret">{{ isEn ? 'Webhook Secret Token (Optional)' : 'Webhook 验签密钥（可选）' }}</label>
+              <p v-if="!isHttpsOrigin" class="m-0 mt-1 text-xs text-amber-700 dark:text-amber-300">
+                {{ isEn
+                  ? 'Local HTTP origin detected. Deploy to HTTPS (Cloudflare Workers domain) before registering Webhook with Telegram.'
+                  : '当前为本地 HTTP 地址，部署至 HTTPS 域名（如 Cloudflare Workers 正式域名）后即可完成 Telegram Webhook 注册。' }}
+              </p>
+            </div>
+
+            <!-- Webhook Secret 验签密钥（带随机生成按钮） -->
+            <div class="field">
+              <div class="flex items-center gap-1.5">
+                <label for="tg-webhook-secret">{{ isEn ? 'Webhook Secret Token' : 'Webhook Secret（验签密钥）' }}</label>
+                <FieldHelpTip
+                  :text="isEn
+                    ? 'Verified via X-Telegram-Bot-Api-Secret-Token header on every incoming webhook request.'
+                    : '用于校验 Telegram 回调请求头 X-Telegram-Bot-Api-Secret-Token，防伪造请求；编辑时留空保持原密文。'"
+                />
+              </div>
+              <div class="flex items-center gap-2">
                 <input
                   id="tg-webhook-secret"
                   v-model="form.webhookSecret"
-                  type="password"
-                  class="input mono"
+                  :type="revealGeneratedSecret ? 'text' : 'password'"
+                  class="input mono min-w-0 flex-1"
                   autocomplete="new-password"
                   :placeholder="config?.hasWebhookSecret
                     ? (isEn ? 'Stored — leave blank to keep' : '已保存验签密钥，留空保持不变')
-                    : (isEn ? 'Used in X-Telegram-Bot-Api-Secret-Token header' : '用于校验 X-Telegram-Bot-Api-Secret-Token 请求头')"
+                    : (isEn ? 'Enter or click Generate (A-Z, a-z, 0-9, _, -)' : '输入或点击右侧随机生成 32 位安全密钥')"
                 >
+                <button
+                  type="button"
+                  class="btn btn--sm shrink-0"
+                  @click="onGenerateWebhookSecret"
+                >
+                  <Icon icon="tabler:wand" width="14" height="14" />
+                  <span>{{ isEn ? 'Generate' : '随机生成' }}</span>
+                </button>
               </div>
-            </template>
-
-            <!-- 可选出口代理 -->
-            <div class="field">
-              <label>{{ isEn ? 'Outbound Egress Proxy (Optional)' : 'Telegram API 出口代理（可选）' }}</label>
-              <SelectMenu
-                :model-value="form.proxyId"
-                :groups="proxyGroups"
-                @update:model-value="v => form.proxyId = String(v)"
-              />
             </div>
           </div>
 
-          <!-- Step 2：启用双向交互控制（缺 Token 或白名单时真锁定） -->
-          <div class="space-y-2.5 border-t border-border pt-4">
+          <!-- Step 2：启用双向交互控制与一键注册 Webhook（缺 Token 或白名单时真锁定） -->
+          <div class="space-y-3 border-t border-border pt-4">
             <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
               <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">2</span>
-              <span>{{ isEn ? 'Interactive Command Control' : '启用双向交互控制' }}</span>
+              <span>{{ isEn ? 'Interactive Control & Webhook Registration' : '启用双向交互控制与注册 Webhook' }}</span>
             </div>
 
             <LockedControlGuard
@@ -467,11 +497,41 @@ onMounted(() => {
                   </span>
                   <span class="mt-0.5 block text-xs text-muted-foreground">
                     {{ isEn
-                      ? 'Receive commands from authorized chat IDs to inspect accounts, instances, tasks, traffic, and trigger safe actions.'
-                      : '启用后仅响应白名单 Chat ID 发送的运维指令，高危实例操作将附带内联二次确认按钮。' }}
+                      ? 'Receive commands from authorized chat IDs via Webhook to inspect accounts, instances, tasks, traffic, and trigger safe actions.'
+                      : '启用后仅响应白名单 Chat ID 通过 Webhook 发来的运维指令，高危实例操作将附带内联二次确认按钮。' }}
                   </span>
                 </span>
               </label>
+            </LockedControlGuard>
+
+            <LockedControlGuard
+              data-tgbot-register-guard
+              :locked="!guards.canRegisterWebhook"
+              :reason="guards.registerWebhookLockReason"
+              :action-label="!guards.canEnableBot ? prereqActionLabel : undefined"
+              :action="!guards.canEnableBot ? focusMissingPrereq : undefined"
+            >
+              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border bg-muted/25 p-3.5">
+                <div class="min-w-0 sm:flex-1 space-y-0.5">
+                  <div class="text-xs font-semibold text-foreground">
+                    {{ isEn ? 'Register Webhook with Telegram API' : '向 Telegram 官方注册 Webhook 回调' }}
+                  </div>
+                  <p class="m-0 text-xs text-muted-foreground">
+                    {{ isEn
+                      ? 'Calls setWebhook with your saved Bot Token, auto-assembled HTTPS endpoint, and Webhook Secret.'
+                      : '使用已保存的 Bot Token、上方回调地址与 Webhook Secret 调用 Telegram setWebhook 完成绑定。' }}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn--sm w-full sm:w-auto sm:shrink-0"
+                  :disabled="registering"
+                  @click="registerWebhook"
+                >
+                  <Icon icon="tabler:webhook" width="15" height="15" />
+                  <span>{{ registering ? (isEn ? 'Registering…' : '注册中…') : (isEn ? 'Register Webhook to Telegram' : '注册 Webhook 到 Telegram') }}</span>
+                </button>
+              </div>
             </LockedControlGuard>
           </div>
 

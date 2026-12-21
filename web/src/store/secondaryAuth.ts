@@ -57,7 +57,7 @@ export async function submitSecondaryPassword(password: string): Promise<{ ok: b
   const res = await auth.verifyPassword(password)
   if (!res.ok) return { ok: false }
   const untilMs = res.verified_until
-    ? new Date(res.verified_until).getTime()
+    ? res.verified_until * 1000
     : Date.now() + (res.ttl_seconds ?? 300) * 1000
   secondaryAuthState.verifiedUntil = Number.isNaN(untilMs) ? Date.now() + 300_000 : untilMs
   secondaryAuthState.lastPassword = password

@@ -20,6 +20,7 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import CheckList from '@/components/CheckList.vue'
 import AccountChip from '@/components/AccountChip.vue'
+import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
@@ -237,6 +238,10 @@ function openInstance(id: string) {
         :aria-label="isEn ? 'Automation queue type' : '抢机与升配队列切换'"
         @update:model-value="v => activeQueue = String(v) as 'hunt' | 'resize'"
       />
+      <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span>{{ isEn ? 'Cron Floor: ≥60s' : '调度粒度下限：≥ 60 秒' }}</span>
+        <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60 seconds.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。'" />
+      </div>
     </div>
 
     <ResizeQueuePanel
@@ -251,7 +256,7 @@ function openInstance(id: string) {
     <!-- 风险必须在页面上，而不是只写在文档里 -->
     <CheckList class="warn-box" :items="[
       { tone: 'warn',
-        text: t.overviewHunt.hunt.noteThrottle(limits?.minIntervalSeconds ?? 30) },
+        text: t.overviewHunt.hunt.noteThrottle(Math.max(60, limits?.minIntervalSeconds ?? 60)) },
       { tone: 'info',
         text: t.overviewHunt.hunt.noteWindow },
       { tone: 'info',

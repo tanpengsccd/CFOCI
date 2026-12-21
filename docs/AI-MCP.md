@@ -4,13 +4,13 @@
 
 CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Resources + 3 个 Prompts）**、完整 **OAuth 2.1（PKCE `S256`）** 授权服务、零依赖多站 `stdio` 桥接脚本以及 **uTools** 桌面插件兼容协议，支持网页端 AI、桌面 IDE 与终端 CLI 安全直连。
 
-> 本文档所有示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、[https://oci-lab.example.com](https://oci-lab.example.com) 与 `cfoci_demo_token_placeholder`。
+> 本文档所有示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、[https://oci-lab.example.com](https://oci-lab.example.com) 与 `demo_token_placeholder`。
 
 ---
 
-## 1. Claude Web / Gemini Web 零密钥直连（OAuth 2.1，推荐）
+## 1. 远程客户端通过 OAuth 2.1 直连
 
-适用于 **Claude Web**（`Settings → Connectors → Add custom connector`）、支持 Remote MCP OAuth 2.1 的 **Gemini Web 工作台** 及任意兼容 MCP OAuth 2.1 的远程客户端。
+Cloudflare 与 Docker 使用相同的 [MCP 路由](../worker/src/mcp/routes.ts)和[工具目录](../worker/src/mcp/catalog.ts)。选择支持动态注册和 PKCE 的远程客户端，代理需转发发现、授权及 MCP 路径。先用只读范围验证连接。
 
 ### 接入步骤
 
@@ -22,7 +22,7 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
    - `GET /.well-known/oauth-protected-resource`（含 `/mcp` 变体）
    - `GET /.well-known/oauth-authorization-server`（含 `/mcp` 与 `openid-configuration` 变体）
    - `POST /oauth/register`（无状态动态客户端注册）
-3. 浏览器跳转至 `/oauth/authorize` 授权页：使用管理员密码（及已启用的 TOTP / Passkey）确认授权，并按最小权限选择：
+3. 浏览器跳转至 `/oauth/authorize` 授权页：使用管理员密码（及已启用的 TOTP）确认授权，并按最小权限选择：
    - **`mcp:read`**：仅允许只读巡检 12 个查询工具与 5 个 Resources；
    - **`mcp:full`**：开放全部 24 个工具（含实例启停、换 IP、500M 解锁、抢机/换 IP 任务与 Cloudflare DNS 同步）。
 4. 授权成功后即可直接对话管理 OCI 资源，**全程无需复制静态 Token**；支持 Refresh Token 自动续期，可随时在后台 **API / MCP 与生态 → OAuth 2.1 授权客户端** 一键吊销（`/oauth/revoke`）。
@@ -49,7 +49,7 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
     "cf-oci": {
       "url": "https://oci.example.com/mcp",
       "headers": {
-        "Authorization": "Bearer cfoci_demo_token_placeholder"
+        "Authorization": "Bearer demo_token_placeholder"
       }
     }
   }
@@ -81,7 +81,7 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
       "args": ["/path/to/cf-oci/scripts/mcp-stdio-bridge.mjs"],
       "env": {
         "CFOCI_URL": "https://oci.example.com",
-        "CFOCI_TOKEN": "cfoci_demo_token_placeholder"
+        "CFOCI_TOKEN": "demo_token_placeholder"
       }
     }
   }
@@ -97,7 +97,7 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
       "command": "node",
       "args": ["/path/to/cf-oci/scripts/mcp-stdio-bridge.mjs"],
       "env": {
-        "CFOCI_SITES": "[{\"alias\":\"prod\",\"url\":\"https://oci.example.com\",\"token\":\"cfoci_demo_token_placeholder\"},{\"alias\":\"lab\",\"url\":\"https://oci-lab.example.com\",\"token\":\"cfoci_demo_token_placeholder\"}]"
+        "CFOCI_SITES": "[{\"alias\":\"prod\",\"url\":\"https://oci.example.com\",\"token\":\"demo_token_placeholder\"},{\"alias\":\"lab\",\"url\":\"https://oci-lab.example.com\",\"token\":\"demo_token_placeholder\"}]"
       }
     }
   }
@@ -135,9 +135,9 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
 | `cfoci_instance_power_action` | 执行实例电源控制（`START` / `SOFTSTOP` / `SOFTRESET` / `STOP` / `RESET`） |
 | `cfoci_change_instance_ip` | 为实例更换公网 IP（支持临时 IP 与预留 IP 选项） |
 | `cfoci_toggle_amd_500m` | 开启或关闭免费 AMD 实例 500Mbps NLB 带宽解锁 |
-| `cfoci_create_hunt_task` | 创建定时抢机任务（默认开启只读容量报告预检） |
+| `cfoci_create_hunt_task` | 创建定时抢机任务（默认开启只读容量报告预检），interval_seconds 默认 60 秒，不足 60 秒按 60 秒保存 |
 | `cfoci_toggle_hunt_task` | 暂停或恢复已有抢机任务 |
-| `cfoci_create_ip_rotate_task` | 创建按目标 CIDR 定时换 IP 任务（可选联动 CF DNS） |
+| `cfoci_create_ip_rotate_task` | 创建按目标 CIDR 定时换 IP 任务（可选联动 CF DNS），interval_sec 默认 60 秒，不足 60 秒按 60 秒保存 |
 | `cfoci_toggle_ip_rotate_task` | 暂停、恢复或立即触发一次定时换 IP 任务 |
 | `cfoci_sync_cloudflare_dns` | 将实例当前公网 IP 同步至指定 Cloudflare DNS 记录 |
 | `cfoci_check_cloudflare_token` | 对 Cloudflare 主凭据执行无副作用多维只读权限体检 |
@@ -148,11 +148,11 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
 
 | Resource URI | 说明 |
 | :--- | :--- |
-| `cfoci://overview` | 实时全局仪表盘与告警摘要快照 |
-| `cfoci://accounts` | 脱敏 OCI 账号与订阅区域清单 |
-| `cfoci://instances` | 全量跨账号实例摘要清单 |
-| `cfoci://audit-logs` | 最近面板操作审计记录 |
-| `cfoci://instances/{id}` | 指定实例的网络、存储与配置详情模板资源 |
+| cfoci://overview | 实时全局仪表盘与告警摘要快照 |
+| cfoci://accounts | 脱敏 OCI 账号与订阅区域清单 |
+| cfoci://instances | 全量跨账号实例摘要清单 |
+| cfoci://audit-logs | 最近面板操作审计记录 |
+| cfoci://instances/{id} | 指定实例的网络、存储与配置详情模板资源 |
 
 ### 4.4 MCP Prompts（3 个内置运维审计模板）
 

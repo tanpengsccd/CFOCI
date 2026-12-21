@@ -44,7 +44,7 @@ export function useLaunchDraft() {
     precheckCapacity: true
   })
 
-  const minInterval = ref(30)
+  const minInterval = ref(60)
   const intervalTooFast = computed(() => huntForm.intervalSeconds < WARN_INTERVAL)
 
   const DURATION_PRESETS = computed(() => [
@@ -288,9 +288,9 @@ export function useLaunchDraft() {
   async function loadHuntLimits() {
     try {
       const { limits } = await huntApi.list()
-      if (limits?.minIntervalSeconds > 0) minInterval.value = limits.minIntervalSeconds
+      if (limits?.minIntervalSeconds > 0) minInterval.value = Math.max(60, limits.minIntervalSeconds)
     } catch {
-      // keep fallback 30s
+      // keep fallback 60s (Cloudflare Workers Cron floor)
     }
   }
 

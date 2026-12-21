@@ -1,0 +1,40 @@
+name: Upstream Sync
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: ${{ github.repository != 'tanpengsccd/cf-oci' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: 仅快进同步上游 main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/tanpengsccd/cf-oci.git main
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "已包含上游最新提交"
+            exit 0
+          fi
+          if ! git merge --ff-only FETCH_HEAD; then
+            echo "::warning::提交历史已分叉或互不相关，已保留本地修改。请在本地核对并手动合并上游 main。"
+            exit 0
+          fi
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if ! git push origin HEAD:main 2>&1 | tee "$log"; then
+            if grep -qi workflow "$log"; then
+              echo "::error::上游修改了 .github/workflows/，默认令牌无权写入。Fork 请用 Sync fork，独立克隆仓请用有 workflow 权限的个人凭据在本地快进同步并推送一次，次日自动恢复。"
+            else
+              echo "::error::同步失败，请检查 Actions 写权限和 main 保护规则。"
+            fi
+            exit 1
+          fi

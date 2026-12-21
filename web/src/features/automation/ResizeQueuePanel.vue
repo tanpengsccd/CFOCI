@@ -475,9 +475,9 @@ defineExpose({
               <div class="field">
                 <div class="flex items-center gap-1.5">
                   <label for="rz-interval">{{ isEn ? 'Interval (sec)' : '重试间隔（秒）' }}</label>
-                  <FieldHelpTip :text="isEn ? 'Minimum 30s.' : '最小 30 秒。'" />
+                  <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。'" />
                 </div>
-                <input id="rz-interval" v-model.number="form.intervalSec" type="number" min="30" max="86400" class="input mono w-full tabular-nums">
+                <input id="rz-interval" v-model.number="form.intervalSec" type="number" min="60" max="86400" class="input mono w-full tabular-nums">
               </div>
               <div class="field">
                 <label for="rz-count">{{ isEn ? 'Target Count' : '目标升配次数' }}</label>

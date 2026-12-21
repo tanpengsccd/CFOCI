@@ -130,7 +130,7 @@ const canSubmit = computed(() =>
   selectedAccountIds.value.length > 0 &&
   form.namePrefix.trim().length > 0 &&
   form.shape.trim().length > 0 &&
-  form.intervalSeconds >= 30
+  form.intervalSeconds >= 60
 )
 
 async function submitBatch() {
@@ -150,7 +150,7 @@ async function submitBatch() {
         ocpus: form.ocpus,
         memoryInGbs: form.memoryInGbs,
         bootVolumeGb: form.bootVolumeGb,
-        intervalSeconds: Math.max(30, Math.round(form.intervalSeconds)),
+        intervalSeconds: Math.max(60, Math.round(form.intervalSeconds)),
         precheckCapacity: form.precheckCapacity,
         ...(form.maxAttempts > 0 ? { maxAttempts: Math.round(form.maxAttempts) } : {}),
         ...(form.expiresInHours > 0 ? { expiresInHours: Math.round(form.expiresInHours) } : {}),
@@ -315,9 +315,9 @@ async function submitBatch() {
             <div class="field">
               <div class="flex items-center gap-1.5">
                 <label for="bh-interval">{{ isEn ? 'Interval (sec)' : '轮询间隔（秒）' }}</label>
-                <FieldHelpTip :text="isEn ? 'Minimum 30s; >=60s recommended to avoid 429 rate limits.' : '硬下限 30 秒，建议 ≥ 60 秒防止触发 OCI 限流。'" />
+                <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s; >=60s also avoids OCI 429 rate limits.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒，同时避免触发 OCI 429 限流。'" />
               </div>
-              <input id="bh-interval" v-model.number="form.intervalSeconds" type="number" min="30" max="3600" class="input mono w-full tabular-nums">
+              <input id="bh-interval" v-model.number="form.intervalSeconds" type="number" min="60" max="3600" class="input mono w-full tabular-nums">
             </div>
             <div class="field">
               <label for="bh-expires">{{ isEn ? 'Expiry Window (hours)' : '有效期（小时）' }}</label>

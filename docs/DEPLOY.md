@@ -1,225 +1,74 @@
-[← 返回首页 README](../README.md)
+[← 返回首页](../README.md) · [架构](ARCHITECTURE.md) · [接口](API.md)
 
-# CF-OCI 部署与运维手册
+# CF-OCI v2 部署与运维
 
-CF-OCI 采用 `CGO_ENABLED=0` 纯 Go 单静态二进制交付，内嵌完整 Vue 3 前端与纯 Go SQLite（WAL 模式），无需外置数据库、Redis 或 Node.js 运行时。本文档覆盖 Docker Compose、可选自动追新、原生 `systemd` 单二进制部署、HTTPS/WebSocket 反向代理、完整环境变量、加密备份与常见排障。
+Cloudflare 和 Docker 共用[同一 Worker](../worker/src/index.ts)。选择一种运行方式即可。旧版数据库和密钥文件不能直接挂载给 v2。升级前保存原环境和备份，在独立目录验证新版本。
 
-> 本文档所有示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、`192.0.2.10` / `198.51.100.0/24` 与 `demo_token_placeholder`。
+> 首次访问者可以创建管理员。上线前设置 `SETUP_TOKEN` 或限制入口只允许自己访问。生产环境应在写入第一条凭据前设置 `ENCRYPTION_SECRET`，并将它与数据库分开备份。直接换密钥会导致旧凭据无法解密。
 
----
+## Cloudflare Workers
 
-## 1. Docker Compose 部署（VPS / NAS / 1Panel 推荐）
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/cf-oci)
 
-官方多架构镜像（`linux/amd64`、`linux/arm64`）托管于 [GitHub Packages (GHCR)](https://github.com/tanpengsccd/cf-oci/pkgs/container/cf-oci)：`ghcr.io/tanpengsccd/cf-oci:latest`。
+1. 按[部署按钮说明](https://developers.cloudflare.com/workers/platform/deploy-buttons/)授权创建仓库。按钮使用上游默认分支，部署前确认所选代码为 v2。
+2. 选 Node.js 22。项目根目录构建命令为 `npm run build`，部署命令为 `npx wrangler deploy`。前者安装前端依赖并生成静态资源。
+3. 核对 [Wrangler 配置](../wrangler.toml)。为 `DB` 创建或绑定 D1 数据库，保留 `EVENT_HUB` 的 SQLite Durable Object 迁移、`ASSETS` 绑定和每分钟 Cron。配置文件预留 D1 自动创建，未写入账号专属 ID。
+4. 在 Worker 运行时的 Secrets 中设置两个独立随机值。可在本机分别执行 `openssl rand -hex 32` 生成。只在构建环境设置无法传给请求处理器。
+5. 用自己的站点替换[健康检查示例](https://oci.example.com/api/health)中的域名，确认 HTTP 200 和 `ok: true`。打开首页完成首次注册，再登录添加账号。
 
-### 1.1 标准启动（3 步上线）
-
-容器默认以**非 root 用户（uid `10001`）**配合只读根文件系统（`read_only: true`、`cap_drop: [ALL]`）运行，Linux 宿主机首次启动前请先创建并授权 `./data` 持久目录：
-
-```bash
-mkdir -p cf-oci/data && cd cf-oci
-chown -R 10001:10001 ./data
-curl -fsSLO https://raw.githubusercontent.com/tanpengsccd/cf-oci/main/docker-compose.yml
-docker compose up -d
-```
-
-- 查看启动日志与健康状态：
-  ```bash
-  docker compose ps
-  docker compose logs -f cf-oci
-  ```
-- 若宿主机前方已有 Nginx / Caddy / 1Panel OpenResty 反代，建议将 [docker-compose.yml](../docker-compose.yml) 中的端口映射收紧为仅本机回环监听：
-  ```yaml
-  ports:
-    - "127.0.0.1:${CF_OCI_PORT:-8080}:8080"
-  ```
-- **1Panel / NAS 用户说明**：在 1Panel「容器 → 编排」直接粘贴 [docker-compose.yml](../docker-compose.yml) 内容，并在宿主机挂载目录执行一次 `chown -R 10001:10001` 即可；随后在「网站 → 反向代理」指向 `127.0.0.1:8080` 并申请 TLS 证书。
-
-### 1.2 启用可选自动追新（`--profile auto-update`）
-
-默认 `docker compose up -d` 保持稳态不自动升级；如需每日凌晨 `04:00` 自动拉取最新镜像并滚动重建，可按需启用内置 `auto-update` profile：
+本地预检使用 Node.js 22，在仓库根目录运行以下命令。使用前检查[平台限额](https://developers.cloudflare.com/workers/platform/limits/)，尤其是定时任务、CPU 时间和子请求。
 
 ```bash
-docker compose --profile auto-update up -d
+npm ci
+npm run build
+npx wrangler deploy --dry-run
+npm run dev
 ```
 
-- **镜像选型说明**：Compose 采用活跃维护的 [nicholas-fedor/watchtower](https://github.com/nicholas-fedor/watchtower)（`ghcr.io/nicholas-fedor/watchtower:latest`），已避开已于 2025 年末归档停更的旧版 `containrrr/watchtower`。
-- **隔离安全保证**：配置中强制传入 `--label-enable --cleanup`，Watchtower **仅会更新**带有 `com.centurylinklabs.watchtower.enable=true` 标签的 `cf-oci` 容器，**绝不波及**宿主机上的其他业务容器。
-- 如仅希望接收新版本推送通知而不自动重启容器，可在宿主机单独部署 [crazy-max/diun](https://github.com/crazy-max/diun) 或 [getwud/wud](https://github.com/getwud/wud)。
+本地 Worker 默认监听[开发地址](http://localhost:8787)。开发密钥放入本地 `.dev.vars`，避免复用生产密钥。
 
----
+### 跟进上游
 
-## 2. 单静态二进制部署（`systemd`）
+[同步工作流](../.github/workflows/sync.yml)在下游仓库每天 UTC 00:00 执行，也可在 Actions 手动触发。仅快进更新 main。分叉或历史无关时需手动合并，工作流不会强推。若默认令牌不能写入工作流文件，请检查权限并手动同步一次。同步后检查 Workers Builds 日志和健康端点。
 
-适用于无 Docker 环境或低内存 VPS（可低至 64 MB 内存平稳运行）。
+## Docker Compose
 
-### 2.1 获取或编译二进制
+[Compose 编排](../docker-compose.yml)默认使用 GHCR 的 latest 标签。先确认镜像已发布为 v2。测试未发布的分支时，可在源码根目录取消 `build: .` 的注释，换成本地镜像标签，再使用 `docker compose up -d --build --pull never`。
 
-- **方式 A（推荐）**：前往 [GitHub Releases](https://github.com/tanpengsccd/cf-oci/releases) 下载对应架构归档（`linux_amd64` / `linux_arm64` / `darwin_*` / `windows_amd64`）并核验 `SHA256SUMS.txt`：
-  ```bash
-  sha256sum -c SHA256SUMS.txt --ignore-missing
-  tar xzf cf-oci_*_linux_amd64.tar.gz
-  sudo install -m 0755 cf-oci /usr/local/bin/cf-oci
-  ```
-- **方式 B（从源码编译，需 Go 1.26 + Node 22）**：
-  ```bash
-  cd web && npm ci && npm run build
-  cd .. && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /usr/local/bin/cf-oci ./cmd/server
-  ```
-
-### 2.2 配置 `systemd` 服务单元
+1. 在编排中取消两个密钥环境变量的注释，在本地受限的 `.env` 中赋值。默认端口映射会监听所有地址，宿主机反代时改成 `127.0.0.1:8080:8080`。
+2. 新建独立数据目录，确认挂载可写。升级已有实例前核对实际挂载并备份。
+3. 使用已发布镜像时执行以下命令，再访问[本地控制台](http://localhost:8080)。
 
 ```bash
-sudo useradd --system --home-dir /var/lib/cf-oci --shell /usr/sbin/nologin cfoci
-sudo install -d -m 0700 -o cfoci -g cfoci /var/lib/cf-oci
+docker compose config --quiet
+docker compose pull cf-oci
+docker compose up -d cf-oci
+docker compose ps
+curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-创建 `/etc/systemd/system/cf-oci.service`：
+[镜像构建工作流](../.github/workflows/docker.yml)面向 linux/amd64 与 linux/arm64。1Panel 或 NAS 可导入同一编排，将数据目录绑定到持久磁盘。HTTPS 反代需保留原始 Host，透传协议头并为 SSE 关闭响应缓冲。使用与登录一致的域名访问 Passkey 和 OAuth。
 
-```ini
-[Unit]
-Description=CF-OCI Oracle Cloud Multi-Account Console
-After=network-online.target
-Wants=network-online.target
+### 容器变量
 
-[Service]
-Type=simple
-User=cfoci
-Group=cfoci
-WorkingDirectory=/var/lib/cf-oci
-ExecStart=/usr/local/bin/cf-oci
-Restart=on-failure
-RestartSec=5s
-Environment=OCICORE_ADDR=127.0.0.1:8080
-Environment=OCICORE_DATA_DIR=/var/lib/cf-oci
-Environment=OCICORE_TRUST_PROXY=true
-Environment=OCICORE_LOG_LEVEL=info
-Environment=TZ=Asia/Shanghai
+| 名称 | 默认值 | 用途 |
+| --- | --- | --- |
+| `CF_OCI_PORT` | 8080 | Compose 宿主机端口 |
+| `HOST` / `PORT` | 0.0.0.0 / 8080 | 容器内监听地址与端口 |
+| `DATA_DIR` | /data | D1 和 Durable Objects 的持久化根目录 |
+| `ENCRYPTION_SECRET` | 未设置 | 缺省时自动生成主密钥存入 D1，数据库副本也会包含密钥 |
+| `SETUP_TOKEN` | 未设置 | 首次注册引导口令 |
+| `CF_OCI_DISABLE_CRON` | 未设置 | 设为 `1` 可暂停容器内分钟调度，适合恢复演练 |
 
-# 最小权限与文件系统加固
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/var/lib/cf-oci
+### 更新与恢复
 
-[Install]
-WantedBy=multi-user.target
-```
+- 手动升级前导出加密备份，记录镜像版本。需要文件级副本时先停止服务，复制完整数据目录。保留原卷。
+- 可选自动更新使用 `docker compose --profile auto-update up -d`。[Watchtower](https://github.com/nicholas-fedor/watchtower) 每天上海时间 04:00 检查带启用标签的容器。它会访问宿主机 Docker socket，仅在信任该权限时启用。
+- 恢复前用 `POST /api/backup/import/dry-run` 核对格式、口令、导入模式与对象数量。确认后在面板输入 `RESTORE` 并完成管理员验密。先在隔离实例核对账号、任务及解密结果，再切换流量。
 
-启动并验证内置零依赖健康探针（不依赖 `curl`/`wget`，HTTP `200` 退出码为 `0`）：
+## 常见问题
 
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now cf-oci
-/usr/local/bin/cf-oci --healthcheck
-```
-
----
-
-## 3. HTTPS 反向代理配置（Nginx / Caddy）
-
-启用 **WebAuthn Passkey**、**OAuth 2.1 Remote MCP**、**SSE 实时推送**（`/api/events`）以及 **WebSSH / noVNC WebSocket 隧道** 时，必须在前方配置正规域名的 HTTPS 反向代理，并在 CF-OCI 中开启 `OCICORE_TRUST_PROXY=true`。
-
-### 3.1 Caddy（自动签发 HTTPS，推荐）
-
-```caddyfile
-oci.example.com {
-    reverse_proxy 127.0.0.1:8080 {
-        # 关闭缓冲以保证 SSE (/api/events) 实时推送
-        flush_interval -1
-    }
-}
-```
-
-### 3.2 Nginx / 1Panel OpenResty
-
-```nginx
-server {
-    listen 443 ssl http2;
-    server_name oci.example.com;
-
-    ssl_certificate     /etc/nginx/certs/oci.example.com.pem;
-    ssl_certificate_key /etc/nginx/certs/oci.example.com.key;
-
-    # 允许上传加密备份与 SFTP 文件
-    client_max_body_size 128m;
-
-    location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host  $host;
-
-        # WebSocket 支持（WebSSH / noVNC）
-        proxy_set_header Upgrade           $http_upgrade;
-        proxy_set_header Connection        $connection_upgrade;
-
-        # 关闭响应缓冲，避免 SSE 实时事件卡顿
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-    }
-}
-```
-
-> 若 Nginx 主配置尚未定义 `$connection_upgrade`，请在 `http { ... }` 块添加：`map $http_upgrade $connection_upgrade { default upgrade; '' close; }`。
-
----
-
-## 4. 完整环境变量一览
-
-配置全部通过环境变量注入（向下兼容早期 `OCI_TOOLS_*` 前缀，以 `OCICORE_*` 为优先）：
-
-| 变量名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `OCICORE_ADDR` | `127.0.0.1:8080` | 监听地址；容器镜像内默认为 `0.0.0.0:8080` |
-| `OCICORE_DATA_DIR` | `./data` | 持久化目录，存放 SQLite（`oci-tools.db`）与默认 `master.key` |
-| `OCICORE_MASTER_KEY` | 空 | 64 位十六进制主密钥；显式注入后不在数据目录落盘 `master.key` |
-| `OCICORE_MASTER_KEY_FILE` | 空 | 指定独立于 `OCICORE_DATA_DIR` 的受限主密钥文件路径（如 Docker Secrets） |
-| `OCICORE_SETUP_TOKEN` | 空 | 首次初始化防抢注引导令牌；非回环监听且留空时自动生成写入 `data/setup.token` |
-| `OCICORE_SESSION_TTL` | `12h` | 管理员登录会话滑动有效期（最低 `1m`） |
-| `OCICORE_TRUST_PROXY` | `false` | 仅在可信反代后开启，用于解析真实客户端 IP、Passkey RPID 与 OAuth Discovery URL |
-| `OCICORE_ALLOW_PRIVATE_PROXY` | 回环 `true` / 公网 `false` | 是否允许代理池连接回环/私网地址，默认公网部署关闭防内网探测 |
-| `OCICORE_PROXY_ALLOWED_NETS` | 空 | 当禁用私网代理时，逗号分隔显式放行的私网 CIDR（如 `198.51.100.0/24`） |
-| `OCICORE_NOTIFY_ALLOWED_NETS` | 空 | 允许 Webhook / SMTP 通知访问的额外内网 CIDR 白名单 |
-| `OCICORE_LOG_LEVEL` | `info` | 结构化日志级别：`debug` / `info` / `warn` / `error` |
-| `OCICORE_LOG_FORMAT` | `text` | 日志输出格式：`text` 或 `json` |
-| `OCICORE_STATIC_DIR` | 空 | 开发调试用外部静态前端目录；留空则使用二进制内置 `embed.FS` 产物 |
-| `TZ` | `Asia/Shanghai` | 本地时区（影响审计时间、日志与 Telegram 每日播报） |
-
----
-
-## 5. 加密备份导出与两阶段 `dry-run` 原子恢复 SOP
-
-CF-OCI 的全部 OCI 账号私钥、Cloudflare 凭据、SSH 连接档案与自动化任务均以 `master.key` 加密存储在 `/data/oci-tools.db` 中。建议在版本升级、迁机或定期运维前按以下流程备份与演练：
-
-### 5.1 导出全量加密备份
-
-1. 进入 **系统设置 → 备份与数据恢复**。
-2. 输入高强度**备份加密口令**（独立于面板登录密码，后端经 Argon2id 派生密钥并以 AES-256-GCM 加密整个备份信封，可按需勾选是否包含审计日志）。
-3. 点击 **导出加密备份** 并通过 **Tier 2 管理员密码核验**，妥善离线保管 `.json` 密文文件。
-
-### 5.2 两阶段 `dry-run` 原子恢复
-
-1. 在目标 CF-OCI 实例进入 **系统设置 → 备份与数据恢复**，上传密文备份文件并填写导出时的加密口令。
-2. 选择恢复策略：**`merge`（增量合并）** 或 **`replace`（全量覆盖）**。
-3. **阶段一（无副作用预检 `dry-run`）**：点击 **预检恢复**（`POST /api/backup/import/dry-run`），后端解密并校验信封完整性，逐项列出待恢复数量、键冲突清单与告警，**此时不写入任何数据库表**。
-4. **阶段二（原子落库）**：核对预检清单无误后，输入确认词 `RESTORE` 并完成 **Tier 2 管理员密码核验**，后端在单个 SQLite 事务内重新用目标实例的 `master.key` 加密落库；任一步骤失败均自动整事务回滚，保证数据库不损毁。
-
-> **容器卷防误删提示**：宿主机同步或重建容器前，请先通过 `docker inspect cf-oci` 核实 `/data` 挂载路径；严禁对包含 `./data` 的部署目录执行 `rsync --delete`。
-
----
-
-## 6. 常见排障
-
-- **公网启动首次访问提示需要「初始化引导令牌」**：当 `OCICORE_ADDR` 监听非回环地址（如容器内 `0.0.0.0:8080`）且未设置 `OCICORE_SETUP_TOKEN` 时，CF-OCI 会自动生成一次性引导令牌写入 `/data/setup.token` 防止公网抢注。执行 `cat ./data/setup.token`（或 `docker exec cf-oci cat /data/setup.token`）复制填入即可完成初始化。
-- **端口 `8080` 冲突**：在同目录创建 `.env` 写入 `CF_OCI_PORT=18080` 后重新执行 `docker compose up -d`。
-- **WebSSH / noVNC 建连立即断开，或页面实时状态不刷新**：检查反代是否透传 `Upgrade` / `Connection` 头（WebSocket）并关闭 `proxy_buffering off`（SSE `/api/events`）。
-- **无法注册或使用 WebAuthn Passkey**：浏览器 WebAuthn 规范强制要求 **HTTPS + 有效域名**（本地仅豁免 `localhost`），裸 IP 地址（例如 [http://192.0.2.10:8080](http://192.0.2.10:8080)）无法作为合法 RPID。请配置 HTTPS 域名反代并开启 `OCICORE_TRUST_PROXY=true`。
-- **OAuth 2.1 客户端提示发现地址为本机回环**：当客户端读到 [http://127.0.0.1:8080](http://127.0.0.1:8080) 而非公网域名时，通常是因为反代后未开启 `OCICORE_TRUST_PROXY=true` 或反代未转发 `X-Forwarded-Proto: https` 与 `X-Forwarded-Host` 请求头。
+- 首页空白时检查构建日志和静态资源目录，确认构建发生在部署前。
+- 健康检查失败时检查 D1 绑定或数据目录写权限。容器日志可用 `docker compose logs --tail 80 cf-oci` 查看。
+- 初始化提示口令错误时检查运行时 `SETUP_TOKEN`。已有数据解密失败时先恢复原主密钥，避免继续写入。
+- MCP 返回 HTML 时检查代理是否转发 `/mcp`、`/oauth/*` 和 `/.well-known/*`，并核对[接入指南](AI-MCP.md)。

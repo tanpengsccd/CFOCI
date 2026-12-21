@@ -13,7 +13,6 @@ export type FormTemplateKey =
   | 'create_instance'
   | 'batch_hunt'
   | 'ip_rotate'
-  | 'ssh_connection'
 
 export interface StorageLike {
   getItem(key: string): string | null

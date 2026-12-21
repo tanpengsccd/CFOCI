@@ -3,13 +3,13 @@ const zh = {
   pages: {
     login: '登录', overview: '总览', accounts: '账号', instances: '实例', network: '网络',
     jobs: '任务', hunt: '容量守候', capacity: '容量监控', storage: '存储', resources: '资源',
-    billing: '账单', proxies: '代理', notifications: '通知', settings: '设置'
+    billing: '账单', notifications: '通知', settings: '设置', terminal: 'Cloud Shell 与救砖'
   } as Record<string, string>,
   /** 侧栏里的短名，比页面名更短 */
   side: {
     overview: '总览', accounts: '账号', instances: '实例', network: '网络', storage: '存储',
     resources: '资源', jobs: '任务', capacity: '容量', billing: '账单', hunt: '守候',
-    proxies: '代理', notifications: '通知', settings: '设置'
+    notifications: '通知', settings: '设置'
   },
   mainNav: '主导航',
   openMenu: '打开导航菜单',

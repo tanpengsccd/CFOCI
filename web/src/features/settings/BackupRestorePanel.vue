@@ -335,12 +335,12 @@ async function executeRestore() {
     <SectionCard
       data-setting-id="setting-backup-export"
       :title="isEn ? 'Encrypted Full Backup Export' : 'AES-256-GCM 加密全量备份导出'"
-      :note="isEn ? 'Argon2id + AES-256-GCM · Private keys are never exported in plaintext' : '用户口令经 Argon2id 派生密钥并以 AES-256-GCM 加密封装，绝不裸导 OCI / SSH 私钥'"
+      :note="isEn ? 'PBKDF2-SHA256 + AES-256-GCM · Private keys are never exported in plaintext' : '用户口令经 PBKDF2-SHA256 派生密钥并以 AES-256-GCM 加密封装，绝不裸导 OCI 私钥与敏感凭据'"
     >
       <div class="space-y-4 p-4 sm:p-5">
         <DependencyChips
           :items="[
-            { key: 'cipher', label: 'Argon2id + AES-256-GCM', ok: true },
+            { key: 'cipher', label: 'PBKDF2-SHA256 + AES-256-GCM', ok: true },
             { key: 'tier2', label: isEn ? 'Tier 2 Password Required' : 'Tier 2 管理员二次验密', ok: true }
           ]"
         />
@@ -698,7 +698,7 @@ async function executeRestore() {
       :default-open="false"
     >
       <ul class="m-0 list-disc space-y-1.5 pl-5 text-xs leading-5 text-muted-foreground">
-        <li>{{ isEn ? 'Export files derive an encryption key from your ≥12-char passphrase via Argon2id and seal the payload with AES-256-GCM.' : '导出文件使用 ≥12 位用户口令经 Argon2id 派生密钥，并以 AES-256-GCM 认证加密封装，服务端不保存导出密码。' }}</li>
+        <li>{{ isEn ? 'Export files derive an encryption key from your ≥12-char passphrase via WebCrypto PBKDF2-SHA256 and seal the payload with AES-256-GCM.' : '导出文件使用 ≥12 位用户口令经 WebCrypto PBKDF2-SHA256 派生密钥，并以 AES-256-GCM 认证加密封装，服务端不保存导出密码。' }}</li>
         <li>{{ isEn ? 'Wrong passphrases or tampered ciphertext fail AEAD tag verification immediately during dry-run with zero database mutations.' : '口令错误或文件被篡改会在第 1 步 Dry-Run 认证标签校验阶段直接拒收，绝不触碰数据库。' }}</li>
         <li>{{ isEn ? 'Both export and restore operations are logged into immutable audit_logs (backup_export / backup_import).' : '加密导出与恢复操作均强制经 Tier 2 管理员密码校验并写入不可变审计日志（backup_export / backup_import）。' }}</li>
       </ul>

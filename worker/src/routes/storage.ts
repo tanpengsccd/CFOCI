@@ -1,0 +1,785 @@
+import type { Hono } from 'hono';
+import { writeAudit } from '../db';
+import {
+  ApiHttpError,
+  getClientIp,
+  parseJsonBody,
+  requireAuth,
+  requireDangerTotp,
+  resolveCryptoBox,
+  type OpsAppEnv,
+  type OpsContext,
+} from '../middleware';
+import {
+  FREE_EGRESS_QUOTA_BYTES,
+  SubrequestBudget,
+  alignDayUtc,
+  alignMonthUtc,
+  attachBootVolume,
+  attachVolume,
+  createBootVolumeBackup,
+  deleteBootVolume,
+  deleteVolume,
+  detachBootVolume,
+  detachVolume,
+  getBootVolume,
+  getTrafficGranularityStep,
+  getVolume,
+  isOciApiError,
+  listBootVolumes,
+  listVnicAttachments,
+  listVolumes,
+  normalizeRegion,
+  summarizeUsage,
+  updateBootVolume,
+  updateVolume,
+  validateVolumeResize,
+  validateVpus,
+} from '../oci';
+import {
+  buildOciClientForAccount,
+  getAccountRow,
+  listAccounts,
+} from '../services/accountsvc';
+import {
+  getInstanceRow,
+  queryInstances,
+  queryVnicTrafficDatapoints,
+} from '../services/instancesvc';
+import { createJob, updateJob } from '../services/jobsvc';
+import { fetchAccountQuotaItems } from './accounts';
+
+const TRAFFIC_WINDOW_SEC: Record<string, number> = {
+  '1h': 3600,
+  '6h': 6 * 3600,
+  '24h': 24 * 3600,
+  '7d': 7 * 86400,
+  '30d': 30 * 86400,
+};
+
+const SUMMARY_WINDOW_SPEC: Record<string, { durationSec: number; gran: '1h' | '1d' }> = {
+  '24h': { durationSec: 24 * 3600, gran: '1h' },
+  '7d': { durationSec: 7 * 86400, gran: '1h' },
+  '30d': { durationSec: 30 * 86400, gran: '1d' },
+};
+
+async function resolveStorageTarget(c: OpsContext) {
+  const accountId = (c.req.query('accountId') ?? '').trim();
+  if (!accountId) throw new ApiHttpError(400, 'missing_account', '缺少 accountId 参数');
+  const acc = await getAccountRow(c.env.DB, accountId);
+  if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+  const box = await resolveCryptoBox(c.env);
+  const client = await buildOciClientForAccount(c.env, box, acc);
+  const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
+  return { acc, client, region, compartmentId: acc.compartment_ocid || acc.tenancy_ocid };
+}
+
+function foldTrafficSeries(
+  inPts: Array<{ timestamp: string; value: number }>,
+  outPts: Array<{ timestamp: string; value: number }>,
+  stepSeconds: number,
+) {
+  const byTs = new Map<number, { ts: string; inBytes: number; outBytes: number }>();
+  let totalInBytes = 0;
+  let totalOutBytes = 0;
+
+  const touch = (iso: string) => {
+    const sec = Math.floor(Date.parse(iso) / 1000);
+    let item = byTs.get(sec);
+    if (!item) {
+      item = { ts: new Date(sec * 1000).toISOString(), inBytes: 0, outBytes: 0 };
+      byTs.set(sec, item);
+    }
+    return item;
+  };
+
+  for (const p of inPts) {
+    touch(p.timestamp).inBytes += p.value;
+    totalInBytes += p.value;
+  }
+  for (const p of outPts) {
+    touch(p.timestamp).outBytes += p.value;
+    totalOutBytes += p.value;
+  }
+
+  const keys = Array.from(byTs.keys()).sort((a, b) => a - b);
+  let peakInBps = 0;
+  let peakOutBps = 0;
+  const points = keys.map((k) => {
+    const pt = byTs.get(k)!;
+    peakInBps = Math.max(peakInBps, pt.inBytes / stepSeconds);
+    peakOutBps = Math.max(peakOutBps, pt.outBytes / stepSeconds);
+    return pt;
+  });
+
+  return { points, totalInBytes, totalOutBytes, peakInBps, peakOutBps };
+}
+
+export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void {
+  // 存储：引导卷与块存储卷
+  app.get('/api/storage/boot-volumes', requireAuth, async (c) => {
+    const { client, region, compartmentId } = await resolveStorageTarget(c);
+    const bootVolumes = await listBootVolumes(
+      client,
+      region,
+      compartmentId,
+      c.req.query('availabilityDomain')?.trim() || undefined,
+    );
+    return c.json({ bootVolumes });
+  });
+
+  app.patch('/api/storage/boot-volumes/:id', requireAuth, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveStorageTarget(c);
+    const id = c.req.param('id').trim();
+    const body = await parseJsonBody<{
+      displayName?: string;
+      sizeInGbs?: number;
+      vpusPerGb?: number;
+    }>(c);
+    if (body.vpusPerGb !== undefined) validateVpus(body.vpusPerGb);
+    if (body.sizeInGbs !== undefined) {
+      const cur = await getBootVolume(client, region, id);
+      validateVolumeResize(cur.sizeInGBs, body.sizeInGbs);
+    }
+    const job = await createJob(c.env, {
+      kind: 'storage.update_boot_volume',
+      title: `调整引导卷 (${id})`,
+      accountId: acc.id,
+      status: 'running',
+      progress: 40,
+    });
+    const updated = await updateBootVolume(client, region, id, {
+      displayName: body.displayName,
+      sizeInGBs: body.sizeInGbs,
+      vpusPerGB: body.vpusPerGb,
+    });
+    const done = (await updateJob(c.env, job.id, {
+      status: 'succeeded',
+      progress: 100,
+      summary: '引导卷更新已提交',
+      result: updated,
+    }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'boot_volume_update',
+      accountId: acc.id,
+      target: id,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+    return c.json({ job: done }, 202);
+  });
+
+  app.get('/api/storage/volumes', requireAuth, async (c) => {
+    const { client, region, compartmentId } = await resolveStorageTarget(c);
+    const volumes = await listVolumes(client, region, compartmentId);
+    return c.json({ volumes });
+  });
+
+  app.patch('/api/storage/volumes/:id', requireAuth, requireDangerTotp, async (c) => {
+    const { acc, client, region } = await resolveStorageTarget(c);
+    const id = c.req.param('id').trim();
+    const body = await parseJsonBody<{
+      displayName?: string;
+      sizeInGbs?: number;
+      vpusPerGb?: number;
+    }>(c);
+    if (body.vpusPerGb !== undefined) validateVpus(body.vpusPerGb);
+    if (body.sizeInGbs !== undefined) {
+      const cur = await getVolume(client, region, id);
+      validateVolumeResize(cur.sizeInGBs, body.sizeInGbs);
+    }
+    const job = await createJob(c.env, {
+      kind: 'storage.update_volume',
+      title: `调整块存储卷 (${id})`,
+      accountId: acc.id,
+      status: 'running',
+      progress: 40,
+    });
+    const updated = await updateVolume(client, region, id, {
+      displayName: body.displayName,
+      sizeInGBs: body.sizeInGbs,
+      vpusPerGB: body.vpusPerGb,
+    });
+    const done = (await updateJob(c.env, job.id, {
+      status: 'succeeded',
+      progress: 100,
+      summary: '块存储卷更新已提交',
+      result: updated,
+    }))!;
+    return c.json({ job: done }, 202);
+  });
+
+  app.delete('/api/storage/volumes/:id', requireAuth, requireDangerTotp, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const id = c.req.param('id').trim();
+    if (c.req.query('kind') === 'boot') {
+      await deleteBootVolume(client, region, id);
+    } else {
+      await deleteVolume(client, region, id);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/storage/volumes/:id/detach', requireAuth, requireDangerTotp, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const attachmentId = c.req.query('attachmentId')?.trim() || c.req.param('id').trim();
+    await detachVolume(client, region, attachmentId);
+    return c.json({ ok: true, notice: '数据盘已分离' });
+  });
+
+  app.post('/api/storage/volumes/:id/attach', requireAuth, requireDangerTotp, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const body = await parseJsonBody<{ instanceId?: string; displayName?: string }>(c, true);
+    const instanceId = body.instanceId?.trim() || c.req.query('instanceId')?.trim() || '';
+    if (!instanceId) throw new ApiHttpError(400, 'missing_params', '缺少 instanceId');
+    const att = await attachVolume(client, region, instanceId, c.req.param('id').trim(), body.displayName);
+    return c.json({ ok: true, attachment: att, notice: '已挂载为数据盘' });
+  });
+
+  app.post('/api/storage/volumes/:id/backup', requireAuth, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const body = await parseJsonBody<{ displayName?: string; type?: 'FULL' | 'INCREMENTAL' }>(c, true);
+    const backup = await createBootVolumeBackup(client, region, {
+      bootVolumeId: c.req.param('id').trim(),
+      displayName: body.displayName,
+      type: body.type ?? 'FULL',
+    });
+    return c.json({ ok: true, backup }, 201);
+  });
+
+  app.post('/api/storage/boot-volume-attachments/detach', requireAuth, requireDangerTotp, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const attachmentId = (c.req.query('attachmentId') ?? '').trim();
+    if (!attachmentId) throw new ApiHttpError(400, 'missing_attachment', '缺少 attachmentId');
+    await detachBootVolume(client, region, attachmentId);
+    return c.json({ ok: true, notice: '引导卷已分离' });
+  });
+
+  app.post('/api/storage/boot-volume-attachments/attach', requireAuth, requireDangerTotp, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const instanceId = (c.req.query('instanceId') ?? '').trim();
+    const bootVolumeId = (c.req.query('bootVolumeId') ?? '').trim();
+    if (!instanceId || !bootVolumeId) throw new ApiHttpError(400, 'missing_params', '缺少 instanceId 或 bootVolumeId');
+    const attachment = await attachBootVolume(client, region, instanceId, bootVolumeId);
+    return c.json({ ok: true, attachment });
+  });
+
+  app.post('/api/storage/volume-attachments/attach', requireAuth, requireDangerTotp, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const instanceId = (c.req.query('instanceId') ?? '').trim();
+    const volumeId = (c.req.query('volumeId') ?? '').trim();
+    if (!instanceId || !volumeId) throw new ApiHttpError(400, 'missing_params', '缺少 instanceId 或 volumeId');
+    const attachment = await attachVolume(
+      client,
+      region,
+      instanceId,
+      volumeId,
+      c.req.query('displayName')?.trim() || undefined,
+    );
+    return c.json({ ok: true, attachment, notice: '卷已挂载为数据盘' });
+  });
+
+  app.post('/api/storage/volume-attachments/detach', requireAuth, requireDangerTotp, async (c) => {
+    const { client, region } = await resolveStorageTarget(c);
+    const attachmentId = (c.req.query('attachmentId') ?? '').trim();
+    if (!attachmentId) throw new ApiHttpError(400, 'missing_attachment', '缺少 attachmentId');
+    await detachVolume(client, region, attachmentId);
+    return c.json({ ok: true, notice: '数据盘已分离' });
+  });
+
+  // 全局资源盘点摘要（/api/resources）
+  app.get('/api/resources', requireAuth, async (c) => {
+    const [accounts, instances] = await Promise.all([
+      listAccounts(c.env.DB),
+      queryInstances(c.env.DB),
+    ]);
+    return c.json({
+      accounts: accounts.length,
+      instances: instances.length,
+      items: instances.map((i) => ({
+        accountId: i.accountId,
+        accountAlias: i.accountAlias,
+        region: i.region,
+        instanceId: i.id,
+        displayName: i.displayName,
+        shape: i.shape,
+        lifecycleState: i.lifecycleState,
+        publicIp: i.publicIp,
+      })),
+    });
+  });
+
+  // 跨账号配额（/api/quota）
+  app.get('/api/quota', requireAuth, async (c) => {
+    const accountId = c.req.query('accountId')?.trim();
+    const box = await resolveCryptoBox(c.env);
+    const all = await listAccounts(c.env.DB);
+    const targets = all.filter((a) => a.enabled !== 0 && (!accountId || a.id === accountId));
+
+    const quotas = await Promise.all(
+      targets.map(async (acc) => {
+        try {
+          const client = await buildOciClientForAccount(c.env, box, acc);
+          const items = await fetchAccountQuotaItems(client, acc, acc.default_region);
+          return {
+            accountId: acc.id,
+            region: acc.default_region,
+            items,
+            fetchedAt: new Date().toISOString(),
+          };
+        } catch (err) {
+          return {
+            accountId: acc.id,
+            region: acc.default_region,
+            items: null,
+            error: err instanceof Error ? err.message : String(err),
+            fetchedAt: new Date().toISOString(),
+          };
+        }
+      }),
+    );
+    return c.json({ quotas });
+  });
+
+  // 分钟级多粒度流量监控（支持空 instanceId 全量/账号级聚合与空库 200 空点集）
+  app.get('/api/traffic/series', requireAuth, async (c) => {
+    const accountId = (c.req.query('accountId') ?? '').trim();
+    const region = normalizeRegion(c.req.query('region') || '');
+    const instanceId = (c.req.query('instanceId') ?? '').trim();
+    const granularity = (c.req.query('granularity') ?? '5m').trim();
+    const window = (c.req.query('window') ?? '24h').trim();
+
+    const granStep = getTrafficGranularityStep(granularity);
+    if (!granStep) {
+      throw new ApiHttpError(422, 'invalid_granularity', 'granularity 仅支持 1m、5m、1h、1d');
+    }
+    const winSec = TRAFFIC_WINDOW_SEC[window];
+    if (!winSec) {
+      throw new ApiHttpError(422, 'invalid_window', 'window 仅支持 1h、6h、24h、7d、30d');
+    }
+
+    const now = new Date();
+    const start = new Date(now.getTime() - winSec * 1000);
+    const box = await resolveCryptoBox(c.env);
+
+    // 聚合模式（instanceId 为空）
+    if (!instanceId) {
+      const accounts = await listAccounts(c.env.DB);
+      const accMap = new Map(accounts.map((a) => [a.id, a]));
+      if (accountId && !accMap.has(accountId)) {
+        throw new ApiHttpError(404, 'not_found', '账号不存在');
+      }
+      const instances = await queryInstances(c.env.DB, {
+        accountIds: accountId ? [accountId] : undefined,
+        regions: region ? [region] : undefined,
+      });
+
+      if (instances.length === 0) {
+        return c.json({
+          accountId,
+          region,
+          instanceId: '',
+          granularity,
+          window,
+          points: [],
+          totalInBytes: 0,
+          totalOutBytes: 0,
+          peakInBps: 0,
+          peakOutBps: 0,
+        });
+      }
+
+      const budget = new SubrequestBudget(36);
+      const allIn: Array<{ timestamp: string; value: number }> = [];
+      const allOut: Array<{ timestamp: string; value: number }> = [];
+      for (const inst of instances) {
+        if (!budget.canSpend(2)) break;
+        const acc = accMap.get(inst.accountId);
+        if (!acc) continue;
+        const client = await buildOciClientForAccount(c.env, box, acc, {
+          subrequestBudget: budget,
+          maxRetries: 0,
+        });
+        const comp = inst.compartmentId || acc.compartment_ocid || acc.tenancy_ocid;
+        let vnics = inst.vnicId ? [inst.vnicId] : [];
+        if (vnics.length === 0 && budget.canSpend(1)) {
+          const atts = await listVnicAttachments(client, inst.region, comp, inst.id).catch(() => []);
+          vnics = atts.filter((a) => a.vnicId && a.lifecycleState !== 'ATTACHING').map((a) => a.vnicId);
+        }
+        if (vnics.length === 0 || !budget.canSpend(2)) continue;
+        const res = await queryVnicTrafficDatapoints(
+          client,
+          inst.region,
+          comp,
+          vnics.slice(0, 1),
+          granStep.mqlInterval,
+          start,
+          now,
+        );
+        allIn.push(...res.inPoints);
+        allOut.push(...res.outPoints);
+      }
+
+      const folded = foldTrafficSeries(allIn, allOut, granStep.stepSeconds);
+      return c.json({
+        accountId,
+        region,
+        instanceId: '',
+        granularity,
+        window,
+        ...folded,
+      });
+    }
+
+    // 单实例模式
+    const cached = await getInstanceRow(c.env.DB, instanceId);
+    const resolvedAccId = accountId || cached?.account_id || '';
+    if (!resolvedAccId) throw new ApiHttpError(422, 'missing_account_id', '缺少 accountId 参数');
+    const acc = await getAccountRow(c.env.DB, resolvedAccId);
+    if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+    const resolvedRegion = region || cached?.region || acc.default_region;
+    const comp = cached?.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
+    const client = await buildOciClientForAccount(c.env, box, acc);
+
+    const atts = await listVnicAttachments(client, resolvedRegion, comp, instanceId);
+    const vnics = atts.filter((a) => a.vnicId && a.lifecycleState !== 'ATTACHING').map((a) => a.vnicId);
+    if (vnics.length === 0 && cached?.vnic_id) vnics.push(cached.vnic_id);
+
+    const res = await queryVnicTrafficDatapoints(
+      client,
+      resolvedRegion,
+      comp,
+      vnics,
+      granStep.mqlInterval,
+      start,
+      now,
+    );
+    if (res.total > 0 && res.failed === res.total) {
+      throw new ApiHttpError(502, 'oci_error', res.firstError);
+    }
+    const folded = foldTrafficSeries(res.inPoints, res.outPoints, granStep.stepSeconds);
+    return c.json({
+      accountId: acc.id,
+      region: resolvedRegion,
+      instanceId,
+      granularity,
+      window,
+      ...folded,
+      ...(res.failed > 0 ? { error: res.firstError } : {}),
+    });
+  });
+
+  app.get('/api/traffic/summary', requireAuth, async (c) => {
+    const accountId = (c.req.query('accountId') ?? '').trim();
+    const window = (c.req.query('window') ?? '30d').trim();
+    const spec = SUMMARY_WINDOW_SPEC[window];
+    if (!spec) throw new ApiHttpError(422, 'invalid_window', 'window 仅支持 24h、7d、30d');
+
+    const accounts = await listAccounts(c.env.DB);
+    const accMap = new Map(accounts.map((a) => [a.id, a]));
+    if (accountId && !accMap.has(accountId)) {
+      throw new ApiHttpError(404, 'not_found', '账号不存在');
+    }
+    const instances = await queryInstances(c.env.DB, {
+      accountIds: accountId ? [accountId] : undefined,
+    });
+
+    const box = await resolveCryptoBox(c.env);
+    const budget = new SubrequestBudget(36);
+    const now = new Date();
+    const start = new Date(now.getTime() - spec.durationSec * 1000);
+
+    let totalInBytes = 0;
+    let totalOutBytes = 0;
+    const items: Array<{
+      accountId: string;
+      accountName: string;
+      region: string;
+      instanceId: string;
+      instanceName: string;
+      inBytes: number;
+      outBytes: number;
+    }> = [];
+
+    for (const inst of instances) {
+      const acc = accMap.get(inst.accountId);
+      if (!acc) continue;
+      let inBytes = 0;
+      let outBytes = 0;
+      if (budget.canSpend(2)) {
+        try {
+          const client = await buildOciClientForAccount(c.env, box, acc, {
+            subrequestBudget: budget,
+            maxRetries: 0,
+          });
+          const comp = inst.compartmentId || acc.compartment_ocid || acc.tenancy_ocid;
+          let vnics = inst.vnicId ? [inst.vnicId] : [];
+          if (vnics.length === 0 && budget.canSpend(1)) {
+            const atts = await listVnicAttachments(client, inst.region, comp, inst.id).catch(() => []);
+            vnics = atts.filter((a) => a.vnicId && a.lifecycleState !== 'ATTACHING').map((a) => a.vnicId);
+          }
+          if (vnics.length > 0 && budget.canSpend(2)) {
+            const res = await queryVnicTrafficDatapoints(
+              client,
+              inst.region,
+              comp,
+              vnics.slice(0, 1),
+              spec.gran,
+              start,
+              now,
+            );
+            inBytes = res.inPoints.reduce((s, p) => s + p.value, 0);
+            outBytes = res.outPoints.reduce((s, p) => s + p.value, 0);
+          }
+        } catch {
+          // 单台实例查询失败不拖垮全局汇总
+        }
+      }
+      totalInBytes += inBytes;
+      totalOutBytes += outBytes;
+      items.push({
+        accountId: inst.accountId,
+        accountName: acc.alias,
+        region: inst.region,
+        instanceId: inst.id,
+        instanceName: inst.displayName,
+        inBytes,
+        outBytes,
+      });
+    }
+
+    items.sort((a, b) => b.outBytes - a.outBytes || a.instanceName.localeCompare(b.instanceName));
+    return c.json({
+      window,
+      totalInBytes,
+      totalOutBytes,
+      freeQuotaBytes: FREE_EGRESS_QUOTA_BYTES,
+      items,
+    });
+  });
+
+  // 账单（兼容 /api/billing 与 /api/billing/summary）
+  const billingListHandler = async (c: OpsContext) => {
+    const accounts = await listAccounts(c.env.DB);
+    const box = await resolveCryptoBox(c.env);
+    const now = new Date();
+    const thisMonthStart = alignMonthUtc(now);
+    const lastMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    const tomorrow = new Date(alignDayUtc(now).getTime() + 86400 * 1000);
+
+    const summaries: Array<{
+      accountId: string;
+      status: 'ok' | 'free' | 'no_permission' | 'disabled' | 'error';
+      currency: string;
+      thisMonth: number;
+      lastMonth: number;
+      region: string;
+      error?: string;
+      fetchedAt: string;
+    }> = [];
+    const byCurrency = new Map<string, { currency: string; thisMonth: number; lastMonth: number; accounts: number }>();
+    let countedAccounts = 0;
+    let noPermissionCount = 0;
+
+    for (const acc of accounts) {
+      const region = acc.home_region || acc.default_region;
+      if (acc.enabled === 0) {
+        summaries.push({
+          accountId: acc.id,
+          status: 'disabled',
+          currency: '',
+          thisMonth: 0,
+          lastMonth: 0,
+          region,
+          fetchedAt: now.toISOString(),
+        });
+        continue;
+      }
+      try {
+        const client = await buildOciClientForAccount(c.env, box, acc);
+        const items = await summarizeUsage(client, {
+          region,
+          start: lastMonthStart,
+          end: tomorrow,
+          granularity: 'MONTHLY',
+          queryType: 'COST',
+        });
+        let thisMonth = 0;
+        let lastMonth = 0;
+        let currency = '';
+        for (const it of items) {
+          const amt = it.computedAmount ?? 0;
+          if (!currency && it.currency) currency = it.currency;
+          if (Date.parse(it.timeUsageStarted) >= thisMonthStart.getTime()) {
+            thisMonth += amt;
+          } else {
+            lastMonth += amt;
+          }
+        }
+        const status = thisMonth === 0 && lastMonth === 0 ? 'free' : 'ok';
+        countedAccounts++;
+        summaries.push({
+          accountId: acc.id,
+          status,
+          currency,
+          thisMonth,
+          lastMonth,
+          region,
+          fetchedAt: now.toISOString(),
+        });
+        if (currency) {
+          const agg = byCurrency.get(currency) ?? { currency, thisMonth: 0, lastMonth: 0, accounts: 0 };
+          agg.thisMonth += thisMonth;
+          agg.lastMonth += lastMonth;
+          agg.accounts += 1;
+          byCurrency.set(currency, agg);
+        }
+      } catch (err) {
+        if (isOciApiError(err) && (err.status === 403 || err.status === 404)) {
+          noPermissionCount++;
+          summaries.push({
+            accountId: acc.id,
+            status: 'no_permission',
+            currency: '',
+            thisMonth: 0,
+            lastMonth: 0,
+            region,
+            error: err.message,
+            fetchedAt: now.toISOString(),
+          });
+        } else {
+          summaries.push({
+            accountId: acc.id,
+            status: 'error',
+            currency: '',
+            thisMonth: 0,
+            lastMonth: 0,
+            region,
+            error: err instanceof Error ? err.message : String(err),
+            fetchedAt: now.toISOString(),
+          });
+        }
+      }
+    }
+
+    return c.json({
+      summaries,
+      totals: Array.from(byCurrency.values()),
+      countedAccounts,
+      noPermissionCount,
+      notice: '账单数据来自 OCI Usage API（不同币种分列合计）',
+    });
+  };
+  app.get('/api/billing', requireAuth, billingListHandler);
+  app.get('/api/billing/summary', requireAuth, billingListHandler);
+
+  app.get('/api/billing/:id', requireAuth, async (c) => {
+    const acc = await getAccountRow(c.env.DB, c.req.param('id').trim());
+    if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+    const days = Math.min(Math.max(Number(c.req.query('days') ?? 30), 1), 90);
+    const region = acc.home_region || acc.default_region;
+    const now = new Date();
+    const end = new Date(alignDayUtc(now).getTime() + 86400 * 1000);
+    const start = new Date(end.getTime() - days * 86400 * 1000);
+    const box = await resolveCryptoBox(c.env);
+    const client = await buildOciClientForAccount(c.env, box, acc);
+
+    const items = await summarizeUsage(client, {
+      region,
+      start,
+      end,
+      granularity: 'DAILY',
+      queryType: 'COST',
+      groupBy: ['service'],
+    });
+    let total = 0;
+    let currency = '';
+    const byDay = new Map<string, number>();
+    const bySvc = new Map<string, { key: string; amount: number; quantity: number; unit: string }>();
+    for (const it of items) {
+      const amt = it.computedAmount ?? 0;
+      const qty = it.computedQuantity ?? 0;
+      total += amt;
+      if (!currency && it.currency) currency = it.currency;
+      const day = it.timeUsageStarted.slice(0, 10);
+      byDay.set(day, (byDay.get(day) ?? 0) + amt);
+      const svc = it.service || 'Other';
+      const cur = bySvc.get(svc) ?? { key: svc, amount: 0, quantity: 0, unit: it.unit ?? '' };
+      cur.amount += amt;
+      cur.quantity += qty;
+      bySvc.set(svc, cur);
+    }
+
+    return c.json({
+      accountId: acc.id,
+      status: total === 0 ? 'free' : 'ok',
+      currency,
+      region,
+      start: start.toISOString(),
+      end: end.toISOString(),
+      days,
+      total,
+      series: Array.from(byDay.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, amount]) => ({ date, amount })),
+      services: Array.from(bySvc.values()),
+      regions: null,
+      usage: null,
+      skus: null,
+      fetchedAt: now.toISOString(),
+    });
+  });
+
+  app.get('/api/billing/:id/egress', requireAuth, async (c) => {
+    const acc = await getAccountRow(c.env.DB, c.req.param('id').trim());
+    if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+    const region = acc.home_region || acc.default_region;
+    const now = new Date();
+    const start = alignMonthUtc(now);
+    const end = new Date(alignDayUtc(now).getTime() + 86400 * 1000);
+    const box = await resolveCryptoBox(c.env);
+    const client = await buildOciClientForAccount(c.env, box, acc);
+
+    const items = await summarizeUsage(client, {
+      region,
+      start,
+      end,
+      granularity: 'DAILY',
+      queryType: 'USAGE',
+      groupBy: ['skuName'],
+    });
+    let usedGb = 0;
+    let amount = 0;
+    let currency = '';
+    const byDay = new Map<string, number>();
+    for (const it of items) {
+      const name = (it.skuName ?? '').toLowerCase();
+      if (!name.includes('outbound') && !name.includes('egress')) continue;
+      const qty = it.computedQuantity ?? 0;
+      usedGb += qty;
+      amount += it.computedAmount ?? 0;
+      if (!currency && it.currency) currency = it.currency;
+      const day = it.timeUsageStarted.slice(0, 10);
+      byDay.set(day, (byDay.get(day) ?? 0) + qty);
+    }
+
+    return c.json({
+      accountId: acc.id,
+      status: 'ok',
+      region,
+      month: start.toISOString().slice(0, 7),
+      usedGb,
+      freeGb: 10240,
+      unit: 'GB',
+      series: Array.from(byDay.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, gb]) => ({ date, gb })),
+      amount,
+      currency,
+      fetchedAt: now.toISOString(),
+    });
+  });
+}

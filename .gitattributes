@@ -3,7 +3,6 @@
 * text=auto eol=lf
 
 # 明确按文本处理（避免被启发式误判成二进制）
-*.go      text eol=lf
 *.ts      text eol=lf
 *.vue     text eol=lf
 *.js      text eol=lf
@@ -12,8 +11,6 @@
 *.json    text eol=lf
 *.md      text eol=lf
 *.sql     text eol=lf
-*.mod     text eol=lf
-*.sum     text eol=lf
 
 # 二进制，不做任何转换
 *.png     binary
@@ -26,5 +23,4 @@
 *.woff2   binary
 
 # 前端构建产物：diff 没有阅读价值，折叠起来
-internal/web/dist/** linguist-generated=true -diff
 web/package-lock.json -diff

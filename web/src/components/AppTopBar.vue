@@ -265,7 +265,7 @@ async function doLogout() {
     </button>
 
     <!-- 用户菜单 -->
-    <div class="top__filter-wrap">
+    <div class="top__filter-wrap shrink-0">
       <button
         ref="userBtn"
         type="button"
@@ -677,6 +677,19 @@ async function doLogout() {
   .top__pop { left: 12px; right: 12px; width: auto; max-width: none; max-height: 65dvh; }
   .top__pop--user { left: auto; right: 10px; width: 196px; }
   .top__pop-row, .top__pop-all { min-height: 44px; font-size: 13px; }
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  [data-theme-toggle], .top__avatar { position: relative; margin-inline: 5px; }
+  [data-theme-toggle]::after, .top__avatar::after {
+    content: "";
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+  }
 }
 
 @media (max-width: 639px) {

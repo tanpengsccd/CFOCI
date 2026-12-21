@@ -1,0 +1,701 @@
+import type { Hono } from 'hono';
+import { newId } from '../crypto';
+import { writeAudit } from '../db';
+import {
+  ApiHttpError,
+  getClientIp,
+  parseJsonBody,
+  requireAuth,
+  requireDangerTotp,
+  resolveCryptoBox,
+  type OpsAppEnv,
+} from '../middleware';
+import {
+  createCapacityReport,
+  listAvailabilityDomains,
+  listShapes,
+  normalizeRegion,
+} from '../oci';
+import { buildOciClientForAccount, getAccountRow } from '../services/accountsvc';
+import {
+  createAutomationTask,
+  getAutomationTaskRow,
+  getRegionOciCidrs,
+  listAutomationTasks,
+  normalizeAutomationSpec,
+  rowToAutomationDto,
+  runAutomationTaskOnce,
+  validateAutomationInterval,
+  type AutomationTaskKind,
+} from '../services/autosvc';
+import {
+  CAPACITY_PROBE_INTERVAL_SEC,
+  DEFAULT_HUNT_INTERVAL_SEC,
+  MIN_HUNT_INTERVAL_SEC,
+  WARN_HUNT_INTERVAL_SEC,
+  capacityStatusText,
+  countActiveHuntTasks,
+  createHuntTaskRow,
+  getHuntTaskRow,
+  listHuntTasks,
+  normalizeHuntInterval,
+  resolveDefaultUbuntuImage,
+  rowToCapacityDto,
+  rowToHuntDto,
+  runHuntTaskOnce,
+  shortAdName,
+  type CapacityWatchRow,
+} from '../services/huntsvc';
+import { getInstanceRow } from '../services/instancesvc';
+import { runtimeNowSec } from '../services/runtime';
+
+interface CreateHuntBody {
+  accountId?: string;
+  region?: string;
+  name?: string;
+  availabilityDomains?: string[];
+  intervalSeconds?: number;
+  maxAttempts?: number;
+  expiresInHours?: number;
+  precheckCapacity?: boolean;
+  displayName?: string;
+  shape?: string;
+  ocpus?: number;
+  memoryInGbs?: number;
+  baselineOcpuUtilization?: string;
+  imageId?: string;
+  bootVolumeGb?: number;
+  subnetId?: string;
+  autoCreateNetwork?: boolean;
+  assignPublicIp?: boolean;
+  enableIpv6?: boolean;
+  sshPublicKey?: string;
+  cloudInit?: string;
+}
+
+export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
+  // OCI 官方公网 CIDR 段库（D1 缓存 6 小时）
+  app.get('/api/oci-cidrs', requireAuth, async (c) => {
+    const region = (c.req.query('region') ?? '').trim();
+    if (!region) throw new ApiHttpError(400, 'missing_region', '缺少 region 查询参数');
+    const res = await getRegionOciCidrs(c.env.DB, region);
+    return c.json(res);
+  });
+
+  /* ---------- 抢机任务（/api/hunt） ---------- */
+
+  app.get('/api/hunt', requireAuth, async (c) => {
+    const tasks = await listHuntTasks(c.env.DB);
+    return c.json({
+      tasks: tasks.map(rowToHuntDto),
+      limits: {
+        minIntervalSeconds: MIN_HUNT_INTERVAL_SEC,
+        defaultIntervalSeconds: DEFAULT_HUNT_INTERVAL_SEC,
+        warnIntervalSeconds: WARN_HUNT_INTERVAL_SEC,
+      },
+    });
+  });
+
+  app.post('/api/hunt', requireAuth, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const box = await resolveCryptoBox(c.env);
+    const body = await parseJsonBody<CreateHuntBody>(c);
+
+    if (!body.accountId?.trim() || !body.shape?.trim() || !body.displayName?.trim()) {
+      throw new ApiHttpError(400, 'missing_fields', 'accountId、displayName 与 shape 为必填项');
+    }
+    if (!body.subnetId?.trim() && !body.autoCreateNetwork) {
+      throw new ApiHttpError(400, 'missing_subnet', '未指定 subnetId 时必须启用 autoCreateNetwork');
+    }
+
+    const acc = await getAccountRow(c.env.DB, body.accountId.trim());
+    if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+    const client = await buildOciClientForAccount(c.env, box, acc);
+    const region = normalizeRegion(body.region || '') || acc.default_region;
+    const comp = acc.compartment_ocid || acc.tenancy_ocid;
+
+    let imageId = (body.imageId ?? '').trim();
+    if (!imageId) {
+      imageId = await resolveDefaultUbuntuImage(client, comp, region, body.shape.trim());
+    }
+
+    const ads = Array.isArray(body.availabilityDomains)
+      ? body.availabilityDomains.map((s) => s.trim()).filter(Boolean)
+      : [];
+    const interval = normalizeHuntInterval(body.intervalSeconds);
+
+    const task = await createHuntTaskRow(c.env.DB, {
+      accountId: acc.id,
+      region,
+      name: (body.name ?? body.displayName).trim(),
+      spec: {
+        displayName: body.displayName.trim(),
+        shape: body.shape.trim(),
+        ocpus: body.ocpus ?? 0,
+        memoryInGbs: body.memoryInGbs ?? 0,
+        baselineOcpuUtilization: body.baselineOcpuUtilization,
+        imageId,
+        bootVolumeGb: body.bootVolumeGb,
+        subnetId: body.subnetId?.trim() || undefined,
+        autoCreateNetwork: body.autoCreateNetwork,
+        assignPublicIp: body.assignPublicIp !== false,
+        enableIpv6: body.enableIpv6,
+        sshPublicKey: body.sshPublicKey,
+        cloudInit: body.cloudInit,
+      },
+      ads,
+      intervalSeconds: interval,
+      precheckCapacity: body.precheckCapacity !== false,
+      maxAttempts: body.maxAttempts ?? 0,
+      expiresInHours: body.expiresInHours ?? 0,
+    });
+
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'hunt_create',
+      accountId: acc.id,
+      target: task.name,
+      detail: `shape=${body.shape} region=${region} interval=${interval}s`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+
+    return c.json(
+      {
+        task: rowToHuntDto(task),
+        notice:
+          interval < WARN_HUNT_INTERVAL_SEC
+            ? `抢机任务已启动（间隔低于 ${WARN_HUNT_INTERVAL_SEC} 秒可能触发 OCI 限流）`
+            : '抢机任务已启动',
+      },
+      201,
+    );
+  });
+
+  // 批量抢机（留空 imageId 自动解析最新 Canonical Ubuntu 镜像，单条错误隔离）
+  app.post('/api/hunt/batch', requireAuth, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const box = await resolveCryptoBox(c.env);
+    const body = await parseJsonBody<{ items?: CreateHuntBody[] }>(c);
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (items.length === 0) throw new ApiHttpError(422, 'empty_items', 'items 不能为空');
+    if (items.length > 50) throw new ApiHttpError(422, 'too_many_items', '单次批量抢机最多提交 50 条');
+
+    const created = [];
+    const errors: Array<{ index: number; accountId: string; code: string; error: string }> = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
+      const accountId = (item.accountId ?? '').trim();
+      const shape = (item.shape ?? '').trim();
+      const displayName = (item.displayName ?? '').trim();
+      if (!accountId || !shape || !displayName) {
+        errors.push({
+          index: i,
+          accountId,
+          code: 'missing_fields',
+          error: 'accountId、displayName 与 shape 均为必填项',
+        });
+        continue;
+      }
+      if (!item.subnetId?.trim() && !item.autoCreateNetwork) {
+        errors.push({
+          index: i,
+          accountId,
+          code: 'missing_subnet',
+          error: '未指定 subnetId 时必须启用 autoCreateNetwork',
+        });
+        continue;
+      }
+
+      try {
+        const acc = await getAccountRow(c.env.DB, accountId);
+        if (!acc) {
+          errors.push({ index: i, accountId, code: 'account_not_found', error: '目标账号不存在' });
+          continue;
+        }
+        if ((await countActiveHuntTasks(c.env.DB, acc.id)) > 0) {
+          errors.push({ index: i, accountId: acc.id, code: 'hunt_already_running', error: '该账号已存在运行中的抢机任务' });
+          continue;
+        }
+        const client = await buildOciClientForAccount(c.env, box, acc);
+        const region = normalizeRegion(item.region || '') || acc.default_region;
+        const comp = acc.compartment_ocid || acc.tenancy_ocid;
+
+        const ads = Array.isArray(item.availabilityDomains)
+          ? item.availabilityDomains.map((s) => s.trim()).filter(Boolean)
+          : [];
+        let checkAd = ads[0] ?? '';
+        if (!checkAd) {
+          const adList = await listAvailabilityDomains(client, region, comp);
+          if (adList.length === 0) throw new Error('当前区域未返回可用域');
+          checkAd = adList[0]!.name;
+        }
+        const shapes = await listShapes(client, region, comp, checkAd);
+        if (!shapes.some((s) => s.shape === shape)) {
+          errors.push({ index: i, accountId: acc.id, code: 'invalid_shape', error: `可用域不支持规格 ${shape}` });
+          continue;
+        }
+
+        let imageId = (item.imageId ?? '').trim();
+        if (!imageId) {
+          imageId = await resolveDefaultUbuntuImage(client, comp, region, shape);
+        }
+
+        const task = await createHuntTaskRow(c.env.DB, {
+          accountId: acc.id,
+          region,
+          name: (item.name ?? displayName).trim(),
+          spec: {
+            displayName,
+            shape,
+            ocpus: item.ocpus ?? 0,
+            memoryInGbs: item.memoryInGbs ?? 0,
+            baselineOcpuUtilization: item.baselineOcpuUtilization,
+            imageId,
+            bootVolumeGb: item.bootVolumeGb,
+            subnetId: item.subnetId?.trim() || undefined,
+            autoCreateNetwork: item.autoCreateNetwork,
+            assignPublicIp: item.assignPublicIp !== false,
+            enableIpv6: item.enableIpv6,
+            sshPublicKey: item.sshPublicKey,
+            cloudInit: item.cloudInit,
+          },
+          ads,
+          intervalSeconds: normalizeHuntInterval(item.intervalSeconds),
+          precheckCapacity: item.precheckCapacity !== false,
+          maxAttempts: item.maxAttempts ?? 0,
+          expiresInHours: item.expiresInHours ?? 0,
+        });
+
+        await writeAudit(c.env.DB, {
+          userId: user.id,
+          actorKind: 'session',
+          action: 'hunt_batch_create',
+          accountId: acc.id,
+          target: task.name,
+          detail: `shape=${shape} region=${region}`,
+          ip: getClientIp(c),
+          result: 'ok',
+        });
+        created.push(rowToHuntDto(task));
+      } catch (err) {
+        errors.push({
+          index: i,
+          accountId,
+          code: 'create_failed',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return c.json({ created, items: created, tasks: created, errors });
+  });
+
+  app.patch('/api/hunt/:id', requireAuth, async (c) => {
+    const id = c.req.param('id').trim();
+    const existing = await getHuntTaskRow(c.env.DB, id);
+    if (!existing) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
+    const body = await parseJsonBody<{
+      intervalSeconds?: number;
+      precheckCapacity?: boolean;
+      maxAttempts?: number;
+      state?: string;
+    }>(c);
+    const now = runtimeNowSec();
+    const nextInterval =
+      body.intervalSeconds !== undefined
+        ? normalizeHuntInterval(body.intervalSeconds)
+        : existing.interval_seconds;
+    const nextPrecheck =
+      body.precheckCapacity !== undefined ? (body.precheckCapacity ? 1 : 0) : existing.precheck_capacity;
+    const nextMax =
+      body.maxAttempts !== undefined ? Math.max(0, Math.trunc(body.maxAttempts)) : existing.max_attempts;
+    const nextState = body.state === 'paused' || body.state === 'running' ? body.state : existing.state;
+
+    await c.env.DB.prepare(
+      `UPDATE hunt_tasks SET interval_seconds = ?, precheck_capacity = ?, max_attempts = ?, state = ?, updated_at = ? WHERE id = ?`,
+    )
+      .bind(nextInterval, nextPrecheck, nextMax, nextState, now, id)
+      .run();
+    const updated = (await getHuntTaskRow(c.env.DB, id))!;
+    return c.json({ task: rowToHuntDto(updated) });
+  });
+
+  app.post('/api/hunt/:id/:action', requireAuth, async (c) => {
+    const user = c.get('user')!;
+    const id = c.req.param('id').trim();
+    const action = c.req.param('action').trim().toLowerCase();
+    const existing = await getHuntTaskRow(c.env.DB, id);
+    if (!existing) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
+
+    if (action === 'run') {
+      const box = await resolveCryptoBox(c.env);
+      const updated = await runHuntTaskOnce(c.env, box, existing);
+      return c.json({ task: rowToHuntDto(updated) });
+    }
+
+    if (action !== 'pause' && action !== 'resume') {
+      throw new ApiHttpError(400, 'bad_action', '仅支持 pause / resume / run');
+    }
+
+    if (action === 'resume') {
+      if (existing.state !== 'paused') {
+        throw new ApiHttpError(409, 'invalid_state', '仅暂停中的任务可恢复');
+      }
+      const active = await countActiveHuntTasks(c.env.DB, existing.account_id);
+      if (active > 0) {
+        throw new ApiHttpError(409, 'hunt_already_running', '该账号已存在运行中的抢机任务');
+      }
+    }
+
+    const nextState = action === 'pause' ? 'paused' : 'running';
+    const now = runtimeNowSec();
+    await c.env.DB.prepare(
+      `UPDATE hunt_tasks SET state = ?, next_at = CASE WHEN ? = 'running' THEN ? ELSE next_at END, locked_until = 0, updated_at = ? WHERE id = ?`,
+    )
+      .bind(nextState, nextState, now, now, id)
+      .run();
+
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: `hunt_${action}`,
+      accountId: existing.account_id,
+      target: existing.name,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+
+    const updated = (await getHuntTaskRow(c.env.DB, id))!;
+    return c.json({ task: rowToHuntDto(updated) });
+  });
+
+  app.delete('/api/hunt/:id', requireAuth, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const id = c.req.param('id').trim();
+    const existing = await getHuntTaskRow(c.env.DB, id);
+    if (!existing) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
+    await c.env.DB.prepare('DELETE FROM hunt_tasks WHERE id = ?').bind(id).run();
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'hunt_delete',
+      accountId: existing.account_id,
+      target: existing.name,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+    return c.json({ ok: true, notice: '抢机任务已删除' });
+  });
+
+  /* ---------- 容量监控（/api/capacity） ---------- */
+
+  app.get('/api/capacity', requireAuth, async (c) => {
+    const rows = await c.env.DB.prepare('SELECT * FROM capacity_watches ORDER BY created_at DESC').all<CapacityWatchRow>();
+    return c.json({
+      watches: rows.results.map(rowToCapacityDto),
+      probeIntervalSeconds: CAPACITY_PROBE_INTERVAL_SEC,
+    });
+  });
+
+  app.post('/api/capacity/probe', requireAuth, async (c) => {
+    const body = await parseJsonBody<{
+      accountId?: string;
+      region?: string;
+      availabilityDomain?: string;
+      shape?: string;
+      ocpus?: number;
+      memoryGb?: number;
+    }>(c);
+    if (!body.accountId?.trim() || !body.shape?.trim()) {
+      throw new ApiHttpError(400, 'missing_fields', 'accountId 与 shape 为必填项');
+    }
+    const acc = await getAccountRow(c.env.DB, body.accountId.trim());
+    if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+    const box = await resolveCryptoBox(c.env);
+    const client = await buildOciClientForAccount(c.env, box, acc);
+    const region = normalizeRegion(body.region || '') || acc.default_region;
+    const comp = acc.compartment_ocid || acc.tenancy_ocid;
+
+    const ads = body.availabilityDomain?.trim()
+      ? [body.availabilityDomain.trim()]
+      : (await listAvailabilityDomains(client, region, comp)).map((a) => a.name);
+
+    const results = await Promise.all(
+      ads.map(async (ad) => {
+        try {
+          const rep = await createCapacityReport(client, region, ad, [
+            {
+              instanceShape: body.shape!.trim(),
+              ...(body.ocpus || body.memoryGb
+                ? { instanceShapeConfig: { ocpus: body.ocpus, memoryInGBs: body.memoryGb } }
+                : {}),
+            },
+          ]);
+          const item = rep.shapeAvailabilities?.[0];
+          const status = item?.availabilityStatus ?? 'UNKNOWN';
+          return {
+            availabilityDomain: ad,
+            short: shortAdName(ad),
+            status,
+            statusText: capacityStatusText(status),
+            availableCount: item?.availableCount ?? 0,
+          };
+        } catch (err) {
+          return {
+            availabilityDomain: ad,
+            short: shortAdName(ad),
+            status: 'ERROR',
+            statusText: '查询失败',
+            availableCount: 0,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }),
+    );
+
+    return c.json({
+      region,
+      shape: body.shape.trim(),
+      results,
+      notice: '容量探测为只读查询，不占用配额',
+    });
+  });
+
+  app.post('/api/capacity', requireAuth, async (c) => {
+    const body = await parseJsonBody<{
+      accountId?: string;
+      region?: string;
+      availabilityDomain?: string;
+      shape?: string;
+      ocpus?: number;
+      memoryGb?: number;
+    }>(c);
+    if (!body.accountId?.trim() || !body.shape?.trim()) {
+      throw new ApiHttpError(400, 'missing_fields', 'accountId 与 shape 为必填项');
+    }
+    const acc = await getAccountRow(c.env.DB, body.accountId.trim());
+    if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+    const region = normalizeRegion(body.region || '') || acc.default_region;
+    let ad = (body.availabilityDomain ?? '').trim();
+    if (!ad) {
+      const box = await resolveCryptoBox(c.env);
+      const client = await buildOciClientForAccount(c.env, box, acc);
+      const list = await listAvailabilityDomains(client, region, acc.compartment_ocid || acc.tenancy_ocid);
+      ad = list[0]?.name ?? '';
+      if (!ad) throw new ApiHttpError(400, 'no_ad', '未找到可用域');
+    }
+    const id = newId();
+    const now = runtimeNowSec();
+    await c.env.DB.prepare(
+      `INSERT INTO capacity_watches (id, account_id, region, availability_domain, shape, ocpus, memory_gb, enabled, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    )
+      .bind(id, acc.id, region, ad, body.shape.trim(), body.ocpus ?? 0, body.memoryGb ?? 0, now, now)
+      .run();
+    const watch = (await c.env.DB.prepare('SELECT * FROM capacity_watches WHERE id = ?').bind(id).first<CapacityWatchRow>())!;
+    return c.json({ watch: rowToCapacityDto(watch), notice: '已添加容量监控' }, 201);
+  });
+
+  app.post('/api/capacity/:id/:action', requireAuth, async (c) => {
+    const id = c.req.param('id').trim();
+    const action = c.req.param('action').trim().toLowerCase();
+    if (action !== 'enable' && action !== 'disable') {
+      throw new ApiHttpError(400, 'bad_action', '仅支持 enable / disable');
+    }
+    const enabled = action === 'enable' ? 1 : 0;
+    const res = await c.env.DB.prepare('UPDATE capacity_watches SET enabled = ?, updated_at = ? WHERE id = ?')
+      .bind(enabled, runtimeNowSec(), id)
+      .run();
+    if (Number(res.meta.changes ?? 0) === 0) throw new ApiHttpError(404, 'not_found', '监控项不存在');
+    const watch = (await c.env.DB.prepare('SELECT * FROM capacity_watches WHERE id = ?').bind(id).first<CapacityWatchRow>())!;
+    return c.json({ watch: rowToCapacityDto(watch) });
+  });
+
+  app.delete('/api/capacity/:id', requireAuth, requireDangerTotp, async (c) => {
+    const res = await c.env.DB.prepare('DELETE FROM capacity_watches WHERE id = ?')
+      .bind(c.req.param('id').trim())
+      .run();
+    if (Number(res.meta.changes ?? 0) === 0) throw new ApiHttpError(404, 'not_found', '监控项不存在');
+    return c.json({ ok: true });
+  });
+
+  /* ---------- 自动化任务（换 IP / 定时升配：/api/automation/tasks） ---------- */
+
+  app.get('/api/automation/tasks', requireAuth, async (c) => {
+    const kind = c.req.query('kind')?.trim() || undefined;
+    const accountId = c.req.query('accountId')?.trim() || undefined;
+    const state = c.req.query('state')?.trim() || undefined;
+    if (kind && kind !== 'ip_rotate' && kind !== 'resize') {
+      throw new ApiHttpError(422, 'invalid_kind', 'kind 仅支持 ip_rotate 或 resize');
+    }
+    if (state && !['running', 'paused', 'succeeded', 'failed'].includes(state)) {
+      throw new ApiHttpError(422, 'invalid_state', 'state 仅支持 running / paused / succeeded / failed');
+    }
+    const rows = await listAutomationTasks(c.env.DB, { kind, accountId, state });
+    return c.json({ items: rows.map(rowToAutomationDto) });
+  });
+
+  app.post('/api/automation/tasks', requireAuth, async (c) => {
+    const user = c.get('user')!;
+    const body = await parseJsonBody<{
+      kind?: string;
+      accountId?: string;
+      region?: string;
+      instanceId?: string;
+      instanceName?: string;
+      state?: string;
+      spec?: Record<string, unknown>;
+      intervalSec?: number;
+    }>(c);
+
+    const kind = (body.kind ?? '').trim() as AutomationTaskKind;
+    const accountId = (body.accountId ?? '').trim();
+    const instanceId = (body.instanceId ?? '').trim();
+    if (!accountId) throw new ApiHttpError(422, 'invalid_input', '缺少 accountId');
+
+    const acc = await getAccountRow(c.env.DB, accountId);
+    if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+    const region = normalizeRegion(body.region || '') || acc.default_region;
+    const intervalSec = validateAutomationInterval(body.intervalSec, true);
+    const specJson = normalizeAutomationSpec(kind, instanceId, body.spec);
+
+    const state = (body.state ?? 'running').trim();
+    if (state !== 'running' && state !== 'paused') {
+      throw new ApiHttpError(422, 'invalid_state', '新建任务 state 仅允许 running 或 paused');
+    }
+
+    let instanceName = (body.instanceName ?? '').trim();
+    if (!instanceName && instanceId) {
+      const cached = await getInstanceRow(c.env.DB, instanceId);
+      if (cached) instanceName = cached.display_name;
+    }
+
+    const created = await createAutomationTask(c.env.DB, {
+      kind,
+      accountId: acc.id,
+      region,
+      instanceId,
+      instanceName,
+      state,
+      specJson,
+      intervalSec,
+    });
+
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'automation_task_create',
+      accountId: acc.id,
+      target: created.id,
+      detail: `kind=${created.kind} region=${created.region} interval=${created.interval_sec}s`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+    return c.json({ item: rowToAutomationDto(created) }, 201);
+  });
+
+  app.patch('/api/automation/tasks/:id', requireAuth, async (c) => {
+    const user = c.get('user')!;
+    const id = c.req.param('id').trim();
+    const existing = await getAutomationTaskRow(c.env.DB, id);
+    if (!existing) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
+
+    const body = await parseJsonBody<{
+      state?: string;
+      intervalSec?: number;
+      instanceName?: string;
+      spec?: Record<string, unknown>;
+    }>(c);
+
+    let nextState = existing.state;
+    let nextRunAt = existing.next_run_at;
+    const now = runtimeNowSec();
+    if (body.state !== undefined) {
+      const st = body.state.trim();
+      if (st !== 'running' && st !== 'paused') {
+        throw new ApiHttpError(422, 'invalid_state', '仅允许将 state 切换为 running 或 paused');
+      }
+      nextState = st;
+      if (st === 'running' && existing.state !== 'running') nextRunAt = now;
+    }
+    const nextInterval =
+      body.intervalSec !== undefined
+        ? validateAutomationInterval(body.intervalSec, false)
+        : existing.interval_sec;
+    const nextSpecJson =
+      body.spec !== undefined
+        ? normalizeAutomationSpec(existing.kind, existing.instance_id, body.spec)
+        : existing.spec_json;
+    const nextName =
+      body.instanceName !== undefined ? body.instanceName.trim() : existing.instance_name;
+
+    await c.env.DB.prepare(
+      `UPDATE automation_tasks
+       SET state = ?, interval_sec = ?, spec_json = ?, instance_name = ?, next_run_at = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(nextState, nextInterval, nextSpecJson, nextName, nextRunAt, now, id)
+      .run();
+
+    const updated = (await getAutomationTaskRow(c.env.DB, id))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'automation_task_update',
+      accountId: updated.account_id,
+      target: updated.id,
+      detail: `state=${updated.state} interval=${updated.interval_sec}s`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+    return c.json({ item: rowToAutomationDto(updated) });
+  });
+
+  app.post('/api/automation/tasks/:id/run', requireAuth, async (c) => {
+    const user = c.get('user')!;
+    const id = c.req.param('id').trim();
+    const existing = await getAutomationTaskRow(c.env.DB, id);
+    if (!existing) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
+
+    const now = runtimeNowSec();
+    if (existing.locked_until > now) {
+      throw new ApiHttpError(409, 'task_locked', '该任务正在执行中，请稍后再试');
+    }
+
+    const box = await resolveCryptoBox(c.env);
+    const updated = await runAutomationTaskOnce(c.env, box, existing);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'automation_task_run',
+      accountId: updated.account_id,
+      target: updated.id,
+      detail: `state=${updated.state} attempts=${updated.attempts} lastIp=${updated.last_ip}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+    return c.json({ item: rowToAutomationDto(updated) });
+  });
+
+  app.delete('/api/automation/tasks/:id', requireAuth, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const id = c.req.param('id').trim();
+    const existing = await getAutomationTaskRow(c.env.DB, id);
+    if (!existing) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
+    await c.env.DB.prepare('DELETE FROM automation_tasks WHERE id = ?').bind(id).run();
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'automation_task_delete',
+      accountId: existing.account_id,
+      target: existing.id,
+      detail: `kind=${existing.kind} instance=${existing.instance_id}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+    return c.json({ ok: true });
+  });
+}

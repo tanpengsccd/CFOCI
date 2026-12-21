@@ -8,11 +8,12 @@
  *   3. 快速接入与工具清单（全部默认折叠的脱敏配置片段 + 实时 24 Tools / 5 Resources / 3 Prompts 目录）
  */
 import { Icon } from '@iconify/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { fmtDateTime, locale, t } from '@/i18n'
 import { copy, formatDisplayVersion } from '@/lib/format'
 import {
   apiMcp,
+  auth,
   errorText,
   type ApiMcpInfoDTO,
   type ApiTokenDTO,
@@ -219,7 +220,26 @@ async function loadAll() {
   }
 }
 
+const confirmIssue = ref(false)
+const issuePassword = ref('')
+const passwordInput = ref<HTMLInputElement>()
+const verifiedUntil = ref(0)
+
+function closeIssueDrawer() {
+  issueDrawerOpen.value = false
+  issuePassword.value = ''
+}
+
+function editIssue() {
+  confirmIssue.value = false
+  issuePassword.value = ''
+  formError.value = ''
+  nextTick(() => document.getElementById('token-name')?.focus())
+}
+
 function openIssueDrawer() {
+  if (busy.value) return
+  confirmIssue.value = false
   formName.value = ''
   formScope.value = 'read'
   formExpiresDays.value = 90
@@ -250,27 +270,34 @@ async function submitIssueToken() {
   }
   formError.value = ''
 
-  const verified = await requestSecondaryPassword({
-    title: isEn.value ? 'Issue API Token (Tier 2)' : '签发新 API 令牌（Tier 2 二次验密）',
-    description: isEn.value
-      ? `Verify your administrator password to issue "${check.payload.name}" (${check.payload.scope} scope).`
-      : `签发「${check.payload.name}」（${check.payload.scope === 'full' ? '完整运维 full' : '只读 read'} 作用域）需先核验当前管理员登录密码。`,
-    force: true
-  })
-  if (!verified.verified || !verified.password) return
-
   busy.value = true
   try {
+    if (!confirmIssue.value) {
+      const me = await auth.me()
+      if (!issueDrawerOpen.value) return
+      verifiedUntil.value = (me.passwordVerifiedUntil ?? 0) * 1000
+      confirmIssue.value = true
+      await nextTick()
+      document.getElementById('issue-review')?.focus()
+      passwordInput.value?.focus()
+      return
+    }
+    if (!issuePassword.value && verifiedUntil.value <= Date.now()) {
+      verifiedUntil.value = 0
+      await nextTick()
+      passwordInput.value?.focus()
+      return
+    }
     const res = await apiMcp.createToken({
       ...check.payload,
-      admin_password: verified.password
+      admin_password: issuePassword.value || undefined
     })
     newlyIssuedToken.value = res.token || ''
     newlyIssuedMeta.value = {
       name: res.item?.name || check.payload.name,
       scope: res.item?.scope || check.payload.scope
     }
-    issueDrawerOpen.value = false
+    closeIssueDrawer()
     activeTab.value = 'tokens'
     await loadAll()
     toast({
@@ -279,8 +306,11 @@ async function submitIssueToken() {
       body: isEn.value ? 'Copy the plaintext token now; it will never be shown again.' : '请立即复制上方明文令牌，关闭后将永不再显。'
     })
   } catch (err) {
+    verifiedUntil.value = 0
     formError.value = errorText(err)
+    nextTick(() => passwordInput.value?.focus())
   } finally {
+    issuePassword.value = ''
     busy.value = false
   }
 }
@@ -1060,7 +1090,7 @@ onMounted(() => {
       v-if="issueDrawerOpen"
       width="narrow"
       :aria-label="isEn ? 'Issue New API Token' : '签发新 API 令牌'"
-      @close="issueDrawerOpen = false"
+      @close="closeIssueDrawer"
     >
       <header class="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div class="min-w-0">
@@ -1075,14 +1105,24 @@ onMounted(() => {
           type="button"
           class="btn btn--sm btn--ghost"
           :aria-label="t.common.close"
-          @click="issueDrawerOpen = false"
+          @click="closeIssueDrawer"
         >
           <Icon icon="tabler:x" width="16" height="16" />
         </button>
       </header>
 
-      <form class="flex flex-1 flex-col overflow-y-auto" @submit.prevent="submitIssueToken">
-        <div class="flex-1 space-y-5 p-5">
+      <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submitIssueToken">
+        <div v-if="confirmIssue" class="flex-1 space-y-5 overflow-y-auto p-5">
+          <h3 id="issue-review" tabindex="-1" class="m-0 break-all text-sm font-semibold">
+            {{ formName }} · {{ formScope }}
+          </h3>
+          <p v-if="verifiedUntil" class="text-sm">{{ isEn ? 'Administrator password verified.' : '管理员密码验证仍有效。' }}</p>
+          <div v-else class="field">
+            <label for="issue-password">{{ isEn ? 'Administrator password' : '管理员登录密码' }}</label>
+            <input id="issue-password" ref="passwordInput" v-model="issuePassword" class="input" type="password" autocomplete="current-password" required>
+          </div>
+        </div>
+        <div v-else class="flex-1 space-y-5 overflow-y-auto p-5">
           <!-- 名称 -->
           <div class="field">
             <label for="token-name">{{ isEn ? 'Token Name' : '令牌名称' }}</label>
@@ -1212,23 +1252,23 @@ onMounted(() => {
             />
           </div>
 
-          <p
-            v-if="formError"
-            role="alert"
-            class="m-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
-          >
-            {{ formError }}
-          </p>
         </div>
+        <p
+          v-if="formError"
+          role="alert"
+          class="m-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
+        >
+          {{ formError }}
+        </p>
 
         <footer class="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-5 py-3.5">
-          <button type="button" class="btn" :disabled="busy" @click="issueDrawerOpen = false">
-            {{ t.common.cancel }}
+          <button type="button" class="btn" :disabled="busy" @click="confirmIssue ? editIssue() : closeIssueDrawer()">
+            {{ confirmIssue ? (isEn ? 'Back' : '返回修改') : t.common.cancel }}
           </button>
           <button type="submit" class="btn btn--primary" :disabled="busy || !formName.trim()">
             <span v-if="busy" class="btn-spin" aria-hidden="true" />
             <Icon v-else icon="tabler:shield-lock" width="15" height="15" />
-            <span>{{ busy ? (isEn ? 'Issuing…' : '签发中…') : (isEn ? 'Verify & Issue Token' : '验密并签发令牌') }}</span>
+            <span>{{ confirmIssue ? (isEn ? 'Confirm issuance' : '确认签发') : (isEn ? 'Next: Tier 2' : '下一步：Tier 2 验密') }}</span>
           </button>
         </footer>
       </form>

@@ -1,90 +1,27 @@
-# CF-OCI 生产 / VPS / NAS / 1Panel 开箱即用部署配置
-#
-# 1. 标准启动（默认拉取 GHCR 多架构镜像）：
-#      docker compose up -d
-# 2. 开启每日凌晨 04:00 自动追新（仅更新显式打标容器）：
-#      docker compose --profile auto-update up -d
-# 3. 本地从源码编译启动（取消下方 `# build: .` 注释后执行）：
-#      docker compose up -d --build
-#
-# 注意：容器默认以非 root 用户（uid 10001）运行，Linux 宿主机首次启动前建议执行：
-#      mkdir -p ./data && chown -R 10001:10001 ./data
-
 services:
   cf-oci:
     image: ghcr.io/tanpengsccd/cf-oci:latest
-    # 如需本地源码构建，请取消下方注释：
     # build: .
-    container_name: cf-oci
     restart: unless-stopped
-    ports:
-      # 生产环境建议前置 HTTPS 反向代理（Nginx / Caddy / 1Panel OpenResty / Cloudflare Tunnel），
-      # 如仅允许本机反代转发，可改为 "127.0.0.1:${CF_OCI_PORT:-8080}:8080"。
-      - "${CF_OCI_PORT:-8080}:8080"
-    volumes:
-      # 持久化目录：存放 SQLite 数据库（oci-tools.db）与主密钥（未通过环境变量外置时）。
-      # 切勿在未备份的情况下删除该目录。
-      - ./data:/data
+    ports: ["${CF_OCI_PORT:-8080}:8080"]
+    volumes: ["./data:/data"]
     environment:
-      # 容器内监听地址与数据目录
-      OCICORE_ADDR: "0.0.0.0:8080"
-      OCICORE_DATA_DIR: "/data"
-      # 时区（影响日志时间、每日播报与定时任务）
-      TZ: "Asia/Shanghai"
-      # 登录会话滑动有效期（最低 1m，默认 12h）
-      OCICORE_SESSION_TTL: "12h"
-      # 结构化日志级别与格式（debug|info|warn|error；text|json）
-      OCICORE_LOG_LEVEL: "info"
-      OCICORE_LOG_FORMAT: "text"
-      # 仅在部署于可信反向代理之后开启，以正确识别 X-Forwarded-For / X-Forwarded-Proto /
-      # X-Forwarded-Host（WebAuthn Passkey RPID 与 OAuth 2.1 Discovery 依赖该项）：
-      # OCICORE_TRUST_PROXY: "true"
-      #
-      # 可选：通过 64 位十六进制环境变量外置主密钥（启用后 /data 不再写入 master.key）：
-      # OCICORE_MASTER_KEY: "demo_token_placeholder"
-      # 或指定只读挂载的独立密钥文件：
-      # OCICORE_MASTER_KEY_FILE: "/run/secrets/cfoci_master_key"
-      #
-      # 可选：固定首次初始化防抢注引导令牌（留空时将在非回环监听下自动写入 /data/setup.token）：
-      # OCICORE_SETUP_TOKEN: "demo_token_placeholder"
-      #
-      # 可选：代理池与通知出网私网白名单（公网监听默认禁止访问私网网段）：
-      # OCICORE_ALLOW_PRIVATE_PROXY: "false"
-      # OCICORE_PROXY_ALLOWED_NETS: "198.51.100.0/24"
-      # OCICORE_NOTIFY_ALLOWED_NETS: "198.51.100.0/24"
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
+      TZ: Asia/Shanghai
+      # ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:?请先配置强随机主密钥}
+      # SETUP_TOKEN: ${SETUP_TOKEN:?请先配置首次初始化口令}
+    labels: ["com.centurylinklabs.watchtower.enable=true"]
     healthcheck:
-      test: ["CMD", "/usr/local/bin/cf-oci", "--healthcheck"]
+      test: ["CMD", "node", "-e", "const p=process.env.PORT||'8080';fetch('http://127.0.0.1:'+p+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1));"]
       interval: 30s
       timeout: 5s
-      start_period: 15s
+      start_period: 20s
       retries: 3
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    read_only: true
-    tmpfs:
-      - /tmp
 
-  # 可选自动追新服务（默认不随 `docker compose up -d` 启动，按需通过 `--profile auto-update` 开启）。
-  # 使用活跃维护的 nicholas-fedor/watchtower 分支，配合 `--label-enable` 仅更新显式打标容器，
-  # 绝不误动宿主机上的其它业务容器。
   watchtower:
     image: ghcr.io/nicholas-fedor/watchtower:latest
-    container_name: cf-oci-watchtower
-    profiles:
-      - auto-update
+    profiles: ["auto-update"]
     restart: unless-stopped
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
-      TZ: "Asia/Shanghai"
-    command:
-      - --label-enable
-      - --cleanup
-      - --schedule
-      - "0 0 4 * * *"
-    security_opt:
-      - no-new-privileges:true
+      TZ: Asia/Shanghai
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    command: ["--label-enable", "--cleanup", "--schedule", "0 0 4 * * *"]

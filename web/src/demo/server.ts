@@ -58,7 +58,7 @@ const freshV6 = () => `2001:db8:${Math.floor(rand(4096, 65535)).toString(16)}:a$
 
 /* ---------- 账号 ---------- */
 
-interface Acct extends D.AccountDTO { proxyId?: string }
+interface Acct extends D.AccountDTO {}
 
 function account(id: string, alias: string, code: string, color: number, home: string, regions: string[],
   paymentModel: string, extra: Partial<Acct> = {}): Acct {
@@ -382,19 +382,6 @@ const channels: D.ChannelDTO[] = [{
   enabled: true, lastError: '', lastSentAt: ago(2 * HOUR), createdAt: ago(9 * DAY), updatedAt: ago(9 * DAY)
 }]
 
-const proxies: D.ProxyDTO[] = [
-  { id: 'px-1', label: L('东京家宽', 'Tokyo residential'), scheme: 'socks5', host: 'proxy-a.example.net', port: 1080, username: 'demo', hasPassword: true,
-    enabled: true, lastStatus: 'ok', lastLatencyMs: 86, lastError: '', lastRegion: 'ap-tokyo-1',
-    lastCheckedAt: ago(20 * MIN), lastOkAt: ago(20 * MIN), createdAt: ago(8 * DAY), updatedAt: ago(20 * MIN) },
-  { id: 'px-2', label: L('新加坡机房', 'Singapore datacenter'), scheme: 'http', host: 'proxy-b.example.net', port: 3128, username: '', hasPassword: false,
-    enabled: true, lastStatus: 'ok', lastLatencyMs: 142, lastError: '', lastRegion: 'ap-singapore-1',
-    lastCheckedAt: ago(20 * MIN), lastOkAt: ago(20 * MIN), createdAt: ago(8 * DAY), updatedAt: ago(20 * MIN) },
-  { id: 'px-3', label: '', scheme: 'socks5', host: 'proxy-c.example.net', port: 1080, username: '', hasPassword: false,
-    enabled: false, lastStatus: 'fail', lastLatencyMs: 0, lastError: L('连接超时（演示数据）', 'Connection timed out (demo data)'), lastRegion: 'us-phoenix-1',
-    lastCheckedAt: ago(3 * HOUR), lastOkAt: ago(4 * DAY), createdAt: ago(8 * DAY), updatedAt: ago(3 * HOUR) }
-]
-const bindings: Record<string, string> = { 'acc-tok': 'px-1', 'acc-sin': 'px-2' }
-
 const huntTasks: D.HuntTaskDTO[] = [
   { id: 'hunt-1', accountId: 'acc-sin', region: 'ap-singapore-1', name: L('新加坡 ARM 2C12G', 'Singapore ARM 2C12G'), state: 'running',
     attempts: 1873, intervalSeconds: 60, precheckCapacity: true, lastClass: 'OutOfCapacity',
@@ -638,7 +625,7 @@ on('POST', '/api/auth/verify-password', (_, __, b) => {
   if (!pw || pw === 'wrong') {
     fail(403, 'invalid_admin_password', L('管理员密码校验失败', 'Invalid admin password'))
   }
-  return { ok: true, verified_until: iso(Date.now() + 300_000), ttl_seconds: 300 }
+  return { ok: true, verified_until: Math.floor(Date.now() / 1000) + 300, ttl_seconds: 300 }
 })
 on('POST', '/api/auth/password', () => unsupported(L('修改口令', 'changing the password')))
 on('POST', '/api/auth/sessions/revoke-all', () => ({ ok: true }))
@@ -1660,43 +1647,6 @@ on('GET', '/api/billing/{id}/egress', p => {
     usedGb: +sr.reduce((n, x) => n + x.gb, 0).toFixed(1), freeGb: 10240, unit: 'GB', series: sr, amount: 0, currency: '',
     fetchedAt: iso(Date.now()) }
 })
-
-/* 代理 */
-on('GET', '/api/proxies', () => ({ proxies: structuredClone(proxies), bindings: { ...bindings }, checkTimeoutMs: 8000,
-  notice: L('演示数据：代理地址都是编的。', 'Demo data: the proxy addresses are made up.') }))
-on('POST', '/api/proxies/import', (_, __, b) => {
-  const lines = String(b.text ?? '').split('\n').map(s => s.trim()).filter(Boolean)
-  const rows = lines.map((l, n) => {
-    const m = l.match(/^(?:(socks5|http|https):\/\/)?(?:([^:@]+)(?::[^@]*)?@)?([\w.-]+):(\d+)$/)
-    return m ? { line: n + 1, masked: `${m[1] ?? 'socks5'}://${m[3]}:${m[4]}`, label: '' }
-      : { line: n + 1, masked: l.slice(0, 40), error: L('认不出这一行的格式', 'Unrecognized line format') }
-  })
-  if (!b.dryRun) for (const r of rows) if (!r.error) {
-    const [scheme = 'socks5', rest = ''] = r.masked.split('://')
-    const [host = '', port = '0'] = rest.split(':')
-    proxies.push({ id: uid('px-'), label: '', scheme, host, port: Number(port), username: '', hasPassword: false, enabled: true,
-      lastStatus: 'unknown', lastLatencyMs: 0, lastError: '', lastRegion: '', lastCheckedAt: '', lastOkAt: '',
-      createdAt: iso(Date.now()), updatedAt: iso(Date.now()) })
-  }
-  const ok = rows.filter(r => !r.error).length
-  return { dryRun: !!b.dryRun, rows, ok, failed: rows.length - ok, skipped: 0 }
-})
-on('PATCH', '/api/proxies/{id}', (p, _, b) => {
-  const px = proxies.find(x => x.id === p.id) ?? fail(404, 'not_found', L('代理不存在', 'Proxy not found'))
-  if (b.label !== undefined) px.label = b.label
-  if (b.enabled !== undefined) px.enabled = b.enabled
-  return { proxy: px }
-})
-on('DELETE', '/api/proxies/{id}', p => { const n = proxies.findIndex(x => x.id === p.id); if (n >= 0) proxies.splice(n, 1); return { ok: true } })
-on('POST', '/api/proxies/bind', (_, __, b) => { if (b.proxyId) bindings[b.accountId] = b.proxyId; else delete bindings[b.accountId]; return { ok: true } })
-const checkProxy = (px: D.ProxyDTO): D.ProxyCheckRowDTO => {
-  const ok = px.enabled && Math.random() < 0.85
-  px.lastStatus = ok ? 'ok' : 'fail'; px.lastLatencyMs = ok ? Math.floor(rand(60, 260)) : 0
-  px.lastError = ok ? '' : L('连接超时（演示数据）', 'Connection timed out (demo data)'); px.lastCheckedAt = iso(Date.now()); if (ok) px.lastOkAt = px.lastCheckedAt
-  return { id: px.id, status: px.lastStatus, latencyMs: px.lastLatencyMs, error: px.lastError || undefined, checkedAt: px.lastCheckedAt, region: 'ap-tokyo-1' }
-}
-on('POST', '/api/proxies/check', () => ({ results: proxies.map(checkProxy) }))
-on('POST', '/api/proxies/{id}/check', p => ({ results: [checkProxy(proxies.find(x => x.id === p.id) ?? fail(404, 'not_found', L('代理不存在', 'Proxy not found')))] }))
 
 /* 总览（前端目前不调用，保留以免 404） */
 on('GET', '/api/overview', () => unsupported(L('这个接口', 'this endpoint')))

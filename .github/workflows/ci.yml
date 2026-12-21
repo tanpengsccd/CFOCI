@@ -1,168 +1,70 @@
-# CF-OCI 持续集成：前端构建与零外链资产门禁、后端测试、MCP stdio 桥测试与轻量脱敏扫描。
 name: CI
 
 on:
   push:
-    branches:
-      - main
-      - "feat/**"
+    branches: [main, beta, 'feat/**']
   pull_request:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  frontend:
-    name: 前端构建与零外链校验
+  worker:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck:worker
+      - run: npm run test:worker
+      - run: node docker/build-worker.mjs
+      - run: mkdir -p dist && npx wrangler deploy --dry-run
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-
-      - name: 安装依赖
-        run: npm --prefix web ci
-
-      - name: TypeScript 检查
-        run: npm --prefix web run typecheck
-
-      - name: 前端单元测试
-        run: npm --prefix web test
-
-      - name: 构建嵌入产物
-        run: npm --prefix web run build
-
-      - name: 校验零外链字体/CDN 与零 data:font/woff
+      - run: npm --prefix web ci
+      - run: npm --prefix web test
+      - run: npm run build:frontend
+      - name: 检查静态资源和离线字体
         run: |
-          set -euo pipefail
-          if grep -rnE "fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|data:font/woff" internal/web/dist/; then
-            echo "::error::internal/web/dist/ 包含禁止的外链字体/CDN 或内联 Base64 字体"
+          test -s dist/index.html
+          if grep -rilE 'fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|data:font/woff' dist; then
+            echo "::error::发现外链字体、CDN 或内联字体"
             exit 1
           fi
-
-  backend:
-    name: 后端测试与静态构建
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: 确认前端嵌入目录存在
-        run: |
-          if [ ! -d internal/web/dist ]; then
-            echo "::error::internal/web/dist 不存在，go:embed 将在编译期失败"
-            exit 1
-          fi
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: go test
-        run: go test -count=1 ./...
-
-      - name: 静态二进制编译验证
-        env:
-          CGO_ENABLED: "0"
-        run: go build -trimpath -o /tmp/cf-oci ./cmd/server
 
   mcp-bridge:
-    name: MCP stdio 桥测试
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: 22
+          package-manager-cache: false
+      - run: node --test scripts/mcp-stdio-bridge.test.mjs
 
-      - name: 运行 stdio 桥单测
-        run: node --test scripts/mcp-stdio-bridge.test.mjs
-
-  security-sanitize:
-    name: 轻量脱敏与私钥门禁
+  sanitize:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: 扫描误提交私钥文件与私钥块
-        run: |
-          set -euo pipefail
-          key_files=$(git ls-files '*.pem' '*.key')
-          if [ -n "$key_files" ]; then
-            echo "::error::检测到被跟踪的密钥文件："
-            echo "$key_files"
-            exit 1
-          fi
-
-          python3 - <<'PY'
-          import re
-          import subprocess
-          import sys
-
-          header_re = re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----")
-          base64_re = re.compile(r"^[A-Za-z0-9+/=]{24,}$")
-          files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
-
-          violations = []
-          for path in files:
-              if (
-                  path.endswith("_test.go")
-                  or ".test." in path
-                  or path.startswith("internal/web/dist/")
-                  or path == ".github/workflows/ci.yml"
-              ):
-                  continue
-              try:
-                  with open(path, "r", encoding="utf-8") as fh:
-                      lines = fh.readlines()
-              except (OSError, UnicodeDecodeError):
-                  continue
-
-              for idx, line in enumerate(lines):
-                  if not header_re.search(line):
-                      continue
-                  # 排除前端表单 placeholder 单行示例；若后续紧跟 Base64 密钥正文则判定为真实私钥泄漏。
-                  next_lines = [l.strip() for l in lines[idx + 1 : idx + 4] if l.strip()]
-                  if any(base64_re.match(l) for l in next_lines):
-                      violations.append(f"{path}:{idx + 1}: 疑似包含真实 PEM 私钥正文")
-                  elif "placeholder" not in line.lower() and not path.startswith("web/src/"):
-                      violations.append(f"{path}:{idx + 1}: 检测到私钥头 {line.strip()}")
-
-          if violations:
-              print("::error::脱敏门禁拦截到疑似私钥内容：")
-              for item in violations:
-                  print(" -", item)
-              sys.exit(1)
-          print("security-sanitize passed")
-          PY
+      - run: python3 scripts/sanitize.py

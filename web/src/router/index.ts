@@ -4,7 +4,7 @@ import { useStore } from '@/store'
 import { locale, t } from '@/i18n'
 import { resolveBreadcrumbs, resolveDocumentTitle } from '@/lib/navigation'
 
-/** hash 路由：Go 单二进制内嵌静态资源时无需服务端 rewrite */
+/** hash 路由：适配 Cloudflare Workers Assets 与静态托管，无需额外服务端 rewrite */
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
@@ -20,7 +20,6 @@ const router = createRouter({
     { path: '/storage', name: 'storage', component: () => import('@/views/StorageView.vue') },
     { path: '/resources', name: 'resources', component: () => import('@/views/ResourcesView.vue') },
     { path: '/billing', name: 'billing', component: () => import('@/views/BillingView.vue') },
-    { path: '/proxies', name: 'proxies', component: () => import('@/views/ProxiesView.vue') },
     // 保留 /notifications 兼容深链，统一重定向至三级设置子域 /settings?section=notify
     { path: '/notifications', redirect: { path: '/settings', query: { section: 'notify' } } },
     { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },

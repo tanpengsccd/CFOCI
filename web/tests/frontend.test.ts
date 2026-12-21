@@ -35,34 +35,26 @@ import { actionLabel, actorKindLabel, auditDetail } from '@/lib/audit'
 import {
   BACKUP_MIN_PASSPHRASE_LEN,
   BACKUP_RESTORE_PHRASE,
+  buildAccountCloudShellTargets,
   buildCloudShellUrl,
-  buildWsUrl,
+  buildTgWebhookUrl,
   computeFreeQuotaPercent,
   evaluateBackupRestoreGate,
   evaluatePassphraseStrength,
-  evaluateTerminalGate,
   evaluateTgBotGuards,
   formatBackupFilename,
   formatTrafficBps,
   formatTrafficBytes,
   formatTrafficTimestamp,
-  joinSftpPath,
-  normalizeSftpPath,
+  generateWebhookSecret,
   OCI_FREE_EGRESS_BYTES,
-  parentSftpPath,
   parseBackupJsonText,
-  parseSshWsFrame,
   parseTgChatIds,
   recommendedGranularityForWindow,
-  serializeSshInputFrame,
-  serializeSshPingFrame,
-  serializeSshResizeFrame,
-  splitSftpBreadcrumbs,
+  resolveConsoleCommands,
   formatBackupConflictAction,
   formatBackupEntityLabel,
   normalizeBackupConflict,
-  validateSftpEntryName,
-  validateSshConnectionForm,
   validateTgBotForm
 } from '@/lib/wave3'
 import {
@@ -419,9 +411,14 @@ describe('Theme & Dark Reader official <meta> lock protocol (useTheme)', () => {
 })
 
 describe('Single-source navigation registry & full-path breadcrumbs', () => {
-  it('contains all 6 settings 3rd-level sub-domains and 6 top-level groups/links', () => {
+  it('contains all 6 settings 3rd-level sub-domains, removes /proxies, and renames /terminal to Cloud Shell & Console', () => {
     assert.equal(NAV_TREE.length, 6)
     assert.equal(SETTINGS_SECTIONS.length, 6)
+    const allLeaves = NAV_TREE.flatMap(n => n.children ?? [])
+    assert.equal(allLeaves.some(leaf => leaf.path === '/proxies'), false, '/proxies must be removed for Workers')
+    const termLeaf = allLeaves.find(leaf => leaf.path === '/terminal')
+    assert.equal(termLeaf?.labelZh, 'Cloud Shell 与救砖')
+    assert.equal(termLeaf?.labelEn, 'Cloud Shell & Console')
     assert.equal(normalizeSettingsSection('cloudflare'), 'cloudflare')
     assert.equal(normalizeSettingsSection('security'), 'auth')
     assert.equal(normalizeSettingsSection('policy'), 'general')
@@ -544,17 +541,17 @@ describe('BottomStack global delayed undo (delay > 0 vs delay === 0)', () => {
 describe('TagChipInput serialization, deduplication, validation & security error codes', () => {
   it('parses, deduplicates, validates CIDRs/FQDNs/ChatIDs and formats primary +N summary', () => {
     assert.deepEqual(
-      parseTagTokens('129.146.0.0/16, 132.145.0.0/16;\n129.146.0.0/16 10.0.0.0/8'),
-      ['129.146.0.0/16', '132.145.0.0/16', '10.0.0.0/8']
+      parseTagTokens('192.0.2.0/24, 203.0.113.0/24;\n192.0.2.0/24 198.51.100.0/24'),
+      ['192.0.2.0/24', '203.0.113.0/24', '198.51.100.0/24']
     )
 
     const merged = mergeTagTokens(
-      ['129.146.0.0/16'],
-      '129.146.0.0/16, 198.51.100.0/24, bad-cidr',
+      ['192.0.2.0/24'],
+      '192.0.2.0/24, 198.51.100.0/24, bad-cidr',
       validateCidrToken
     )
-    assert.deepEqual(merged.tokens, ['129.146.0.0/16', '198.51.100.0/24'])
-    assert.equal(merged.serialized, '129.146.0.0/16,198.51.100.0/24')
+    assert.deepEqual(merged.tokens, ['192.0.2.0/24', '198.51.100.0/24'])
+    assert.equal(merged.serialized, '192.0.2.0/24,198.51.100.0/24')
     assert.equal(merged.invalid.length, 1)
     assert.equal(merged.invalid[0]?.token, 'bad-cidr')
 
@@ -843,7 +840,7 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
       instanceName: 'tok-1',
       intervalSec: 120,
       ipVersion: 'ipv4',
-      cidrRaw: '129.146.0.0/16, 132.145.0.0/16',
+      cidrRaw: '192.0.2.0/24, 203.0.113.0/24',
       enableDnsSync: true,
       dnsRecord: 'node.example.com',
       dnsProxied: false
@@ -858,14 +855,29 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
       instanceName: 'tok-1',
       intervalSec: 180,
       ipVersion: 'reserved',
-      cidrRaw: '129.146.0.0/16, 129.146.0.0/16, 132.145.0.0/16',
+      cidrRaw: '192.0.2.0/24, 192.0.2.0/24, 203.0.113.0/24',
       enableDnsSync: true,
       dnsRecord: 'node.example.com',
       dnsProxied: true,
       maxAttempts: 50
     }, { cfCanWriteDns: true, lang: 'zh-CN' })
     assert.equal(validTask.valid, true)
-    assert.deepEqual(validTask.cidrs, ['129.146.0.0/16', '132.145.0.0/16'])
+    assert.deepEqual(validTask.cidrs, ['192.0.2.0/24', '203.0.113.0/24'])
+
+    const tooFastIpRotate = validateIpRotateTaskForm({
+      accountId: 'acc-1',
+      region: 'ap-tokyo-1',
+      instanceId: 'ocid1.instance.oc1..abc',
+      instanceName: 'tok-1',
+      intervalSec: 30,
+      ipVersion: 'ipv4',
+      cidrRaw: '192.0.2.0/24',
+      enableDnsSync: false,
+      dnsRecord: '',
+      dnsProxied: false
+    }, { cfCanWriteDns: false, lang: 'zh-CN' })
+    assert.equal(tooFastIpRotate.valid, false, 'intervalSec < 60 must be rejected for Workers Cron floor')
+    assert.ok(tooFastIpRotate.errors.some(e => e.includes('60')))
 
     const badResize = validateResizeTaskForm({
       accountId: 'acc-1',
@@ -874,10 +886,11 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
       targetShape: 'VM.Standard.A1.Flex',
       targetOcpus: 0,
       targetMemoryGb: 24,
-      intervalSec: 10
+      intervalSec: 30
     }, 'zh-CN')
     assert.equal(badResize.valid, false)
     assert.ok(badResize.errors.length >= 2)
+    assert.ok(badResize.errors.some(e => e.includes('60')))
 
     const okResize = validateResizeTaskForm({
       accountId: 'acc-1',
@@ -1136,7 +1149,7 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
       'zh-CN'
     )
     assert.equal(cOverwrite.isStructured, true)
-    assert.equal(cOverwrite.entityLabel, 'SSH 连接档案')
+    assert.equal(cOverwrite.entityLabel, '历史 SSH 档案')
     assert.equal(cOverwrite.key, 'Backup Seed Host')
     assert.equal(cOverwrite.actionLabel, '覆盖')
     assert.equal(cOverwrite.tone, 'warning')
@@ -1467,79 +1480,40 @@ describe('Wave 4: WebAuthn Passkey, API/MCP/OAuth 2.1 Console, Sanitized Snippet
   })
 })
 
-describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i18n', () => {
-  it('evaluates terminal master switch gate, SSH form validation, Cloud Shell URL, and WS frame codec', () => {
-    const locked = evaluateTerminalGate({ websshEnabled: false, activeSshSessions: 0, activeVncSessions: 0 }, 'zh-CN')
-    assert.equal(locked.enabled, false)
-    assert.equal(locked.locked, true)
-    assert.ok(locked.reason.includes('Tier 2'))
-
-    const unlocked = evaluateTerminalGate({ websshEnabled: true, activeSshSessions: 2, activeVncSessions: 1 }, 'en')
-    assert.equal(unlocked.enabled, true)
-    assert.equal(unlocked.locked, false)
-    assert.equal(unlocked.activeTotal, 3)
-
-    assert.equal(
-      buildWsUrl('/api/ssh/ws', { ticket: 'tk_123' }, { protocol: 'https:', host: 'example.com' }),
-      'wss://example.com/api/ssh/ws?ticket=tk_123'
-    )
-    assert.equal(
-      buildWsUrl('/api/vnc/ws', { ticket: 'vnc_456' }, { protocol: 'http:', host: '127.0.0.1:8080' }),
-      'ws://127.0.0.1:8080/api/vnc/ws?ticket=vnc_456'
-    )
-
-    assert.deepEqual(parseSshWsFrame('{"type":"ready","host":"192.0.2.10:22"}'), { type: 'ready', host: '192.0.2.10:22' })
-    assert.deepEqual(parseSshWsFrame('{"type":"output","data":"hello\\r\\n"}'), { type: 'output', data: 'hello\r\n' })
-    assert.deepEqual(parseSshWsFrame('{"type":"error","message":"auth failed"}'), { type: 'error', message: 'auth failed' })
-    assert.deepEqual(parseSshWsFrame('{"type":"closed"}'), { type: 'closed' })
-    assert.equal(parseSshWsFrame('invalid-json'), null)
-    assert.equal(parseSshWsFrame('{"type":"unknown"}'), null)
-
-    assert.deepEqual(JSON.parse(serializeSshInputFrame('ls -la\n')), { type: 'input', data: 'ls -la\n' })
-    assert.deepEqual(JSON.parse(serializeSshResizeFrame(120, 40)), { type: 'resize', cols: 120, rows: 40 })
-    assert.deepEqual(JSON.parse(serializeSshResizeFrame(2, 1)), { type: 'resize', cols: 10, rows: 4 })
-    assert.deepEqual(JSON.parse(serializeSshPingFrame()), { type: 'ping' })
-
+describe('Wave 3: Cloud Shell/Console Rescue, Traffic, TG Bot Webhook, Encrypted Backup & Audit i18n', () => {
+  it('builds regional Cloud Shell targets and resolves serial SSH & VNC tunnel commands', () => {
     assert.equal(
       buildCloudShellUrl('ap-tokyo-1'),
       'https://cloud.oracle.com/?region=ap-tokyo-1&cloudshell=true'
     )
+    assert.equal(
+      buildCloudShellUrl(''),
+      'https://cloud.oracle.com/?cloudshell=true'
+    )
 
-    // SSH connection form validation
-    assert.ok(validateSshConnectionForm({
-      name: 'Demo', accountId: '', instanceId: '', host: '192.0.2.1', port: 22,
-      username: 'ubuntu', authType: 'key', secret: '', passphrase: ''
-    }, { isEdit: false, lang: 'zh-CN' }).length > 0)
-
-    assert.equal(validateSshConnectionForm({
-      name: 'Demo', accountId: '', instanceId: '', host: '192.0.2.1', port: 22,
-      username: 'ubuntu', authType: 'key', secret: '', passphrase: ''
-    }, { isEdit: true, hasExistingSecret: true, lang: 'zh-CN' }), '')
-  })
-
-  it('normalizes SFTP paths, blocks traversal above root, builds breadcrumbs, and validates entry names', () => {
-    assert.equal(normalizeSftpPath(''), '/')
-    assert.equal(normalizeSftpPath('///etc//nginx/./sites-enabled/../nginx.conf'), '/etc/nginx/nginx.conf')
-    assert.equal(normalizeSftpPath('/../../../../../etc/passwd'), '/etc/passwd')
-    assert.equal(joinSftpPath('/var/log/', 'syslog'), '/var/log/syslog')
-    assert.equal(joinSftpPath('/tmp', 'report.bin'), '/tmp/report.bin')
-    assert.equal(joinSftpPath('/etc/nginx', 'site.conf'), '/etc/nginx/site.conf')
-    assert.equal(joinSftpPath('/', 'root'), '/root')
-    assert.equal(parentSftpPath('/etc/nginx/nginx.conf'), '/etc/nginx')
-    assert.equal(parentSftpPath('/etc'), '/')
-    assert.equal(parentSftpPath('/'), '/')
-
-    assert.deepEqual(splitSftpBreadcrumbs('/etc/nginx/conf.d'), [
-      { label: '/', path: '/' },
-      { label: 'etc', path: '/etc' },
-      { label: 'nginx', path: '/etc/nginx' },
-      { label: 'conf.d', path: '/etc/nginx/conf.d' }
+    const targets = buildAccountCloudShellTargets([
+      { id: 'a1', code: 'TOK', alias: 'Tokyo Main', colorIndex: 1, status: 'ok', regions: ['ap-tokyo-1', 'ap-osaka-1', 'ap-tokyo-1'] },
+      { id: 'a2', code: 'OFF', alias: 'Disabled', colorIndex: 2, status: 'disabled', regions: ['us-phoenix-1'] }
     ])
-    assert.deepEqual(splitSftpBreadcrumbs('/'), [{ label: '/', path: '/' }])
+    assert.equal(targets.length, 2)
+    assert.equal(targets[0]?.region, 'ap-tokyo-1')
+    assert.equal(targets[0]?.url, 'https://cloud.oracle.com/?region=ap-tokyo-1&cloudshell=true')
+    assert.equal(targets[1]?.region, 'ap-osaka-1')
 
-    assert.equal(validateSftpEntryName('app.conf', 'zh-CN'), '')
-    assert.ok(validateSftpEntryName('..', 'zh-CN').length > 0)
-    assert.ok(validateSftpEntryName('bad/name', 'en').length > 0)
+    const cmds = resolveConsoleCommands({
+      serialConsoleCommand: 'ssh -o ProxyCommand=... ocid1.instance.demo',
+      vncConsoleCommand: 'ssh -o ProxyCommand=... -N -L localhost:5900:ocid1.instance.demo:5900 ocid1.instance.demo'
+    })
+    assert.ok(cmds.serialCommand.startsWith('ssh -o ProxyCommand='))
+    assert.ok(cmds.vncCommand.includes('localhost:5900'))
+
+    const fallbackCmds = resolveConsoleCommands({
+      connectionString: 'ssh serial-fallback',
+      vncConnectionString: 'ssh vnc-fallback'
+    })
+    assert.equal(fallbackCmds.serialCommand, 'ssh serial-fallback')
+    assert.equal(fallbackCmds.vncCommand, 'ssh vnc-fallback')
+    assert.deepEqual(resolveConsoleCommands(null), { serialCommand: '', vncCommand: '' })
   })
 
   it('handles traffic granularity recommendations, bytes/bps formatting, and 10TB free quota calculation', () => {
@@ -1563,43 +1537,49 @@ describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i
     assert.match(formatTrafficTimestamp('2026-12-21T08:30:00Z', '1m'), /^\d{2}-\d{2} \d{2}:\d{2}$/)
   })
 
-  it('validates Telegram Bot form modes, HTTPS webhook URL, daily report hour, and chatIds chips', () => {
+  it('validates Workers-native Telegram Bot Webhook config, random secret generator, and chatIds chips', () => {
     assert.deepEqual(parseTgChatIds('123456789, -1001987654321\n123456789'), ['123456789', '-1001987654321'])
     assert.equal(validateChatIdToken('-1001987654321'), true)
     assert.equal(validateChatIdToken('not_a_chat_id'), false)
 
+    const secret = generateWebhookSecret(32)
+    assert.equal(secret.length, 32)
+    assert.match(secret, /^[A-Za-z0-9_-]{32}$/)
+
+    assert.equal(buildTgWebhookUrl('https://oci.example.com/'), 'https://oci.example.com/api/tgbot/webhook')
+
     // Missing token when enabling without stored token
     assert.ok(validateTgBotForm({
-      enabled: true, mode: 'polling', botToken: '', webhookUrl: '', webhookSecret: '',
-      chatIdsText: '123456789', proxyId: '', dailyReportEnabled: false,
+      enabled: true, botToken: '', webhookSecret: '',
+      chatIdsText: '123456789', dailyReportEnabled: false,
       dailyReportHour: 9, dailyReportTimezone: 'Asia/Shanghai'
     }, { hasExistingToken: false, lang: 'zh-CN' }).length > 0)
 
     // Missing chatIds when enabling
     assert.ok(validateTgBotForm({
-      enabled: true, mode: 'polling', botToken: 'demo_token_placeholder', webhookUrl: '', webhookSecret: '',
-      chatIdsText: '', proxyId: '', dailyReportEnabled: false,
+      enabled: true, botToken: 'demo_token_placeholder', webhookSecret: '',
+      chatIdsText: '', dailyReportEnabled: false,
       dailyReportHour: 9, dailyReportTimezone: 'Asia/Shanghai'
     }, { hasExistingToken: false, lang: 'zh-CN' }).length > 0)
 
-    // Non-HTTPS webhook rejected
+    // Invalid webhook secret characters rejected
     assert.ok(validateTgBotForm({
-      enabled: true, mode: 'webhook', botToken: '', webhookUrl: 'http://example.com/hook', webhookSecret: '',
-      chatIdsText: '123456789', proxyId: '', dailyReportEnabled: false,
+      enabled: true, botToken: '', webhookSecret: 'bad secret with spaces!',
+      chatIdsText: '123456789', dailyReportEnabled: false,
       dailyReportHour: 9, dailyReportTimezone: 'Asia/Shanghai'
-    }, { hasExistingToken: true, lang: 'en' }).includes('https://'))
+    }, { hasExistingToken: true, lang: 'en' }).includes('Webhook Secret'))
 
-    // Valid polling config with daily report
+    // Valid Webhook config with daily report
     assert.equal(validateTgBotForm({
-      enabled: true, mode: 'polling', botToken: '', webhookUrl: '', webhookSecret: '',
-      chatIdsText: '123456789,-1001987654321', proxyId: '', dailyReportEnabled: true,
+      enabled: true, botToken: '', webhookSecret: secret,
+      chatIdsText: '123456789,-1001987654321', dailyReportEnabled: true,
       dailyReportHour: 20, dailyReportTimezone: 'Asia/Shanghai'
     }, { hasExistingToken: true, lang: 'zh-CN' }), '')
 
     // Invalid daily report hour rejected
     assert.ok(validateTgBotForm({
-      enabled: false, mode: 'polling', botToken: '', webhookUrl: '', webhookSecret: '',
-      chatIdsText: '', proxyId: '', dailyReportEnabled: true,
+      enabled: false, botToken: '', webhookSecret: '',
+      chatIdsText: '', dailyReportEnabled: true,
       dailyReportHour: 25, dailyReportTimezone: 'Asia/Shanghai'
     }, { hasExistingToken: false, lang: 'zh-CN' }).length > 0)
   })
@@ -1744,7 +1724,7 @@ describe('Wave 3: WebSSH/SFTP/noVNC, Traffic, TG Bot, Encrypted Backup & Audit i
       'zh-CN'
     )
     assert.equal(cOverwrite.isStructured, true)
-    assert.equal(cOverwrite.entityLabel, 'SSH 连接档案')
+    assert.equal(cOverwrite.entityLabel, '历史 SSH 档案')
     assert.equal(cOverwrite.key, 'Backup Seed Host')
     assert.equal(cOverwrite.actionLabel, '覆盖')
     assert.equal(cOverwrite.tone, 'warning')
@@ -2076,37 +2056,41 @@ describe('Wave 4: WebAuthn Passkey, API/MCP/OAuth 2.1 Console, Sanitized Snippet
 })
 
 describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable polish', () => {
-  it('evaluates Telegram Bot strong dependency gates consistently with Go backend', () => {
-    // 1. 无 Token 且无白名单 → 全部锁定
+  it('evaluates Telegram Bot strong dependency gates (including Register Webhook) consistently with Workers backend', () => {
+    // 1. 无 Token 且无白名单 → 全部锁定（含注册 Webhook）
     const emptyGuard = evaluateTgBotGuards(
       { botToken: '', chatIdsText: '', dailyReportEnabled: false },
       { hasBotToken: false, chatIds: [] },
       'zh-CN'
     )
     assert.equal(emptyGuard.canEnableBot, false)
+    assert.equal(emptyGuard.canRegisterWebhook, false)
     assert.equal(emptyGuard.canConfigureDailyReport, false)
     assert.equal(emptyGuard.canTestSend, false)
     assert.equal(emptyGuard.canRunDailyReportNow, false)
     assert.ok(emptyGuard.enableLockReason.includes('Bot Token'))
+    assert.ok(emptyGuard.registerWebhookLockReason.includes('Webhook'))
     assert.ok(emptyGuard.dailyReportLockReason.includes('Chat ID'))
 
-    // 2. 有草稿 Token 但无白名单 → 仍锁定双向控制与日报
+    // 2. 有草稿 Token 但无白名单 → 仍锁定双向控制、注册 Webhook 与日报
     const tokenOnly = evaluateTgBotGuards(
       { botToken: 'demo_token_placeholder', chatIdsText: '', dailyReportEnabled: false },
       { hasBotToken: false, chatIds: [] },
       'zh-CN'
     )
     assert.equal(tokenOnly.canEnableBot, false)
+    assert.equal(tokenOnly.canRegisterWebhook, false)
     assert.equal(tokenOnly.canConfigureDailyReport, false)
     assert.ok(tokenOnly.enableLockReason.includes('Chat ID'))
 
-    // 3. 草稿 Token + 合法白名单（未落库）→ 允许在表单勾选启用与配置日报，但测试/立即日报需保存后解锁
+    // 3. 草稿 Token + 合法白名单（未落库）→ 允许在表单勾选启用与配置日报，但注册 Webhook / 测试 / 立即日报需保存后解锁
     const draftReady = evaluateTgBotGuards(
       { botToken: 'demo_token_placeholder', chatIdsText: '12345678', dailyReportEnabled: true },
       { hasBotToken: false, chatIds: [] },
       'en'
     )
     assert.equal(draftReady.canEnableBot, true)
+    assert.equal(draftReady.canRegisterWebhook, false)
     assert.equal(draftReady.canConfigureDailyReport, true)
     assert.equal(draftReady.canTestSend, false)
     assert.equal(draftReady.canRunDailyReportNow, false)
@@ -2118,15 +2102,17 @@ describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable p
       'zh-CN'
     )
     assert.equal(badChat.canEnableBot, false)
+    assert.equal(badChat.canRegisterWebhook, false)
     assert.equal(badChat.canConfigureDailyReport, false)
 
-    // 5. 已保存 Token + 已保存白名单 → 全链路解锁
+    // 5. 已保存 Token + 已保存白名单 → 全链路解锁（含注册 Webhook）
     const savedReady = evaluateTgBotGuards(
       { botToken: '', chatIdsText: '12345678', dailyReportEnabled: true },
       { hasBotToken: true, chatIds: ['12345678'] },
       'zh-CN'
     )
     assert.equal(savedReady.canEnableBot, true)
+    assert.equal(savedReady.canRegisterWebhook, true)
     assert.equal(savedReady.canConfigureDailyReport, true)
     assert.equal(savedReady.canTestSend, true)
     assert.equal(savedReady.canRunDailyReportNow, true)
@@ -2234,10 +2220,10 @@ describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable p
     const hostBlock = new FakeElement('div')
     const appBlock = createApp(defineComponent({
       render: () => h(SegmentedControl, {
-        modelValue: 'polling',
+        modelValue: 'merge',
         options: [
-          { value: 'polling', label: 'Long-Polling' },
-          { value: 'webhook', label: 'Webhook' }
+          { value: 'merge', label: 'Merge' },
+          { value: 'replace', label: 'Replace' }
         ],
         block: true
       })
@@ -2293,13 +2279,13 @@ describe('Wave 6: Safe form template reuse (all 5 UX boundaries)', () => {
   it('Boundary ②: scrubs all sensitive credentials on write/read and forces them empty on apply', () => {
     const mem = createMemoryStorage()
     const ok = saveFormTemplate(
-      'ssh_connection',
+      'create_instance',
       {
         name: 'prod-jp-1',
         host: '198.51.100.10',
-        port: 2222,
-        username: 'opc',
-        authType: 'key',
+        shape: 'VM.Standard.A1.Flex',
+        ocpu: 4,
+        memGb: 24,
         secret: '-----BEGIN OPENSSH PRIVATE KEY-----',
         passphrase: 'demo_passphrase_placeholder',
         password: 'demo_password_placeholder',
@@ -2312,9 +2298,9 @@ describe('Wave 6: Safe form template reuse (all 5 UX boundaries)', () => {
     )
     assert.equal(ok, true)
 
-    const raw = mem.getItem(templateStorageKey('ssh_connection')) ?? ''
+    const raw = mem.getItem(templateStorageKey('create_instance')) ?? ''
     assert.ok(raw.length > 0)
-    assert.ok(templateStorageKey('ssh_connection').startsWith(FORM_TEMPLATE_PREFIX))
+    assert.ok(templateStorageKey('create_instance').startsWith(FORM_TEMPLATE_PREFIX))
     for (const forbidden of [
       'OPENSSH', 'passphrase', 'demo_passphrase_placeholder',
       'demo_password_placeholder', 'demo_token_placeholder',
@@ -2324,18 +2310,18 @@ describe('Wave 6: Safe form template reuse (all 5 UX boundaries)', () => {
     }
 
     // 即使缓存被外部篡改写入敏感字段，loadFormTemplate + applySafeFormTemplate 仍会彻底清零
-    mem.setItem(templateStorageKey('ssh_connection'), JSON.stringify({
+    mem.setItem(templateStorageKey('create_instance'), JSON.stringify({
       v: 1,
       savedAt: 1700000000000,
-      data: { port: 2200, username: 'opc', authType: 'password', secret: 'tampered', passphrase: 'leaked', name: 'old' }
+      data: { shape: 'VM.Standard.A1.Flex', ocpu: 4, memGb: 24, secret: 'tampered', passphrase: 'leaked', name: 'old' }
     }))
-    const loaded = loadFormTemplate<Record<string, unknown>>('ssh_connection', { storage: mem })
+    const loaded = loadFormTemplate<Record<string, unknown>>('create_instance', { storage: mem })
     assert.ok(loaded)
     assert.equal('secret' in loaded.data, false)
     assert.equal('passphrase' in loaded.data, false)
 
     const { values, applied } = applySafeFormTemplate({
-      defaults: { name: '', host: '', port: 22, username: 'ubuntu', authType: 'key', secret: 'dirty', passphrase: 'dirty' },
+      defaults: { name: '', host: '', shape: 'VM.Standard.E2.1.Micro', ocpu: 1, memGb: 1, secret: 'dirty', passphrase: 'dirty' },
       saved: loaded.data,
       clearNameKeys: ['name', 'host'],
       forceEmptyKeys: ['secret', 'passphrase']
@@ -2345,9 +2331,9 @@ describe('Wave 6: Safe form template reuse (all 5 UX boundaries)', () => {
     assert.equal(values.host, '')
     assert.equal(values.secret, '')
     assert.equal(values.passphrase, '')
-    assert.equal(values.port, 2200)
-    assert.equal(values.username, 'opc')
-    assert.equal(values.authType, 'password')
+    assert.equal(values.shape, 'VM.Standard.A1.Flex')
+    assert.equal(values.ocpu, 4)
+    assert.equal(values.memGb, 24)
 
     assert.equal(isSensitiveFieldKey('sshPrivateKey'), true)
     assert.equal(isSensitiveFieldKey('webhook_secret'), true)

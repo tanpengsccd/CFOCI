@@ -30,6 +30,7 @@ export interface StatusDTO {
 }
 
 export interface MeDTO {
+  passwordVerifiedUntil?: number
   username: string
   totpEnabled: boolean
   createdAt: string
@@ -398,7 +399,7 @@ export interface OverviewDTO {
 
 export interface VerifyPasswordResultDTO {
   ok: boolean
-  verified_until?: string
+  verified_until?: number
   ttl_seconds?: number
 }
 
@@ -920,68 +921,6 @@ export interface BillingEgressDTO {
   fetchedAt: string
 }
 
-/* ---------- 代理池 ---------- */
-
-/** ok=通 / fail=不通 / unknown=还没检测过 */
-export type ProxyStatusDTO = 'ok' | 'fail' | 'unknown'
-
-export interface ProxyDTO {
-  id: string
-  label: string
-  scheme: string
-  host: string
-  port: number
-  username: string
-  /** 只说明有没有配密码。密码本身永不回传 */
-  hasPassword: boolean
-  enabled: boolean
-  lastStatus: ProxyStatusDTO
-  lastLatencyMs: number
-  lastError: string
-  /** 上次检测打的区域。同一条代理连不同区域延迟差很多 */
-  lastRegion: string
-  lastCheckedAt: string
-  /** 最近一次成功。用来区分「刚挂」和「从没通过」 */
-  lastOkAt: string
-  createdAt: string
-  updatedAt: string
-}
-
-export interface ProxyListDTO {
-  proxies: ProxyDTO[] | null
-  /** accountId -> proxyId，只含已绑定的账号 */
-  bindings: Record<string, string> | null
-  checkTimeoutMs: number
-  notice: string
-}
-
-/** 批量导入里的一行 */
-export interface ProxyImportRowDTO {
-  line: number
-  masked: string
-  label?: string
-  error?: string
-  /** 已存在，跳过，不算失败 */
-  skipped?: boolean
-}
-
-export interface ProxyImportResultDTO {
-  dryRun: boolean
-  rows: ProxyImportRowDTO[] | null
-  ok: number
-  failed: number
-  skipped: number
-}
-
-export interface ProxyCheckRowDTO {
-  id: string
-  status: ProxyStatusDTO
-  latencyMs: number
-  error?: string
-  checkedAt: string
-  region: string
-}
-
 /* ---------- 身份域密码策略 ---------- */
 
 export interface PasswordPolicyDTO {
@@ -1406,75 +1345,7 @@ export interface BatchHuntResultDTO {
   notice?: string
 }
 
-/* ---------- Wave 3: WebSSH / SFTP / noVNC ---------- */
-
-export interface TerminalStatusDTO {
-  websshEnabled: boolean
-  activeSshSessions: number
-  activeVncSessions: number
-}
-
-export interface TerminalConfigInput {
-  websshEnabled: boolean
-  admin_password: string
-}
-
-export type SshAuthType = 'password' | 'key'
-
-export interface SshConnectionDTO {
-  id: string
-  name: string
-  accountId: string
-  instanceId: string
-  host: string
-  port: number
-  username: string
-  authType: SshAuthType
-  hasSecret: boolean
-  hasPassphrase: boolean
-  sortOrder: number
-  createdAt: string
-  updatedAt: string
-}
-
-export interface SshConnectionInput {
-  name: string
-  accountId?: string
-  instanceId?: string
-  host: string
-  port: number
-  username: string
-  authType: SshAuthType
-  secret?: string
-  passphrase?: string
-}
-
-export interface SshSessionTicketDTO {
-  ticket: string
-  expiresAt: string
-  connectionId: string
-}
-
-export interface SftpEntryDTO {
-  name: string
-  path: string
-  isDir: boolean
-  size: number
-  mode: string
-  modTime: string
-}
-
-export interface SftpListDTO {
-  path: string
-  items: SftpEntryDTO[]
-}
-
-export interface SftpFileViewDTO {
-  path: string
-  size: number
-  content: string
-  truncated: boolean
-}
+/* ---------- Cloud Shell 与 OCI 实例控制台连接 ---------- */
 
 export interface InstanceConsoleConnectionItemDTO {
   id: string
@@ -1496,22 +1367,6 @@ export interface InstanceConsoleListDTO {
 
 export interface CreateConsoleConnectionResultDTO {
   item: InstanceConsoleConnectionItemDTO
-  vncSessionId?: string
-}
-
-export interface VncStartInput {
-  accountId: string
-  region: string
-  instanceId: string
-  connectionId?: string
-  vncConnectionString?: string
-  vncSessionId?: string
-  privateKey?: string
-}
-
-export interface VncSessionTicketDTO {
-  ticket: string
-  expiresAt: string
 }
 
 /* ---------- Wave 3: 分钟级多粒度流量监控 ---------- */
@@ -1557,19 +1412,18 @@ export interface TrafficSummaryDTO {
   items: TrafficSummaryItemDTO[]
 }
 
-/* ---------- Wave 3: Telegram Bot 双向控制与每日播报 ---------- */
+/* ---------- Wave 3: Telegram Bot 双向控制与每日播报（Workers Webhook 模式） ---------- */
 
-export type TgBotMode = 'polling' | 'webhook'
+export type TgBotMode = 'webhook'
 
 export interface TgBotConfigDTO {
   enabled: boolean
-  mode: TgBotMode
+  mode?: TgBotMode
   hasBotToken: boolean
   tokenHint: string
   webhookUrl: string
   hasWebhookSecret: boolean
   chatIds: string[]
-  proxyId: string
   running: boolean
   lastUpdateAt: string | null
   lastError: string
@@ -1580,16 +1434,22 @@ export interface TgBotConfigDTO {
 
 export interface TgBotConfigUpdateInput {
   enabled: boolean
-  mode: TgBotMode
+  mode: 'webhook'
   botToken?: string
   webhookUrl?: string
   webhookSecret?: string
   chatIds: string[]
-  proxyId?: string
   dailyReportEnabled: boolean
   dailyReportHour: number
   dailyReportTimezone: string
   admin_password: string
+}
+
+export interface TgBotRegisterWebhookResultDTO {
+  ok: boolean
+  webhookUrl?: string
+  description?: string
+  error?: string
 }
 
 export interface TgBotTestResultDTO {
@@ -1711,7 +1571,7 @@ export interface CreateApiTokenInput {
   scope: ApiTokenScope
   accountIds?: string[]
   expiresInDays?: number
-  admin_password: string
+  admin_password?: string
 }
 
 export interface CreateApiTokenResultDTO {

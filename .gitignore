@@ -1,37 +1,23 @@
-# 构建产物与测试二进制
-/dist/
-/ocicore
-/ocicore.exe
-/oci-tools
-/oci-tools.exe
-*.test
-*.test.exe
-.gotmp/
-
-# 本地代理工作区与权限备份（不入库）
-.claude/
-.acl-recovery/
-
-# 运行期数据 —— 绝对不能提交：master.key 是所有 OCI 私钥的解密钥匙
+node_modules/
+dist/
+docker/dist/
+.wrangler/
+.vite/
+web/dist-demo/
+test-results/
+playwright-report/
 /data/
 *.db
-*.db-wal
-*.db-shm
+*.db-*
+*.sqlite*
 *.key
 *.pem
-
-# 前端依赖
-/web/node_modules/
-/web/.vite/
-
-# 注意：internal/web/dist 是前端构建产物，刻意提交进版本库。
-# go:embed 需要它存在，提交后没装 Node 的人也能直接 go build。
-
-# 编辑器
+.env
+.env.local
+.dev.vars*
+.claude/
+.acl-recovery/
 .vscode/
 .idea/
 *.swp
 .DS_Store
-
-# 演示站构建产物（GitHub Pages 由 CI 构建，不进版本库）
-/web/dist-demo/

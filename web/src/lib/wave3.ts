@@ -1,18 +1,15 @@
 /**
  * Wave 3 纯逻辑、校验器与格式化工具（零 DOM 强依赖，全覆盖单测）：
- * 1. WebSSH / SFTP / noVNC 终端总闸门禁与 WS 帧编解码
- * 2. SFTP 路径规范化与面包屑分段
- * 3. 多粒度流量监控时间窗/粒度联动与字节/bps 格式化
- * 4. Telegram Bot 表单校验与 Chat ID 处理
- * 5. AES-256-GCM 加密备份口令强度校验与 dry-run -> RESTORE 两阶段门禁
+ * 1. Cloud Shell 区域直达与实例控制台连接命令解析
+ * 2. 多粒度流量监控时间窗/粒度联动与字节/bps 格式化
+ * 3. Telegram Bot（Cloudflare Workers 原生 Webhook 模式）表单校验、随机密钥与强依赖门禁
+ * 4. PBKDF2-SHA256 + AES-256-GCM 加密备份口令强度校验与 dry-run -> RESTORE 两阶段门禁
  */
 import type {
   BackupConflictItemDTO,
   BackupDryRunResultDTO,
   BackupRestoreMode,
-  SshAuthType,
-  TerminalStatusDTO,
-  TgBotMode,
+  InstanceConsoleConnectionItemDTO,
   TrafficGranularity,
   TrafficWindow
 } from '@/api/types'
@@ -22,143 +19,8 @@ import { parseTagTokens, validateChatIdToken } from './tagChips'
 export type Lang = 'zh-CN' | 'en'
 
 /* ============================================================================
- * 1. Terminal Master Gate & WebSSH WebSocket Framing
+ * 1. Cloud Shell & OCI Console Connection Rescue Helpers
  * ========================================================================== */
-
-export interface TerminalGateState {
-  enabled: boolean
-  locked: boolean
-  activeSsh: number
-  activeVnc: number
-  activeTotal: number
-  reason: string
-}
-
-export function evaluateTerminalGate(
-  status: TerminalStatusDTO | null | undefined,
-  lang: Lang = 'zh-CN'
-): TerminalGateState {
-  const isEn = lang === 'en'
-  const enabled = Boolean(status?.websshEnabled)
-  const activeSsh = Math.max(0, Number(status?.activeSshSessions ?? 0))
-  const activeVnc = Math.max(0, Number(status?.activeVncSessions ?? 0))
-  return {
-    enabled,
-    locked: !enabled,
-    activeSsh,
-    activeVnc,
-    activeTotal: activeSsh + activeVnc,
-    reason: enabled
-      ? ''
-      : (isEn
-        ? 'Terminal master switch is disabled. Verify Tier 2 admin password at top-right to enable WebSSH, SFTP & noVNC.'
-        : '远程终端总闸当前已关闭，请先在右上角完成 Tier 2 管理员验密开启后再发起 WebSSH / SFTP / noVNC 连接。')
-  }
-}
-
-export type SshWsServerFrame =
-  | { type: 'ready'; host: string }
-  | { type: 'output'; data: string }
-  | { type: 'error'; message: string }
-  | { type: 'closed' }
-
-export function parseSshWsFrame(raw: string): SshWsServerFrame | null {
-  if (!raw || typeof raw !== 'string') return null
-  try {
-    const obj = JSON.parse(raw) as Record<string, unknown>
-    if (!obj || typeof obj !== 'object') return null
-    const kind = String(obj.type ?? '')
-    if (kind === 'ready') {
-      return { type: 'ready', host: typeof obj.host === 'string' ? obj.host : '' }
-    }
-    if (kind === 'output') {
-      return { type: 'output', data: typeof obj.data === 'string' ? obj.data : '' }
-    }
-    if (kind === 'error') {
-      return {
-        type: 'error',
-        message: typeof obj.message === 'string' && obj.message ? obj.message : 'Unknown SSH error'
-      }
-    }
-    if (kind === 'closed') {
-      return { type: 'closed' }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
-export function serializeSshInputFrame(data: string): string {
-  return JSON.stringify({ type: 'input', data })
-}
-
-export function serializeSshResizeFrame(cols: number, rows: number): string {
-  const safeCols = Math.max(10, Math.min(500, Math.round(cols || 80)))
-  const safeRows = Math.max(4, Math.min(200, Math.round(rows || 24)))
-  return JSON.stringify({ type: 'resize', cols: safeCols, rows: safeRows })
-}
-
-export function serializeSshPingFrame(): string {
-  return JSON.stringify({ type: 'ping' })
-}
-
-export function buildWsUrl(
-  path: string,
-  params?: Record<string, string | number | undefined>,
-  loc?: { protocol: string; host: string }
-): string {
-  const locationObj = loc ?? (typeof window !== 'undefined' ? window.location : { protocol: 'https:', host: 'localhost' })
-  const proto = locationObj.protocol === 'https:' ? 'wss:' : 'ws:'
-  const cleanPath = path.startsWith('/') ? path : `/${path}`
-  const qs = new URLSearchParams()
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== '') qs.set(k, String(v))
-    }
-  }
-  const query = qs.toString()
-  return `${proto}//${locationObj.host}${cleanPath}${query ? `?${query}` : ''}`
-}
-
-export interface SshConnectionFormState {
-  name: string
-  accountId: string
-  instanceId: string
-  host: string
-  port: number
-  username: string
-  authType: SshAuthType
-  secret: string
-  passphrase: string
-}
-
-export function validateSshConnectionForm(
-  form: SshConnectionFormState,
-  opts: { isEdit?: boolean; hasExistingSecret?: boolean; lang?: Lang } = {}
-): string {
-  const isEn = opts.lang === 'en'
-  if (!form.name.trim()) {
-    return isEn ? 'Connection name is required.' : '请填写连接档案名称。'
-  }
-  if (!form.host.trim()) {
-    return isEn ? 'Host IP or hostname is required.' : '请填写主机公网 IP 或域名。'
-  }
-  const port = Number(form.port)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return isEn ? 'Port must be an integer between 1 and 65535.' : '端口必须为 1–65535 之间的整数。'
-  }
-  if (!form.username.trim()) {
-    return isEn ? 'SSH username is required.' : '请填写 SSH 登录用户名。'
-  }
-  const needsSecret = !opts.isEdit || !opts.hasExistingSecret
-  if (needsSecret && !form.secret.trim()) {
-    return form.authType === 'key'
-      ? (isEn ? 'SSH private key (PEM/OpenSSH) is required.' : '请粘贴 SSH 私钥内容。')
-      : (isEn ? 'SSH password is required.' : '请填写 SSH 登录密码。')
-  }
-  return ''
-}
 
 export function buildCloudShellUrl(region?: string): string {
   const r = (region || '').trim()
@@ -166,74 +28,65 @@ export function buildCloudShellUrl(region?: string): string {
   return `https://cloud.oracle.com/?region=${encodeURIComponent(r)}&cloudshell=true`
 }
 
-/* ============================================================================
- * 2. SFTP Path Normalization & Breadcrumbs
- * ========================================================================== */
+export interface ConsoleCommandPair {
+  serialCommand: string
+  vncCommand: string
+}
 
-export function normalizeSftpPath(rawPath: string): string {
-  const input = (rawPath || '').replace(/\\/g, '/').trim()
-  if (!input || input === '/') return '/'
-  const parts = input.split('/')
-  const stack: string[] = []
-  for (const seg of parts) {
-    if (!seg || seg === '.') continue
-    if (seg === '..') {
-      stack.pop()
-    } else {
-      stack.push(seg)
+export function resolveConsoleCommands(
+  item: Pick<
+    InstanceConsoleConnectionItemDTO,
+    'serialConsoleCommand' | 'connectionString' | 'vncConsoleCommand' | 'vncConnectionString'
+  > | null | undefined
+): ConsoleCommandPair {
+  if (!item) return { serialCommand: '', vncCommand: '' }
+  return {
+    serialCommand: (item.serialConsoleCommand || item.connectionString || '').trim(),
+    vncCommand: (item.vncConsoleCommand || item.vncConnectionString || '').trim()
+  }
+}
+
+export interface AccountCloudShellTarget {
+  key: string
+  accountId: string
+  accountCode: string
+  accountAlias: string
+  colorIndex: number
+  region: string
+  url: string
+}
+
+export function buildAccountCloudShellTargets(
+  accounts: ReadonlyArray<{
+    id: string
+    code: string
+    alias: string
+    colorIndex: number
+    status?: string
+    regions: readonly string[]
+  }>
+): AccountCloudShellTarget[] {
+  const out: AccountCloudShellTarget[] = []
+  for (const acc of accounts) {
+    if (acc.status === 'disabled') continue
+    const uniqueRegions = [...new Set((acc.regions ?? []).map(r => r.trim()).filter(Boolean))]
+    for (const region of uniqueRegions) {
+      out.push({
+        key: `${acc.id}:${region}`,
+        accountId: acc.id,
+        accountCode: acc.code,
+        accountAlias: acc.alias,
+        colorIndex: acc.colorIndex,
+        region,
+        url: buildCloudShellUrl(region)
+      })
     }
   }
-  return '/' + stack.join('/')
-}
-
-export function joinSftpPath(baseDir: string, childName: string): string {
-  const cleanChild = (childName || '').trim()
-  if (!cleanChild) return normalizeSftpPath(baseDir)
-  if (cleanChild.startsWith('/')) return normalizeSftpPath(cleanChild)
-  const dir = normalizeSftpPath(baseDir)
-  return normalizeSftpPath(dir === '/' ? `/${cleanChild}` : `${dir}/${cleanChild}`)
-}
-
-export function parentSftpPath(rawPath: string): string {
-  const norm = normalizeSftpPath(rawPath)
-  if (norm === '/') return '/'
-  const idx = norm.lastIndexOf('/')
-  return idx <= 0 ? '/' : norm.slice(0, idx)
-}
-
-export interface SftpBreadcrumb {
-  label: string
-  path: string
-}
-
-export function splitSftpBreadcrumbs(rawPath: string): SftpBreadcrumb[] {
-  const norm = normalizeSftpPath(rawPath)
-  const crumbs: SftpBreadcrumb[] = [{ label: '/', path: '/' }]
-  if (norm === '/') return crumbs
-  const parts = norm.slice(1).split('/')
-  let acc = ''
-  for (const seg of parts) {
-    acc += `/${seg}`
-    crumbs.push({ label: seg, path: acc })
-  }
-  return crumbs
-}
-
-export function validateSftpEntryName(name: string, lang: Lang = 'zh-CN'): string {
-  const isEn = lang === 'en'
-  const trimmed = name.trim()
-  if (!trimmed) return isEn ? 'Name cannot be empty.' : '名称不能为空。'
-  if (trimmed === '.' || trimmed === '..') {
-    return isEn ? 'Name cannot be "." or "..".' : '名称不能为 "." 或 ".."。'
-  }
-  if (trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('\0')) {
-    return isEn ? 'Name must not contain path separators.' : '名称不能包含路径分隔符（/ 或 \\）。'
-  }
-  return ''
+  return out
 }
 
 /* ============================================================================
- * 3. Traffic Multi-Granularity Formatting & Window Constraints
+ * 2. Traffic Multi-Granularity Formatting & Window Constraints
  * ========================================================================== */
 
 export const TRAFFIC_GRANULARITIES: readonly TrafficGranularity[] = ['1m', '5m', '1h', '1d']
@@ -286,7 +139,7 @@ export function formatTrafficTimestamp(
 }
 
 /* ============================================================================
- * 4. Telegram Bot Form Validation & Chat IDs
+ * 3. Telegram Bot Form Validation, Webhook Secret & Guards (Workers Webhook)
  * ========================================================================== */
 
 export const COMMON_TIMEZONES = [
@@ -302,15 +155,35 @@ export const COMMON_TIMEZONES = [
 
 export interface TgBotFormState {
   enabled: boolean
-  mode: TgBotMode
   botToken: string
-  webhookUrl: string
   webhookSecret: string
   chatIdsText: string
-  proxyId: string
   dailyReportEnabled: boolean
   dailyReportHour: number
   dailyReportTimezone: string
+}
+
+const WEBHOOK_SECRET_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
+
+/** 生成符合 Telegram Bot API secret_token 规范（A-Za-z0-9_-，长度 1–256）的随机验签密钥。 */
+export function generateWebhookSecret(length = 32): string {
+  const safeLen = Math.max(16, Math.min(128, Math.round(length)))
+  const bytes = new Uint8Array(safeLen)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < safeLen; i++) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  let out = ''
+  for (let i = 0; i < safeLen; i++) {
+    out += WEBHOOK_SECRET_ALPHABET[bytes[i]! % WEBHOOK_SECRET_ALPHABET.length]
+  }
+  return out
+}
+
+export function buildTgWebhookUrl(origin?: string): string {
+  const raw = (origin ?? (typeof window !== 'undefined' ? window.location.origin : '')).trim().replace(/\/+$/, '')
+  return raw ? `${raw}/api/tgbot/webhook` : 'https://example.com/api/tgbot/webhook'
 }
 
 export function parseTgChatIds(raw: string | string[]): string[] {
@@ -338,6 +211,9 @@ export interface TgBotGuardState {
   /** 是否允许勾选启用 Telegram Bot 双向控制 */
   canEnableBot: boolean
   enableLockReason: string
+  /** 是否允许一键注册 Webhook 到 Telegram */
+  canRegisterWebhook: boolean
+  registerWebhookLockReason: string
   /** 是否允许配置每日定时运维播报 */
   canConfigureDailyReport: boolean
   dailyReportLockReason: string
@@ -350,8 +226,9 @@ export interface TgBotGuardState {
 }
 
 /**
- * Telegram Bot 强依赖能力门禁（与 Go 后端 internal/tgbot/config.go & bot.go 同源）：
+ * Telegram Bot 强依赖能力门禁（与 Workers 后端同源）：
  * - 启用双向控制、开启每日播报均依赖「有效 Bot Token（已保存或草稿已填）」且「至少 1 个合法白名单 Chat ID」；
+ * - 注册 Webhook 依赖已保存 Bot Token 且已保存至少 1 个白名单 Chat ID（草稿未保存前提示先保存）；
  * - 测试发送依赖已保存 Bot Token；
  * - 立即触发日报依赖已保存 Bot Token 且已保存白名单 Chat ID。
  */
@@ -382,6 +259,26 @@ export function evaluateTgBotGuards(
     enableLockReason = isEn
       ? 'Add at least one valid numeric Chat ID to the whitelist before enabling Telegram Bot.'
       : '请先在白名单中添加至少一个合法数字 Chat ID 后再开启双向交互控制。'
+  }
+
+  const canRegisterWebhook = hasSavedToken && hasSavedChatIds
+  let registerWebhookLockReason = ''
+  if (!hasEffectiveToken && !hasValidChatIds) {
+    registerWebhookLockReason = isEn
+      ? 'Configure and save Bot Token and at least one whitelisted Chat ID first to register Webhook with Telegram.'
+      : '请先填写并保存 Bot Token 与至少一个白名单 Chat ID 后，再注册 Webhook 到 Telegram。'
+  } else if (!hasEffectiveToken) {
+    registerWebhookLockReason = isEn
+      ? 'Fill in and save a valid Bot Token first to register Webhook with Telegram.'
+      : '请先填写并保存有效的 Bot Token 后再注册 Webhook 到 Telegram。'
+  } else if (!hasValidChatIds) {
+    registerWebhookLockReason = isEn
+      ? 'Add and save at least one valid numeric Chat ID first to register Webhook with Telegram.'
+      : '请先添加并保存至少一个合法白名单 Chat ID 后再注册 Webhook 到 Telegram。'
+  } else if (!canRegisterWebhook) {
+    registerWebhookLockReason = isEn
+      ? 'Save your Bot Token & Chat ID whitelist configuration below first, then click Register Webhook.'
+      : '请先点击下方保存 Bot Token 与白名单配置，落库后再向 Telegram 注册 Webhook。'
   }
 
   const canConfigureDailyReport = hasEffectiveToken && hasValidChatIds
@@ -418,6 +315,8 @@ export function evaluateTgBotGuards(
     hasSavedChatIds,
     canEnableBot,
     enableLockReason,
+    canRegisterWebhook,
+    registerWebhookLockReason,
     canConfigureDailyReport,
     dailyReportLockReason,
     canTestSend,
@@ -442,6 +341,13 @@ export function validateTgBotForm(
     }
   }
 
+  const secret = form.webhookSecret.trim()
+  if (secret && !/^[A-Za-z0-9_-]{1,256}$/.test(secret)) {
+    return isEn
+      ? 'Webhook Secret may only contain letters, digits, "_" and "-" (max 256 chars).'
+      : 'Webhook 验签密钥仅允许包含字母、数字、下划线与连字符（1–256 位）。'
+  }
+
   if (form.enabled) {
     if (!form.botToken.trim() && !opts.hasExistingToken) {
       return isEn
@@ -452,19 +358,6 @@ export function validateTgBotForm(
       return isEn
         ? 'Add at least one authorized Chat ID before enabling Telegram Bot.'
         : '启用 Telegram Bot 前请至少配置一个授权 Chat ID 白名单，防止被陌生人控制。'
-    }
-    if (form.mode === 'webhook') {
-      const url = form.webhookUrl.trim()
-      if (!url) {
-        return isEn
-          ? 'Webhook URL is required in Webhook mode.'
-          : 'Webhook 模式下必须填写公网可达的 HTTPS Webhook URL。'
-      }
-      if (!/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(url)) {
-        return isEn
-          ? 'Telegram Webhook URL must start with https://.'
-          : 'Telegram 官方要求 Webhook URL 必须使用 https:// 协议。'
-      }
     }
   }
 
@@ -486,7 +379,7 @@ export function validateTgBotForm(
 }
 
 /* ============================================================================
- * 5. Encrypted Backup Passphrase & Two-Phase Dry-Run -> RESTORE Gate
+ * 4. Encrypted Backup Passphrase & Two-Phase Dry-Run -> RESTORE Gate
  * ========================================================================== */
 
 export const BACKUP_MIN_PASSPHRASE_LEN = 12
@@ -599,23 +492,23 @@ export function evaluateBackupRestoreGate(opts: {
 const BACKUP_ENTITY_ZH: Record<string, string> = {
   // camelCase 复数（store.BackupCounts 主键）
   accounts: 'OCI 账号',
-  proxies: '代理池条目',
+  proxies: '历史代理条目',
   notifyChannels: '通知渠道',
   automationTasks: '自动化换 IP/升配任务',
   huntTasks: '抢机守候任务',
   capacityWatches: '容量监控任务',
-  sshConnections: 'SSH 连接档案',
+  sshConnections: '历史 SSH 档案',
   settings: '系统设置项',
   auditLogs: '审计日志',
   instanceNotes: '实例备注',
-  // camelCase 单数（backupsvc.ConflictItem.Entity）
+  // camelCase 单数
   account: 'OCI 账号',
-  proxy: '代理池条目',
+  proxy: '历史代理条目',
   notifyChannel: '通知渠道',
   automationTask: '自动化换 IP/升配任务',
   huntTask: '抢机守候任务',
   capacityWatch: '容量监控任务',
-  sshConnection: 'SSH 连接档案',
+  sshConnection: '历史 SSH 档案',
   setting: '系统设置项',
   auditLog: '审计日志',
   // snake_case 历史兼容
@@ -627,8 +520,8 @@ const BACKUP_ENTITY_ZH: Record<string, string> = {
   hunt_task: '抢机守候任务',
   capacity_watches: '容量监控任务',
   capacity_watch: '容量监控任务',
-  ssh_connections: 'SSH 连接档案',
-  ssh_connection: 'SSH 连接档案',
+  ssh_connections: '历史 SSH 档案',
+  ssh_connection: '历史 SSH 档案',
   audit_logs: '审计日志',
   audit_log: '审计日志',
   instance_notes: '实例备注'
@@ -636,22 +529,22 @@ const BACKUP_ENTITY_ZH: Record<string, string> = {
 
 const BACKUP_ENTITY_EN: Record<string, string> = {
   accounts: 'OCI Accounts',
-  proxies: 'Proxy Pool Items',
+  proxies: 'Legacy Proxy Items',
   notifyChannels: 'Notification Channels',
   automationTasks: 'Automation Tasks',
   huntTasks: 'Hunt Tasks',
   capacityWatches: 'Capacity Watches',
-  sshConnections: 'SSH Connections',
+  sshConnections: 'Legacy SSH Profiles',
   settings: 'Settings Entries',
   auditLogs: 'Audit Logs',
   instanceNotes: 'Instance Notes',
   account: 'OCI Account',
-  proxy: 'Proxy Pool Item',
+  proxy: 'Legacy Proxy Item',
   notifyChannel: 'Notification Channel',
   automationTask: 'Automation Task',
   huntTask: 'Hunt Task',
   capacityWatch: 'Capacity Watch',
-  sshConnection: 'SSH Connection',
+  sshConnection: 'Legacy SSH Profile',
   setting: 'Setting Entry',
   auditLog: 'Audit Log',
   notification_channels: 'Notification Channels',
@@ -662,8 +555,8 @@ const BACKUP_ENTITY_EN: Record<string, string> = {
   hunt_task: 'Hunt Task',
   capacity_watches: 'Capacity Watches',
   capacity_watch: 'Capacity Watch',
-  ssh_connections: 'SSH Connections',
-  ssh_connection: 'SSH Connection',
+  ssh_connections: 'Legacy SSH Profiles',
+  ssh_connection: 'Legacy SSH Profile',
   audit_logs: 'Audit Logs',
   audit_log: 'Audit Log',
   instance_notes: 'Instance Notes'

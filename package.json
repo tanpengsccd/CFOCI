@@ -1,0 +1,32 @@
+{
+  "name": "cf-oci",
+  "version": "2.0.0",
+  "private": true,
+  "description": "CF-OCI v2 — Multi-account Oracle Cloud Infrastructure management console on Cloudflare Workers + D1 + Durable Objects",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build:frontend": "npm --prefix web run build",
+    "build:worker": "node docker/build-worker.mjs",
+    "typecheck:worker": "tsc --noEmit",
+    "test:worker": "vitest run worker/test --no-file-parallelism --testTimeout=20000 --hookTimeout=20000",
+    "build": "npm --prefix web ci && npm run build:frontend",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "miniflare": "^4.20251202.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251205.0",
+    "@simplewebauthn/server": "^13.3.3",
+    "@types/node": "^22.18.0",
+    "esbuild": "^0.25.12",
+    "hono": "^4.10.7",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.53.0"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
