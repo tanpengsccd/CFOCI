@@ -41,6 +41,7 @@ import {
   evaluateBackupRestoreGate,
   evaluatePassphraseStrength,
   evaluateTerminalGate,
+  evaluateTgBotGuards,
   formatBackupFilename,
   formatTrafficBps,
   formatTrafficBytes,
@@ -72,6 +73,7 @@ import {
   buildUtoolsConfigSnippet,
   DEFAULT_EXAMPLE_ORIGIN,
   DEMO_TOKEN_PLACEHOLDER,
+  evaluatePasskeySectionGate,
   formatOAuthClientId,
   formatPasskeyTransport,
   formatTokenStatus,
@@ -111,11 +113,15 @@ import {
   clearAllUndoTasks,
   executeUndoNow,
   scheduleUndoAction,
+  TOAST_STACK_TOP_OFFSET,
   useBottomStack
 } from '@/store/bottomStack'
+import { formatDisplayVersion } from '@/lib/format'
 import { normalizeAdminActionDelay, updateAdminActionDelay } from '@/store/data'
 import { state } from '@/store/state'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import type { AccountDTO, AccountQuotaDTO, IamSettingsDTO, InstanceDTO } from '@/api/types'
 
 describe('isSessionAuthCode (401 re-auth scoping)', () => {
@@ -2051,5 +2057,192 @@ describe('Wave 4: WebAuthn Passkey, API/MCP/OAuth 2.1 Console, Sanitized Snippet
     assert.equal(loopbackIPv6.supported, false)
     assert.equal(loopbackIPv6.code, 'bare_ip')
     assert.ok(loopbackIPv6.reason.includes('http://localhost:8080'))
+  })
+})
+
+describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable polish', () => {
+  it('evaluates Telegram Bot strong dependency gates consistently with Go backend', () => {
+    // 1. 无 Token 且无白名单 → 全部锁定
+    const emptyGuard = evaluateTgBotGuards(
+      { botToken: '', chatIdsText: '', dailyReportEnabled: false },
+      { hasBotToken: false, chatIds: [] },
+      'zh-CN'
+    )
+    assert.equal(emptyGuard.canEnableBot, false)
+    assert.equal(emptyGuard.canConfigureDailyReport, false)
+    assert.equal(emptyGuard.canTestSend, false)
+    assert.equal(emptyGuard.canRunDailyReportNow, false)
+    assert.ok(emptyGuard.enableLockReason.includes('Bot Token'))
+    assert.ok(emptyGuard.dailyReportLockReason.includes('Chat ID'))
+
+    // 2. 有草稿 Token 但无白名单 → 仍锁定双向控制与日报
+    const tokenOnly = evaluateTgBotGuards(
+      { botToken: 'demo_token_placeholder', chatIdsText: '', dailyReportEnabled: false },
+      { hasBotToken: false, chatIds: [] },
+      'zh-CN'
+    )
+    assert.equal(tokenOnly.canEnableBot, false)
+    assert.equal(tokenOnly.canConfigureDailyReport, false)
+    assert.ok(tokenOnly.enableLockReason.includes('Chat ID'))
+
+    // 3. 草稿 Token + 合法白名单（未落库）→ 允许在表单勾选启用与配置日报，但测试/立即日报需保存后解锁
+    const draftReady = evaluateTgBotGuards(
+      { botToken: 'demo_token_placeholder', chatIdsText: '12345678', dailyReportEnabled: true },
+      { hasBotToken: false, chatIds: [] },
+      'en'
+    )
+    assert.equal(draftReady.canEnableBot, true)
+    assert.equal(draftReady.canConfigureDailyReport, true)
+    assert.equal(draftReady.canTestSend, false)
+    assert.equal(draftReady.canRunDailyReportNow, false)
+
+    // 4. 非法 Chat ID 阻断解锁
+    const badChat = evaluateTgBotGuards(
+      { botToken: 'demo_token_placeholder', chatIdsText: 'abc', dailyReportEnabled: false },
+      { hasBotToken: true, chatIds: [] },
+      'zh-CN'
+    )
+    assert.equal(badChat.canEnableBot, false)
+    assert.equal(badChat.canConfigureDailyReport, false)
+
+    // 5. 已保存 Token + 已保存白名单 → 全链路解锁
+    const savedReady = evaluateTgBotGuards(
+      { botToken: '', chatIdsText: '12345678', dailyReportEnabled: true },
+      { hasBotToken: true, chatIds: ['12345678'] },
+      'zh-CN'
+    )
+    assert.equal(savedReady.canEnableBot, true)
+    assert.equal(savedReady.canConfigureDailyReport, true)
+    assert.equal(savedReady.canTestSend, true)
+    assert.equal(savedReady.canRunDailyReportNow, true)
+  })
+
+  it('enforces Passkey CollapsibleSection gate on bare IP when unbound, while allowing expand for historical keys', async () => {
+    const bareIpSupport = isPasskeySupported(
+      {
+        isSecureContext: true,
+        hostname: '127.0.0.1',
+        port: '18095',
+        PublicKeyCredential: function PublicKeyCredential() {},
+        credentials: { create: () => {}, get: () => {} }
+      },
+      'zh-CN'
+    )
+    const unboundGate = evaluatePasskeySectionGate(bareIpSupport, 0)
+    assert.equal(unboundGate.sectionLocked, true)
+    assert.equal(unboundGate.enrollLocked, true)
+    assert.ok(unboundGate.sectionLockReason.includes('http://localhost:18095'))
+
+    // 已有历史绑定时：允许展开只读查看与吊销防自锁，仅锁定新增绑定
+    const boundGate = evaluatePasskeySectionGate(bareIpSupport, 2)
+    assert.equal(boundGate.sectionLocked, false)
+    assert.equal(boundGate.enrollLocked, true)
+
+    // 验证 CollapsibleSection 在 locked=true 时阻止展开
+    const host = new FakeElement('div')
+    const app = createApp(defineComponent({
+      render: () => h(CollapsibleSection, {
+        id: 'test-passkey-gate',
+        title: 'WebAuthn Passkey',
+        locked: unboundGate.sectionLocked,
+        lockReason: unboundGate.sectionLockReason,
+        defaultOpen: true
+      }, { default: () => h('input', { id: 'hidden-passkey-input' }) })
+    }))
+    app.mount(host as unknown as Element)
+    await nextTick()
+    const sectionEl = host.querySelector('section')
+    assert.equal(sectionEl?.getAttribute('data-locked'), 'true')
+    const headerBtn = host.querySelector('button')
+    assert.equal(headerBtn?.getAttribute('aria-expanded'), 'false')
+    assert.equal(headerBtn?.getAttribute('aria-disabled'), 'true')
+    // 点击折叠头仍保持收起
+    headerBtn?.dispatchEvent(new FakeKeyboardEvent('click', { key: '' }))
+    await nextTick()
+    assert.equal(headerBtn?.getAttribute('aria-expanded'), 'false')
+    app.unmount()
+
+    // localhost 环境完全解锁
+    const okSupport = isPasskeySupported(
+      {
+        isSecureContext: true,
+        hostname: 'localhost',
+        port: '18095',
+        PublicKeyCredential: function PublicKeyCredential() {},
+        credentials: { create: () => {}, get: () => {} }
+      },
+      'zh-CN'
+    )
+    const okGate = evaluatePasskeySectionGate(okSupport, 0)
+    assert.equal(okGate.sectionLocked, false)
+    assert.equal(okGate.enrollLocked, false)
+  })
+
+  it('renders SegmentedControl compact w-fit self-start single-line by default and supports explicit block mode', async () => {
+    const host = new FakeElement('div')
+    const app = createApp(defineComponent({
+      render: () => h(SegmentedControl, {
+        modelValue: '7d',
+        options: [
+          { value: '24h', label: '24h' },
+          { value: '7d', label: '7d' },
+          { value: '30d', label: '30d' }
+        ],
+        size: 'sm',
+        ariaLabel: 'Summary window'
+      })
+    }))
+    app.mount(host as unknown as Element)
+    await nextTick()
+
+    const group = host.querySelector('[role="radiogroup"]')
+    assert.ok(group, 'radiogroup should mount')
+    const groupCls = group.getAttribute('class') || ''
+    assert.ok(groupCls.includes('inline-flex'), `expected inline-flex, got: ${groupCls}`)
+    assert.ok(groupCls.includes('w-fit'), `expected w-fit, got: ${groupCls}`)
+    assert.ok(groupCls.includes('self-start'), `expected self-start, got: ${groupCls}`)
+    assert.ok(groupCls.includes('shrink-0'), `expected shrink-0, got: ${groupCls}`)
+    assert.ok(groupCls.includes('flex-nowrap'), `expected flex-nowrap, got: ${groupCls}`)
+    assert.ok(groupCls.includes('whitespace-nowrap'), `expected whitespace-nowrap, got: ${groupCls}`)
+
+    const radios = host.querySelectorAll('[role="radio"]')
+    assert.equal(radios.length, 3)
+    for (const r of radios) {
+      const cls = r.getAttribute('class') || ''
+      assert.ok(cls.includes('whitespace-nowrap'), 'radio button must prevent wrapping')
+      assert.ok(cls.includes('shrink-0'), 'radio button must not shrink')
+    }
+    app.unmount()
+
+    // block=true 显式拉伸模式
+    const hostBlock = new FakeElement('div')
+    const appBlock = createApp(defineComponent({
+      render: () => h(SegmentedControl, {
+        modelValue: 'polling',
+        options: [
+          { value: 'polling', label: 'Long-Polling' },
+          { value: 'webhook', label: 'Webhook' }
+        ],
+        block: true
+      })
+    }))
+    appBlock.mount(hostBlock as unknown as Element)
+    await nextTick()
+    const blockCls = hostBlock.querySelector('[role="radiogroup"]')?.getAttribute('class') || ''
+    assert.ok(blockCls.includes('w-full'), `expected w-full in block mode, got: ${blockCls}`)
+    appBlock.unmount()
+  })
+
+  it('positions Toast stack safely below AppTopBar and hides raw dev version badges', () => {
+    assert.ok(TOAST_STACK_TOP_OFFSET.includes('var(--topbar-h, 56px)'), 'Toast offset must anchor below --topbar-h')
+    assert.ok(TOAST_STACK_TOP_OFFSET.includes('+ 10px'), 'Toast offset must leave 10px breathing room below topbar')
+
+    assert.equal(formatDisplayVersion('dev'), '')
+    assert.equal(formatDisplayVersion('DEV'), '')
+    assert.equal(formatDisplayVersion('unknown'), '')
+    assert.equal(formatDisplayVersion(''), '')
+    assert.equal(formatDisplayVersion(null), '')
+    assert.equal(formatDisplayVersion('v2.1.0'), 'v2.1.0')
+    assert.equal(formatDisplayVersion(' 1.4.2 '), '1.4.2')
   })
 })

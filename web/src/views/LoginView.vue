@@ -13,7 +13,7 @@ import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
 import { auth, passkeys, ApiError, errorText } from '@/api'
-import { copy } from '@/lib/format'
+import { copy, formatDisplayVersion } from '@/lib/format'
 import { isPasskeySupported, mapPasskeyError, unwrapWebAuthnOptions } from '@/lib/wave4'
 import BrandMark from '@/components/BrandMark.vue'
 import QrCode from '@/components/QrCode.vue'
@@ -407,7 +407,7 @@ function onTotpPaste(e: ClipboardEvent) {
              是公开可达的，等于主动告诉每个扫到它的人这台机器上有什么值得偷，
              属于白送的信息。该提醒的对象是部署者，位置应该在 README 与
              服务端启动日志里，不是登录页。 -->
-        <span class="mono">{{ state.version || 'dev' }}</span>
+        <span v-if="formatDisplayVersion(state.version)" class="mono">{{ formatDisplayVersion(state.version) }}</span>
         <button type="button" class="login__lang" @click="setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN')">
           {{ t.nav.switchLanguage }}
         </button>

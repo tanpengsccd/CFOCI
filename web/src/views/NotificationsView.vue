@@ -195,7 +195,7 @@ onMounted(load)
         <h1 v-else class="page-title">{{ t.capNotify.ntf.title }}</h1>
         <p class="page-sub">{{ t.capNotify.ntf.subtitle }}</p>
       </div>
-      <button class="btn btn--primary" @click="openCreate()">{{ t.capNotify.ntf.addChannel }}</button>
+      <button class="btn" :class="props.embedded ? 'btn--sm' : 'btn--primary'" @click="openCreate()">{{ t.capNotify.ntf.addChannel }}</button>
     </header>
 
     <SectionCard :title="t.capNotify.ntf.channels" :note="t.capNotify.ntf.channelsNote">

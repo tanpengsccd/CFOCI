@@ -120,6 +120,42 @@ export function isPasskeySupported(
   return { supported: true, reason: '', code: 'ok' }
 }
 
+export interface PasskeySectionGate {
+  /** 当环境不支持 WebAuthn 且尚无历史已绑定 Passkey 时，直接阻断折叠区展开（§2.1 铁律 2 折叠门禁） */
+  sectionLocked: boolean
+  sectionLockReason: string
+  /** 即使允许展开（已有历史绑定用于查看/吊销防自锁），新增绑定区仍保持真锁定 */
+  enrollLocked: boolean
+  enrollLockReason: string
+}
+
+/**
+ * 评估 Passkey 设置折叠区的门禁态：
+ * - 环境不支持（如裸 IP 127.0.0.1 / 非安全上下文 / 浏览器不支持）且无历史绑定：阻断整个 CollapsibleSection 展开；
+ * - 环境不支持但已有历史绑定：允许展开查看和移除历史密钥（防自锁），仅用 LockedControlGuard 锁定新增绑定区；
+ * - 环境就绪：完全解锁。
+ */
+export function evaluatePasskeySectionGate(
+  support: PasskeySupportCheck,
+  existingCount: number
+): PasskeySectionGate {
+  if (support.supported) {
+    return {
+      sectionLocked: false,
+      sectionLockReason: '',
+      enrollLocked: false,
+      enrollLockReason: ''
+    }
+  }
+  const hasExisting = existingCount > 0
+  return {
+    sectionLocked: !hasExisting,
+    sectionLockReason: !hasExisting ? support.reason : '',
+    enrollLocked: true,
+    enrollLockReason: support.reason
+  }
+}
+
 /**
  * 兼容后端返回 `{ publicKey: ... }` 或直接返回 `PublicKeyCredential*OptionsJSON` 的自动解包。
  */

@@ -10,7 +10,7 @@
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref } from 'vue'
 import { fmtDateTime, locale, t } from '@/i18n'
-import { copy } from '@/lib/format'
+import { copy, formatDisplayVersion } from '@/lib/format'
 import {
   apiMcp,
   errorText,
@@ -350,9 +350,9 @@ onMounted(() => {
       </div>
     </header>
 
-    <!-- 顶部紧凑状态 KPI 条 -->
+    <!-- 顶部紧凑状态 KPI 条（四卡等高、底行对齐、无参差折行） -->
     <section class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="API & MCP Status">
-      <article class="card flex flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
         <div class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:api" width="15" height="15" class="text-primary" />
@@ -362,7 +362,7 @@ onMounted(() => {
             {{ isEn ? 'Online' : '运行中' }}
           </span>
         </div>
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex min-h-7 items-center justify-between gap-2">
           <a
             :href="openApiUrl"
             target="_blank"
@@ -383,20 +383,26 @@ onMounted(() => {
         </div>
       </article>
 
-      <article class="card flex flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
         <div class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:plug-connected" width="15" height="15" class="text-primary" />
             <span>Streamable HTTP /mcp</span>
           </span>
-          <span class="mono text-[11px] text-muted-foreground">{{ info?.version || state.version || 'v1' }}</span>
+          <span class="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            {{ formatDisplayVersion(info?.version || state.version) || 'JSON-RPC 2.0' }}
+          </span>
         </div>
-        <div class="mono text-sm font-semibold text-foreground tabular-nums">
-          {{ toolCountDisplay }} Tools · {{ resourceCountDisplay }} Resources · {{ promptCountDisplay }} Prompts
+        <div class="flex min-h-7 items-center gap-1.5 overflow-x-auto font-mono text-xs font-semibold whitespace-nowrap text-foreground tabular-nums">
+          <span>{{ toolCountDisplay }} Tools</span>
+          <span class="text-muted-foreground/60">·</span>
+          <span>{{ resourceCountDisplay }} Resources</span>
+          <span class="text-muted-foreground/60">·</span>
+          <span>{{ promptCountDisplay }} Prompts</span>
         </div>
       </article>
 
-      <article class="card flex flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
         <div class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:shield-check" width="15" height="15" class="text-primary" />
@@ -404,7 +410,7 @@ onMounted(() => {
           </span>
           <span class="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">RFC 9728</span>
         </div>
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex min-h-7 items-center justify-between gap-2">
           <code class="truncate font-mono text-xs text-foreground">/.well-known/oauth-*</code>
           <button
             type="button"
@@ -417,15 +423,15 @@ onMounted(() => {
         </div>
       </article>
 
-      <article class="card flex flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
         <div class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:key" width="15" height="15" class="text-primary" />
             <span>{{ isEn ? 'Active Tokens & Grants' : '活跃令牌与授权' }}</span>
           </span>
         </div>
-        <div class="flex items-baseline gap-3 mono tabular-nums">
-          <span class="text-lg font-bold text-foreground">{{ partitioned.activeTotalCount }}</span>
+        <div class="flex min-h-7 items-baseline gap-2.5 font-mono whitespace-nowrap tabular-nums">
+          <span class="text-base font-bold text-foreground">{{ partitioned.activeTotalCount }}</span>
           <span class="text-xs text-muted-foreground">
             {{ isEn
               ? `${partitioned.activeStaticCount} Static · ${partitioned.activeOauthCount} OAuth`

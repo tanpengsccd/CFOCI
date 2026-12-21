@@ -20,6 +20,7 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import CheckList from '@/components/CheckList.vue'
 import AccountChip from '@/components/AccountChip.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
 const BatchHuntDrawer = defineAsyncComponent(() => import('@/features/automation/BatchHuntDrawer.vue'))
@@ -191,23 +192,40 @@ function openInstance(id: string) {
           <span v-if="refreshing" class="btn-spin" aria-hidden="true" />{{ t.common.refresh }}
         </button>
         <template v-if="activeQueue === 'hunt'">
-          <button class="btn" :disabled="state.accounts.length === 0" @click="batchOpen = true">
-            <Icon icon="tabler:layers-intersect" width="16" height="16" />
-            <span>{{ isEn ? 'Batch Hunt' : '批量跨账号抢机' }}</span>
-          </button>
+          <LockedControlGuard
+            :locked="state.accounts.length === 0"
+            :block="false"
+            :visible-reason="false"
+            :reason="isEn ? 'Add at least one OCI account first to create batch hunt tasks.' : '请先接入至少一个 OCI 账号后再创建批量抢机任务。'"
+            :action-label="isEn ? 'Add OCI Account' : '添加 OCI 账号'"
+            :action="() => openDrawer({ kind: 'add-account' })"
+          >
+            <button class="btn" @click="batchOpen = true">
+              <Icon icon="tabler:layers-intersect" width="16" height="16" />
+              <span>{{ isEn ? 'Batch Hunt' : '批量跨账号抢机' }}</span>
+            </button>
+          </LockedControlGuard>
           <button class="btn btn--primary" @click="openDrawer({ kind: 'create-instance' })">
             {{ t.overviewHunt.hunt.newTask }}
           </button>
         </template>
-        <button
+        <LockedControlGuard
           v-else
-          class="btn btn--primary"
-          :disabled="state.accounts.length === 0"
-          @click="resizeRef?.openCreate()"
+          :locked="state.accounts.length === 0"
+          :block="false"
+          :visible-reason="false"
+          :reason="isEn ? 'Add at least one OCI account first to schedule resize tasks.' : '请先接入至少一个 OCI 账号后再新建定时升配任务。'"
+          :action-label="isEn ? 'Add OCI Account' : '添加 OCI 账号'"
+          :action="() => openDrawer({ kind: 'add-account' })"
         >
-          <Icon icon="tabler:arrows-maximize" width="16" height="16" />
-          <span>{{ isEn ? 'New Resize Task' : '新建升配任务' }}</span>
-        </button>
+          <button
+            class="btn btn--primary"
+            @click="resizeRef?.openCreate()"
+          >
+            <Icon icon="tabler:arrows-maximize" width="16" height="16" />
+            <span>{{ isEn ? 'New Resize Task' : '新建升配任务' }}</span>
+          </button>
+        </LockedControlGuard>
       </div>
     </header>
     <LoadingBar :active="refreshing" />
@@ -288,7 +306,7 @@ function openInstance(id: string) {
         <div class="task__right">
           <span v-if="tk.state === 'running'" class="mono t-2xs dim">{{ countdown(tk) }}</span>
 
-          <button v-if="tk.state === 'succeeded' && tk.instanceId" class="btn btn--xs btn--primary"
+          <button v-if="tk.state === 'succeeded' && tk.instanceId" class="btn btn--xs"
                   @click="openInstance(tk.instanceId)">{{ t.common.viewInstance }}</button>
 
           <button v-if="tk.state === 'running' || tk.state === 'paused'" class="btn btn--xs"

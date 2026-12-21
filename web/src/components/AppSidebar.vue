@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
+import { formatDisplayVersion } from '@/lib/format'
 import {
   NAV_TREE,
   findActiveNavContext,
@@ -190,7 +191,7 @@ onBeforeUnmount(() => {
         </span>
         <span class="side__title-wrap">
           <span class="side__name">CF-OCI</span>
-          <span class="side__ver mono">{{ state.version || 'v1' }}</span>
+          <span v-if="formatDisplayVersion(state.version)" class="side__ver mono">{{ formatDisplayVersion(state.version) }}</span>
         </span>
       </RouterLink>
       <button

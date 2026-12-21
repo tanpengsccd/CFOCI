@@ -247,7 +247,7 @@ async function saveIamSettings() {
           <code class="mono break-all text-foreground">{{ resetResult.tempPassword }}</code>
         </div>
         <div class="flex items-center gap-1.5">
-          <button type="button" class="btn btn--xs btn--primary" @click="copy(resetResult.tempPassword)">
+          <button type="button" class="btn btn--xs" @click="copy(resetResult.tempPassword)">
             {{ t.common.copy }}
           </button>
           <button type="button" class="btn btn--xs" @click="resetResult = null">{{ t.common.close }}</button>

@@ -17,7 +17,7 @@ import { updateAdminActionDelay } from '@/store/data'
 import { useTheme, type ThemeMode } from '@/composables/useTheme'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { focusSettingTarget, normalizeSettingsSection, type SettingsSectionId } from '@/lib/navigation'
-import { acctColor, copy } from '@/lib/format'
+import { acctColor, copy, formatDisplayVersion } from '@/lib/format'
 import { auth, insights, http, type AuditEntryDTO } from '@/api'
 import { actionLabel, actorKindLabel, auditDetail, auditTarget } from '@/lib/audit'
 import MaskedText from '@/components/MaskedText.vue'
@@ -197,8 +197,10 @@ const syncIntervalGroups = computed(() => [{
   ]
 }])
 
+const displayVersion = computed(() => formatDisplayVersion(state.version))
+
 const aboutItems = computed(() => [
-  { k: t.settingsPage.kVersion, v: state.version || 'dev', mono: true },
+  { k: t.settingsPage.kVersion, v: displayVersion.value || (isEn.value ? 'Self-Hosted' : '自托管发行版'), mono: Boolean(displayVersion.value) },
   { k: t.settingsPage.kHome, v: 'github.com/jsongmax/oci-core', href: 'https://github.com/jsongmax/oci-core', mono: true },
   { k: t.settingsPage.kFrontend, v: 'Vue 3 + Tailwind CSS v4 (CFSMX Emerald)' },
   { k: t.settingsPage.kDb, v: 'SQLite (WAL)', mono: true },
@@ -728,7 +730,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             :title="t.settingsPage.about"
             :subtitle="isEn ? 'Runtime version, storage engine, and SSE stream status' : '版本信息、存储引擎与实时通道状态（低频信息默认折叠）'"
             icon="tabler:info-circle"
-            :badge="state.version || 'dev'"
+            :badge="displayVersion || (isEn ? 'Self-Hosted' : '自托管')"
             :default-open="false"
           >
             <KeyValueList :items="aboutItems" />

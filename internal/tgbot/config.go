@@ -232,18 +232,47 @@ func SaveConfig(ctx context.Context, st *store.Store, up ConfigUpdate) (StoredCo
 		effToken = t
 	}
 
-	effSecret := cur.WebhookSecret
-	if s := strings.TrimSpace(up.WebhookSecret); s != "" {
-		effSecret = s
-	} else if mode == ModeWebhook && effSecret == "" {
-		// 启用 Webhook 模式但未填 secret 时自动生成高熵密钥，防止未验签回调暴露。
-		buf := make([]byte, 24)
-		if _, err := rand.Read(buf); err == nil {
-			effSecret = hex.EncodeToString(buf)
+	chatIDs := NormalizeChatIDs(up.ChatIDs)
+
+	// 场景 A：切回 Long-Polling 时强制剥离 Webhook 脏字段。
+	var effSecret string
+	if mode == ModePolling {
+		webhookURL = ""
+		effSecret = ""
+	} else {
+		effSecret = cur.WebhookSecret
+		if s := strings.TrimSpace(up.WebhookSecret); s != "" {
+			effSecret = s
+		} else if effSecret == "" {
+			// 启用 Webhook 模式但未填 secret 时自动生成高熵密钥，防止未验签回调暴露。
+			buf := make([]byte, 24)
+			if _, err := rand.Read(buf); err == nil {
+				effSecret = hex.EncodeToString(buf)
+			}
 		}
 	}
 
-	chatIDs := NormalizeChatIDs(up.ChatIDs)
+	// 同源硬拦截：启用双向控制或每日定时播报前必须具备有效 Bot Token 与至少一个白名单 Chat ID。
+	if up.Enabled {
+		if effToken == "" {
+			return StoredConfig{}, fmt.Errorf("%w: 启用 Telegram Bot 前必须配置 Bot Token", ErrInvalidConfig)
+		}
+		if len(chatIDs) == 0 {
+			return StoredConfig{}, fmt.Errorf("%w: 启用 Telegram Bot 前必须至少配置一个授权 Chat ID 白名单", ErrInvalidConfig)
+		}
+		if mode == ModeWebhook && webhookURL == "" {
+			return StoredConfig{}, fmt.Errorf("%w: Webhook 模式下必须配置 webhookUrl", ErrInvalidConfig)
+		}
+	}
+	if up.DailyReportEnabled {
+		if effToken == "" {
+			return StoredConfig{}, fmt.Errorf("%w: 开启每日定时播报前必须配置 Bot Token", ErrInvalidConfig)
+		}
+		if len(chatIDs) == 0 {
+			return StoredConfig{}, fmt.Errorf("%w: 开启每日定时播报前必须至少配置一个授权 Chat ID 白名单", ErrInvalidConfig)
+		}
+	}
+
 	chatIDsJSON, err := json.Marshal(chatIDs)
 	if err != nil {
 		return StoredConfig{}, err

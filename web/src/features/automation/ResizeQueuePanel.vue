@@ -423,27 +423,37 @@ defineExpose({
 
         <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submit">
           <div class="space-y-4">
-            <div class="field">
-              <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
-              <SelectMenu v-model="form.accountId" :groups="accountGroups" :min-width="220" :disabled="!!editingId" :aria-label="isEn ? 'OCI Account' : 'OCI 账号'" />
+            <div v-if="editingId" class="rounded-xl border border-border bg-muted/40 p-3.5 text-xs space-y-1">
+              <div class="flex items-center justify-between gap-2 text-muted-foreground">
+                <span class="font-semibold text-foreground">{{ isEn ? 'Locked Target Instance' : '目标实例（编辑态不可变更）' }}</span>
+                <span class="mono">{{ accountById(form.accountId).code }} · {{ form.region }}</span>
+              </div>
+              <div class="mono break-all text-foreground">{{ form.instanceId }}</div>
             </div>
 
-            <div class="field">
-              <label>{{ isEn ? 'Region' : '区域' }}</label>
-              <SelectMenu v-model="form.region" :groups="regionGroups" :min-width="220" :disabled="!!editingId" :aria-label="isEn ? 'Region' : '区域'" />
-            </div>
+            <template v-else>
+              <div class="field">
+                <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
+                <SelectMenu v-model="form.accountId" :groups="accountGroups" :min-width="220" :aria-label="isEn ? 'OCI Account' : 'OCI 账号'" />
+              </div>
 
-            <div class="field">
-              <label>{{ isEn ? 'Target Instance' : '目标实例' }}</label>
-              <SelectMenu
-                v-if="matchingInstances.length > 0 && !editingId"
-                v-model="form.instanceId"
-                :groups="instanceGroups"
-                :min-width="240"
-                :aria-label="isEn ? 'Target instance' : '目标实例'"
-              />
-              <input v-else v-model="form.instanceId" type="text" class="input mono w-full" :disabled="!!editingId" placeholder="ocid1.instance.oc1...">
-            </div>
+              <div class="field">
+                <label>{{ isEn ? 'Region' : '区域' }}</label>
+                <SelectMenu v-model="form.region" :groups="regionGroups" :min-width="220" :aria-label="isEn ? 'Region' : '区域'" />
+              </div>
+
+              <div class="field">
+                <label>{{ isEn ? 'Target Instance' : '目标实例' }}</label>
+                <SelectMenu
+                  v-if="matchingInstances.length > 0"
+                  v-model="form.instanceId"
+                  :groups="instanceGroups"
+                  :min-width="240"
+                  :aria-label="isEn ? 'Target instance' : '目标实例'"
+                />
+                <input v-else v-model="form.instanceId" type="text" class="input mono w-full" placeholder="ocid1.instance.oc1...">
+              </div>
+            </template>
 
             <div class="field">
               <label for="rz-shape">{{ isEn ? 'Target Shape' : '目标规格 (Shape)' }}</label>

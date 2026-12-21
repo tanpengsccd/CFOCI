@@ -33,7 +33,7 @@ import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
 const router = useRouter()
-const { state, accountById, matchesGlobalFilters, ask, toast, toastError } = useStore()
+const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
 const isEn = computed(() => locale.value === 'en')
 const secNow = useSecondTicker()
 
@@ -464,10 +464,19 @@ async function submitTask() {
           <Icon icon="tabler:cloud-lock" width="16" height="16" />
           <span>{{ isEn ? 'CF Credentials' : 'Cloudflare 凭据' }}</span>
         </button>
-        <button type="button" class="btn btn--primary" :disabled="state.accounts.length === 0" @click="openCreateDrawer">
-          <Icon icon="tabler:plus" width="16" height="16" />
-          <span>{{ isEn ? 'New Rotate Task' : '新建换 IP 任务' }}</span>
-        </button>
+        <LockedControlGuard
+          :locked="state.accounts.length === 0"
+          :block="false"
+          :visible-reason="false"
+          :reason="isEn ? 'Add at least one OCI account first to create an IP rotate task.' : '请先接入至少一个 OCI 账号后再创建定时换 IP 任务。'"
+          :action-label="isEn ? 'Add OCI Account' : '添加 OCI 账号'"
+          :action="() => openDrawer({ kind: 'add-account' })"
+        >
+          <button type="button" class="btn btn--primary" @click="openCreateDrawer">
+            <Icon icon="tabler:plus" width="16" height="16" />
+            <span>{{ isEn ? 'New Rotate Task' : '新建换 IP 任务' }}</span>
+          </button>
+        </LockedControlGuard>
       </div>
     </header>
 
@@ -691,48 +700,55 @@ async function submitTask() {
 
         <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submitTask">
           <div class="space-y-4">
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div class="field">
-                <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
-                <SelectMenu
-                  v-model="form.accountId"
-                  :groups="accountGroups"
-                  :min-width="200"
-                  :disabled="!!editingId"
-                  :aria-label="isEn ? 'OCI Account' : 'OCI 账号'"
-                />
+            <div v-if="editingId" class="rounded-xl border border-border bg-muted/40 p-3.5 text-xs space-y-1">
+              <div class="flex items-center justify-between gap-2 text-muted-foreground">
+                <span class="font-semibold text-foreground">{{ isEn ? 'Locked Target Instance' : '目标实例（编辑态不可变更）' }}</span>
+                <span class="mono">{{ accountById(form.accountId).code }} · {{ form.region }}</span>
+              </div>
+              <div class="mono break-all text-foreground">{{ form.instanceId }}</div>
+            </div>
+
+            <template v-else>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div class="field">
+                  <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
+                  <SelectMenu
+                    v-model="form.accountId"
+                    :groups="accountGroups"
+                    :min-width="200"
+                    :aria-label="isEn ? 'OCI Account' : 'OCI 账号'"
+                  />
+                </div>
+
+                <div class="field">
+                  <label>{{ isEn ? 'Region' : '目标区域' }}</label>
+                  <SelectMenu
+                    v-model="form.region"
+                    :groups="regionGroups"
+                    :min-width="200"
+                    :aria-label="isEn ? 'Region' : '目标区域'"
+                  />
+                </div>
               </div>
 
               <div class="field">
-                <label>{{ isEn ? 'Region' : '目标区域' }}</label>
+                <label>{{ isEn ? 'Target Instance' : '目标实例' }}</label>
                 <SelectMenu
-                  v-model="form.region"
-                  :groups="regionGroups"
-                  :min-width="200"
-                  :disabled="!!editingId"
-                  :aria-label="isEn ? 'Region' : '目标区域'"
+                  v-if="matchingInstances.length > 0"
+                  v-model="form.instanceId"
+                  :groups="instanceGroups"
+                  :min-width="260"
+                  :aria-label="isEn ? 'Target instance' : '目标实例'"
                 />
+                <input
+                  v-else
+                  v-model="form.instanceId"
+                  type="text"
+                  class="input mono w-full"
+                  placeholder="ocid1.instance.oc1..."
+                >
               </div>
-            </div>
-
-            <div class="field">
-              <label>{{ isEn ? 'Target Instance' : '目标实例' }}</label>
-              <SelectMenu
-                v-if="matchingInstances.length > 0 && !editingId"
-                v-model="form.instanceId"
-                :groups="instanceGroups"
-                :min-width="260"
-                :aria-label="isEn ? 'Target instance' : '目标实例'"
-              />
-              <input
-                v-else
-                v-model="form.instanceId"
-                type="text"
-                class="input mono w-full"
-                :disabled="!!editingId"
-                placeholder="ocid1.instance.oc1..."
-              >
-            </div>
+            </template>
 
             <div class="grid gap-3 sm:grid-cols-2">
               <div class="field">

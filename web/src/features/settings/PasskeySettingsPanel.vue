@@ -13,6 +13,7 @@ import { errorText, passkeys, type PasskeyCredentialDTO } from '@/api'
 import { useStore } from '@/store'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import {
+  evaluatePasskeySectionGate,
   formatPasskeyTransport,
   isPasskeySupported,
   mapPasskeyError,
@@ -39,6 +40,7 @@ const editingName = ref('')
 const savingRename = ref(false)
 
 const support = computed(() => isPasskeySupported(undefined, locale.value))
+const sectionGate = computed(() => evaluatePasskeySectionGate(support.value, items.value.length))
 
 const depChips = computed<DepChipItem[]>(() => [
   {
@@ -205,8 +207,10 @@ onMounted(() => {
     :subtitle="isEn ? 'Touch ID, Face ID, Windows Hello, or FIDO2 hardware keys' : '支持指纹 / 面容 / 硬件安全密钥免密快捷登录'"
     icon="tabler:fingerprint"
     :badge="sectionBadge"
-    :tone="items.length > 0 ? 'on' : 'neutral'"
+    :tone="sectionGate.sectionLocked ? 'danger' : (items.length > 0 ? 'on' : 'neutral')"
     :dep-chips="depChips"
+    :locked="sectionGate.sectionLocked"
+    :lock-reason="sectionGate.sectionLockReason"
     :default-open="false"
   >
     <div class="space-y-4">
@@ -221,7 +225,7 @@ onMounted(() => {
           />
         </div>
 
-        <LockedControlGuard :locked="!support.supported" :reason="support.reason">
+        <LockedControlGuard :locked="sectionGate.enrollLocked" :reason="sectionGate.enrollLockReason">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
             <input
               v-model.trim="newName"

@@ -745,7 +745,7 @@ onMounted(() => {
           <button type="button" class="btn btn--sm" @click="clearLocalFilters">
             {{ t.cloudAudit.clearFilters }}
           </button>
-          <button type="button" class="btn btn--sm btn--primary" :disabled="loadingMore || loading"
+          <button type="button" class="btn btn--sm" :disabled="loadingMore || loading"
                   @click="loadEvents(true)">
             <span v-if="loadingMore" class="btn-spin" aria-hidden="true" />
             {{ loadingMore ? t.cloudAudit.loadingMore : t.cloudAudit.loadMoreContinue }}

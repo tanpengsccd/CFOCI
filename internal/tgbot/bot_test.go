@@ -252,3 +252,76 @@ func TestTGBotWhitelistWebhookSecretCommandsAndConfirmReplay(t *testing.T) {
 		t.Fatalf("SendDailyReport = (%d, %q, %v)", sent, report, err)
 	}
 }
+
+func TestSaveConfigEnforcesPrerequisitesAndScrubsPollingMode(t *testing.T) {
+	ctx := context.Background()
+	st := openTGBotTestStore(t)
+
+	// 1. 无 Bot Token 时启用必须返回 ErrInvalidConfig
+	if _, err := SaveConfig(ctx, st, ConfigUpdate{
+		Enabled:             true,
+		Mode:                ModePolling,
+		ChatIDs:             []string{"10001"},
+		DailyReportHour:     9,
+		DailyReportTimezone: "Asia/Shanghai",
+	}); err == nil {
+		t.Fatal("expected error when enabling bot without token")
+	}
+
+	// 2. 有 Token 但无白名单 Chat ID 时启用必须返回 ErrInvalidConfig
+	if _, err := SaveConfig(ctx, st, ConfigUpdate{
+		Enabled:             true,
+		Mode:                ModePolling,
+		BotToken:            "123456:demo-bot-token",
+		ChatIDs:             nil,
+		DailyReportHour:     9,
+		DailyReportTimezone: "Asia/Shanghai",
+	}); err == nil {
+		t.Fatal("expected error when enabling bot without chatIds")
+	}
+
+	// 3. 无白名单时开启每日播报必须返回 ErrInvalidConfig
+	if _, err := SaveConfig(ctx, st, ConfigUpdate{
+		Enabled:             false,
+		Mode:                ModePolling,
+		BotToken:            "123456:demo-bot-token",
+		ChatIDs:             nil,
+		DailyReportEnabled:  true,
+		DailyReportHour:     9,
+		DailyReportTimezone: "Asia/Shanghai",
+	}); err == nil {
+		t.Fatal("expected error when enabling daily report without chatIds")
+	}
+
+	// 4. 先保存 Webhook 模式，再切回 Long-Polling 时自动剥离 webhookUrl 与 webhookSecret 脏字段
+	savedWebhook, err := SaveConfig(ctx, st, ConfigUpdate{
+		Enabled:             true,
+		Mode:                ModeWebhook,
+		BotToken:            "123456:demo-bot-token",
+		WebhookURL:          "https://example.com/api/tgbot/webhook",
+		WebhookSecret:       "wh-secret-demo",
+		ChatIDs:             []string{"10001"},
+		DailyReportHour:     9,
+		DailyReportTimezone: "Asia/Shanghai",
+	})
+	if err != nil || savedWebhook.WebhookURL == "" || savedWebhook.WebhookSecret == "" {
+		t.Fatalf("save webhook config failed: %+v err=%v", savedWebhook, err)
+	}
+
+	savedPolling, err := SaveConfig(ctx, st, ConfigUpdate{
+		Enabled:             true,
+		Mode:                ModePolling,
+		WebhookURL:          "https://example.com/stale-webhook",
+		WebhookSecret:       "stale-secret",
+		ChatIDs:             []string{"10001"},
+		DailyReportHour:     9,
+		DailyReportTimezone: "Asia/Shanghai",
+	})
+	if err != nil {
+		t.Fatalf("switch to polling failed: %v", err)
+	}
+	if savedPolling.WebhookURL != "" || savedPolling.WebhookSecret != "" {
+		t.Fatalf("expected polling mode to scrub webhook fields, got url=%q secret=%q",
+			savedPolling.WebhookURL, savedPolling.WebhookSecret)
+	}
+}

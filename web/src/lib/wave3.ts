@@ -328,6 +328,105 @@ export function parseTgChatIds(raw: string | string[]): string[] {
   return out
 }
 
+export interface TgBotGuardState {
+  hasSavedToken: boolean
+  hasEffectiveToken: boolean
+  chatIds: string[]
+  validChatIds: string[]
+  hasValidChatIds: boolean
+  hasSavedChatIds: boolean
+  /** 是否允许勾选启用 Telegram Bot 双向控制 */
+  canEnableBot: boolean
+  enableLockReason: string
+  /** 是否允许配置每日定时运维播报 */
+  canConfigureDailyReport: boolean
+  dailyReportLockReason: string
+  /** 是否允许发起「测试发送」 */
+  canTestSend: boolean
+  testLockReason: string
+  /** 是否允许立即触发每日播报 */
+  canRunDailyReportNow: boolean
+  runDailyLockReason: string
+}
+
+/**
+ * Telegram Bot 强依赖能力门禁（与 Go 后端 internal/tgbot/config.go & bot.go 同源）：
+ * - 启用双向控制、开启每日播报均依赖「有效 Bot Token（已保存或草稿已填）」且「至少 1 个合法白名单 Chat ID」；
+ * - 测试发送依赖已保存 Bot Token；
+ * - 立即触发日报依赖已保存 Bot Token 且已保存白名单 Chat ID。
+ */
+export function evaluateTgBotGuards(
+  form: Pick<TgBotFormState, 'botToken' | 'chatIdsText' | 'dailyReportEnabled'>,
+  config?: { hasBotToken?: boolean; chatIds?: string[] } | null,
+  lang: Lang = 'zh-CN'
+): TgBotGuardState {
+  const isEn = lang === 'en'
+  const hasSavedToken = Boolean(config?.hasBotToken)
+  const hasEffectiveToken = hasSavedToken || Boolean(form.botToken.trim())
+  const chatIds = parseTgChatIds(form.chatIdsText)
+  const validChatIds = chatIds.filter(validateChatIdToken)
+  const hasValidChatIds = chatIds.length > 0 && validChatIds.length === chatIds.length
+  const hasSavedChatIds = Boolean(config?.chatIds && config.chatIds.length > 0)
+
+  const canEnableBot = hasEffectiveToken && hasValidChatIds
+  let enableLockReason = ''
+  if (!hasEffectiveToken && !hasValidChatIds) {
+    enableLockReason = isEn
+      ? 'Fill in a Bot Token and add at least one authorized Chat ID first to unlock Telegram Bot control.'
+      : '请先填写 Bot Token 并添加至少一个授权白名单 Chat ID 后再开启双向交互控制。'
+  } else if (!hasEffectiveToken) {
+    enableLockReason = isEn
+      ? 'Enter or save a valid Bot Token first to unlock Telegram Bot control.'
+      : '请先填写有效的 Bot Token 后再开启双向交互控制。'
+  } else if (!hasValidChatIds) {
+    enableLockReason = isEn
+      ? 'Add at least one valid numeric Chat ID to the whitelist before enabling Telegram Bot.'
+      : '请先在白名单中添加至少一个合法数字 Chat ID 后再开启双向交互控制。'
+  }
+
+  const canConfigureDailyReport = hasEffectiveToken && hasValidChatIds
+  const dailyReportLockReason = canConfigureDailyReport
+    ? ''
+    : (isEn
+      ? 'Configure Bot Token and at least one whitelisted Chat ID above to unlock scheduled daily reports.'
+      : '请先在上方填写 Bot Token 并配置至少一个白名单 Chat ID 后，再启用和配置每日定时运维播报。')
+
+  const canTestSend = hasSavedToken
+  const testLockReason = canTestSend
+    ? ''
+    : (isEn
+      ? 'Save a valid Bot Token first to unlock Test Send.'
+      : '请先填写并保存 Bot Token 后再使用「测试发送」。')
+
+  const canRunDailyReportNow = hasSavedToken && hasSavedChatIds
+  const runDailyLockReason = canRunDailyReportNow
+    ? ''
+    : (!hasSavedToken
+      ? (isEn
+        ? 'Save a valid Bot Token and Chat ID whitelist first to send a daily report now.'
+        : '请先保存 Bot Token 与白名单 Chat ID 后再立即触发每日播报。')
+      : (isEn
+        ? 'Save at least one whitelisted Chat ID first to send a daily report now.'
+        : '请先保存至少一个白名单 Chat ID 后再立即触发每日播报。'))
+
+  return {
+    hasSavedToken,
+    hasEffectiveToken,
+    chatIds,
+    validChatIds,
+    hasValidChatIds,
+    hasSavedChatIds,
+    canEnableBot,
+    enableLockReason,
+    canConfigureDailyReport,
+    dailyReportLockReason,
+    canTestSend,
+    testLockReason,
+    canRunDailyReportNow,
+    runDailyLockReason
+  }
+}
+
 export function validateTgBotForm(
   form: TgBotFormState,
   opts: { hasExistingToken?: boolean; lang?: Lang } = {}

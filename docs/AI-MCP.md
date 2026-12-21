@@ -4,7 +4,7 @@
 
 CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Resources + 3 个 Prompts）**、完整 **OAuth 2.1（PKCE `S256`）** 授权服务、零依赖多站 `stdio` 桥接脚本以及 **uTools** 桌面插件兼容协议，支持网页端 AI、桌面 IDE 与终端 CLI 安全直连。
 
-> 本文档所有示例均已脱敏，统一使用 `https://oci.example.com`、`https://oci-lab.example.com` 与 `cfoci_demo_token_placeholder`。
+> 本文档所有示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、[https://oci-lab.example.com](https://oci-lab.example.com) 与 `cfoci_demo_token_placeholder`。
 
 ---
 
@@ -14,7 +14,7 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
 
 ### 接入步骤
 
-1. 在自定义 Remote MCP 连接器中直接填入你的 CF-OCI `/mcp` 地址：
+1. 在自定义 Remote MCP 连接器中直接填入你的 CF-OCI `/mcp` 地址（例如 [https://oci.example.com/mcp](https://oci.example.com/mcp)）：
    ```text
    https://oci.example.com/mcp
    ```
@@ -62,7 +62,7 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
 
 ## 3. `scripts/mcp-stdio-bridge.mjs` 单站 / 多站聚合桥接
 
-仓库内置零额外依赖的 Node.js（≥ 20）桥接脚本 `scripts/mcp-stdio-bridge.mjs`，适用于：
+仓库内置零额外依赖的 Node.js（≥ 20）桥接脚本 [scripts/mcp-stdio-bridge.mjs](../scripts/mcp-stdio-bridge.mjs)，适用于：
 - 仅支持本地 `stdio` 传输协议的 MCP 客户端；
 - 同时管理多个独立部署的 CF-OCI 实例：自动为所有工具注入可选 `site` 参数，并额外提供 `cfoci_list_sites` 站点列表工具。
 

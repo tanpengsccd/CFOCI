@@ -231,7 +231,7 @@ watch(() => props.ctx.inst.value?.id, () => {
           <Icon icon="tabler:loader-2" width="15" height="15" class="animate-spin text-primary" />
           <span>{{ isEn ? `Background job submitted (${lastJobId})` : `后台编排作业已提交（${lastJobId}）` }}</span>
         </div>
-        <button type="button" class="btn btn--xs btn--primary" @click="goJobs">
+        <button type="button" class="btn btn--xs" @click="goJobs">
           {{ isEn ? 'Track Job Progress ↗' : '查看作业进度 ↗' }}
         </button>
       </div>
@@ -308,17 +308,26 @@ watch(() => props.ctx.inst.value?.id, () => {
               >
             </div>
 
-            <button
-              type="button"
-              class="btn btn--sm"
-              :class="(guard.quotaExceeded || quotaError) ? 'btn--warning' : 'btn--primary'"
-              :disabled="submitting || loading || ctx.locked.value || ((guard.quotaExceeded || !!quotaError) && !allowPaidFallback)"
-              @click="handleEnableClick"
+            <LockedControlGuard
+              :locked="!guard.permMissing && (ctx.locked.value || ((guard.quotaExceeded || !!quotaError) && !allowPaidFallback))"
+              :block="false"
+              :visible-reason="false"
+              :reason="ctx.locked.value
+                ? (isEn ? 'Instance is currently transitioning or busy. Wait until it settles.' : '实例正处于过渡态或执行中，请等待状态稳定后再操作。')
+                : (isEn ? 'Free NLB quota is exhausted. Check the paid-fallback acknowledgment above to unlock.' : '当前区域免费 NLB 配额已用尽，请先勾选上方费用风险确认项以解锁创建。')"
             >
-              <span v-if="submitting" class="btn-spin" aria-hidden="true" />
-              <Icon v-else icon="tabler:bolt" width="14" height="14" />
-              <span>{{ isEn ? 'Enable 500Mbps Unlock' : '一键开启 500Mbps 解锁' }}</span>
-            </button>
+              <button
+                type="button"
+                class="btn btn--sm"
+                :class="(guard.quotaExceeded || quotaError) ? 'btn--warning' : 'btn--primary'"
+                :disabled="submitting || loading"
+                @click="handleEnableClick"
+              >
+                <span v-if="submitting" class="btn-spin" aria-hidden="true" />
+                <Icon v-else icon="tabler:bolt" width="14" height="14" />
+                <span>{{ isEn ? 'Enable 500Mbps Unlock' : '一键开启 500Mbps 解锁' }}</span>
+              </button>
+            </LockedControlGuard>
           </div>
         </div>
       </LockedControlGuard>

@@ -10,11 +10,13 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   size?: 'sm' | 'md'
   wrap?: boolean
+  block?: boolean
   ariaLabel?: string
 }>(), {
   disabled: false,
   size: 'md',
-  wrap: true
+  wrap: false,
+  block: false
 })
 
 const emit = defineEmits<{ 'update:modelValue': [value: string | number | boolean] }>()
@@ -41,8 +43,12 @@ function onKeydown(event: KeyboardEvent, index: number) {
   <div
     role="radiogroup"
     :aria-label="ariaLabel"
-    class="inline-flex max-w-full items-center gap-0.5 rounded-lg border border-input bg-muted/70 p-0.5"
-    :class="[wrap ? 'flex-wrap' : 'flex-nowrap', disabled ? 'opacity-60' : '']"
+    class="inline-flex max-w-full shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-input bg-muted/70 p-0.5"
+    :class="[
+      block ? 'w-full' : 'w-fit self-start',
+      wrap ? 'flex-wrap' : 'flex-nowrap overflow-x-auto',
+      disabled ? 'opacity-60' : ''
+    ]"
   >
     <button
       v-for="(opt, index) in options"
@@ -52,8 +58,9 @@ function onKeydown(event: KeyboardEvent, index: number) {
       :aria-checked="modelValue === opt.value"
       :disabled="disabled"
       :tabindex="modelValue === opt.value || (!index && !options.some(item => item.value === modelValue)) ? 0 : -1"
-      class="cursor-pointer rounded-md border-0 font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed"
+      class="shrink-0 cursor-pointer rounded-md border-0 font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed"
       :class="[
+        block ? 'flex-1' : '',
         size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-xs',
         modelValue === opt.value
           ? 'bg-primary text-primary-foreground shadow-xs'

@@ -11,6 +11,7 @@ import QuotaMeter from '@/components/QuotaMeter.vue'
 import { ALWAYS_FREE } from '@/lib/freetier'
 import { baselineOptions, growfsHint } from '@/lib/adapt'
 import SelectMenu from '@/components/SelectMenu.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 
 const props = defineProps<{
   instance: Instance
@@ -318,47 +319,64 @@ function applyShape() {
         {{ t.bootVol.quotaDenominator }}
       </p>
       <CheckList v-if="overFreeBlockNote" :items="[{ tone: 'warn', text: overFreeBlockNote }]" />
-      <CheckList v-if="!bootVolumeId"
-                 :items="[{ tone: 'info', text: t.bootVol.notSynced }]" />
-      <button class="btn btn--sm" :disabled="!volumeChanged || applyingVolume || !bootVolumeId"
-              @click="applyVolume()">
-        {{ applyingVolume ? t.common.submitting : t.bootVol.applyVolume }}
-      </button>
+      <LockedControlGuard
+        :locked="!bootVolumeId"
+        :block="false"
+        :reason="t.bootVol.notSynced"
+      >
+        <button class="btn btn--sm" :disabled="!volumeChanged || applyingVolume"
+                @click="applyVolume()">
+          {{ applyingVolume ? t.common.submitting : t.bootVol.applyVolume }}
+        </button>
+      </LockedControlGuard>
     </div>
   </SectionCard>
 
   <SectionCard :title="t.bootVol.changeShape" :note="t.bootVol.shapeNote">
     <div class="pad">
-      <label class="slider">
-        <span class="slider__head"><span>OCPU</span><span class="mono">{{ ocpu }}</span></span>
-        <input type="range" min="1" :max="maxOcpu" step="1" :value="ocpu"
-               :disabled="!isFlexible"
-               @input="onOcpu(Number(($event.target as HTMLInputElement).value))" />
-      </label>
-      <label class="slider">
-        <span class="slider__head"><span>{{ t.bootVol.memory }}</span><span class="mono">{{ mem }} GB</span></span>
-        <input type="range" min="1" :max="maxMem" step="1" v-model.number="mem" :disabled="!isFlexible" />
-        <span class="slider__hint">{{ isFlexible
-          ? t.bootVol.shapeLimit(instance.shape, maxPerOcpu)
-          : t.bootVol.shapeFixed }}</span>
-      </label>
-      <div v-if="canBurst" class="burst">
-        <span class="burst__label">{{ t.bootVol.cpuBaseline }}</span>
-        <SelectMenu v-model="baseline" :groups="burstOptions" :min-width="240" :aria-label="t.bootVol.cpuBaseline" />
-      </div>
-      <CheckList :items="[
-        running
-          ? { tone: 'warn', text: t.bootVol.checkRunning }
-          : stopped
-            ? { tone: 'ok', text: t.bootVol.checkStopped }
-            : { tone: 'info', text: t.bootVol.checkTransition },
-        { tone: overQuota ? 'fail' : 'info', text: quotaText }
-      ]" />
-      <button class="btn btn--sm"
-              :disabled="!shapeChanged || transitional || overQuota || applyingShape || !isFlexible"
-              @click="applyShape()">
-        {{ applyingShape ? t.common.submitting : t.bootVol.applyShapeChanges }}
-      </button>
+      <LockedControlGuard
+        :locked="!isFlexible"
+        :reason="t.bootVol.shapeFixed"
+      >
+        <div class="flex flex-col gap-3.5">
+          <label class="slider">
+            <span class="slider__head"><span>OCPU</span><span class="mono">{{ ocpu }}</span></span>
+            <input type="range" min="1" :max="maxOcpu" step="1" :value="ocpu"
+                   @input="onOcpu(Number(($event.target as HTMLInputElement).value))" />
+          </label>
+          <label class="slider">
+            <span class="slider__head"><span>{{ t.bootVol.memory }}</span><span class="mono">{{ mem }} GB</span></span>
+            <input type="range" min="1" :max="maxMem" step="1" v-model.number="mem" />
+            <span class="slider__hint">{{ isFlexible
+              ? t.bootVol.shapeLimit(instance.shape, maxPerOcpu)
+              : t.bootVol.shapeFixed }}</span>
+          </label>
+          <div v-if="canBurst" class="burst">
+            <span class="burst__label">{{ t.bootVol.cpuBaseline }}</span>
+            <SelectMenu v-model="baseline" :groups="burstOptions" :min-width="240" :aria-label="t.bootVol.cpuBaseline" />
+          </div>
+          <CheckList :items="[
+            running
+              ? { tone: 'warn', text: t.bootVol.checkRunning }
+              : stopped
+                ? { tone: 'ok', text: t.bootVol.checkStopped }
+                : { tone: 'info', text: t.bootVol.checkTransition },
+            { tone: overQuota ? 'fail' : 'info', text: quotaText }
+          ]" />
+          <LockedControlGuard
+            v-if="isFlexible"
+            :locked="transitional || overQuota"
+            :block="false"
+            :reason="transitional ? t.bootVol.checkTransition : quotaText"
+          >
+            <button class="btn btn--sm"
+                    :disabled="!shapeChanged || applyingShape"
+                    @click="applyShape()">
+              {{ applyingShape ? t.common.submitting : t.bootVol.applyShapeChanges }}
+            </button>
+          </LockedControlGuard>
+        </div>
+      </LockedControlGuard>
     </div>
   </SectionCard>
 </template>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** §4.4.3 实例详情抽屉（720）：概览 / 网络 / 存储 / 监控 / 控制台 / 操作记录 */
-import { defineAsyncComponent, ref } from 'vue'
-import { t } from '@/i18n'
+import { computed, defineAsyncComponent, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { mask } from '@/lib/mask'
 import AppDrawer from '@/components/AppDrawer.vue'
@@ -9,6 +10,7 @@ import DrawerHeader from '@/components/DrawerHeader.vue'
 import DrawerTabs from '@/components/DrawerTabs.vue'
 import DrawerBody from '@/components/DrawerBody.vue'
 import StateBadge from '@/components/StateBadge.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { useInstanceDetail } from '@/features/instance-detail/useInstanceDetail'
 
 const InstanceOverviewTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceOverviewTab.vue'))
@@ -19,10 +21,17 @@ const InstanceConsoleTab = defineAsyncComponent(() => import('@/features/instanc
 const InstanceHistoryTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceHistoryTab.vue'))
 
 const props = defineProps<{ id: string; tab?: string }>()
+const router = useRouter()
+const isEn = computed(() => locale.value === 'en')
 const {
   state, closeDrawer, ask,
   start, stop, restart, requestForceRestart, terminate, dismissInstanceError
 } = useStore()
+
+function goGeneralSafetySettings() {
+  closeDrawer()
+  void router.push({ path: '/settings', query: { section: 'general' } })
+}
 
 const TABS = ['overview', 'network', 'storage', 'metrics', 'console', 'history']
 const active = ref(props.tab && TABS.includes(props.tab) ? props.tab : 'overview')
@@ -70,9 +79,19 @@ function askTerminate() {
                 @click="restart(inst.id)">{{ t.instDrawer.softReboot }}</button>
         <button class="btn btn--sm" :disabled="locked || inst.state !== 'RUNNING'"
                 @click="requestForceRestart(inst.id)">{{ t.rowActions.forceReboot }}</button>
-        <button class="btn btn--sm btn--danger" :disabled="locked || !state.options.allowTerminate"
-                :title="state.options.allowTerminate ? '' : t.rowActions.disabledInSettings"
-                @click="askTerminate()">{{ t.instDrawer.terminate }}</button>
+        <LockedControlGuard
+          :locked="!state.options.allowTerminate"
+          :block="false"
+          :visible-reason="false"
+          :reason="isEn
+            ? 'Instance termination is disabled in General & Safety Policy settings.'
+            : '系统安全策略已关闭「允许终止实例」，请先在常规与安全策略中开启。'"
+          :action-label="isEn ? 'Open Safety Policy' : '前往安全策略'"
+          :action="goGeneralSafetySettings"
+        >
+          <button class="btn btn--sm btn--danger" :disabled="locked"
+                  @click="askTerminate()">{{ t.instDrawer.terminate }}</button>
+        </LockedControlGuard>
       </template>
     </DrawerHeader>
 

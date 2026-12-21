@@ -14,6 +14,7 @@ import CheckList from '@/components/CheckList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SwitchRow from '@/components/SwitchRow.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import Nlb500mCard from './Nlb500mCard.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
@@ -814,8 +815,15 @@ function detachVnic(v: D.VnicInfoDTO) {
       <SectionCard :title="t.instDrawer.addVnicTitle"
                    :note="maxVnics ? t.instDrawer.vnicUsage(vnicCount, maxVnics) : ''">
         <template #action>
-          <button v-if="!addingVnic" class="btn btn--sm" :disabled="ctx.locked.value || vnicFull"
-                  :title="vnicFull ? t.instDrawer.vnicLimit : ''" @click="openAddVnic()">{{ t.instDrawer.addVnic }}</button>
+          <LockedControlGuard
+            v-if="!addingVnic"
+            :locked="ctx.locked.value || vnicFull"
+            :block="false"
+            :visible-reason="false"
+            :reason="vnicFull ? t.instDrawer.vnicLimit : t.bootVol.checkTransition"
+          >
+            <button class="btn btn--sm" @click="openAddVnic()">{{ t.instDrawer.addVnic }}</button>
+          </LockedControlGuard>
         </template>
         <div v-if="addingVnic" class="pad vnic-form">
           <div class="field">
@@ -828,13 +836,22 @@ function detachVnic(v: D.VnicInfoDTO) {
             <input id="vnicname" v-model="vnicForm.name" class="input mono" maxlength="255"
                    :placeholder="t.instDrawer.vnicNamePlaceholder" />
           </div>
-          <SwitchRow v-model="vnicForm.publicIp" :title="t.createInst.assignV4"
-                     :sub="vnicSubnet?.prohibitPublicIpOnVnic ? t.instDrawer.subnetNoPublic : t.instDrawer.vnicV4Sub" />
+          <LockedControlGuard
+            :locked="!!vnicSubnet?.prohibitPublicIpOnVnic"
+            :reason="t.instDrawer.subnetNoPublic"
+          >
+            <SwitchRow
+              :model-value="vnicSubnet?.prohibitPublicIpOnVnic ? false : vnicForm.publicIp"
+              :title="t.createInst.assignV4"
+              :sub="vnicSubnet?.prohibitPublicIpOnVnic ? t.instDrawer.subnetNoPublic : t.instDrawer.vnicV4Sub"
+              @update:model-value="v => vnicForm.publicIp = v"
+            />
+          </LockedControlGuard>
           <SwitchRow v-model="vnicForm.ipv6" :title="t.instDrawer.assignV6"
                      :sub="t.instDrawer.assignV6Sub" />
           <div class="vnic-form__actions">
             <button class="btn btn--sm btn--primary"
-                    :disabled="attachingVnic || !vnicForm.subnetId || (vnicForm.publicIp && !!vnicSubnet?.prohibitPublicIpOnVnic)"
+                    :disabled="attachingVnic || !vnicForm.subnetId"
                     @click="submitVnic()">{{ attachingVnic ? t.instDrawer.adding : t.instDrawer.add }}</button>
             <button class="btn btn--sm" :disabled="attachingVnic" @click="addingVnic = false">{{ t.common.cancel }}</button>
           </div>

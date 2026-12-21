@@ -306,27 +306,35 @@ function askDeleteEntry(entry: SftpEntryDTO) {
         </div>
 
         <LockedControlGuard
-          :locked="!websshEnabled"
+          :locked="!websshEnabled || !selectedId"
           :block="false"
           :visible-reason="false"
-          :reason="lockReason"
-          :action-label="isEn ? 'Enable Master Switch' : '开启总闸'"
-          :action="() => emit('requestUnlock')"
+          :reason="!websshEnabled
+            ? lockReason
+            : (isEn ? 'Select or create an SSH profile first to manage remote files.' : '请先选择或新建一个 SSH 连接档案后再进行 SFTP 文件操作。')"
+          :action-label="!websshEnabled ? (isEn ? 'Enable Master Switch' : '开启总闸') : undefined"
+          :action="!websshEnabled ? () => emit('requestUnlock') : undefined"
         >
           <div class="flex flex-wrap items-center gap-2">
-            <button type="button" class="btn btn--sm" :disabled="!selectedId || loading" @click="goUp">
+            <button type="button" class="btn btn--sm" :disabled="loading" @click="goUp">
               <Icon icon="tabler:arrow-up" width="14" height="14" />
               <span>{{ isEn ? 'Up' : '上级' }}</span>
             </button>
-            <button type="button" class="btn btn--sm" :disabled="!selectedId || loading" @click="loadDir(currentPath)">
+            <button type="button" class="btn btn--sm" :disabled="loading" @click="loadDir(currentPath)">
               <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': loading }" />
               <span>{{ isEn ? 'Refresh' : '刷新' }}</span>
             </button>
-            <button type="button" class="btn btn--sm" :disabled="!selectedId" @click="openMkdirSheet">
+            <button type="button" class="btn btn--sm" @click="openMkdirSheet">
               <Icon icon="tabler:folder-plus" width="14" height="14" />
               <span>{{ isEn ? 'New Folder' : '新建目录' }}</span>
             </button>
-            <button type="button" class="btn btn--sm btn--primary" :disabled="!selectedId || uploading" @click="triggerUpload">
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="websshEnabled ? 'btn--primary' : ''"
+              :disabled="uploading"
+              @click="triggerUpload"
+            >
               <Icon icon="tabler:upload" width="14" height="14" />
               <span>{{ uploading ? (isEn ? 'Uploading…' : '上传中…') : (isEn ? 'Upload' : '上传文件') }}</span>
             </button>
@@ -342,35 +350,43 @@ function askDeleteEntry(entry: SftpEntryDTO) {
         {{ lockReason }}
       </div>
 
-      <!-- 面包屑与路径直达 -->
-      <div class="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-        <nav aria-label="SFTP path" class="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-xs">
-          <template v-for="(crumb, idx) in breadcrumbs" :key="crumb.path">
-            <span v-if="idx > 0" class="text-muted-foreground">/</span>
-            <button
-              type="button"
-              class="mono cursor-pointer rounded px-1.5 py-0.5 border-0 bg-transparent hover:bg-muted"
-              :class="idx === breadcrumbs.length - 1 ? 'font-semibold text-foreground' : 'text-muted-foreground'"
-              :disabled="!websshEnabled || !selectedId"
-              @click="navigateTo(crumb.path)"
-            >
-              {{ crumb.label }}
-            </button>
-          </template>
-        </nav>
+      <!-- 面包屑与路径直达（由 LockedControlGuard 统一锁死，零裸 :disabled） -->
+      <div class="border-t border-border pt-3">
+        <LockedControlGuard
+          :locked="!websshEnabled || !selectedId"
+          :visible-reason="false"
+          :reason="!websshEnabled
+            ? lockReason
+            : (isEn ? 'Select an SSH profile above to browse remote paths.' : '请先在上方选择 SSH 连接档案后再浏览远端目录。')"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <nav aria-label="SFTP path" class="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-xs">
+              <template v-for="(crumb, idx) in breadcrumbs" :key="crumb.path">
+                <span v-if="idx > 0" class="text-muted-foreground">/</span>
+                <button
+                  type="button"
+                  class="mono cursor-pointer rounded border-0 bg-transparent px-1.5 py-0.5 hover:bg-muted"
+                  :class="idx === breadcrumbs.length - 1 ? 'font-semibold text-foreground' : 'text-muted-foreground'"
+                  @click="navigateTo(crumb.path)"
+                >
+                  {{ crumb.label }}
+                </button>
+              </template>
+            </nav>
 
-        <form class="flex w-full items-center gap-1.5 sm:w-auto" @submit.prevent="navigateTo(pathInput)">
-          <input
-            v-model="pathInput"
-            type="text"
-            class="input mono h-8 flex-1 sm:w-56"
-            :disabled="!websshEnabled || !selectedId"
-            placeholder="/etc"
-          >
-          <button type="submit" class="btn btn--sm" :disabled="!websshEnabled || !selectedId">
-            {{ isEn ? 'Go' : '前往' }}
-          </button>
-        </form>
+            <form class="flex w-full items-center gap-1.5 sm:w-auto" @submit.prevent="navigateTo(pathInput)">
+              <input
+                v-model="pathInput"
+                type="text"
+                class="input mono h-8 flex-1 sm:w-56"
+                placeholder="/etc"
+              >
+              <button type="submit" class="btn btn--sm">
+                {{ isEn ? 'Go' : '前往' }}
+              </button>
+            </form>
+          </div>
+        </LockedControlGuard>
       </div>
     </section>
 

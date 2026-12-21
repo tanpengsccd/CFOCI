@@ -9,6 +9,7 @@ import { createDefaultAutoRescueForm, validateAutoRescueForm } from '@/lib/wave2
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import type { DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
@@ -150,6 +151,8 @@ function goJobs() {
     :badge="isEn ? '9 Steps' : '9 步编排'"
     tone="warning"
     :dep-chips="depChips"
+    :locked="ctx.inst.value?.state === 'TERMINATED'"
+    :lock-reason="isEn ? 'Terminated instances cannot run Auto-Rescue.' : '已终止的实例不可执行自动救砖与缩容。'"
     :default-open="false"
   >
     <div class="space-y-4">
@@ -172,7 +175,7 @@ function goJobs() {
           <Icon icon="tabler:loader-2" width="15" height="15" class="animate-spin text-primary" />
           <span>{{ isEn ? `Auto-Rescue Job running (${lastJobId})` : `9 步自动救砖作业运行中（${lastJobId}）` }}</span>
         </div>
-        <button type="button" class="btn btn--xs btn--primary" @click="goJobs">
+        <button type="button" class="btn btn--xs" @click="goJobs">
           {{ isEn ? 'Open Job Progress ↗' : '查看实时步骤进度 ↗' }}
         </button>
       </div>
@@ -297,16 +300,23 @@ function goJobs() {
         </p>
 
         <div class="flex justify-end">
-          <button
-            type="button"
-            class="btn btn--sm btn--danger-solid"
-            :disabled="!validation.valid || submitting || ctx.locked.value"
-            @click="submitRescue"
+          <LockedControlGuard
+            :locked="ctx.locked.value"
+            :block="false"
+            :visible-reason="false"
+            :reason="isEn ? 'Instance is transitioning or busy. Wait until it settles.' : '实例正处于过渡态或执行中，请等待状态稳定后再提交。'"
           >
-            <span v-if="submitting" class="btn-spin" aria-hidden="true" />
-            <Icon v-else icon="tabler:first-aid-kit" width="15" height="15" />
-            <span>{{ submitting ? (isEn ? 'Starting…' : '提交中…') : (isEn ? 'Start 9-Step Auto-Rescue' : '启动 9 步一键救砖 / 缩容') }}</span>
-          </button>
+            <button
+              type="button"
+              class="btn btn--sm btn--danger-solid"
+              :disabled="!validation.valid || submitting"
+              @click="submitRescue"
+            >
+              <span v-if="submitting" class="btn-spin" aria-hidden="true" />
+              <Icon v-else icon="tabler:first-aid-kit" width="15" height="15" />
+              <span>{{ submitting ? (isEn ? 'Starting…' : '提交中…') : (isEn ? 'Start 9-Step Auto-Rescue' : '启动 9 步一键救砖 / 缩容') }}</span>
+            </button>
+          </LockedControlGuard>
         </div>
       </div>
     </div>

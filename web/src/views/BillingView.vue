@@ -12,7 +12,7 @@
  * 单独建的 IAM 用户只授了 compute / network / volume。那种情况下给的是
  * 一段可以直接照抄的策略，不是一句「查询失败」。
  */
-import { t, intlLocale } from '@/i18n'
+import { t, intlLocale, locale } from '@/i18n'
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor, byteScale, formatGB, pct, usageTone } from '@/lib/format'
@@ -29,6 +29,8 @@ import LoadingBar from '@/components/LoadingBar.vue'
 import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import AccountChip from '@/components/AccountChip.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import type { MetricSeries } from '@/components/MetricChart.vue'
 
 /** ECharts 体积不小，只在展开明细时才加载。 */
@@ -147,6 +149,8 @@ const detailLoading = ref(false)
 const detailError = ref('')
 
 const DAY_OPTIONS = [7, 30, 90]
+const daySegmentOptions = computed(() => DAY_OPTIONS.map(d => ({ value: d, label: t.billing.days(d) })))
+const isEn = computed(() => locale.value === 'en')
 
 /**
  * 明细的请求代次。
@@ -341,11 +345,21 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 
     <p v-if="loadError" class="load-err">{{ loadError }}</p>
 
-    <CheckList class="warn-box" :items="[
-      { tone: 'info', text: notice || t.billing.noteDelay },
-      { tone: 'info', text: t.billing.noteReadonly },
-      { tone: 'info', text: t.billing.noteInvoices }
-    ]" />
+    <!-- 低频说明折叠：提升首屏信噪比，让实时流量监控与账单 KPI 立即落入视口 -->
+    <CollapsibleSection
+      id="billing-usage-notes"
+      class="mb-4"
+      :title="isEn ? 'Oracle Usage API Notes (Read-Only · Delayed Settlement)' : 'Oracle 账单与 Usage API 说明（只读零费用 · 非实时结算）'"
+      :subtitle="notice || t.billing.noteDelay"
+      icon="tabler:info-circle"
+      :default-open="false"
+    >
+      <CheckList :items="[
+        { tone: 'info', text: notice || t.billing.noteDelay },
+        { tone: 'info', text: t.billing.noteReadonly },
+        { tone: 'info', text: t.billing.noteInvoices }
+      ]" />
+    </CollapsibleSection>
 
     <!-- 缺权限是常态而不是故障，所以给的是可照抄的策略而不是报错 -->
     <SectionCard v-if="anyNoPermission" :title="t.billing.permTitle"
@@ -425,11 +439,14 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
                  :class="{ 'is-stale': detailLoading && !!detail }"
                  :note="detail ? t.billing.detailNote(detail.start.slice(0, 10), detail.region) : ''">
       <template #action>
-        <div class="range">
-          <button v-for="d in DAY_OPTIONS" :key="d" class="btn btn--xs"
-                  :class="{ 'btn--primary': days === d }" @click="days = d">
-            {{ t.billing.days(d) }}
-          </button>
+        <div class="range items-center">
+          <SegmentedControl
+            size="sm"
+            :model-value="days"
+            :options="daySegmentOptions"
+            :aria-label="isEn ? 'Billing range' : '账单时间范围'"
+            @update:model-value="v => days = Number(v)"
+          />
           <button class="btn btn--xs" :disabled="detailLoading || egressLoading" @click="refreshDetail()">
             <span v-if="detailLoading || egressLoading" class="btn-spin" aria-hidden="true" />{{ t.common.refresh }}
           </button>

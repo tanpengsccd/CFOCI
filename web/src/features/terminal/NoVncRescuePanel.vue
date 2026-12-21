@@ -397,27 +397,34 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="btn btn--sm btn--primary"
-            :disabled="!selectedInstanceId || creatingConn"
-            @click="createConsoleConnection"
-          >
-            <Icon icon="tabler:plug-connected" width="15" height="15" />
-            <span>{{ creatingConn ? (isEn ? 'Creating…' : '创建中…') : (isEn ? 'Create Console Connection' : '新建 OCI 控制台连接') }}</span>
-          </button>
+        <LockedControlGuard
+          :locked="!selectedInstanceId"
+          :block="false"
+          :visible-reason="false"
+          :reason="isEn ? 'Select an OCI account, region, and target instance above first.' : '请先在上方选择 OCI 账号、区域与目标实例后再操作控制台连接。'"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="btn btn--sm"
+              :disabled="creatingConn"
+              @click="createConsoleConnection"
+            >
+              <Icon icon="tabler:plug-connected" width="15" height="15" />
+              <span>{{ creatingConn ? (isEn ? 'Creating…' : '创建中…') : (isEn ? 'Create Console Connection' : '新建 OCI 控制台连接') }}</span>
+            </button>
 
-          <button
-            type="button"
-            class="btn btn--sm"
-            :disabled="!selectedInstanceId || loadingConns"
-            @click="loadConsoleConnections"
-          >
-            <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': loadingConns }" />
-            <span>{{ isEn ? 'Refresh' : '刷新列表' }}</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              class="btn btn--sm"
+              :disabled="loadingConns"
+              @click="loadConsoleConnections"
+            >
+              <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': loadingConns }" />
+              <span>{{ isEn ? 'Refresh' : '刷新列表' }}</span>
+            </button>
+          </div>
+        </LockedControlGuard>
 
         <div class="flex flex-wrap items-center gap-2">
           <button
@@ -500,7 +507,7 @@ onBeforeUnmount(() => {
             >
               <button
                 type="button"
-                class="btn btn--xs btn--primary"
+                class="btn btn--xs"
                 :disabled="vncState === 'connecting'"
                 @click="activeConsoleConnId = item.id; startNoVnc(item)"
               >
@@ -592,17 +599,20 @@ onBeforeUnmount(() => {
 
         <div class="flex flex-wrap items-center gap-1.5">
           <LockedControlGuard
-            :locked="!websshEnabled"
+            :locked="!websshEnabled || !selectedInstanceId"
             :block="false"
             :visible-reason="false"
-            :reason="lockReason"
-            :action-label="isEn ? 'Enable Master Switch' : '开启总闸'"
-            :action="() => emit('requestUnlock')"
+            :reason="!websshEnabled
+              ? lockReason
+              : (isEn ? 'Select a target OCI instance above before launching noVNC.' : '请先在上方选择目标 OCI 实例后再启动 noVNC 救砖画布。')"
+            :action-label="!websshEnabled ? (isEn ? 'Enable Master Switch' : '开启总闸') : undefined"
+            :action="!websshEnabled ? () => emit('requestUnlock') : undefined"
           >
             <button
               type="button"
-              class="btn btn--sm btn--primary"
-              :disabled="!selectedInstanceId || vncState === 'connecting'"
+              class="btn btn--sm"
+              :class="websshEnabled ? 'btn--primary' : ''"
+              :disabled="vncState === 'connecting'"
               @click="startNoVnc()"
             >
               <Icon icon="tabler:player-play" width="14" height="14" />
@@ -610,23 +620,30 @@ onBeforeUnmount(() => {
             </button>
           </LockedControlGuard>
 
-          <button
-            type="button"
-            class="btn btn--sm"
-            :disabled="vncState !== 'connected'"
-            @click="sendCtrlAltDel"
+          <LockedControlGuard
+            :locked="vncState !== 'connected'"
+            :block="false"
+            :visible-reason="false"
+            :reason="isEn ? 'Connect to a noVNC session first to send Ctrl+Alt+Del or toggle viewport scaling.' : '请先启动并连接 noVNC 会话后再使用 Ctrl+Alt+Del 与缩放控制。'"
           >
-            Ctrl+Alt+Del
-          </button>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                class="btn btn--sm"
+                @click="sendCtrlAltDel"
+              >
+                Ctrl+Alt+Del
+              </button>
 
-          <button
-            type="button"
-            class="btn btn--sm"
-            :disabled="vncState !== 'connected'"
-            @click="toggleScale"
-          >
-            {{ scaleViewport ? (isEn ? '1:1 Native' : '原始比例') : (isEn ? 'Fit Screen' : '自适应缩放') }}
-          </button>
+              <button
+                type="button"
+                class="btn btn--sm"
+                @click="toggleScale"
+              >
+                {{ scaleViewport ? (isEn ? '1:1 Native' : '原始比例') : (isEn ? 'Fit Screen' : '自适应缩放') }}
+              </button>
+            </div>
+          </LockedControlGuard>
 
           <button type="button" class="btn btn--sm" @click="toggleFullscreen">
             <Icon :icon="isFullscreen ? 'tabler:minimize' : 'tabler:maximize'" width="14" height="14" />

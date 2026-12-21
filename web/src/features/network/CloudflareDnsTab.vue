@@ -382,26 +382,32 @@ onMounted(() => { void loadAll() })
       </p>
     </section>
 
-    <!-- 写权限未就绪时用 LockedControlGuard 阻断操作栏并直达凭据设置 -->
+    <!-- 读权限未就绪时在主体展示单一显性前置门禁区（零双锁套娃）；读通写缺时在操作栏单点锁定 -->
     <SectionCard
       :title="selectedZone ? `${selectedZone.name} · DNS` : (isEn ? 'DNS Records' : 'DNS 解析记录')"
       :note="isEn ? 'Zone switch, record CRUD, and one-click instance IP sync' : '支持 Zone 切换、记录增删改、延迟撤回删除与实例 IP 一键同步'"
     >
-      <template #action>
+      <template v-if="!readLocked" #action>
         <LockedControlGuard
           :locked="writeLocked"
           :block="false"
           :visible-reason="false"
           :reason="guard.dnsLockReason"
-          :action-label="isEn ? 'Go to Cloudflare Credentials' : '前往配置凭据'"
+          :action-label="isEn ? 'Go to Cloudflare Credentials' : '前往补齐写权限'"
           :action="goCfSettings"
         >
           <div class="flex flex-wrap items-center gap-2">
-            <button type="button" class="btn btn--sm" :disabled="writeLocked" @click="openSyncDrawer">
+            <button type="button" class="btn btn--sm" @click="openSyncDrawer">
               <Icon icon="tabler:transfer" width="14" height="14" />
               <span>{{ isEn ? 'Sync Instance IP' : '同步实例 IP' }}</span>
             </button>
-            <button type="button" class="btn btn--sm btn--primary" :disabled="writeLocked || !selectedZoneId" @click="openCreateRecord">
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="writeLocked ? '' : 'btn--primary'"
+              :disabled="!selectedZoneId"
+              @click="openCreateRecord"
+            >
               <Icon icon="tabler:plus" width="14" height="14" />
               <span>{{ isEn ? 'New Record' : '新建记录' }}</span>
             </button>
@@ -409,19 +415,29 @@ onMounted(() => { void loadAll() })
         </LockedControlGuard>
       </template>
 
-      <div v-if="readLocked" class="p-4 sm:p-5">
-        <LockedControlGuard
-          :locked="true"
-          :reason="guard.dnsLockReason"
-          :action-label="isEn ? 'Configure in System Settings → Cloudflare Credentials' : '前往「系统设置 → Cloudflare 凭据」配置并体检'"
-          :action="goCfSettings"
+      <div v-if="readLocked" class="p-5 sm:p-6">
+        <div
+          data-cf-dns-gate
+          class="flex flex-col items-center justify-center gap-3 rounded-xl border border-amber-500/35 bg-amber-500/8 px-5 py-7 text-center"
         >
-          <div class="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-            {{ isEn
-              ? 'Zone list and DNS record management unlock automatically once Token Verify + Zones:Read + DNS:Read/Write pass.'
-              : '完成 Cloudflare 主凭据配置并通过四维权限体检后，此处将自动解锁 Zone 与 DNS 记录管理。' }}
+          <span class="inline-flex size-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300">
+            <Icon icon="tabler:lock" width="20" height="20" />
+          </span>
+          <div class="max-w-lg space-y-1">
+            <p class="m-0 text-sm font-semibold text-foreground">
+              {{ guard.configured
+                ? (isEn ? 'Cloudflare DNS Permissions Incomplete' : 'Cloudflare DNS 所需权限尚未就绪')
+                : (isEn ? 'Cloudflare Primary Credential Not Configured' : '尚未配置 Cloudflare 主凭据') }}
+            </p>
+            <p class="m-0 text-xs leading-5 text-muted-foreground">
+              {{ guard.dnsLockReason }}
+            </p>
           </div>
-        </LockedControlGuard>
+          <button type="button" class="btn btn--sm btn--primary" @click="goCfSettings">
+            <Icon icon="tabler:cloud-lock" width="15" height="15" />
+            <span>{{ isEn ? 'Go to Cloudflare Credentials ↗' : '前往 Cloudflare 凭据设置 ↗' }}</span>
+          </button>
+        </div>
       </div>
 
       <template v-else>
@@ -503,12 +519,21 @@ onMounted(() => { void loadAll() })
                   </span>
                   <span class="mono text-xs text-muted-foreground tabular-nums">{{ fmtModified(rec.modifiedOn) }}</span>
                   <span class="flex items-center justify-end gap-1.5">
-                    <button type="button" class="btn btn--xs" :disabled="writeLocked" @click="openEditRecord(rec)">
-                      {{ isEn ? 'Edit' : '编辑' }}
-                    </button>
-                    <button type="button" class="btn btn--xs btn--danger" :disabled="writeLocked" @click="askDeleteRecord(rec)">
-                      {{ t.common.delete }}
-                    </button>
+                    <LockedControlGuard
+                      :locked="writeLocked"
+                      :block="false"
+                      :visible-reason="false"
+                      :reason="guard.dnsLockReason"
+                    >
+                      <div class="flex items-center gap-1.5">
+                        <button type="button" class="btn btn--xs" @click="openEditRecord(rec)">
+                          {{ isEn ? 'Edit' : '编辑' }}
+                        </button>
+                        <button type="button" class="btn btn--xs btn--danger" @click="askDeleteRecord(rec)">
+                          {{ t.common.delete }}
+                        </button>
+                      </div>
+                    </LockedControlGuard>
                   </span>
                 </div>
               </div>
@@ -528,14 +553,21 @@ onMounted(() => { void loadAll() })
                 <span class="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                   {{ rec.proxied ? (isEn ? 'Proxied' : 'Cloudflare 代理') : 'DNS Only' }}
                 </span>
-                <div class="flex items-center gap-2">
-                  <button type="button" class="btn btn--sm" :disabled="writeLocked" @click="openEditRecord(rec)">
-                    {{ isEn ? 'Edit' : '编辑' }}
-                  </button>
-                  <button type="button" class="btn btn--sm btn--danger" :disabled="writeLocked" @click="askDeleteRecord(rec)">
-                    {{ t.common.delete }}
-                  </button>
-                </div>
+                <LockedControlGuard
+                  :locked="writeLocked"
+                  :block="false"
+                  :visible-reason="false"
+                  :reason="guard.dnsLockReason"
+                >
+                  <div class="flex items-center gap-2">
+                    <button type="button" class="btn btn--sm" @click="openEditRecord(rec)">
+                      {{ isEn ? 'Edit' : '编辑' }}
+                    </button>
+                    <button type="button" class="btn btn--sm btn--danger" @click="askDeleteRecord(rec)">
+                      {{ t.common.delete }}
+                    </button>
+                  </div>
+                </LockedControlGuard>
               </div>
             </div>
           </div>

@@ -12,6 +12,7 @@ import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import AutoRescueCard from './AutoRescueCard.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
@@ -227,9 +228,15 @@ function reattachBoot() {
               : t.instDrawer.needStop },
           { tone: 'info', text: t.instDrawer.rescueUse }
         ]" />
-        <button class="btn btn--sm btn--warning"
-                :disabled="ctx.inst.value.state !== 'STOPPED' || !ctx.detail.value?.bootVolumeAttachmentId"
-                @click="detachBoot()">{{ t.instDrawer.detachBoot }}</button>
+        <LockedControlGuard
+          :locked="ctx.inst.value.state !== 'STOPPED' || !ctx.detail.value?.bootVolumeAttachmentId"
+          :block="false"
+          :reason="ctx.inst.value.state !== 'STOPPED'
+            ? t.instDrawer.needStop
+            : t.bootVol.notSynced"
+        >
+          <button class="btn btn--sm btn--warning" @click="detachBoot()">{{ t.instDrawer.detachBoot }}</button>
+        </LockedControlGuard>
       </div>
 
       <div v-else class="pad">

@@ -1,6 +1,13 @@
 import { computed, reactive } from 'vue'
 import { state } from './state'
 
+/**
+ * 全局 Toast 容器距视口顶部的安全偏移：
+ * 严格锚定在 AppTopBar（--topbar-h, 默认 56px）正下方 10px 处，
+ * 绝不遮挡顶栏面包屑与搜索胶囊，也绝不遮挡右侧单层抽屉底部提交栏。
+ */
+export const TOAST_STACK_TOP_OFFSET = 'calc(var(--topbar-h, 56px) + 10px + env(safe-area-inset-top, 0px))'
+
 export interface UndoTask {
   id: string
   title: string

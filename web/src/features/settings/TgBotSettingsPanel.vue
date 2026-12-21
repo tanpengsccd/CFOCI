@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { errorText, proxies as proxiesApi, tgbot as tgbotApi } from '@/api'
 import type { ProxyDTO, TgBotConfigDTO, TgBotMode } from '@/api/types'
 import { fmtDateTime, locale } from '@/i18n'
@@ -9,6 +9,7 @@ import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { validateChatIdToken } from '@/lib/tagChips'
 import {
   COMMON_TIMEZONES,
+  evaluateTgBotGuards,
   parseTgChatIds,
   validateTgBotForm,
   type TgBotFormState
@@ -228,21 +229,42 @@ async function sendTestMessage() {
   }
 }
 
-const hasSavedToken = computed(() => Boolean(config.value?.hasBotToken))
+const guards = computed(() => evaluateTgBotGuards(form.value, config.value, locale.value))
 
-const tokenMissingReason = computed(() =>
-  isEn.value
-    ? 'Save a valid Bot Token below first to unlock Test Send and Run Daily Report.'
-    : '请先在下方填写并保存 Bot Token 后再使用「测试发送」或「立即触发日报」。'
+// 当前置 Token 或白名单被清空导致不满足硬门禁时，同步复位开关，杜绝锁定态下残留已勾选假象
+watch(
+  () => guards.value.canEnableBot,
+  (ready) => {
+    if (!ready) {
+      if (form.value.enabled) form.value.enabled = false
+      if (form.value.dailyReportEnabled) form.value.dailyReportEnabled = false
+    }
+  }
 )
 
-function focusBotTokenInput() {
-  const el = document.getElementById('tg-bot-token')
-  if (el instanceof HTMLInputElement) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    el.focus()
+function focusMissingPrereq() {
+  if (!guards.value.hasEffectiveToken) {
+    const el = document.getElementById('tg-bot-token')
+    if (el instanceof HTMLInputElement) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      el.focus()
+      return
+    }
+  }
+  const chatWrap = document.getElementById('tg-chat-ids-section')
+  const chatInput = chatWrap?.querySelector<HTMLInputElement>('input')
+  if (chatInput) {
+    chatInput.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    chatInput.focus()
   }
 }
+
+const prereqActionLabel = computed(() => {
+  if (!guards.value.hasEffectiveToken) {
+    return isEn.value ? 'Fill Bot Token' : '前往填写 Bot Token'
+  }
+  return isEn.value ? 'Add Whitelist Chat ID' : '前往添加白名单 Chat ID'
+})
 
 async function triggerDailyReportNow() {
   runningDaily.value = true
@@ -281,10 +303,10 @@ onMounted(() => {
             <span>{{ isEn ? 'Refresh' : '刷新' }}</span>
           </button>
           <LockedControlGuard
-            :locked="!hasSavedToken"
+            :locked="!guards.canTestSend"
             :block="false"
             :visible-reason="false"
-            :reason="tokenMissingReason"
+            :reason="guards.testLockReason"
           >
             <button
               type="button"
@@ -302,26 +324,9 @@ onMounted(() => {
       <div class="space-y-4 p-4 sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/35 px-3.5 py-2.5">
           <DependencyChips :items="depChips" />
-          <span class="mono text-xs text-muted-foreground">
+          <span class="mono text-xs text-muted-foreground tabular-nums">
             {{ isEn ? `Last update: ${lastUpdateText}` : `最近心跳：${lastUpdateText}` }}
           </span>
-        </div>
-
-        <div
-          v-if="!loading && !hasSavedToken"
-          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
-        >
-          <span class="inline-flex items-center gap-1.5">
-            <Icon icon="tabler:lock" width="14" height="14" class="shrink-0" />
-            <span>{{ tokenMissingReason }}</span>
-          </span>
-          <button
-            type="button"
-            class="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-primary hover:underline"
-            @click="focusBotTokenInput"
-          >
-            {{ isEn ? 'Fill Bot Token ↗' : '前往填写 Token ↗' }}
-          </button>
         </div>
 
         <div
@@ -332,193 +337,233 @@ onMounted(() => {
           {{ loadError || config?.lastError }}
         </div>
 
-        <form class="max-w-[640px] space-y-4" @submit.prevent="saveConfig">
-          <!-- 启用总开关 -->
-          <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-background p-3.5">
-            <input
-              v-model="form.enabled"
-              type="checkbox"
-              class="mt-0.5 size-4 accent-[var(--primary)]"
-            >
-            <span class="min-w-0 flex-1">
-              <span class="block text-sm font-semibold text-foreground">
-                {{ isEn ? 'Enable Telegram Bot Interactive Control' : '启用 Telegram Bot 双向交互控制' }}
-              </span>
-              <span class="mt-0.5 block text-xs text-muted-foreground">
-                {{ isEn
-                  ? 'Receive commands from authorized chat IDs to inspect accounts, instances, tasks, traffic, and trigger safe actions.'
-                  : '启用后仅响应白名单 Chat ID 发送的运维指令，高危实例操作将附带内联二次确认按钮。' }}
-              </span>
-            </span>
-          </label>
-
-          <!-- 运行模式 -->
-          <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label>{{ isEn ? 'Update Delivery Mode' : '消息接收模式' }}</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'Long-Polling works behind NAT with no public domain. Webhook requires a public HTTPS endpoint.'
-                  : 'Long-Polling 无需公网域名与反代开箱即用；Webhook 需要可被 Telegram 访问的公网 HTTPS 地址。'"
-              />
+        <form class="max-w-[640px] space-y-5" @submit.prevent="saveConfig">
+          <!-- Step 1：前置凭据、白名单与接收模式 -->
+          <div class="space-y-4">
+            <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">1</span>
+              <span>{{ isEn ? 'Bot Credentials, Chat Whitelist & Delivery Mode' : '基础凭据、授权白名单与接收模式' }}</span>
             </div>
-            <SegmentedControl
-              :model-value="form.mode"
-              :options="modeOptions"
-              :aria-label="isEn ? 'Telegram Bot mode' : 'Telegram Bot 运行模式'"
-              @update:model-value="onModeChange"
-            />
-          </div>
 
-          <!-- Bot Token -->
-          <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label for="tg-bot-token">Bot Token</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'Issued by @BotFather. Encrypted at rest with AES-256-GCM; leave blank to keep existing token.'
-                  : '从 @BotFather 获取；服务端 AES-256-GCM 加密落库，编辑时留空保留原密文。'"
-              />
-            </div>
-            <input
-              id="tg-bot-token"
-              v-model="form.botToken"
-              type="password"
-              class="input mono"
-              autocomplete="new-password"
-              :placeholder="config?.hasBotToken
-                ? (isEn ? `Stored (${config.tokenHint || '***'}) — leave blank to keep` : `已保存密文（${config.tokenHint || '***'}），留空保持不变`)
-                : 'demo_token_placeholder'"
-            >
-          </div>
-
-          <!-- Webhook 专属字段（Long-Polling 模式下隐藏并自动清空脏值） -->
-          <template v-if="form.mode === 'webhook'">
+            <!-- Bot Token -->
             <div class="field">
-              <label for="tg-webhook-url">Webhook URL (HTTPS)</label>
+              <div class="flex items-center gap-1.5">
+                <label for="tg-bot-token">Bot Token</label>
+                <FieldHelpTip
+                  :text="isEn
+                    ? 'Issued by @BotFather. Encrypted at rest with AES-256-GCM; leave blank to keep existing token.'
+                    : '从 @BotFather 获取；服务端 AES-256-GCM 加密落库，编辑时留空保留原密文。'"
+                />
+              </div>
               <input
-                id="tg-webhook-url"
-                v-model="form.webhookUrl"
-                type="url"
-                class="input mono"
-                placeholder="https://example.com/api/tgbot/webhook"
-              >
-            </div>
-            <div class="field">
-              <label for="tg-webhook-secret">{{ isEn ? 'Webhook Secret Token (Optional)' : 'Webhook 验签密钥（可选）' }}</label>
-              <input
-                id="tg-webhook-secret"
-                v-model="form.webhookSecret"
+                id="tg-bot-token"
+                v-model="form.botToken"
                 type="password"
                 class="input mono"
                 autocomplete="new-password"
-                :placeholder="config?.hasWebhookSecret
-                  ? (isEn ? 'Stored — leave blank to keep' : '已保存验签密钥，留空保持不变')
-                  : (isEn ? 'Used in X-Telegram-Bot-Api-Secret-Token header' : '用于校验 X-Telegram-Bot-Api-Secret-Token 请求头')"
+                :placeholder="config?.hasBotToken
+                  ? (isEn ? `Stored (${config.tokenHint || '***'}) — leave blank to keep` : `已保存密文（${config.tokenHint || '***'}），留空保持不变`)
+                  : 'demo_token_placeholder'"
               >
             </div>
-          </template>
 
-          <!-- Chat ID 白名单 TagChipInput -->
-          <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label>{{ isEn ? 'Authorized Chat ID Whitelist' : '允许交互的 Chat ID 白名单' }}</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'Only numeric Telegram user/group IDs in this list can execute commands or receive daily reports.'
-                  : '仅此白名单内的个人或群组数字 ID 可执行 Bot 指令并接收每日播报，支持多行粘贴自动拆分去重。'"
+            <!-- Chat ID 白名单 TagChipInput -->
+            <div id="tg-chat-ids-section" class="field">
+              <div class="flex items-center gap-1.5">
+                <label>{{ isEn ? 'Authorized Chat ID Whitelist' : '允许交互的 Chat ID 白名单' }}</label>
+                <FieldHelpTip
+                  :text="isEn
+                    ? 'Only numeric Telegram user/group IDs in this list can execute commands or receive daily reports.'
+                    : '仅此白名单内的个人或群组数字 ID 可执行 Bot 指令并接收每日播报，支持多行粘贴自动拆分去重。'"
+                />
+              </div>
+              <TagChipInput
+                v-model="form.chatIdsText"
+                :validate="validateChatIdToken"
+                :label="isEn ? 'Authorized Telegram Chat IDs' : 'Telegram Chat ID 白名单'"
+                :placeholder="isEn ? 'Enter numeric Chat ID and press Enter' : '输入数字 Chat ID 后按回车、逗号或空格确认'"
+                :invalid-label="isEn ? 'Invalid Chat ID' : '无效 Chat ID'"
               />
             </div>
-            <TagChipInput
-              v-model="form.chatIdsText"
-              :validate="validateChatIdToken"
-              :label="isEn ? 'Authorized Telegram Chat IDs' : 'Telegram Chat ID 白名单'"
-              :placeholder="isEn ? 'Enter numeric Chat ID and press Enter' : '输入数字 Chat ID 后按回车、逗号或空格确认'"
-              :invalid-label="isEn ? 'Invalid Chat ID' : '无效 Chat ID'"
-            />
-          </div>
 
-          <!-- 可选出口代理 -->
-          <div class="field">
-            <label>{{ isEn ? 'Outbound Egress Proxy (Optional)' : 'Telegram API 出口代理（可选）' }}</label>
-            <SelectMenu
-              :model-value="form.proxyId"
-              :groups="proxyGroups"
-              @update:model-value="v => form.proxyId = String(v)"
-            />
-          </div>
+            <!-- 运行模式（紧凑 w-fit，不拉满整行） -->
+            <div class="field">
+              <div class="flex items-center gap-1.5">
+                <label>{{ isEn ? 'Update Delivery Mode' : '消息接收模式' }}</label>
+                <FieldHelpTip
+                  :text="isEn
+                    ? 'Long-Polling works behind NAT with no public domain. Webhook requires a public HTTPS endpoint.'
+                    : 'Long-Polling 无需公网域名与反代开箱即用；Webhook 需要可被 Telegram 访问的公网 HTTPS 地址。'"
+                />
+              </div>
+              <SegmentedControl
+                :model-value="form.mode"
+                :options="modeOptions"
+                :aria-label="isEn ? 'Telegram Bot mode' : 'Telegram Bot 运行模式'"
+                @update:model-value="onModeChange"
+              />
+            </div>
 
-          <!-- 每日定时播报 -->
-          <div class="space-y-3 rounded-xl border border-border bg-muted/25 p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class="flex cursor-pointer items-center gap-2.5">
+            <!-- Webhook 专属字段（场景 A：Long-Polling 模式下隐藏并在切换/保存时剥离脏值） -->
+            <template v-if="form.mode === 'webhook'">
+              <div class="field">
+                <label for="tg-webhook-url">Webhook URL (HTTPS)</label>
                 <input
-                  v-model="form.dailyReportEnabled"
-                  type="checkbox"
-                  class="size-4 accent-[var(--primary)]"
+                  id="tg-webhook-url"
+                  v-model="form.webhookUrl"
+                  type="url"
+                  class="input mono"
+                  placeholder="https://example.com/api/tgbot/webhook"
                 >
-                <span class="text-sm font-semibold text-foreground">
-                  {{ isEn ? 'Scheduled Daily Fleet Report' : '每日定时运维播报' }}
-                </span>
-              </label>
+              </div>
+              <div class="field">
+                <label for="tg-webhook-secret">{{ isEn ? 'Webhook Secret Token (Optional)' : 'Webhook 验签密钥（可选）' }}</label>
+                <input
+                  id="tg-webhook-secret"
+                  v-model="form.webhookSecret"
+                  type="password"
+                  class="input mono"
+                  autocomplete="new-password"
+                  :placeholder="config?.hasWebhookSecret
+                    ? (isEn ? 'Stored — leave blank to keep' : '已保存验签密钥，留空保持不变')
+                    : (isEn ? 'Used in X-Telegram-Bot-Api-Secret-Token header' : '用于校验 X-Telegram-Bot-Api-Secret-Token 请求头')"
+                >
+              </div>
+            </template>
 
-              <LockedControlGuard
-                :locked="!hasSavedToken"
-                :block="false"
-                :visible-reason="false"
-                :reason="tokenMissingReason"
-              >
-                <button
-                  type="button"
-                  class="btn btn--xs"
-                  :disabled="runningDaily"
-                  @click="triggerDailyReportNow"
-                >
-                  <Icon icon="tabler:calendar-bolt" width="13" height="13" />
-                  <span>{{ runningDaily ? (isEn ? 'Sending…' : '推送中…') : (isEn ? 'Send Daily Report Now' : '立即触发日报') }}</span>
-                </button>
-              </LockedControlGuard>
+            <!-- 可选出口代理 -->
+            <div class="field">
+              <label>{{ isEn ? 'Outbound Egress Proxy (Optional)' : 'Telegram API 出口代理（可选）' }}</label>
+              <SelectMenu
+                :model-value="form.proxyId"
+                :groups="proxyGroups"
+                @update:model-value="v => form.proxyId = String(v)"
+              />
+            </div>
+          </div>
+
+          <!-- Step 2：启用双向交互控制（缺 Token 或白名单时真锁定） -->
+          <div class="space-y-2.5 border-t border-border pt-4">
+            <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">2</span>
+              <span>{{ isEn ? 'Interactive Command Control' : '启用双向交互控制' }}</span>
             </div>
 
             <LockedControlGuard
-              :locked="!form.dailyReportEnabled"
-              :reason="isEn
-                ? 'Enable Scheduled Daily Fleet Report above to configure report hour and timezone.'
-                : '请先勾选开启上方「每日定时运维播报」以配置推送时间与时区。'"
+              :locked="!guards.canEnableBot"
+              :reason="guards.enableLockReason"
+              :action-label="prereqActionLabel"
+              :action="focusMissingPrereq"
             >
-              <div class="grid gap-3 sm:grid-cols-2">
-                <div class="field">
-                  <label for="tg-report-hour">{{ isEn ? 'Hour (0–23)' : '每日推送小时（0–23）' }}</label>
-                  <input
-                    id="tg-report-hour"
-                    v-model.number="form.dailyReportHour"
-                    type="number"
-                    min="0"
-                    max="23"
-                    step="1"
-                    class="input mono tabular-nums"
-                  >
-                  <div class="mt-1.5 flex flex-wrap gap-1">
-                    <button
-                      v-for="h in hourPresets"
-                      :key="h"
-                      type="button"
-                      class="pill"
-                      :class="{ 'is-active': form.dailyReportHour === h }"
-                      @click="form.dailyReportHour = h"
+              <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-background p-3.5">
+                <input
+                  v-model="form.enabled"
+                  type="checkbox"
+                  class="mt-0.5 size-4 accent-[var(--primary)]"
+                >
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm font-semibold text-foreground">
+                    {{ isEn ? 'Enable Telegram Bot Interactive Control' : '启用 Telegram Bot 双向交互控制' }}
+                  </span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">
+                    {{ isEn
+                      ? 'Receive commands from authorized chat IDs to inspect accounts, instances, tasks, traffic, and trigger safe actions.'
+                      : '启用后仅响应白名单 Chat ID 发送的运维指令，高危实例操作将附带内联二次确认按钮。' }}
+                  </span>
+                </span>
+              </label>
+            </LockedControlGuard>
+          </div>
+
+          <!-- Step 3：每日定时运维播报（凭据未就绪整块真锁定；未勾选时子项优雅收起，零孤锁） -->
+          <div class="space-y-2.5 border-t border-border pt-4">
+            <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">3</span>
+              <span>{{ isEn ? 'Scheduled Daily Fleet Report' : '每日定时运维播报' }}</span>
+            </div>
+
+            <LockedControlGuard
+              :locked="!guards.canConfigureDailyReport"
+              :reason="guards.dailyReportLockReason"
+              :action-label="prereqActionLabel"
+              :action="focusMissingPrereq"
+            >
+              <div class="space-y-3 rounded-xl border border-border bg-muted/25 p-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="flex cursor-pointer items-center gap-2.5">
+                    <input
+                      v-model="form.dailyReportEnabled"
+                      type="checkbox"
+                      class="size-4 accent-[var(--primary)]"
                     >
-                      {{ String(h).padStart(2, '0') }}:00
+                    <span class="text-sm font-semibold text-foreground">
+                      {{ isEn ? 'Enable Scheduled Daily Fleet Report' : '开启每日定时运维播报' }}
+                    </span>
+                  </label>
+
+                  <LockedControlGuard
+                    v-if="guards.canConfigureDailyReport"
+                    :locked="!guards.canRunDailyReportNow"
+                    :block="false"
+                    :visible-reason="false"
+                    :reason="guards.runDailyLockReason"
+                  >
+                    <button
+                      type="button"
+                      class="btn btn--xs"
+                      :disabled="runningDaily"
+                      @click="triggerDailyReportNow"
+                    >
+                      <Icon icon="tabler:calendar-bolt" width="13" height="13" />
+                      <span>{{ runningDaily ? (isEn ? 'Sending…' : '推送中…') : (isEn ? 'Send Daily Report Now' : '立即触发日报') }}</span>
                     </button>
-                  </div>
+                  </LockedControlGuard>
                 </div>
 
-                <div class="field">
-                  <label>{{ isEn ? 'Report Timezone' : '播报时区' }}</label>
-                  <SelectMenu
-                    :model-value="form.dailyReportTimezone"
-                    :groups="timezoneGroups"
-                    @update:model-value="v => form.dailyReportTimezone = String(v)"
-                  />
+                <!-- 未勾选时优雅收起，避免左侧输入框全亮右侧孤锁的视觉分裂 -->
+                <p
+                  v-if="!form.dailyReportEnabled"
+                  class="m-0 text-xs text-muted-foreground"
+                >
+                  {{ isEn
+                    ? 'Check the box above to schedule daily fleet summaries and pick push hour & timezone.'
+                    : '勾选开启后可配置每日自动推送小时、快捷时间点与播报时区。' }}
+                </p>
+
+                <div v-else class="grid gap-4 border-t border-border/70 pt-3 sm:grid-cols-[minmax(0,1.25fr)_minmax(0,0.95fr)]">
+                  <div class="field">
+                    <label for="tg-report-hour">{{ isEn ? 'Hour (0–23)' : '每日推送小时（0–23）' }}</label>
+                    <input
+                      id="tg-report-hour"
+                      v-model.number="form.dailyReportHour"
+                      type="number"
+                      min="0"
+                      max="23"
+                      step="1"
+                      class="input mono tabular-nums"
+                    >
+                    <div class="mt-1.5 flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <button
+                        v-for="h in hourPresets"
+                        :key="h"
+                        type="button"
+                        class="pill !h-7 shrink-0 !px-2.5 text-xs whitespace-nowrap tabular-nums"
+                        :class="{ 'is-active': form.dailyReportHour === h }"
+                        @click="form.dailyReportHour = h"
+                      >
+                        {{ String(h).padStart(2, '0') }}:00
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label>{{ isEn ? 'Report Timezone' : '播报时区' }}</label>
+                    <SelectMenu
+                      :model-value="form.dailyReportTimezone"
+                      :groups="timezoneGroups"
+                      @update:model-value="v => form.dailyReportTimezone = String(v)"
+                    />
+                  </div>
                 </div>
               </div>
             </LockedControlGuard>

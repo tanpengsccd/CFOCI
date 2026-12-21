@@ -118,3 +118,16 @@ export function byteScale(maxBytes: number): { factor: number; unit: string; for
     format: (v: number) => `${(v || 0).toLocaleString(intlLocale(), { maximumFractionDigits: 2 })} ${unit}`
   }
 }
+
+/**
+ * 规范化对外展示的面板版本号：
+ * 正式语义版本原样返回；未注入版本或开发占位符（如 "dev" / "unknown"）返回空串，
+ * 以便侧栏、登录页与状态卡片优雅隐藏粗糙的 "dev" 标识。
+ */
+export function formatDisplayVersion(raw?: string | null): string {
+  const v = (raw || '').trim()
+  if (!v) return ''
+  const lower = v.toLowerCase()
+  if (lower === 'dev' || lower === 'unknown' || lower === 'none') return ''
+  return v
+}

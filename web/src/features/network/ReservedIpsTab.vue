@@ -19,6 +19,7 @@ import MaskedText from '@/components/MaskedText.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import SelectMenu, { type SelectGroup } from '@/components/SelectMenu.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import type { NetworkWorkspace } from './useNetworkWorkspace'
 
 interface ReservedIpRow {
@@ -345,9 +346,20 @@ function submitBindReserved() {
 <template>
   <SectionCard :title="t.networkPage.reservedTitle" :note="t.networkPage.reservedNote">
     <template #action>
-      <button class="btn btn--sm btn--primary" :disabled="ws.targets.value.length === 0" @click="openCreateReserved">
-        {{ t.networkPage.createReserved }}
-      </button>
+      <LockedControlGuard
+        :locked="ws.targets.value.length === 0"
+        :block="false"
+        :visible-reason="false"
+        :reason="t.networkPage.noReservedIpsBody"
+      >
+        <button
+          class="btn btn--sm"
+          :class="createReservedOpen || bindingReserved ? '' : 'btn--primary'"
+          @click="openCreateReserved"
+        >
+          {{ t.networkPage.createReserved }}
+        </button>
+      </LockedControlGuard>
     </template>
 
     <div v-if="createReservedOpen" class="inline-form">

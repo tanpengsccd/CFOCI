@@ -649,6 +649,13 @@ async function executeRestore() {
                 {{ restoreError }}
               </div>
 
+              <p
+                v-if="dryRunReady && !restoreGate.allowed && restoreGate.reason"
+                class="m-0 text-xs text-amber-800 dark:text-amber-300"
+              >
+                {{ restoreGate.reason }}
+              </p>
+
               <button
                 type="button"
                 class="btn btn--danger"

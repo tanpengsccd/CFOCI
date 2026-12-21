@@ -539,12 +539,12 @@ onBeforeUnmount(() => {
             v-if="connections.length > 1"
             type="button"
             class="btn btn--xs"
-            :class="{ 'btn--primary': sortMode }"
+            :class="sortMode ? 'border-primary bg-accent text-accent-foreground font-semibold' : ''"
             @click="sortMode = !sortMode"
           >
             {{ sortMode ? (isEn ? 'Done' : '完成') : (isEn ? 'Sort' : '排序') }}
           </button>
-          <button type="button" class="btn btn--xs btn--primary" @click="openCreateDrawer()">
+          <button type="button" class="btn btn--xs" @click="openCreateDrawer()">
             <Icon icon="tabler:plus" width="14" height="14" />
             <span>{{ isEn ? 'New' : '新建' }}</span>
           </button>
@@ -706,17 +706,20 @@ onBeforeUnmount(() => {
 
         <div class="flex flex-wrap items-center gap-1.5">
           <LockedControlGuard
-            :locked="!websshEnabled"
+            :locked="!websshEnabled || !selectedConn"
             :block="false"
             :visible-reason="false"
-            :reason="lockReason"
-            :action-label="isEn ? 'Enable Master Switch' : '开启总闸'"
-            :action="() => emit('requestUnlock')"
+            :reason="!websshEnabled
+              ? lockReason
+              : (isEn ? 'Select or create an SSH profile on the left before connecting.' : '请先在左侧选择或新建一个 SSH 连接档案后再发起连接。')"
+            :action-label="!websshEnabled ? (isEn ? 'Enable Master Switch' : '开启总闸') : (isEn ? 'New SSH Profile' : '新建档案')"
+            :action="() => (!websshEnabled ? emit('requestUnlock') : openCreateDrawer())"
           >
             <button
               type="button"
-              class="btn btn--sm btn--primary"
-              :disabled="!selectedConn || sessionState === 'connecting'"
+              class="btn btn--sm"
+              :class="websshEnabled ? 'btn--primary' : ''"
+              :disabled="sessionState === 'connecting'"
               @click="connectSelected"
             >
               <Icon :icon="sessionState === 'connected' ? 'tabler:refresh' : 'tabler:plug-connected'" width="14" height="14" />

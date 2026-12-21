@@ -28,6 +28,7 @@ import SelectMenu, { type SelectGroup } from '@/components/SelectMenu.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import { listKey, type Located, type NetworkWorkspace } from './useNetworkWorkspace'
 
@@ -252,75 +253,87 @@ function removeRule(row: RuleRow) {
         {{ t.networkPage.noEgressWarn }}
         <strong>{{ t.networkPage.noInternet }}</strong>{{ t.networkPage.noEgressTail }}
       </span>
-      <button class="btn btn--sm btn--primary" :disabled="savingRules" @click="restoreEgress">
+      <button class="btn btn--sm btn--warning" :disabled="savingRules" @click="restoreEgress">
         {{ t.networkPage.restoreEgress }}
       </button>
     </div>
 
     <SectionCard :title="t.networkPage.templatesTitle" :note="templateTargetNote">
-      <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 680px">
-        <div v-for="tpl in ws.templates.value" :key="tpl.key" class="row cols-tpl">
-          <span class="acct-bar" :style="{ background: tpl.dangerous ? 'var(--danger)' : 'var(--success)' }" />
-          <span class="t-xs" :style="{ color: tpl.dangerous ? 'var(--danger)' : 'var(--success)', fontWeight: 600 }">
-            {{ tpl.dangerous ? '⚠ ' : '' }}{{ tpl.label }}
-          </span>
-          <span class="t-xs dim">{{ tpl.description }}</span>
-          <span class="mono t-xs dim">
-            {{ t.networkPage.dir[tpl.direction === 'egress' ? 'egress' : 'ingress'] }}
-            {{ PROTO_NAME[tpl.protocol] ?? tpl.protocol }} 0.0.0.0/0{{ tpl.port ? ' : ' + tpl.port : '' }}
-          </span>
-          <button class="btn btn--sm" :class="tpl.dangerous ? 'btn--danger' : ''"
-                  :disabled="savingRules || !selectedList" @click="addTemplate(tpl)">{{ t.networkPage.add }}</button>
-        </div>
-      </div></div>
+      <LockedControlGuard
+        :locked="!selectedList"
+        :reason="t.networkPage.noEditable"
+      >
+        <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 680px">
+          <div v-for="tpl in ws.templates.value" :key="tpl.key" class="row cols-tpl">
+            <span class="acct-bar" :style="{ background: tpl.dangerous ? 'var(--danger)' : 'var(--success)' }" />
+            <span class="t-xs" :style="{ color: tpl.dangerous ? 'var(--danger)' : 'var(--success)', fontWeight: 600 }">
+              {{ tpl.dangerous ? '⚠ ' : '' }}{{ tpl.label }}
+            </span>
+            <span class="t-xs dim">{{ tpl.description }}</span>
+            <span class="mono t-xs dim">
+              {{ t.networkPage.dir[tpl.direction === 'egress' ? 'egress' : 'ingress'] }}
+              {{ PROTO_NAME[tpl.protocol] ?? tpl.protocol }} 0.0.0.0/0{{ tpl.port ? ' : ' + tpl.port : '' }}
+            </span>
+            <button class="btn btn--sm" :class="tpl.dangerous ? 'btn--danger' : ''"
+                    :disabled="savingRules" @click="addTemplate(tpl)">{{ t.networkPage.add }}</button>
+          </div>
+        </div></div>
+      </LockedControlGuard>
     </SectionCard>
 
     <SectionCard :title="t.networkPage.customTitle" class="mt" :note="templateTargetNote">
-      <div class="manual">
-        <div class="field">
-          <span class="lbl">{{ t.networkPage.direction }}</span>
-          <SegmentedControl
-            :model-value="manual.direction"
-            :options="DIRECTION_OPTIONS"
-            :aria-label="t.networkPage.ruleDirection"
-            @update:model-value="manual.direction = $event as RuleDirection"
-          />
-        </div>
-        <div class="field">
-          <span class="lbl">{{ t.networkPage.protocol }}</span>
-          <SelectMenu v-model="manual.protocol" :groups="PROTOCOL_GROUPS" :min-width="120"
-                      :aria-label="t.networkPage.ruleProtocol" />
-        </div>
-        <div class="field">
-          <div class="flex items-center gap-1">
-            <label for="rule-cidr">{{ manual.direction === 'egress' ? t.networkPage.targetCidr : t.networkPage.sourceCidr }}</label>
-            <FieldHelpTip :text="t.networkPage.cidrFormat" />
+      <LockedControlGuard
+        :locked="!selectedList"
+        :reason="t.networkPage.noEditable"
+      >
+        <div>
+          <div class="manual">
+            <div class="field">
+              <span class="lbl">{{ t.networkPage.direction }}</span>
+              <SegmentedControl
+                :model-value="manual.direction"
+                :options="DIRECTION_OPTIONS"
+                :aria-label="t.networkPage.ruleDirection"
+                @update:model-value="manual.direction = $event as RuleDirection"
+              />
+            </div>
+            <div class="field">
+              <span class="lbl">{{ t.networkPage.protocol }}</span>
+              <SelectMenu v-model="manual.protocol" :groups="PROTOCOL_GROUPS" :min-width="120"
+                          :aria-label="t.networkPage.ruleProtocol" />
+            </div>
+            <div class="field">
+              <div class="flex items-center gap-1">
+                <label for="rule-cidr">{{ manual.direction === 'egress' ? t.networkPage.targetCidr : t.networkPage.sourceCidr }}</label>
+                <FieldHelpTip :text="t.networkPage.cidrFormat" />
+              </div>
+              <input id="rule-cidr" v-model="manual.cidr" class="input mono" placeholder="0.0.0.0/0" />
+            </div>
+            <div v-if="manualHasPorts" class="field">
+              <div class="flex items-center gap-1">
+                <label for="rule-ports">{{ t.networkPage.ports }}</label>
+                <FieldHelpTip :text="t.networkPage.portFormat" />
+              </div>
+              <input id="rule-ports" v-model="manual.ports" class="input mono"
+                     :placeholder="t.networkPage.portsPlaceholder" />
+            </div>
+            <div class="field manual-desc">
+              <label for="rule-desc">{{ t.networkPage.description }}</label>
+              <input id="rule-desc" v-model="manual.description" class="input" :placeholder="t.networkPage.descPlaceholder" />
+            </div>
           </div>
-          <input id="rule-cidr" v-model="manual.cidr" class="input mono" placeholder="0.0.0.0/0" />
-        </div>
-        <div v-if="manualHasPorts" class="field">
-          <div class="flex items-center gap-1">
-            <label for="rule-ports">{{ t.networkPage.ports }}</label>
-            <FieldHelpTip :text="t.networkPage.portFormat" />
-          </div>
-          <input id="rule-ports" v-model="manual.ports" class="input mono"
-                 :placeholder="t.networkPage.portsPlaceholder" />
-        </div>
-        <div class="field manual-desc">
-          <label for="rule-desc">{{ t.networkPage.description }}</label>
-          <input id="rule-desc" v-model="manual.description" class="input" :placeholder="t.networkPage.descPlaceholder" />
-        </div>
-      </div>
 
-      <div class="manual-foot">
-        <span class="t-xs" :style="{ color: manualError ? 'var(--danger)' : 'var(--text-secondary)' }">
-          {{ manualError || manualPreview }}
-        </span>
-        <button class="btn btn--sm btn--primary"
-                :disabled="savingRules || !selectedList || !!manualError" @click="addManualRule">
-          {{ t.networkPage.addRule }}
-        </button>
-      </div>
+          <div class="manual-foot">
+            <span class="t-xs" :style="{ color: manualError ? 'var(--danger)' : 'var(--text-secondary)' }">
+              {{ manualError || manualPreview }}
+            </span>
+            <button class="btn btn--sm btn--primary"
+                    :disabled="savingRules || !!manualError" @click="addManualRule">
+              {{ t.networkPage.addRule }}
+            </button>
+          </div>
+        </div>
+      </LockedControlGuard>
     </SectionCard>
 
     <SectionCard :title="t.networkPage.listTitle" class="mt"

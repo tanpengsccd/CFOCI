@@ -49,9 +49,9 @@ flowchart LR
    ```bash
    docker compose up -d --build
    ```
-   服务默认绑定 `127.0.0.1:8080`，请在前方挂接 HTTPS 反向代理（如 Nginx / Caddy / 1Panel OpenResty，访问 `https://oci.example.com`）或通过 `ssh -L 8080:127.0.0.1:8080 user@192.0.2.10` 本地转发后打开浏览器完成首次初始化。
+   服务默认绑定 `127.0.0.1:8080`，请在前方挂接 HTTPS 反向代理（如 Nginx / Caddy / 1Panel OpenResty，访问 [https://oci.example.com](https://oci.example.com)）或通过 `ssh -L 8080:127.0.0.1:8080 user@192.0.2.10` 本地转发后打开浏览器完成首次初始化。
 2. **添加 OCI 账号与开启防护**：登录后在 **OCI 账号与权限** 粘贴配置并运行权限体检，随后在 **系统设置 → 账号安全与认证** 绑定 TOTP 与 Passkey。
-3. **AI / 桌面直连**：在 Claude Web / Gemini Web 填入 `https://oci.example.com/mcp` 走 OAuth 2.1 零密钥授权，或在 **API / MCP 与生态** 签发令牌接入 IDE 与 uTools。
+3. **AI / 桌面直连**：在 Claude Web / Gemini Web 填入 [https://oci.example.com/mcp](https://oci.example.com/mcp) 走 OAuth 2.1 零密钥授权，或在 **API / MCP 与生态** 签发令牌接入 IDE 与 uTools。
 
 <details>
 <summary>⚙️ 核心环境变量速查</summary>
@@ -83,7 +83,7 @@ flowchart LR
 }
 ```
 
-仅支持 `stdio` 或需同时聚合多个 CF-OCI 实例时，使用内置零依赖脚本 `node scripts/mcp-stdio-bridge.mjs`，完整步骤见 [docs/AI-MCP.md](docs/AI-MCP.md)。
+仅支持 `stdio` 或需同时聚合多个 CF-OCI 实例时，使用内置零依赖桥接脚本 [scripts/mcp-stdio-bridge.mjs](scripts/mcp-stdio-bridge.mjs)（`node scripts/mcp-stdio-bridge.mjs`），完整步骤见 [docs/AI-MCP.md](docs/AI-MCP.md)。
 
 </details>
 

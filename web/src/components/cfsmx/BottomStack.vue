@@ -8,13 +8,14 @@ import { Icon } from '@iconify/vue'
 import { computed, ref, watch } from 'vue'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
-import { useBottomStack } from '@/store/bottomStack'
+import { TOAST_STACK_TOP_OFFSET, useBottomStack } from '@/store/bottomStack'
 import { overlayLockCount } from '@/composables/useOverlayStack'
 import { copy } from '@/lib/format'
 
 const { state, dismissToast } = useStore()
 const { undoState, tasks, cancelUndoAction, executeUndoNow } = useBottomStack()
 const hasOpenDrawer = computed(() => overlayLockCount.value > 0)
+const toastStackStyle = { top: TOAST_STACK_TOP_OFFSET }
 
 const copied = ref(false)
 watch(() => state.toast, () => { copied.value = false })
@@ -55,13 +56,14 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
 
 <template>
   <Teleport to="body">
-    <!-- 全局 Toast 独立锚定于视口顶部：彻底避开右侧 OverlayDrawer 底部提交按钮与底部 Undo Bar -->
+    <!-- 全局 Toast 锚定于顶栏正下方安全区：绝不遮挡顶栏面包屑/搜索栏，抽屉打开时自动左移避让右侧抽屉 -->
     <div
       data-toast-stack
-      class="pointer-events-none fixed inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-[66] flex flex-col items-center gap-2.5 sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
+      class="pointer-events-none fixed inset-x-3 z-[66] flex flex-col items-center gap-2.5 sm:inset-x-auto sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
       :class="hasOpenDrawer
-        ? 'sm:inset-x-auto sm:left-6 sm:items-start'
-        : 'sm:left-1/2 sm:right-auto sm:-translate-x-1/2'"
+        ? 'sm:left-6 sm:items-start'
+        : 'sm:right-6 sm:items-end'"
+      :style="toastStackStyle"
     >
       <Transition name="toast">
         <div
