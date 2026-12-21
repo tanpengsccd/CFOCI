@@ -320,7 +320,7 @@ function openInstance(id: string) {
     </SectionCard>
     </template>
 
-    <BatchHuntDrawer v-if="batchOpen" @close="batchOpen = false" @created="load()" />
+    <BatchHuntDrawer v-if="batchOpen" :existing-names="tasks.map(tk => tk.name)" @close="batchOpen = false" @created="load()" />
   </div>
 </template>
 

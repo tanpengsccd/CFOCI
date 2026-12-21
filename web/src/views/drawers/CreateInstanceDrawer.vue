@@ -3,6 +3,7 @@
 import { t } from '@/i18n'
 import AppDrawer from '@/components/AppDrawer.vue'
 import DrawerBody from '@/components/DrawerBody.vue'
+import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import { useLaunchDraft } from '@/features/launch/useLaunchDraft'
 import StepAccountRegion from '@/features/launch/StepAccountRegion.vue'
 import StepShapeQuota from '@/features/launch/StepShapeQuota.vue'
@@ -28,6 +29,9 @@ const { STEPS, step, submitting, mode, optionError, maxPerOcpu, canNext, closeDr
     </header>
 
     <DrawerBody>
+      <div v-if="d.templateApplied.value" class="px-4 pt-3">
+        <FormTemplateBanner :visible="d.templateApplied.value" @reset="d.resetTemplate()" />
+      </div>
       <p v-if="optionError" class="err">{{ optionError }}</p>
 
       <StepAccountRegion v-if="step === 0 || step === 1" :d="d" />

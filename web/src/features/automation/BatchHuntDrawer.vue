@@ -5,8 +5,23 @@ import { hunt as huntApi, type CreateHuntInput } from '@/api'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
+import {
+  adaptContextSelection,
+  applySafeFormTemplate,
+  clearFormTemplate,
+  dedupeTemplateName,
+  loadFormTemplate,
+  saveFormTemplate
+} from '@/lib/formTemplate'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
+
+const props = withDefaults(defineProps<{
+  existingNames?: string[]
+}>(), {
+  existingNames: () => []
+})
 
 const emit = defineEmits<{
   close: []
@@ -16,27 +31,72 @@ const emit = defineEmits<{
 const { state, toast, toastError } = useStore()
 const isEn = computed(() => locale.value === 'en')
 
-const selectedAccountIds = ref<string[]>(
-  state.accounts.filter(a => a.status !== 'disabled').map(a => a.id)
-)
-const submitting = ref(false)
+const activeAccounts = computed(() => state.accounts.filter(a => a.status !== 'disabled'))
 
-const form = reactive({
-  namePrefix: 'arm-hunt',
-  shape: 'VM.Standard.A1.Flex',
-  ocpus: 4,
-  memoryInGbs: 24,
-  bootVolumeGb: 50,
-  intervalSeconds: 60,
-  maxAttempts: 0,
-  expiresInHours: 168,
-  precheckCapacity: true,
-  autoCreateNetwork: true,
-  assignPublicIp: true,
-  enableIpv6: false,
-  imageId: '',
-  sshPublicKey: ''
-})
+function buildDefaults() {
+  return {
+    namePrefix: 'arm-hunt',
+    shape: 'VM.Standard.A1.Flex',
+    ocpus: 4,
+    memoryInGbs: 24,
+    bootVolumeGb: 50,
+    intervalSeconds: 60,
+    maxAttempts: 0,
+    expiresInHours: 168,
+    precheckCapacity: true,
+    autoCreateNetwork: true,
+    assignPublicIp: true,
+    enableIpv6: false,
+    imageId: '',
+    sshPublicKey: ''
+  }
+}
+
+const form = reactive(buildDefaults())
+const selectedAccountIds = ref<string[]>(activeAccounts.value.map(a => a.id))
+const submitting = ref(false)
+const templateApplied = ref(false)
+
+function initFromTemplate() {
+  const defaults = buildDefaults()
+  const stored = loadFormTemplate<Record<string, unknown>>('batch_hunt')
+  const validAccountIds = activeAccounts.value.map(a => a.id)
+  const { values, applied } = applySafeFormTemplate({
+    defaults,
+    saved: stored?.data as Partial<typeof defaults> | undefined,
+    forceEmptyKeys: ['sshPublicKey', 'imageId'],
+    safeSwitchDefaults: {
+      precheckCapacity: true,
+      autoCreateNetwork: true,
+      assignPublicIp: true,
+      enableIpv6: false
+    },
+    adaptContext: (merged, saved) => {
+      const savedPrefix = typeof saved.namePrefix === 'string' ? saved.namePrefix : ''
+      const nextPrefix = savedPrefix
+        ? dedupeTemplateName(savedPrefix, props.existingNames, { mode: 'suffix', fallbackPrefix: 'arm-hunt' })
+        : defaults.namePrefix
+      return {
+        namePrefix: nextPrefix,
+        intervalSeconds: Math.max(60, Math.round(Number(merged.intervalSeconds) || 60))
+      }
+    }
+  })
+  Object.assign(form, values)
+  selectedAccountIds.value = applied
+    ? adaptContextSelection(stored?.data?.selectedAccountIds as string[] | undefined, validAccountIds, validAccountIds)
+    : [...validAccountIds]
+  templateApplied.value = applied
+}
+
+initFromTemplate()
+
+function resetTemplate() {
+  clearFormTemplate('batch_hunt')
+  templateApplied.value = false
+  Object.assign(form, buildDefaults())
+  selectedAccountIds.value = activeAccounts.value.map(a => a.id)
+}
 
 const shapePresets = [
   { label: 'ARM 4C / 24G', shape: 'VM.Standard.A1.Flex', ocpus: 4, mem: 24 },
@@ -49,8 +109,6 @@ function applyPreset(p: { shape: string; ocpus: number; mem: number }) {
   form.ocpus = p.ocpus
   form.memoryInGbs = p.mem
 }
-
-const activeAccounts = computed(() => state.accounts.filter(a => a.status !== 'disabled'))
 
 function toggleAccount(id: string) {
   if (selectedAccountIds.value.includes(id)) {
@@ -109,6 +167,24 @@ async function submitBatch() {
     const errList = res.errors ?? []
     const okCount = createdList.length || Math.max(0, items.length - errList.length)
 
+    if (okCount > 0) {
+      saveFormTemplate(
+        'batch_hunt',
+        {
+          namePrefix: form.namePrefix.trim(),
+          shape: form.shape.trim(),
+          ocpus: form.ocpus,
+          memoryInGbs: form.memoryInGbs,
+          bootVolumeGb: form.bootVolumeGb,
+          intervalSeconds: Math.max(60, Math.round(form.intervalSeconds)),
+          maxAttempts: form.maxAttempts,
+          expiresInHours: form.expiresInHours,
+          selectedAccountIds: [...selectedAccountIds.value]
+        },
+        { excludeKeys: ['sshPublicKey', 'imageId', 'precheckCapacity', 'autoCreateNetwork', 'assignPublicIp', 'enableIpv6'] }
+      )
+    }
+
     toast({
       tone: errList.length > 0 ? 'warning' : 'success',
       title: errList.length > 0
@@ -155,6 +231,7 @@ async function submitBatch() {
 
       <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submitBatch">
         <div class="space-y-4">
+          <FormTemplateBanner :visible="templateApplied" @reset="resetTemplate" />
           <!-- 多选账号复选卡片 -->
           <div class="space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">

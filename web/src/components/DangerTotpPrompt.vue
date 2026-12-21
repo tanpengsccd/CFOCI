@@ -66,13 +66,17 @@ useOverlayStack({
 .scrim {
   position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
   padding: 16px;
-  background: var(--scrim); backdrop-filter: blur(3px);
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
 }
 .dlg {
   width: 400px; max-width: 100%; max-height: 90dvh; overflow-y: auto;
   padding: 24px; border-radius: var(--radius-xl);
   border: 1px solid var(--border-default); background: var(--bg-elevated);
-  box-shadow: var(--shadow-4); animation: pop var(--dur-normal) var(--ease-spring);
+  box-shadow: var(--shadow-4);
+  transform-origin: center;
+  animation: pop var(--dur-normal) var(--ease-out);
 }
 .dlg__title { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; }
 .dlg__body { margin: 10px 0 0; font-size: 13px; color: var(--text-secondary); }

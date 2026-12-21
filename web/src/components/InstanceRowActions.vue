@@ -30,7 +30,7 @@ const dotsEl = ref<HTMLButtonElement>()
  * 任何祖先加一句 overflow 都会重现这个 bug，所以不去改卡片的 overflow，
  * 而是让菜单彻底离开那棵子树。
  */
-const pos = reactive({ top: 0, right: 0 })
+const pos = reactive({ top: 0, right: 0, origin: 'top right' })
 const MENU_GAP = 6
 const VIEWPORT_MARGIN = 8
 
@@ -42,12 +42,15 @@ function place() {
   const h = menu.offsetHeight
 
   let top = r.bottom + MENU_GAP
+  let above = false
   // 列表末尾的行，菜单往下放会掉出视口，翻到按钮上方。
   if (top + h > window.innerHeight - VIEWPORT_MARGIN) {
     top = Math.max(VIEWPORT_MARGIN, r.top - MENU_GAP - h)
+    above = true
   }
   pos.top = top
   pos.right = Math.max(VIEWPORT_MARGIN, window.innerWidth - r.right)
+  pos.origin = above ? 'bottom right' : 'top right'
 }
 
 async function toggleMenu() {
@@ -179,7 +182,7 @@ function askTerminate() {
     <Teleport to="body">
     <div v-if="menuOpen" class="acts__scrim" @click="menuOpen = false" />
     <div v-if="menuOpen" ref="menuEl" class="acts__menu" role="menu"
-         :style="{ top: `${pos.top}px`, right: `${pos.right}px` }">
+         :style="{ top: `${pos.top}px`, right: `${pos.right}px`, transformOrigin: pos.origin }">
       <button role="menuitem" @click="menuOpen = false; openDrawer({ kind: 'instance', id: instance.id, tab: 'overview' })">
         {{ t.rowActions.viewDetails }}
       </button>
@@ -220,7 +223,7 @@ function askTerminate() {
   position: fixed; z-index: 45; width: 228px; max-width: calc(100vw - 16px); padding: 6px;
   border-radius: var(--radius-md); border: 1px solid var(--border-default);
   background: var(--bg-elevated); box-shadow: var(--shadow-3);
-  animation: rise var(--dur-fast) var(--ease-decelerate);
+  animation: pop var(--dur-fast) var(--ease-out);
 }
 .acts__menu button {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;

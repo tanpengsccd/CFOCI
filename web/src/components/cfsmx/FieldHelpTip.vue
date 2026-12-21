@@ -124,7 +124,8 @@ onBeforeUnmount(hide)
 }
 @media (prefers-reduced-motion: no-preference) {
   .cf-field-tip {
-    transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1), opacity 120ms ease;
+    animation: pop 125ms var(--ease-out);
+    transition: transform 125ms var(--ease-out), opacity 125ms var(--ease-out);
   }
 }
 </style>

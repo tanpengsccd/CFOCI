@@ -586,6 +586,8 @@ onBeforeUnmount(() => {
   color: var(--popover-foreground);
   padding: 6px;
   box-shadow: var(--shadow-3);
+  transform-origin: top left;
+  animation: pop var(--dur-fast) var(--ease-out);
 }
 .side-flyout__head {
   padding: 6px 10px;
@@ -640,7 +642,7 @@ onBeforeUnmount(() => {
     z-index: 45;
     width: min(276px, 84vw);
     transform: translateX(-100%);
-    transition: transform var(--dur-normal) var(--ease-decelerate);
+    transition: transform var(--dur-normal) var(--ease-drawer);
   }
   .side.is-mobile-open {
     transform: translateX(0);

@@ -181,10 +181,13 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
 </template>
 
 <style scoped>
-.toast-enter-active,
+.toast-enter-active {
+  transition: opacity var(--dur-normal) var(--ease-out),
+              transform var(--dur-normal) var(--ease-out);
+}
 .toast-leave-active {
-  transition: opacity var(--dur-normal) var(--ease-decelerate),
-              transform var(--dur-normal) var(--ease-decelerate);
+  transition: opacity var(--dur-fast) var(--ease-out),
+              transform var(--dur-fast) var(--ease-out);
 }
 .toast-enter-from,
 .toast-leave-to {

@@ -97,7 +97,7 @@ useOverlayStack({
       >
         <div
           ref="dlgRef"
-          class="w-full max-w-[30rem] max-h-[90dvh] overflow-y-auto rounded-2xl border bg-card p-6 text-foreground shadow-2xl"
+          class="modal-pop w-full max-w-[30rem] max-h-[90dvh] overflow-y-auto rounded-2xl border bg-card p-6 text-foreground shadow-2xl"
           :class="isL3 ? 'border-rose-500/60' : 'border-amber-500/50'"
         >
           <div class="flex items-start gap-3">

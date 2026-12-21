@@ -137,21 +137,22 @@ function onPaletteKeydown(e: KeyboardEvent) {
 
 <template>
   <Teleport to="body">
-    <Transition name="scrim">
+    <div
+      v-if="state.paletteOpen"
+      data-command-palette
+      class="fixed inset-0 z-[70] flex items-start justify-center bg-black/50 px-4 pt-[11vh] backdrop-blur-[3px]"
+      style="-webkit-backdrop-filter: blur(3px)"
+      @click.self="state.paletteOpen = false"
+    >
       <div
-        v-if="state.paletteOpen"
-        class="fixed inset-0 z-[70] flex items-start justify-center bg-black/50 px-4 pt-[11vh] backdrop-blur-[3px]"
-        style="-webkit-backdrop-filter: blur(3px)"
-        @click.self="state.paletteOpen = false"
+        ref="palRef"
+        data-command-palette-dialog
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t.ui.paletteLabel"
+        class="w-full max-w-[38rem] overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl"
+        @keydown="onPaletteKeydown"
       >
-        <div
-          ref="palRef"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="t.ui.paletteLabel"
-          class="w-full max-w-[38rem] overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl"
-          @keydown="onPaletteKeydown"
-        >
           <div class="flex h-13 items-center gap-2.5 border-b border-border px-4">
             <Icon icon="tabler:search" width="18" height="18" class="shrink-0 text-muted-foreground" />
             <input
@@ -188,7 +189,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
                 :key="item.id"
                 type="button"
                 role="option"
-                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left transition-colors"
+                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left"
                 :class="activeIndex === idx ? 'is-active bg-accent text-accent-foreground' : 'bg-transparent text-foreground hover:bg-muted'"
                 :aria-selected="activeIndex === idx"
                 @mouseenter="activeIndex = idx"
@@ -217,7 +218,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
                 :key="inst.id"
                 type="button"
                 role="option"
-                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left transition-colors"
+                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left"
                 :class="activeIndex === navHits.length + idx ? 'is-active bg-accent text-accent-foreground' : 'bg-transparent text-foreground hover:bg-muted'"
                 :aria-selected="activeIndex === navHits.length + idx"
                 @mouseenter="activeIndex = navHits.length + idx"
@@ -244,7 +245,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
                 :key="acc.id"
                 type="button"
                 role="option"
-                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left transition-colors"
+                class="pal__row flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 px-2.5 py-2 text-left"
                 :class="activeIndex === navHits.length + instanceHits.length + idx ? 'is-active bg-accent text-accent-foreground' : 'bg-transparent text-foreground hover:bg-muted'"
                 :aria-selected="activeIndex === navHits.length + instanceHits.length + idx"
                 @mouseenter="activeIndex = navHits.length + instanceHits.length + idx"
@@ -267,6 +268,5 @@ function onPaletteKeydown(e: KeyboardEvent) {
           </div>
         </div>
       </div>
-    </Transition>
   </Teleport>
 </template>
