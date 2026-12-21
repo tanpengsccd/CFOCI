@@ -28,7 +28,7 @@ import {
   getDomainEndpoint,
   getNotificationSetting,
   getPrimaryEmail,
-  getResourceAvailability,
+  getScopedQuota,
   listAllCompartments,
   listAuditEvents,
   listAvailabilityDomains,
@@ -992,7 +992,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
 
 export async function fetchAccountQuotaItems(
   client: Awaited<ReturnType<typeof buildOciClientForAccount>>,
-  acc: AccountRow,
+  acc: Pick<AccountRow, 'tenancy_ocid' | 'compartment_ocid'>,
   region: string,
 ) {
   const comp = acc.compartment_ocid || acc.tenancy_ocid;
@@ -1006,10 +1006,7 @@ export async function fetchAccountQuotaItems(
   const items = await Promise.all(
     specs.map(async (s) => {
       try {
-        const av = await getResourceAvailability(client, region, comp, s.service, s.name);
-        const used = av.used ?? av.fractionalUsage ?? 0;
-        const available = av.available ?? av.fractionalAvailability ?? 0;
-        const limit = av.effectiveQuotaValue ?? used + available;
+        const { used, limit } = await getScopedQuota(client, region, comp, s.service, s.name);
         const unlimited = limit >= 100_000_000;
         return {
           key: s.key,

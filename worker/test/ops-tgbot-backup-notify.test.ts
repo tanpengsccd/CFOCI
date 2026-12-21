@@ -105,6 +105,11 @@ describe('Ops Notifications, TG Bot Pure Webhook & Anti-Replay, and PBKDF2 Encry
 
   it('supports multi-channel notification CRUD, secret masking, and draft test', async () => {
     const headers = { Cookie: cookie, 'X-OCI-Tools': '1', 'Content-Type': 'application/json' };
+    const eventsRes = await app.request('/api/notifications/events', { headers }, env);
+    const { events } = await eventsRes.json() as { events: Array<{ key: string }> };
+    expect(events.map(e => e.key)).toEqual(expect.arrayContaining([
+      'ip_rotate.succeeded', 'ip_rotate.failed', 'resize.succeeded', 'resize.failed', 'quota.exceeded',
+    ]));
     let webhookHit = 0;
 
     setOpsRuntimeOverrides({

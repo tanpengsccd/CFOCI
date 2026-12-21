@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /**
  * §4.6 存储：引导卷 / 块存储。
  *
@@ -99,9 +100,11 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
       <div class="st-actions">
         <button class="pill" :class="{ 'is-active': state.groupByAccount }"
                 @click="state.groupByAccount = !state.groupByAccount">{{ t.storagePage.groupByAccount }}</button>
-        <button v-if="active === 'block'" class="btn" :disabled="loading" @click="loadBlocks">
+        <AccountGuard v-if="active === 'block'">
+          <button class="btn" :disabled="loading" @click="loadBlocks">
           <span v-if="loading" class="btn-spin" aria-hidden="true" />{{ loading ? t.storagePage.loadingShort : t.common.refresh }}
         </button>
+        </AccountGuard>
       </div>
     </header>
 

@@ -638,7 +638,7 @@ onMounted(() => {
           </div>
 
           <div class="flex flex-wrap items-center gap-2 pt-1">
-            <button type="submit" class="btn btn--primary" :disabled="saving">
+            <button type="submit" class="btn" :disabled="saving">
               <Icon icon="tabler:shield-lock" width="15" height="15" />
               <span>{{ saving ? (isEn ? 'Saving…' : '保存中…') : (isEn ? 'Verify & Save TG Bot' : 'Tier 2 验密并保存配置') }}</span>
             </button>

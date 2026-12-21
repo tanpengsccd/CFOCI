@@ -82,7 +82,7 @@ export function useLaunchDraft() {
   })
 
   const usableAccounts = computed(() =>
-    state.accounts.filter(a => a.status !== 'error' && a.status !== 'disabled')
+    state.accounts.filter(a => a.status === 'ok')
   )
 
   function buildDefaultForm() {
@@ -90,7 +90,7 @@ export function useLaunchDraft() {
     const filteredIds = [...state.accountFilter].filter(id => validIds.includes(id))
     const defaultAccountId = filteredIds.length === 1
       ? (filteredIds[0] ?? '')
-      : (usableAccounts.value[0]?.id ?? state.accounts[0]?.id ?? '')
+      : (usableAccounts.value[0]?.id ?? '')
     const acc = accountById(defaultAccountId)
     return {
       accountId: defaultAccountId,
@@ -276,7 +276,8 @@ export function useLaunchDraft() {
   })
 
   const canNext = computed(() => {
-    if (step.value === 0) return !!form.accountId
+    if (!usableAccounts.value.some(a => a.id === form.accountId)) return false
+    if (step.value === 0) return true
     if (step.value === 1) return !!region.value && !!form.ad
     if (step.value === 2) return !overQuota.value && !shapeUnavailable.value
     if (step.value === 3) return !!form.imageId

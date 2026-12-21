@@ -2435,3 +2435,31 @@ describe('Wave 6: Safe form template reuse (all 5 UX boundaries)', () => {
     assert.doesNotThrow(() => clearFormTemplate('create_instance', { storage: broken }))
   })
 })
+
+import { isOciConfig, pemIssue } from '@/lib/accountInput'
+import { accountStatusText } from '@/lib/adapt'
+import type { Account } from '@/types'
+
+describe('实操反馈', () => {
+  it('识别两种 PEM 外层格式、加密私钥和 OCI 配置', () => {
+    for (const label of ['PRIVATE KEY', 'RSA PRIVATE KEY']) {
+      assert.equal(pemIssue(['-----BEGIN ' + label + '-----', 'MAA=', '-----END ' + label + '-----'].join('\n')), '')
+    }
+    assert.equal(pemIssue('Proc-Type: 4,ENCRYPTED'), 'pemEncrypted')
+    assert.equal(pemIssue('invalid'), 'pemNoBlock')
+    assert.equal(isOciConfig('[DEFAULT]\nuser=demo'), true)
+  })
+  it('只对离线一致且 IAM 拒绝的账号提示失效', () => {
+    const account = { status: 'error', accountMayBeInvalid: true } as Account
+    assert.match(accountStatusText(account), /账号可能已失效|Account may be invalid/)
+  })
+  it('预填 Zone Read 与 DNS Edit，缺读权限时禁止换 IP 同步', () => {
+    const url = new URL(DEFAULT_CF_TOKEN_URL)
+    assert.deepEqual(JSON.parse(url.searchParams.get('permissionGroupKeys')!), [
+      { key: 'zone', type: 'read' }, { key: 'dns', type: 'edit' }
+    ])
+    assert.equal(evaluateCloudflareGuards({
+      configured: true, permissions: { tokenVerify: true, zonesRead: true, dnsRead: false, dnsWrite: true }
+    } as any, 'zh-CN').canWriteDns, false)
+  })
+})

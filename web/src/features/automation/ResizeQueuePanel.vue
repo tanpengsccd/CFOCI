@@ -20,6 +20,7 @@ const emit = defineEmits<{
 }>()
 
 const { state, accountById, matchesGlobalFilters, ask, toast, toastError } = useStore()
+const validAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
 const isEn = computed(() => locale.value === 'en')
 const secNow = useSecondTicker()
 
@@ -174,7 +175,7 @@ const form = reactive({
 
 const accountGroups = computed(() => [{
   label: isEn.value ? 'OCI Accounts' : 'OCI 账号',
-  options: state.accounts.map(a => ({
+  options: validAccounts.value.map(a => ({
     value: a.id,
     label: `${a.code} · ${a.alias}`,
     dot: acctColor(a.colorIndex)
@@ -182,7 +183,7 @@ const accountGroups = computed(() => [{
 }])
 
 const regionGroups = computed(() => {
-  const acc = state.accounts.find(a => a.id === form.accountId)
+  const acc = validAccounts.value.find(a => a.id === form.accountId)
   const regions = new Set<string>(acc?.regions ?? [])
   state.instances.filter(i => i.accountId === form.accountId).forEach(i => regions.add(i.region))
   return [{
@@ -209,7 +210,7 @@ const instanceGroups = computed(() => [{
 
 watch(() => form.accountId, (accId) => {
   if (!drawerOpen.value || editingId.value) return
-  const acc = state.accounts.find(a => a.id === accId)
+  const acc = validAccounts.value.find(a => a.id === accId)
   if (acc && (!form.region || !acc.regions.includes(form.region))) {
     form.region = acc.regions[0] ?? ''
   }
@@ -237,8 +238,8 @@ const validation = computed(() => validateResizeTaskForm(form, locale.value))
 
 function openCreate() {
   editingId.value = null
-  const firstInst = state.instances.find(i => i.state !== 'TERMINATED')
-  const firstAcc = state.accounts[0]
+  const firstInst = state.instances.find(i => i.state !== 'TERMINATED' && validAccounts.value.some(a => a.id === i.accountId))
+  const firstAcc = validAccounts.value[0]
   Object.assign(form, {
     accountId: firstInst?.accountId ?? firstAcc?.id ?? '',
     region: firstInst?.region ?? firstAcc?.regions[0] ?? '',
@@ -332,7 +333,7 @@ defineExpose({
         v-else-if="visibleTasks.length === 0"
         :title="isEn ? 'No scheduled resize tasks' : '暂无定时升配任务'"
         :sub="isEn ? 'Add a flexible instance to automatically retry OCPU/memory upgrades.' : '可将现有弹性实例加入升配排队，系统将自动轮询直至目标配置扩容成功。'"
-        :action-label="state.accounts.length > 0 ? (isEn ? 'New Resize Task' : '新建升配任务') : undefined"
+        :action-label="validAccounts.length > 0 ? (isEn ? 'New Resize Task' : '新建升配任务') : undefined"
         @action="openCreate"
       />
 

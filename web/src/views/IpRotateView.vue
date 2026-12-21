@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NotificationStatus from '@/components/cfsmx/NotificationStatus.vue'
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -42,6 +43,7 @@ import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
 const router = useRouter()
 const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
+const validAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
 const isEn = computed(() => locale.value === 'en')
 const secNow = useSecondTicker()
 
@@ -63,8 +65,8 @@ const runningCount = computed(() => visibleTasks.value.filter(tk => tk.state ===
 const depChips = computed<DepChipItem[]>(() => [
   {
     key: 'oci-account',
-    label: isEn.value ? `OCI Accounts (${state.accounts.length})` : `OCI 账号已接入 (${state.accounts.length})`,
-    ok: state.accounts.length > 0
+    label: isEn.value ? `OCI Accounts (${validAccounts.value.length})` : `OCI 账号已接入 (${validAccounts.value.length})`,
+    ok: validAccounts.value.length > 0
   },
   ...cfGuard.value.chips
 ])
@@ -243,14 +245,14 @@ const form = reactive({
 
 const accountGroups = computed(() => [{
   label: isEn.value ? 'OCI Accounts' : '选择 OCI 账号',
-  options: state.accounts.map(a => ({
+  options: validAccounts.value.map(a => ({
     value: a.id,
     label: `${a.code} · ${a.alias}`,
     dot: acctColor(a.colorIndex)
   }))
 }])
 
-const selectedAccount = computed(() => state.accounts.find(a => a.id === form.accountId))
+const selectedAccount = computed(() => validAccounts.value.find(a => a.id === form.accountId))
 
 const regionGroups = computed(() => {
   const regions = new Set<string>(selectedAccount.value?.regions ?? [])
@@ -295,7 +297,7 @@ const ipVersionOptions = computed(() => [
 
 watch(() => form.accountId, (accId) => {
   if (!drawerOpen.value || editingId.value) return
-  const acc = state.accounts.find(a => a.id === accId)
+  const acc = validAccounts.value.find(a => a.id === accId)
   if (acc && (!form.region || !acc.regions.includes(form.region))) {
     form.region = acc.regions[0] ?? ''
   }
@@ -322,8 +324,8 @@ const validation = computed(() =>
 )
 
 function buildDefaultRotateForm() {
-  const firstAcc = state.accounts[0]
-  const firstInst = state.instances.find(i => i.state !== 'TERMINATED')
+  const firstAcc = validAccounts.value[0]
+  const firstInst = state.instances.find(i => i.state !== 'TERMINATED' && validAccounts.value.some(a => a.id === i.accountId))
   return {
     accountId: firstInst?.accountId ?? firstAcc?.id ?? '',
     region: firstInst?.region ?? firstAcc?.regions[0] ?? '',
@@ -345,7 +347,7 @@ function openCreateDrawer() {
   editingId.value = null
   const defaults = buildDefaultRotateForm()
   const stored = loadFormTemplate<Record<string, unknown>>('ip_rotate')
-  const validAccountIds = state.accounts.map(a => a.id)
+  const validAccountIds = validAccounts.value.map(a => a.id)
   const validZoneIds = ['', ...cfZones.value.map(z => z.id)]
 
   const { values, applied } = applySafeFormTemplate({
@@ -359,7 +361,7 @@ function openCreateDrawer() {
     },
     adaptContext: (merged) => {
       const nextAccountId = adaptContextOption(merged.accountId, validAccountIds, defaults.accountId)
-      const acc = state.accounts.find(a => a.id === nextAccountId)
+      const acc = validAccounts.value.find(a => a.id === nextAccountId)
       const validRegions = [...new Set([
         ...(acc?.regions ?? []),
         ...state.instances.filter(i => i.accountId === nextAccountId).map(i => i.region)
@@ -543,7 +545,7 @@ async function submitTask() {
           <span>{{ isEn ? 'CF Credentials' : 'Cloudflare 凭据' }}</span>
         </button>
         <LockedControlGuard
-          :locked="state.accounts.length === 0"
+          :locked="validAccounts.length === 0"
           :block="false"
           :visible-reason="false"
           :reason="isEn ? 'Add at least one OCI account first to create an IP rotate task.' : '请先接入至少一个 OCI 账号后再创建定时换 IP 任务。'"
@@ -557,6 +559,7 @@ async function submitTask() {
         </LockedControlGuard>
       </div>
     </header>
+    <NotificationStatus event="ip_rotate.succeeded" />
 
     <LoadingBar :active="refreshing" />
 
@@ -595,7 +598,7 @@ async function submitTask() {
         :sub="isEn
           ? 'Create a task to continuously rotate public IPv4/IPv6/Reserved IPs until one matches your target CIDR ranges.'
           : '创建任务后，系统将按设定间隔自动轮换公网 IP，命中目标 CIDR 网段后停止并可选同步 Cloudflare DNS。'"
-        :action-label="state.accounts.length > 0 ? (isEn ? 'New Rotate Task' : '新建换 IP 任务') : undefined"
+        :action-label="validAccounts.length > 0 ? (isEn ? 'New Rotate Task' : '新建换 IP 任务') : undefined"
         @action="openCreateDrawer"
       />
 

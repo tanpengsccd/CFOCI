@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /**
  * 资源：按账号盘点。
  *
@@ -33,7 +34,7 @@ const { state, accountById, openDrawer, ask, toast, toastError } = useStore()
 /* ---------- 账号与区域 ---------- */
 
 const ACCOUNT_KEY = 'oci.resources.account'
-const usableAccounts = computed(() => state.accounts.filter(a => a.status !== 'disabled'))
+const usableAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
 
 function rememberedAccount(): string {
   try {
@@ -98,6 +99,12 @@ async function load(refresh = false, clear = false) {
   }
 }
 
+watch(usableAccounts, accounts => {
+  if (!accounts.some(a => a.id === accountId.value)) {
+    data.value = null
+    accountId.value = accounts[0]?.id ?? ''
+  }
+})
 watch(accountId, id => {
   try { localStorage.setItem(ACCOUNT_KEY, id) } catch { /* 偏好丢了就丢了 */ }
   region.value = ''
@@ -332,9 +339,11 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
         <SelectMenu v-model="accountId" :groups="accountGroups" :placeholder="t.resources.pickAccount"
                     :aria-label="t.resources.account" :min-width="200" />
         <SelectMenu v-model="region" :groups="regionGroups" :aria-label="t.resources.region" :min-width="180" />
+        <AccountGuard>
         <button class="btn" :disabled="loading || !accountId" @click="load(true)">
           <span v-if="loading" class="btn-spin" aria-hidden="true" />{{ loading ? t.resources.loadingShort : t.common.refresh }}
         </button>
+        </AccountGuard>
       </div>
     </header>
     <LoadingBar :active="loading && !!data" />

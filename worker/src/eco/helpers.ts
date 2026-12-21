@@ -10,7 +10,6 @@ import {
   checkPermissions as ociCheckPermissions,
   getTenancy,
   getUser,
-  listLimitValues,
   listNetworkLoadBalancers,
   listPrivateIps,
   listRegionSubscriptions,
@@ -27,7 +26,7 @@ import {
   deleteNetworkLoadBalancer,
   createNetworkLoadBalancer,
   getVnic,
-  getResourceAvailability,
+  getScopedQuota,
   LIMIT_ARM_CORES,
   LIMIT_ARM_MEMORY,
   LIMIT_E2_MICRO_VMS,
@@ -663,12 +662,7 @@ export async function defaultQuotaForAccount(
   const items = await Promise.all(
     specs.map(async (s) => {
       try {
-        const [vals, avail] = await Promise.all([
-          listLimitValues(client, region, compartmentId, s.service, s.name),
-          getResourceAvailability(client, region, compartmentId, s.service, s.name),
-        ]);
-        const limit = vals[0]?.value ?? avail.effectiveQuotaValue ?? 0;
-        const used = avail.used ?? 0;
+        const { used, limit } = await getScopedQuota(client, region, compartmentId, s.service, s.name);
         return {
           key: s.key,
           name: s.name,

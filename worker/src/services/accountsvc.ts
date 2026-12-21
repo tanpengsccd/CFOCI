@@ -102,6 +102,7 @@ export interface AccountDTO {
   enabled: boolean;
   status: 'unchecked' | 'ok' | 'error';
   statusMessage: string;
+  accountMayBeInvalid?: boolean;
   lastCheckedAt: string | null;
   paymentModel?: string;
   subscriptionState?: string;
@@ -138,6 +139,7 @@ export interface CheckResultDTO {
   errorCode?: string;
   errorText?: string;
   advice?: string;
+  accountMayBeInvalid?: boolean;
   accountFatal: boolean;
 }
 
@@ -219,7 +221,8 @@ export function rowToAccountDto(row: AccountRow): AccountDTO {
     compartmentOcid: row.compartment_ocid,
     enabled: row.enabled !== 0,
     status: row.status,
-    statusMessage: row.status_message,
+    statusMessage: row.status_message.replace(/^iam_auth_failed: /, ''),
+    accountMayBeInvalid: row.status_message.startsWith('iam_auth_failed: '),
     lastCheckedAt: unixToIsoOrNull(row.last_checked_at),
     paymentModel: row.payment_model || undefined,
     subscriptionState: row.subscription_state || undefined,
@@ -427,7 +430,9 @@ export async function runCredentialCheck(
       steps,
       errorCode: ociErr?.code || 'auth_failed',
       errorText: detail,
-      advice: ociErr?.advice,
+      ...(ociErr?.status === 401 || ociErr?.errorClass === 'AuthFailed'
+        ? { accountMayBeInvalid: true, advice: '账号可能已失效。私钥与指纹一致，但 OCI 拒绝认证。请核查账号或用户是否停用、API 密钥是否已删除。' }
+        : { advice: ociErr?.advice }),
       accountFatal: ociErr?.accountFatal ?? true,
     };
   }
@@ -523,7 +528,7 @@ export async function saveAccountCheckResult(
     )
     .bind(
       result.ok ? 'ok' : 'error',
-      result.ok ? '' : (result.errorText ?? '认证检查失败'),
+      result.ok ? '' : (result.accountMayBeInvalid ? 'iam_auth_failed: ' : '') + (result.errorText ?? '认证检查失败'),
       now,
       (result.regions ?? []).join(','),
       (result.regions ?? []).join(','),

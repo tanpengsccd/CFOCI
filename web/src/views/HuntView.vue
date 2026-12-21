@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NotificationStatus from '@/components/cfsmx/NotificationStatus.vue'
 /**
  * 容量守候（抢机）。
  *
@@ -194,7 +195,7 @@ function openInstance(id: string) {
         </button>
         <template v-if="activeQueue === 'hunt'">
           <LockedControlGuard
-            :locked="state.accounts.length === 0"
+            :locked="!state.accounts.some(a => a.status === 'ok')"
             :block="false"
             :visible-reason="false"
             :reason="isEn ? 'Add at least one OCI account first to create batch hunt tasks.' : '请先接入至少一个 OCI 账号后再创建批量抢机任务。'"
@@ -212,7 +213,7 @@ function openInstance(id: string) {
         </template>
         <LockedControlGuard
           v-else
-          :locked="state.accounts.length === 0"
+          :locked="!state.accounts.some(a => a.status === 'ok')"
           :block="false"
           :visible-reason="false"
           :reason="isEn ? 'Add at least one OCI account first to schedule resize tasks.' : '请先接入至少一个 OCI 账号后再新建定时升配任务。'"
@@ -229,6 +230,7 @@ function openInstance(id: string) {
         </LockedControlGuard>
       </div>
     </header>
+    <NotificationStatus :event="activeQueue === 'hunt' ? 'hunt.succeeded' : 'resize.succeeded'" />
     <LoadingBar :active="refreshing" />
 
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">

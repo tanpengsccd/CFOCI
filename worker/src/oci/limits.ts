@@ -1,3 +1,5 @@
+import { listAvailabilityDomains } from './identity';
+import { isOciApiError } from './errors';
 import type { OciClient } from './client';
 import { OCI_SERVICES } from './endpoints';
 
@@ -119,8 +121,43 @@ export async function getResourceAvailability(
     region,
     query: {
       compartmentId: compartmentId || client.tenancyOcid,
-      availabilityDomain,
+      ...(availabilityDomain ? { availabilityDomain } : {}),
     },
   });
   return resp.data;
+}
+
+// 每次区域盘点独立发现作用域，禁止跨区域复用 AD 名称。
+export async function getScopedQuota(client: OciClient, region: string, compartment: string,
+  service: string, name: string) {
+  async function read() {
+    const values = (await listLimitValues(client, region, compartment, service, name))
+      .filter(row => row.name === name);
+    const scope = values[0]?.scopeType;
+    if (!scope || !['AD', 'GLOBAL', 'REGION'].includes(scope) || values.some(v => v.scopeType !== scope)) {
+      throw new Error('OCI 未返回一致的限额作用域');
+    }
+    const domains = scope === 'AD'
+      ? [...new Set((await listAvailabilityDomains(client, region, client.tenancyOcid))
+        .map(ad => ad.name?.trim()).filter(Boolean))]
+      : [undefined];
+    if (!domains.length) throw new Error('OCI 未返回可用域');
+    const parts = await Promise.all(domains.map(async domain => {
+      const av = await getResourceAvailability(client, region, compartment, service, name, domain);
+      const used = av.used ?? av.fractionalUsage;
+      const available = av.available ?? av.fractionalAvailability;
+      const limit = av.effectiveQuotaValue ?? (used != null && available != null
+        ? used + available : values.find(v => !domain || v.availabilityDomain === domain)?.value);
+      if (used == null || limit == null) throw new Error('OCI 未返回完整用量');
+      return { used, limit };
+    }));
+    return parts.reduce((a, b) => ({ used: a.used + b.used, limit: a.limit + b.limit }));
+  }
+  try {
+    return await read();
+  } catch (err) {
+    if (!isOciApiError(err) || err.status !== 400 || err.code !== 'InvalidParameter' ||
+        !/availabilityDomain/i.test(err.message)) throw err;
+    return read();
+  }
 }

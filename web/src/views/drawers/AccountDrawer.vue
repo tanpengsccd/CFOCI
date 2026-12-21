@@ -21,6 +21,8 @@ import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
+import { pemIssue } from '@/lib/accountInput'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import PermissionReport from '@/components/PermissionReport.vue'
 
@@ -44,11 +46,11 @@ async function recheck() {
   try {
     const result = await accountsApi.check(props.id)
     checkSteps.value = result.steps
-    checkAdvice.value = result.advice ?? ''
+    checkAdvice.value = result.accountMayBeInvalid ? t.ui.invalidAccount : result.advice ?? ''
     await loadAccounts()
     toast({
       tone: result.ok ? 'success' : 'danger',
-      title: result.ok ? t.acctDrawer.checkOk(account.value?.alias ?? '') : t.acctDrawer.checkFailed,
+      title: result.ok ? t.acctDrawer.checkOk(account.value?.alias ?? '') : result.accountMayBeInvalid ? t.ui.invalidAccount : t.acctDrawer.checkFailed,
       body: result.ok
         ? t.acctDrawer.subscribed(result.regions?.length ?? 0)
         : [result.errorCode, result.errorText].filter(Boolean).join(' · ')
@@ -66,7 +68,7 @@ const rotateFingerprint = ref('')
 const rotateKey = ref('')
 const rotating = ref(false)
 const canRotate = computed(() =>
-  rotateFingerprint.value.trim().length > 0 && rotateKey.value.trim().length > 20)
+  rotateFingerprint.value.trim().length > 0 && !pemIssue(rotateKey.value))
 
 /**
  * 指纹与私钥一起提交：后端会核对两者是否匹配，不匹配直接拒绝写入，
@@ -108,7 +110,7 @@ const permissionChecks = computed<CheckItem[]>(() => {
   if (items.length === 0) {
     items.push({ tone: 'info', text: t.acctDrawer.clickRecheck })
   }
-  if (checkAdvice.value) items.push({ tone: 'warn', text: checkAdvice.value })
+  if (checkAdvice.value) items.unshift({ tone: 'warn', text: checkAdvice.value })
   return items
 })
 
@@ -405,7 +407,7 @@ function askDelete() {
         </SectionCard>
         <SectionCard v-if="account.status === 'error'" :title="t.acctDrawer.diagnosis" :note="t.acctDrawer.diagnosisNote">
           <CheckList :items="[
-            { tone: 'fail', text: account.statusMessage || t.acctDrawer.checkFailed },
+            { tone: 'fail', text: account.accountMayBeInvalid ? t.ui.invalidAccount : account.statusMessage || t.acctDrawer.checkFailed },
             ...(checkAdvice ? [{ tone: 'info' as const, text: checkAdvice }] : [])
           ]" />
           <CodeBlock v-if="account.statusMessage" copyable :code="account.statusMessage" />
@@ -595,9 +597,11 @@ Allow group 'OCI Core' to read all-resources in tenancy`" />
             </div>
             <CredentialField v-model="rotateKey" :fingerprint="rotateFingerprint" />
             <div>
-              <button class="btn btn--sm btn--primary" :disabled="!canRotate || rotating" @click="rotateKeyNow()">
+              <LockedControlGuard :locked="!canRotate" :reason="t.acctDrawer.rotateHint">
+              <button class="btn btn--sm btn--primary" :disabled="rotating" @click="rotateKeyNow()">
                 {{ rotating ? t.acctDrawer.rotating : t.acctDrawer.rotate }}
               </button>
+              </LockedControlGuard>
             </div>
           </div>
         </SectionCard>

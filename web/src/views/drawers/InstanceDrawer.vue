@@ -70,7 +70,7 @@ function askTerminate() {
       <template #badge>
         <StateBadge :state="inst.state" :settled="!!inst.settledAt" />
       </template>
-      <template #actions>
+      <template v-if="!locked" #actions>
         <button v-if="inst.state === 'STOPPED'" class="btn btn--sm"
                 style="border-color: var(--success); color: var(--success)"
                 :disabled="locked" @click="start(inst.id)">{{ t.instDrawer.start }}</button>
@@ -98,6 +98,9 @@ function askTerminate() {
     <DrawerTabs :tabs="TABS" :labels="t.instDrawer.tabs" v-model:active="active" />
 
     <DrawerBody>
+      <p v-if="locked" class="warn" role="status">
+        {{ inst.state }} · {{ isEn ? 'Actions require a verified account and a stable, active instance.' : '操作需要账号认证通过，且实例未终止、状态稳定、无执行中任务。' }}
+      </p>
       <RouterLink v-for="j in runningJobs" :key="j.id" to="/jobs" class="job-banner" @click="closeDrawer()">
         <span class="job-banner__spin" />
         <span class="job-banner__text">{{ j.status === 'queued' ? t.instDrawer.queued : t.instDrawer.running }}: {{ j.title }}</span>
@@ -114,6 +117,7 @@ function askTerminate() {
       <Transition name="swap" mode="out-in">
         <div :key="active">
           <InstanceOverviewTab v-if="active === 'overview'" :ctx="ctx" @navigate-tab="tab => active = tab" />
+          <template v-else-if="locked && ['network', 'storage', 'console'].includes(active)" />
           <InstanceNetworkTab v-else-if="active === 'network'" :ctx="ctx" />
           <InstanceStorageRescueTab v-else-if="active === 'storage'" :ctx="ctx" />
           <InstanceMetricsTab v-else-if="active === 'metrics'" :ctx="ctx" />

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-/** §4.3.1 添加账号抽屉（520）：整段粘贴 OCI config 自动解析 + 逐项校验 */
-import { t } from '@/i18n'
-import { computed, reactive, ref } from 'vue'
+/** §4.3.1 添加账号弹窗：整段粘贴 OCI config 自动解析 + 逐项校验 */
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import { locale, t } from '@/i18n'
+import { computed, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { accounts as accountsApi, errorText, type CheckStepDTO, type PermReportDTO } from '@/api'
 import type { AccountColorIndex, CheckItem } from '@/types'
-import AppDrawer from '@/components/AppDrawer.vue'
-import DrawerBody from '@/components/DrawerBody.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
+import { isOciConfig, pemIssue } from '@/lib/accountInput'
 import SectionCard from '@/components/SectionCard.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import CheckList from '@/components/CheckList.vue'
@@ -40,6 +41,13 @@ const testAdvice = ref('')
 const permReport = ref<PermReportDTO | null>(null)
 const permLoading = ref(false)
 const permError = ref('')
+let revision = 0
+watch(draftBody, () => {
+  revision++
+  steps.value = []
+  testError.value = testAdvice.value = permError.value = ''
+  permReport.value = null
+}, { flush: 'sync' })
 
 function draftBody() {
   return {
@@ -53,12 +61,14 @@ function draftBody() {
 
 /** 连接测试通过后接着查权限：凭据都不通时查权限没有意义。 */
 async function runPermCheck() {
+  const version = revision
   permLoading.value = true
   permError.value = ''
   try {
-    permReport.value = (await accountsApi.checkDraftPermissions(draftBody())).report
+    const result = await accountsApi.checkDraftPermissions(draftBody())
+    if (version === revision) permReport.value = result.report
   } catch (err) {
-    permError.value = errorText(err)
+    if (version === revision) permError.value = errorText(err)
   } finally {
     permLoading.value = false
   }
@@ -71,6 +81,27 @@ async function runPermCheck() {
  * 缺少 [DEFAULT] 头、多 profile 等一堆边角情况，两边各写一遍
  * 只会让它们慢慢跑偏。
  */
+const credential = ref<InstanceType<typeof CredentialField>>()
+async function importConfig(file: File) {
+  try {
+    if (file.size <= 65536) {
+      const text = await file.text()
+      if (isOciConfig(text)) {
+        form.paste = text
+        await parseConfig()
+        return
+      }
+    }
+    await credential.value?.importFile(file)
+  } catch { toast({ tone: 'danger', title: t.ui.pemReadError }) }
+}
+function pasteConfig(event: ClipboardEvent) {
+  const text = event.clipboardData?.getData('text/plain')
+  if (!text || !isOciConfig(text)) return
+  event.preventDefault()
+  form.paste = text
+  void parseConfig()
+}
 async function parseConfig() {
   try {
     const { profiles } = await accountsApi.parseConfig(form.paste)
@@ -112,11 +143,11 @@ const codeTaken = computed(() =>
 )
 
 const canTest = computed(() =>
-  !!form.tenancy && !!form.user && !!form.fingerprint && form.key.trim().length > 20
+  !!form.tenancy.trim() && !!form.user.trim() && !!form.fingerprint.trim() && !!form.region.trim() && !pemIssue(form.key)
 )
 
 const canSave = computed(() =>
-  canTest.value && !!form.alias.trim() &&
+  canTest.value && !testing.value && !!form.alias.trim() &&
   form.code.length >= 2 && form.code.length <= 4 && !codeTaken.value
 )
 
@@ -137,12 +168,14 @@ const checks = computed<CheckItem[]>(() => {
     items.push({ tone: 'fail', text: testError.value })
   }
   if (testAdvice.value) {
-    items.push({ tone: 'warn', text: testAdvice.value })
+    items.unshift({ tone: 'warn', text: testAdvice.value })
   }
   return items
 })
 
 async function runTest() {
+  if (!canTest.value || testing.value) return
+  const version = revision
   testing.value = true
   steps.value = []
   testError.value = ''
@@ -153,18 +186,19 @@ async function runTest() {
   let passed = false
   try {
     const result = await accountsApi.checkDraft(draftBody())
+    if (version !== revision) return
     passed = result.ok
     steps.value = result.steps
     if (!result.ok) {
       testError.value = [result.errorCode, result.errorText].filter(Boolean).join(' · ')
-      testAdvice.value = result.advice ?? ''
+      testAdvice.value = result.accountMayBeInvalid ? t.ui.invalidAccount : result.advice ?? ''
     } else if (result.advice) {
       testAdvice.value = result.advice
     }
     // 校验顺带把区域订阅带回来了，用主区域补全默认区域。
     if (result.ok && result.homeRegion && !form.region) form.region = result.homeRegion
   } catch (err) {
-    testError.value = errorText(err)
+    if (version === revision) testError.value = errorText(err)
   } finally {
     testing.value = false
   }
@@ -176,7 +210,7 @@ async function save() {
 
   saving.value = true
   try {
-    const { account } = await accountsApi.create({
+    const { account, check } = await accountsApi.create({
       alias: form.alias.trim(),
       code: form.code.toUpperCase(),
       colorIndex: form.colorIndex,
@@ -190,6 +224,11 @@ async function save() {
     await loadAccounts()
     state.accountFilter.add(account.id)
     closeDrawer()
+    if (check && !check.ok) {
+      toast({ tone: 'danger', title: check.accountMayBeInvalid ? t.ui.invalidAccount : t.acctDrawer.checkFailed,
+        body: check.errorText }, 9000)
+      return
+    }
     toast({
       tone: 'success',
       title: t.addAcctProxy.add.connected(account.alias),
@@ -206,22 +245,16 @@ async function save() {
 </script>
 
 <template>
-  <AppDrawer width="narrow" @close="closeDrawer()">
-    <header class="head">
-      <h2 class="head__title">{{ t.addAcctProxy.add.title }}</h2>
-      <button class="head__close" :aria-label="t.common.close" @click="closeDrawer()">✕</button>
-    </header>
-
-    <DrawerBody>
+  <ModalDialog :title="t.addAcctProxy.add.title" @close="closeDrawer()" @file="importConfig">
       <ApiSetupGuide />
 
       <SectionCard :title="t.addAcctProxy.add.pasteTitle" :note="t.addAcctProxy.add.pasteNote">
         <div class="pad">
-          <textarea v-model="form.paste" class="textarea paste" spellcheck="false"
+          <textarea v-model="form.paste" @paste="pasteConfig" class="textarea paste" spellcheck="false"
                     placeholder="[DEFAULT]&#10;user=ocid1.user.oc1..aaaa…&#10;fingerprint=20:3b:97:13:…&#10;tenancy=ocid1.tenancy.oc1..aaaa…&#10;region=ap-tokyo-1&#10;key_file=/path/to/key.pem" />
           <div class="row">
-            <button class="btn btn--sm" style="border-color: var(--accent); color: var(--accent)"
-                    :disabled="!form.paste.trim()" @click="parseConfig()">{{ t.addAcctProxy.add.parseFill }}</button>
+            <button v-if="form.paste.trim()" class="btn btn--sm" style="border-color: var(--accent); color: var(--accent)"
+                    @click="parseConfig()">{{ t.addAcctProxy.add.parseFill }}</button>
           </div>
         </div>
       </SectionCard>
@@ -241,7 +274,7 @@ async function save() {
             <input v-model="(form as any)[fld.key]" class="input mono"
                    :class="{ 'is-ok': form.parsed && (form as any)[fld.key] }" :placeholder="fld.ph" />
           </div>
-          <CredentialField v-model="form.key" :fingerprint="form.fingerprint" />
+          <CredentialField ref="credential" v-model="form.key" :fingerprint="form.fingerprint" />
         </div>
       </SectionCard>
 
@@ -284,10 +317,13 @@ async function save() {
 
       <SectionCard :title="t.addAcctProxy.add.testTitle" :note="t.addAcctProxy.add.testNote">
         <template #action>
+          <LockedControlGuard :block="false" :locked="!canTest"
+            :reason="locale === 'en' ? 'Complete credentials and region first.' : '请先填写完整凭据与区域。'">
           <button class="btn btn--sm" style="border-color: var(--accent); color: var(--accent)"
-                  :disabled="testing || !canTest" @click="runTest()">
+                  :disabled="testing" @click="runTest()">
             {{ testing ? t.addAcctProxy.add.checking : steps.length ? t.addAcctProxy.add.retest : t.addAcctProxy.add.test }}
           </button>
+          </LockedControlGuard>
         </template>
         <CheckList :items="checks" />
       </SectionCard>
@@ -301,22 +337,22 @@ async function save() {
         <CheckList v-if="permError" :items="[{ tone: 'fail', text: `${t.perm.failed} · ${permError}` }]" />
         <PermissionReport v-else :report="permReport" :loading="permLoading" :empty-text="t.perm.draftWait" />
       </SectionCard>
-    </DrawerBody>
-
+    <template #footer>
     <footer class="foot">
       <span class="t-2xs dim-3">{{ t.addAcctProxy.add.keyNote }}</span>
       <button class="btn" @click="closeDrawer()">{{ t.common.cancel }}</button>
-      <button class="btn btn--primary" :disabled="!canSave || saving" @click="save()">
+      <LockedControlGuard :block="false" :visible-reason="false" :locked="!canSave"
+        :reason="locale === 'en' ? 'Enter credentials, alias and a unique code.' : '请补齐凭据、别名和唯一短代号。'">
+      <button class="btn btn--primary" :disabled="saving" @click="save()">
         {{ saving ? t.common.saving : t.addAcctProxy.add.saveAccount }}
       </button>
+      </LockedControlGuard>
     </footer>
-  </AppDrawer>
+  </template>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.head { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 18px 20px; border-bottom: 1px solid var(--border-subtle); }
-.head__title { margin: 0; flex: 1 1 auto; font-size: 20px; line-height: 28px; font-weight: 600; }
-.head__close { border: 0; background: none; color: var(--text-secondary); cursor: pointer; font-size: 14px; }
 .pad { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .paste { height: 108px; }
 .row { display: flex; gap: 8px; }
@@ -340,16 +376,12 @@ async function save() {
 .foot > span { flex: 1 1 auto; }
 
 @media (max-width: 767px) {
-  .head { padding: 14px 14px 14px 16px; }
-  .head__title { font-size: 17px; line-height: 24px; }
-  .head__close {
-    width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;
-    border-radius: var(--radius-md); font-size: 15px;
-  }
+
   .pad { padding: 14px; }
   .row { flex-wrap: wrap; }
   .identity { grid-template-columns: 1fr; }
   .swatches { flex-wrap: wrap; }
+  .swatch { width: 44px; height: 44px; }
   .foot {
     padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
     flex-wrap: wrap; justify-content: flex-end;

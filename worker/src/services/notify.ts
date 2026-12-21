@@ -10,6 +10,11 @@ export const NOTIFY_EVENTS = {
   huntSucceeded: 'hunt.succeeded',
   huntStopped: 'hunt.stopped',
   capacityChanged: 'capacity.changed',
+  quotaExceeded: 'quota.exceeded',
+  rotateSucceeded: 'ip_rotate.succeeded',
+  rotateFailed: 'ip_rotate.failed',
+  resizeSucceeded: 'resize.succeeded',
+  resizeFailed: 'resize.failed',
 } as const;
 
 export const SECRET_CHANNEL_FIELDS = new Set(['token', 'password', 'secret', 'webhook', 'url', 'deviceKey']);
@@ -130,6 +135,11 @@ export function getNotifyEventDefs() {
     { key: NOTIFY_EVENTS.dangerOperation, label: '危险操作已执行', description: '终止实例、自动救砖等高危操作完成时触发' },
     { key: NOTIFY_EVENTS.huntSucceeded, label: '守候抢机成功', description: '容量守候成功创建目标实例时触发' },
     { key: NOTIFY_EVENTS.huntStopped, label: '守候抢机停止', description: '守候任务到期、达上限或触发配额错误停止时触发' },
+    { key: NOTIFY_EVENTS.rotateSucceeded, label: '换 IP 成功', description: '公网 IP 命中目标网段' },
+    { key: NOTIFY_EVENTS.rotateFailed, label: '换 IP 失败', description: '已达尝试上限，任务停止' },
+    { key: NOTIFY_EVENTS.resizeSucceeded, label: '升配完成', description: '升配达到目标次数' },
+    { key: NOTIFY_EVENTS.resizeFailed, label: '升配失败', description: '升配发生不可重试错误' },
+    { key: NOTIFY_EVENTS.quotaExceeded, label: '额度告警', description: '抢机因 OCI 配额不足停止' },
     { key: NOTIFY_EVENTS.capacityChanged, label: '容量状态变化', description: '容量监控项从无货变为有货（或反之）时触发' },
   ];
 }
@@ -276,8 +286,8 @@ export async function updateChannel(
       if (SECRET_CHANNEL_FIELDS.has(k) && isMaskedValue(v)) continue;
       nextConfig[k] = v;
     }
-    validateChannelConfig(existing.kind, nextConfig);
   }
+  if (patch.config || patch.enabled) validateChannelConfig(existing.kind, nextConfig);
 
   const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
   if (!nextName) throw new ApiHttpError(400, 'invalid_config', '渠道名称不能为空');

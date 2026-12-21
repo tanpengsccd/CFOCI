@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import { accountStatusText } from '@/lib/adapt'
 import { t } from '@/i18n'
 import { acctColor } from '@/lib/format'
 import { shortAd } from '@/lib/adapt'
@@ -13,17 +15,17 @@ defineProps<{ d: LaunchDraft }>()
 <template>
   <SectionCard v-if="d.step.value === 0" :title="t.createInst.pickAccount" :note="t.createInst.pickAccountNote">
     <EmptyState v-if="d.state.accounts.length === 0" :title="t.createInst.noAccounts" />
-    <button v-for="a in d.state.accounts" :key="a.id" class="opt"
+    <LockedControlGuard v-for="a in d.state.accounts" :key="a.id" :locked="a.status !== 'ok'"
+      :reason="accountStatusText(a)" :visible-reason="false">
+    <button class="opt"
             :class="{ 'is-picked': d.form.accountId === a.id }"
-            :disabled="a.status === 'error' || a.status === 'disabled'"
             @click="d.form.accountId = a.id">
       <span class="opt__radio" />
       <span class="mono opt__code" :style="{ color: acctColor(a.colorIndex) }">{{ a.code }}</span>
       <span class="opt__text">
         <span class="opt__title">{{ a.alias }}</span>
         <span class="opt__sub">
-          {{ a.status === 'error' ? t.createInst.credInvalid
-            : a.status === 'disabled' ? t.createInst.disabled
+          {{ a.status !== 'ok' ? accountStatusText(a)
             : a.quota.ocpuLimit
               ? t.createInst.remaining(a.quota.ocpuLimit - a.quota.ocpuUsed, a.quota.memLimit - a.quota.memUsed)
               : t.createInst.quotaUnknown }}
@@ -31,6 +33,7 @@ defineProps<{ d: LaunchDraft }>()
       </span>
       <span class="mono opt__tag">{{ t.createInst.nRegions(a.regions.length) }}</span>
     </button>
+    </LockedControlGuard>
   </SectionCard>
 
   <div v-else class="step-stack">

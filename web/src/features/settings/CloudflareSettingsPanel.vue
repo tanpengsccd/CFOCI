@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { cloudflare, errorText, type CloudflareStatusDTO, type CloudflareZoneDTO } from '@/api'
 import { fmtDateTime, locale } from '@/i18n'
 import { useStore } from '@/store'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
-import { evaluateCloudflareGuards } from '@/lib/wave2'
+import { CF_SCOPES, evaluateCloudflareGuards } from '@/lib/wave2'
 import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
-import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 
@@ -95,6 +95,7 @@ async function runPermissionCheck() {
   try {
     const draftToken = tokenInput.value.trim()
     const res = await cloudflare.check(draftToken || undefined)
+    if (draftToken !== tokenInput.value.trim()) return
     const g = evaluateCloudflareGuards(res, locale.value)
     if (draftToken) {
       draftStatus.value = res
@@ -201,24 +202,15 @@ async function clearCredentials() {
   }
 }
 
-const permissionGuide = computed(() => [
-  {
-    perm: 'Account · API Tokens · Read (User Token Verify)',
-    desc: isEn.value ? 'Verifies token validity without side effects.' : '无副作用校验主 Token 是否有效及未过期。'
-  },
-  {
-    perm: 'Zone · Zone · Read',
-    desc: isEn.value ? 'Lists accessible domains/zones for dropdown selection and Zone matching.' : '读取账号下的域名 Zone 列表与默认区域匹配。'
-  },
-  {
-    perm: 'Zone · DNS · Read',
-    desc: isEn.value ? 'Queries existing A / AAAA / CNAME / TXT records before syncing.' : '读取现有 DNS 解析记录以便列表查看与冲突核对。'
-  },
-  {
-    perm: 'Zone · DNS · Edit',
-    desc: isEn.value ? 'Creates, updates, deletes records and runs automatic DDNS sync after IP rotation.' : '新建/编辑/删除解析记录，以及按 CIDR 换 IP 后自动同步 A/AAAA 记录。'
+watch(tokenInput, () => { draftStatus.value = null })
+async function copyScopes() {
+  try {
+    await navigator.clipboard.writeText(CF_SCOPES.map(row => row.label).join('\n'))
+    toast({ tone: 'success', title: isEn.value ? 'Copied' : '权限清单已复制' })
+  } catch (err) {
+    toastError(isEn.value ? 'Copy failed' : '复制失败', err)
   }
-])
+}
 
 onMounted(() => { void loadStatus() })
 </script>
@@ -280,35 +272,31 @@ onMounted(() => { void loadStatus() })
           {{ loadError }}
         </p>
 
-        <!-- 缺失权限直达补权条 -->
-        <div
-          v-if="!guard.canManageDns"
-          class="flex flex-col gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-xs leading-5 text-amber-950 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="font-semibold">
-              {{ guard.configured
-                ? (isDraftPreview
-                  ? (isEn ? 'Draft token failed or lacks Cloudflare permissions' : '草稿 Token 体检未通过或缺少必要权限')
-                  : (isEn ? 'Missing Cloudflare permissions detected' : '检测到 Cloudflare 主凭据缺少必要权限'))
-                : (isEn ? 'Cloudflare primary token is not configured yet' : '尚未配置 Cloudflare 主凭据') }}
+        <details class="rounded-xl border border-border p-3 text-xs leading-5" :open="!guard.canManageDns">
+          <summary class="cursor-pointer font-semibold">{{ isEn ? 'Create or repair a DNS token' : '申请 Token 或补齐权限' }}</summary>
+          <div class="mt-3 space-y-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <strong>{{ isEn ? '1. Review permissions' : '1. 核对最小权限' }}</strong>
+              <button class="btn btn--sm" @click="copyScopes">{{ isEn ? 'Copy list' : '复制权限清单' }}</button>
             </div>
-            <p class="m-0 opacity-90 break-words">
-              {{ guard.missingLabels.length
-                ? (isEn ? `Missing / Failed: ${guard.missingLabels.join(', ')}` : `缺失或异常项：${guard.missingLabels.join('、')}`)
-                : guard.dnsLockReason }}
-            </p>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <div v-for="row in CF_SCOPES" :key="row.key" class="rounded-lg border border-border bg-muted/40 p-3">
+                <code>{{ row.label }}</code>
+                <span v-if="guard.configured && row.checks.some(k => guard.missing.includes(k))"
+                      class="block font-medium text-amber-800 dark:text-amber-300">{{ isEn ? 'Missing permission' : '需补权' }}</span>
+              </div>
+            </div>
+            <div>
+              <a :href="guard.createTokenUrl" target="_blank" rel="noopener noreferrer" data-token-wizard
+                 class="inline-flex min-h-11 items-center font-semibold text-primary hover:underline">
+                {{ isEn ? '2. Create Token in Cloudflare ↗' : '2. 前往 Cloudflare 创建 Token ↗' }}
+              </a>
+              <p class="m-0 text-muted-foreground">{{ isEn ? 'Restrict Zone Resources to the domains you manage.' : '在 Zone Resources 中仅选择需要管理的域名。' }}</p>
+            </div>
+            <strong>{{ isEn ? '3. Paste the token below, test the draft and verify your password to save.' : '3. 在下方粘贴 Token，先直测草稿，再验密保存。' }}</strong>
+            <p v-if="guard.configured && !guard.canManageDns" role="alert" class="break-words text-amber-800 dark:text-amber-300">{{ guard.dnsLockReason }}</p>
           </div>
-          <a
-            :href="guard.createTokenUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn--sm h-auto min-h-8 w-full justify-center py-1.5 text-center whitespace-normal sm:w-auto sm:shrink-0"
-          >
-            <Icon icon="tabler:external-link" width="14" height="14" class="shrink-0" />
-            <span>{{ isEn ? 'Create Scoped Token ↗' : '一键前往 Cloudflare 生成最小权限 Token' }}</span>
-          </a>
-        </div>
+        </details>
 
         <!-- 主凭据表单（单列 <= 36rem） -->
         <div class="max-w-[36rem] space-y-3.5">
@@ -362,6 +350,7 @@ onMounted(() => { void loadStatus() })
             >
           </div>
 
+          <LockedControlGuard :locked="!tokenInput.trim() && !status?.configured" :reason="isEn ? 'Enter a Token first' : '请先填写 Token'">
           <div class="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
@@ -379,7 +368,7 @@ onMounted(() => { void loadStatus() })
             <button
               type="button"
               class="btn btn--sm btn--primary"
-              :disabled="saving || clearing || (!tokenInput.trim() && !status?.configured)"
+              :disabled="saving || clearing || checking"
               @click="saveConfig"
             >
               <span v-if="saving" class="btn-spin" aria-hidden="true" />
@@ -408,48 +397,11 @@ onMounted(() => { void loadStatus() })
               <span>{{ isEn ? 'Open Cloudflare DNS ↗' : '前往 Cloudflare DNS 管理 ↗' }}</span>
             </button>
           </div>
+          </LockedControlGuard>
         </div>
       </div>
     </SectionCard>
 
-    <!-- 低频最小权限清单说明：默认折叠 -->
-    <CollapsibleSection
-      id="cf-permission-checklist"
-      :title="isEn ? 'Minimal Cloudflare Token Permission Checklist' : 'Cloudflare 最小权限清单与申请指引'"
-      :subtitle="isEn ? 'Required read/write scopes and custom token creation steps' : '低频指引默认折叠：展开查看四项精确权限范围与创建步骤'"
-      icon="tabler:list-check"
-      :badge="guard.canManageDns ? (isEn ? 'Ready' : '全部就绪') : (isEn ? 'Action needed' : '待补权')"
-      :tone="guard.canManageDns ? 'on' : 'warning'"
-      :default-open="false"
-    >
-      <div class="space-y-3 text-xs leading-5">
-        <div class="space-y-2">
-          <div
-            v-for="row in permissionGuide"
-            :key="row.perm"
-            class="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2"
-          >
-            <code class="mono font-semibold text-foreground">{{ row.perm }}</code>
-            <span class="text-muted-foreground">{{ row.desc }}</span>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span class="text-muted-foreground">
-            {{ isEn
-              ? 'Tip: Restrict Zone Resources to Specific zones if you only want CF-OCI to manage dedicated domains.'
-              : '建议在 Cloudflare 控制台将 Zone Resources 限定到需要托管的具体域名，遵守最小权限原则。' }}
-          </span>
-          <a
-            :href="guard.createTokenUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="font-semibold text-primary hover:underline"
-          >
-            {{ isEn ? 'Open Cloudflare API Tokens ↗' : '打开 Cloudflare API Tokens 控制台 ↗' }}
-          </a>
-        </div>
-      </div>
-    </CollapsibleSection>
   </div>
 </template>
 

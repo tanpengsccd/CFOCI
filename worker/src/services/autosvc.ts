@@ -709,6 +709,14 @@ async function executeIpRotateTick(
     .bind(nextState, JSON.stringify(spec), attempts, lastIp, lastMessage, lastError, nextRunAt, now, task.id)
     .run();
 
+  if (nextState === 'succeeded' || nextState === 'failed') {
+    const ok = nextState === 'succeeded';
+    await dispatchNotification(env.DB, {
+      event: ok ? NOTIFY_EVENTS.rotateSucceeded : NOTIFY_EVENTS.rotateFailed,
+      title: '换 IP' + (ok ? '成功' : '失败') + ' · ' + (task.instance_name || task.instance_id),
+      body: ok ? lastMessage : '任务已停止，请在控制台查看详情。',
+    });
+  }
   return (await getAutomationTaskRow(env.DB, task.id))!;
 }
 
@@ -764,11 +772,6 @@ async function executeResizeTick(
       nextState = 'succeeded';
       nextRunAt = 0;
       lastMessage = `升配成功（${spec.completedCount}/${targetCount}）：${updated.shape} ${updated.shapeConfig?.ocpus ?? spec.targetOcpus}C/${updated.shapeConfig?.memoryInGBs ?? spec.targetMemoryGb}G`;
-      await dispatchNotification(env.DB, {
-        event: NOTIFY_EVENTS.instanceCreated,
-        title: `定时升配任务完成：${task.instance_name || task.instance_id}`,
-        body: lastMessage,
-      });
     } else {
       lastMessage = `已完成第 ${spec.completedCount}/${targetCount} 次升配，继续等待下一轮`;
     }
@@ -810,5 +813,13 @@ async function executeResizeTick(
     )
     .run();
 
+  if (nextState === 'succeeded' || nextState === 'failed') {
+    const ok = nextState === 'succeeded';
+    await dispatchNotification(env.DB, {
+      event: ok ? NOTIFY_EVENTS.resizeSucceeded : NOTIFY_EVENTS.resizeFailed,
+      title: '升配' + (ok ? '成功' : '失败') + ' · ' + (task.instance_name || task.instance_id),
+      body: ok ? lastMessage : '任务已停止，请在控制台查看详情。',
+    });
+  }
   return (await getAutomationTaskRow(env.DB, task.id))!;
 }

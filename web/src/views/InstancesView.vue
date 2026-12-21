@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.1 实例列表：跨账号聚合表格 · 筛选 · 分组 · 密度 · 批量条 */
 import { t, intlLocale } from '@/i18n'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
@@ -387,10 +388,12 @@ const bootTone = (i: Instance) =>
       </div>
       <div class="head-actions">
         <span v-if="!state.live" class="offline" :title="t.instancesPage.offlineTitle">{{ t.instancesPage.offline }}</span>
+        <AccountGuard>
         <button class="btn" :disabled="state.syncing" @click="syncNow()">
           <span v-if="state.syncing" class="btn-spin" aria-hidden="true" />{{ state.syncing ? t.instancesPage.syncing : t.instancesPage.sync }}
         </button>
         <button class="btn btn--primary" @click="openDrawer({ kind: 'create-instance' })">{{ t.instancesPage.create }}</button>
+        </AccountGuard>
       </div>
     </header>
     <!-- 同步要去 OCI 逐个区域查，可能几十秒；列表照常可用，只在页头下走一条进度 -->

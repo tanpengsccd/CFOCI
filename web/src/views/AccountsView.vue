@@ -177,7 +177,7 @@ function accountDepChips(a: Account): DepChipItem[] {
                @keydown.enter="openDrawer({ kind: 'account', id: a.id, tab: 'overview' })">
         <span class="acct__bar" />
         <div class="acct__body">
-          <p v-if="a.status === 'error'" class="acct__errbar">{{ t.accountsPage.credInvalid }}</p>
+          <p v-if="a.status === 'error'" class="acct__errbar">{{ a.accountMayBeInvalid ? t.ui.invalidAccount : t.accountsPage.credInvalid }}</p>
 
           <header class="acct__head">
             <span class="acct__lamp" :style="{ '--l': lampTone[a.status] }"

@@ -259,6 +259,11 @@ export async function runHuntTaskOnce(
     )
       .bind(now, task.id)
       .run();
+    await dispatchNotification(env.DB, {
+      event: NOTIFY_EVENTS.huntStopped,
+      title: '抢机任务已停止',
+      body: '已达最大尝试次数上限',
+    });
     return (await getHuntTaskRow(env.DB, task.id))!;
   }
 
@@ -412,6 +417,13 @@ export async function runHuntTaskOnce(
       .bind(nextState, nextAttempts, ad, lastClass, errMsg, now, effectiveNextAt, now, task.id)
       .run();
 
+    if (lastClass === 'QuotaExceeded') {
+      await dispatchNotification(env.DB, {
+        event: NOTIFY_EVENTS.quotaExceeded,
+        title: 'OCI 额度不足',
+        body: '抢机任务因配额不足停止，请检查账号限额。',
+      });
+    }
     if (nextState === 'failed') {
       await dispatchNotification(env.DB, {
         event: NOTIFY_EVENTS.huntStopped,

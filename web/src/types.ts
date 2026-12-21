@@ -47,6 +47,7 @@ export interface Account {
   lastCheckedAt: string | null
   /** 校验失败时后端给的原因 */
   statusMessage: string
+  accountMayBeInvalid?: boolean
   /** 账号性质：试用 / 升级 / 未知 */
   tier: AccountTier
   /**

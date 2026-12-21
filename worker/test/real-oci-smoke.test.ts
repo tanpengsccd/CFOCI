@@ -1,3 +1,4 @@
+import { fetchAccountQuotaItems } from '../src/routes/accounts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,6 +53,15 @@ describe.skipIf(!ENABLED)('Real OCI Read-Only Smoke Test (REAL_OCI_SMOKE=1)', ()
         region: chosen!.region,
         privateKeyPem,
       });
+
+      const quota = await fetchAccountQuotaItems(client, {
+        tenancy_ocid: client.tenancyOcid, compartment_ocid: '',
+      }, 'ap-singapore-1');
+      expect(quota.map(q => q.key)).toEqual(['ocpu', 'memory', 'micro', 'block']);
+      for (const item of quota) {
+        expect(item.known && Number.isFinite(item.used) && Number.isFinite(item.limit), item.key).toBe(true);
+      }
+      console.info('Singapore quota', quota.map(q => q.key + '=' + q.used + '/' + q.limit).join(' '));
 
       // 1. Tenancy (read-only)
       const tenancy = await getTenancy(client);

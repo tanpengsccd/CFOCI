@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import NotificationStatus from '@/components/cfsmx/NotificationStatus.vue'
+import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /**
  * 容量监控。
  *
@@ -72,7 +74,7 @@ onUnmounted(() => window.clearInterval(timer))
 /* ---------- 手动查询 ---------- */
 
 const usableAccounts = computed(() =>
-  state.accounts.filter(a => a.status !== 'error' && a.status !== 'disabled'))
+  state.accounts.filter(a => a.status === 'ok'))
 
 const form = ref({
   accountId: usableAccounts.value[0]?.id ?? '',
@@ -251,6 +253,7 @@ const availableCount = computed(() =>
         </button>
       </div>
     </header>
+    <NotificationStatus event="capacity.changed" />
     <LoadingBar :active="refreshing" />
 
     <p v-if="loadError" class="load-err">{{ loadError }}</p>
@@ -268,6 +271,7 @@ const availableCount = computed(() =>
          再决定要不要把持续监控打开 -->
     <SectionCard :title="t.capNotify.cap.probeTitle" :note="t.capNotify.cap.probeNote">
       <div class="pad">
+        <AccountGuard>
         <div class="probe">
           <SelectMenu v-model="form.accountId" :groups="accountGroups"
                       :placeholder="t.capNotify.cap.pickAccount" :aria-label="t.capNotify.cap.account" :min-width="200" />
@@ -286,6 +290,7 @@ const availableCount = computed(() =>
           <button class="btn btn--primary" :disabled="probing || !form.accountId"
                   @click="probe()">{{ probing ? t.capNotify.cap.probing : t.capNotify.cap.probe }}</button>
         </div>
+        </AccountGuard>
 
         <p v-if="probeError" class="t-xs probe__err">{{ probeError }}</p>
 

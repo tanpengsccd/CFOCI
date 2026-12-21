@@ -31,7 +31,7 @@ const emit = defineEmits<{
 const { state, toast, toastError } = useStore()
 const isEn = computed(() => locale.value === 'en')
 
-const activeAccounts = computed(() => state.accounts.filter(a => a.status !== 'disabled'))
+const activeAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
 
 function buildDefaults() {
   return {

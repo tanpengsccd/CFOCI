@@ -576,6 +576,9 @@ export const insights = {
 /* ---------- 通知与设置 ---------- */
 
 export const notifications = {
+  testDraft: (draft: { kind: string; name: string; config: Record<string, string> }) =>
+    http.post<{ ok: boolean; error?: string }>('/api/notifications/test', draft),
+
   list: () => http.get<{ channels: D.ChannelDTO[]; kinds: D.ChannelKindDTO[] }>('/api/notifications/channels'),
 
   events: () => http.get<{ events: D.NotifyEventDTO[] }>('/api/notifications/events'),

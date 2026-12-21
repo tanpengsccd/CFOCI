@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** §6.6 CredentialField —— 私钥输入：失焦立即打码，无显示/导出入口 */
+import { pemIssue } from '@/lib/accountInput'
 import { t } from '@/i18n'
 import { computed, ref } from 'vue'
 
@@ -11,7 +12,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const fileError = ref('')
 const fileName = ref('')
 
-const filled = computed(() => props.modelValue.trim().length > 20)
+const filled = computed(() => !!props.modelValue.trim())
 const shown = computed(() => (focused.value ? props.modelValue : filled.value ? '•'.repeat(24) : ''))
 
 /**
@@ -26,47 +27,57 @@ async function onFile(event: Event) {
   const file = input.files?.[0]
   // 清掉 value，否则连续选同一个文件不会再触发 change。
   input.value = ''
-  if (!file) return
+  if (file) await importFile(file)
+}
 
-  fileError.value = ''
+const hovering = ref(false)
+function clear() {
+  fileName.value = fileError.value = ''
+  emit('update:modelValue', '')
+}
+function edit(text: string) {
   fileName.value = ''
-
-  // 私钥文件只有几 KB。明显超标的多半是选错了文件。
-  if (file.size > 64 * 1024) {
+  const issue = text.trim() && pemIssue(text)
+  fileError.value = issue ? t.ui[issue] : ''
+  emit('update:modelValue', text)
+}
+async function importFile(file: File) {
+  hovering.value = false
+  if (file.size > 65536) {
+    clear()
     fileError.value = t.ui.pemTooLarge(Math.round(file.size / 1024))
     return
   }
-
-  const text = (await file.text()).trim()
-
-  if (!text.includes('-----BEGIN')) {
-    fileError.value = t.ui.pemNoBlock
-    return
+  try {
+    const text = (await file.text()).trim()
+    const issue = pemIssue(text)
+    if (issue) {
+      clear()
+      fileError.value = t.ui[issue]
+      return
+    }
+    edit(text)
+    fileName.value = file.name
+  } catch {
+    clear()
+    fileError.value = t.ui.pemReadError
   }
-  if (text.includes('PUBLIC KEY')) {
-    fileError.value = t.ui.pemIsPublic
-    return
-  }
-  if (text.includes('ENCRYPTED')) {
-    fileError.value = t.ui.pemEncrypted +
-      'openssl rsa -in oci_api_key.pem -out oci_api_key_plain.pem'
-    return
-  }
-
-  fileName.value = file.name
-  emit('update:modelValue', text)
 }
+defineExpose({ importFile })
 </script>
 
 <template>
-  <div class="field">
+  <div class="field dropzone" :class="{ hovering }" @dragenter.prevent="hovering = true"
+       @dragover.prevent="hovering = true" @dragleave="hovering = false"
+       @drop.prevent.stop="hovering = false; $event.dataTransfer?.files[0] && importFile($event.dataTransfer.files[0])">
+    <span class="text-xs" aria-live="polite">{{ hovering ? t.ui.pemRelease : t.ui.pemDrop }} · .pem / .key / .txt</span>
     <div class="cred__label">
       <label for="pem">{{ t.ui.pemLabel }}</label>
       <button type="button" class="cred__upload" @click="fileInput?.click()">
         {{ t.ui.pemFromFile }}
       </button>
       <input ref="fileInput" type="file" class="cred__file"
-             accept=".pem,.key,application/x-pem-file,text/plain"
+             accept=".pem,.key,.txt,application/x-pem-file,text/plain"
              @change="onFile" />
     </div>
 
@@ -76,8 +87,9 @@ async function onFile(event: Event) {
               :placeholder="existing ? t.ui.pemKeepEmpty : '-----BEGIN PRIVATE KEY-----'"
               spellcheck="false" autocomplete="off"
               @focus="focused = true" @blur="focused = false"
-              @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" />
+              @input="edit(($event.target as HTMLTextAreaElement).value)" />
 
+    <button v-if="modelValue" type="button" class="btn self-start" @click="clear">{{ t.ui.pemClear }}</button>
     <span v-if="fileError" class="cred__note is-err">{{ fileError }}</span>
     <span v-else class="cred__note" :class="{ 'is-ok': filled }">
       {{ filled
@@ -88,6 +100,10 @@ async function onFile(event: Event) {
 </template>
 
 <style scoped>
+.dropzone { border: 1px dashed var(--border-strong); padding: 12px; border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.dropzone.hovering { border: 2px dashed var(--accent); background: var(--accent-soft); color: var(--accent); }
+.hovering > * { pointer-events: none; }
+@media (max-width: 767px) { .dropzone .cred__upload { min-height: 44px; } }
 .cred { transition: height var(--dur-fast) var(--ease-standard); }
 .cred.is-filled { border-color: var(--success); }
 .cred__label { display: flex; align-items: center; gap: 8px; }

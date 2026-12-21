@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.4 创建实例向导（520）：账号 → 区域·AD → 规格 → 镜像 → 网络 → 初始化 */
 import { t } from '@/i18n'
 import AppDrawer from '@/components/AppDrawer.vue'
@@ -49,11 +50,13 @@ const { STEPS, step, submitting, mode, optionError, maxPerOcpu, canNext, closeDr
             : t.createInst.nowFirst)
           : '' }}
       </span>
-      <button class="btn btn--primary" :disabled="!canNext || submitting" @click="next()">
+      <AccountGuard>
+        <button class="btn btn--primary" :disabled="!canNext || submitting" @click="next()">
         {{ submitting ? t.common.submitting
           : step === STEPS.length - 1 ? (mode === 'hunt' ? t.createInst.huntTitle : t.createInst.title)
           : t.common.next }}
       </button>
+        </AccountGuard>
     </footer>
   </AppDrawer>
 </template>

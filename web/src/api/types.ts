@@ -59,6 +59,7 @@ export interface AccountDTO {
   enabled: boolean
   status: AccountStatusDTO
   statusMessage: string
+  accountMayBeInvalid?: boolean
   lastCheckedAt: string | null
   /** FREE_TRIAL / PAYG / PAY_AS_YOU_GO，取不到时为空 */
   paymentModel?: string
@@ -200,6 +201,7 @@ export interface CheckStepDTO {
 }
 
 export interface CheckResultDTO {
+  accountMayBeInvalid?: boolean
   ok: boolean
   steps: CheckStepDTO[]
   userName?: string

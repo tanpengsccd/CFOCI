@@ -11,7 +11,14 @@ import type {
 import type { DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import { parseTagTokens, validateCidrToken, validateFqdnToken } from './tagChips'
 
-export const DEFAULT_CF_TOKEN_URL = 'https://dash.cloudflare.com/profile/api-tokens'
+export const CF_SCOPES = [
+  { key: 'zone', type: 'read', label: 'Zone · Zone · Read', checks: ['zonesRead'] },
+  { key: 'dns', type: 'edit', label: 'Zone · DNS · Edit', checks: ['dnsRead', 'dnsWrite'] }
+]
+const dashboard = 'https://dash.cloudflare.com/profile/api-tokens'
+const groups = CF_SCOPES.map(({ key, type }) => ({ key, type }))
+export const DEFAULT_CF_TOKEN_URL = dashboard + '?permissionGroupKeys=' +
+  encodeURIComponent(JSON.stringify(groups)) + '&accountId=%2A&zoneId=all&name=CF-OCI'
 
 export interface CloudflareGuardState {
   configured: boolean
@@ -96,7 +103,7 @@ export function evaluateCloudflareGuards(
   // 无副作用只读体检无法直接发送写请求：当 tokenVerify/zonesRead/dnsRead 均通过且 dnsWrite 为 unknown 时，
   // 芯片展示中性提醒态（「待首次写入校验」），不误报绿也不误锁死用户。
   const dnsWriteUnverified = canReadDns && dnsWrite.status === 'unknown'
-  const canWriteDns = canReadZones && (dnsWrite.status === 'ok' || dnsWriteUnverified)
+  const canWriteDns = canReadDns && (dnsWrite.status === 'ok' || dnsWriteUnverified)
   const canManageDns = Boolean(configured && canReadZones && canReadDns && canWriteDns)
 
   const rawMissing = Array.isArray(status?.missing) ? status.missing.filter(Boolean) : []
@@ -185,7 +192,7 @@ export function evaluateCloudflareGuards(
     missing,
     missingLabels,
     chips,
-    createTokenUrl: status?.createTokenUrl || DEFAULT_CF_TOKEN_URL,
+    createTokenUrl: status?.createTokenUrl && status.createTokenUrl !== dashboard ? status.createTokenUrl : DEFAULT_CF_TOKEN_URL,
     dnsLockReason
   }
 }

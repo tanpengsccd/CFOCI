@@ -22,7 +22,7 @@ export function useRegionalLoader() {
 
   const targets: ComputedRef<RegionalTarget[]> = computed(() =>
     state.accounts
-      .filter(a => (state.accountFilter.size === 0 || state.accountFilter.has(a.id)) && a.status !== 'disabled')
+      .filter(a => (state.accountFilter.size === 0 || state.accountFilter.has(a.id)) && a.status === 'ok')
       .flatMap(a => a.regions
         .filter(r => state.regionFilter.size === 0 || state.regionFilter.has(r))
         .map(region => ({ accountId: a.id, region })))

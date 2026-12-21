@@ -100,6 +100,7 @@ function accountStatus(dto: AccountDTO): AccountStatus {
 export function accountStatusText(a: Account): string {
   if (a.status === 'disabled') return t.adapt.accountDisabled
   if (a.status === 'checking') return t.adapt.accountUnchecked
+  if (a.status === 'error' && a.accountMayBeInvalid) return t.ui.invalidAccount
   if (a.status === 'error') return t.adapt.checkFailed(relativeTime(a.lastCheckedAt), a.statusMessage)
   return t.adapt.checkPassed(relativeTime(a.lastCheckedAt))
 }
@@ -204,6 +205,7 @@ export function toAccount(dto: AccountDTO, quota?: AccountQuotaDTO): Account {
     regions: dto.subscribedRegions?.length ? dto.subscribedRegions : [dto.defaultRegion].filter(Boolean),
     status: accountStatus(dto),
     lastCheckedAt: dto.lastCheckedAt,
+    accountMayBeInvalid: dto.accountMayBeInvalid,
     statusMessage: dto.statusMessage ?? '',
     tier: accountTier(dto.paymentModel),
     subscriptionRead: !!dto.subscriptionState,

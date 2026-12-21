@@ -5,7 +5,8 @@
  * 渠道的配置字段由后端下发（kinds），前端据此动态渲染表单——
  * 这样后端新增一种渠道时前端不用跟着改。
  */
-import { t } from '@/i18n'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import { locale, t } from '@/i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useStore } from '@/store'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -46,6 +47,29 @@ const form = reactive({
 
 const currentKind = computed(() => kinds.value.find(k => k.kind === form.kind))
 
+const en = computed(() => locale.value === 'en')
+function missing(kind: string, config: Record<string, string>) {
+  const def = kinds.value.find(k => k.kind === kind)
+  return def ? def.fields.filter(f => f.required && !config[f.key]?.trim()).map(f => f.label).join('、')
+    : t.capNotify.ntf.type
+}
+const required = computed(() => missing(form.kind, form.config))
+const saveReason = computed(() => !form.name.trim() ? t.capNotify.ntf.nameRequired : required.value)
+const testReason = computed(() => required.value || (Object.values(form.config).some(v => v.includes('••••'))
+  ? (en.value ? 'Re-enter masked credentials for a draft test.' : '草稿直测需重新输入已打码的凭据。') : ''))
+async function testDraft() {
+  if (testing.value || testReason.value) return
+  testing.value = 'draft'
+  try {
+    const result = await notifyApi.testDraft({ kind: form.kind, name: form.name, config: form.config })
+    toast(result.ok
+      ? { tone: 'success', title: t.capNotify.ntf.testSent(form.name || form.kind) }
+      : { tone: 'danger', title: t.capNotify.ntf.testFailedShort, body: result.error })
+  } catch (err) {
+    toastError(t.capNotify.ntf.testFailedShort, err)
+  } finally { testing.value = null }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -84,6 +108,7 @@ function openEdit(ch: ChannelDTO) {
 }
 
 async function save() {
+  if (saving.value || required.value) return
   if (!form.name.trim()) {
     toast({ tone: 'danger', title: t.capNotify.ntf.nameRequired })
     return
@@ -189,16 +214,16 @@ onMounted(load)
 
 <template>
   <div :class="props.embedded ? 'space-y-4' : 'page'">
-    <header :class="props.embedded ? 'flex flex-wrap items-center justify-between gap-3' : 'page-head'">
+    <header v-if="!formOpen" :class="props.embedded ? 'flex flex-wrap items-center justify-between gap-3' : 'page-head'">
       <div>
         <h2 v-if="props.embedded" class="m-0 text-base font-semibold text-foreground">{{ t.capNotify.ntf.title }}</h2>
         <h1 v-else class="page-title">{{ t.capNotify.ntf.title }}</h1>
         <p class="page-sub">{{ t.capNotify.ntf.subtitle }}</p>
       </div>
-      <button class="btn" :class="props.embedded ? 'btn--sm' : 'btn--primary'" @click="openCreate()">{{ t.capNotify.ntf.addChannel }}</button>
+      <button class="btn btn--primary" @click="openCreate()">{{ t.capNotify.ntf.addChannel }}</button>
     </header>
 
-    <SectionCard :title="t.capNotify.ntf.channels" :note="t.capNotify.ntf.channelsNote">
+    <SectionCard v-if="!formOpen" :title="t.capNotify.ntf.channels + ' · ' + enabledChannels.length + '/' + channels.length" :note="t.capNotify.ntf.channelsNote">
       <!-- 只在还没有数据时画骨架：每次保存后都会重拉，若一律显示骨架，列表会闪一下 -->
       <SkeletonRows v-if="loading && channels.length === 0" :rows="3" />
       <EmptyState v-else-if="channels.length === 0" :title="t.capNotify.ntf.emptyTitle"
@@ -208,19 +233,24 @@ onMounted(load)
           <header class="chcard__head">
             <h3 class="chcard__title">{{ ch.name }}</h3>
             <span class="chcard__kind">{{ kindLabel(ch.kind) }}</span>
-            <button class="track" role="switch" :aria-checked="ch.enabled"
+            <LockedControlGuard :block="false" :locked="!ch.enabled && !!missing(ch.kind, ch.config)" :reason="missing(ch.kind, ch.config)">
+            <button :aria-label="ch.name" class="track" role="switch" :aria-checked="ch.enabled"
                     :class="{ 'is-on': ch.enabled }" @click="toggleEnabled(ch)">
               <span class="knob" />
             </button>
+            </LockedControlGuard>
           </header>
 
           <p class="chcard__config mono">{{ configSummary(ch) }}</p>
+          <p class="mt-2 text-xs text-muted-foreground">{{ t.capNotify.ntf.subscribedEvents }} · {{ ch.events.length }}/{{ events.length }}</p>
           <p v-if="ch.lastError" class="chcard__err">{{ ch.lastError }}</p>
 
           <div class="chcard__foot">
-            <button class="btn btn--sm" :disabled="testing === ch.id" @click="sendTest(ch)">
+            <LockedControlGuard :block="false" :locked="!!missing(ch.kind, ch.config)" :reason="missing(ch.kind, ch.config)">
+            <button class="btn btn--sm" :disabled="!!testing" @click="sendTest(ch)">
               {{ testing === ch.id ? t.capNotify.ntf.sending : t.capNotify.ntf.sendTest }}
             </button>
+            </LockedControlGuard>
             <button class="btn btn--sm" @click="openEdit(ch)">{{ t.common.edit }}</button>
             <button class="btn btn--sm btn--danger" @click="removeChannel(ch)">{{ t.common.delete }}</button>
             <span class="t-2xs chcard__state" :style="{
@@ -237,7 +267,7 @@ onMounted(load)
       <div class="form">
         <div v-if="!editingId" class="field">
           <span class="t-xs dim">{{ t.capNotify.ntf.type }}</span>
-          <SelectMenu v-model="form.kind" :groups="kindGroups" :min-width="200"
+          <SelectMenu :model-value="form.kind" @update:model-value="v => { form.kind = v; form.config = {} }" :groups="kindGroups" :min-width="200"
                       :aria-label="t.capNotify.ntf.channelType" />
         </div>
 
@@ -253,13 +283,18 @@ onMounted(load)
           <SelectMenu v-if="f.options?.length" :model-value="form.config[f.key] ?? ''"
                       :groups="[{ label: '', options: f.options }]" :aria-label="f.label"
                       @update:model-value="v => (form.config[f.key] = v)" />
-          <input v-else :id="`cfg-${f.key}`" v-model="form.config[f.key]" class="input mono"
-                 :type="f.secret && !editingId ? 'password' : 'text'" :placeholder="f.hint" />
+          <input v-else :id="`cfg-${f.key}`" v-model="form.config[f.key]" class="input mono" autocomplete="off"
+                 :type="f.secret ? 'password' : 'text'" :placeholder="f.hint" />
           <p v-if="f.hint" class="hint">{{ f.hint }}</p>
         </div>
 
-        <div class="field">
-          <label>{{ t.capNotify.ntf.subscribedEvents }}</label>
+        <LockedControlGuard :locked="!!testReason" :reason="testReason">
+          <button class="btn" :disabled="!!testing" @click="testDraft">
+            {{ testing ? t.capNotify.ntf.sending : t.capNotify.ntf.sendTest }}
+          </button>
+        </LockedControlGuard>
+        <details class="rounded-lg border border-border p-3">
+          <summary class="cursor-pointer text-sm font-medium">{{ t.capNotify.ntf.subscribedEvents }} · {{ form.events.length }}/{{ events.length }}</summary>
           <div class="evt-list">
             <label v-for="e in events" :key="e.key" class="evt">
               <input type="checkbox" :value="e.key" v-model="form.events" />
@@ -269,25 +304,27 @@ onMounted(load)
               </span>
             </label>
           </div>
-        </div>
+        </details>
 
         <div class="form__foot">
           <button class="btn" @click="formOpen = false">{{ t.common.cancel }}</button>
+          <LockedControlGuard :block="false" :locked="!!saveReason" :reason="saveReason">
           <button class="btn btn--primary" :disabled="saving" @click="save()">
             {{ saving ? t.common.saving : t.common.save }}
           </button>
+          </LockedControlGuard>
         </div>
       </div>
     </SectionCard>
 
     <!-- 还没有启用的渠道时订阅矩阵没有列，整块不显示；但用户正是在这时候
          决定要不要配渠道，得先让他知道能收到什么。 -->
-    <SectionCard v-if="!loading && enabledChannels.length === 0 && events.length > 0"
+    <SectionCard v-if="!formOpen && !loading && enabledChannels.length === 0 && events.length > 0"
                  :title="t.capNotify.ntf.eventsTitle" :note="t.capNotify.ntf.eventsNote" class="mt">
       <CheckList :items="events.map(e => ({ tone: 'info', text: `${e.label} —— ${e.description}` }))" />
     </SectionCard>
 
-    <SectionCard v-if="enabledChannels.length > 0" :title="t.capNotify.ntf.matrixTitle" :note="t.capNotify.ntf.matrixNote" class="mt">
+    <SectionCard v-if="!formOpen && enabledChannels.length > 0" :title="t.capNotify.ntf.matrixTitle" :note="t.capNotify.ntf.matrixNote" class="mt">
       <div class="table-scroll">
         <div class="matrix" :style="{ gridTemplateColumns: `minmax(150px, 1fr) repeat(${enabledChannels.length}, 88px)` }">
           <span />
@@ -310,15 +347,15 @@ onMounted(load)
 <style scoped>
 .mt { margin-top: 16px; }
 .cards { padding: 16px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; }
-.chcard { padding: 16px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle); background: var(--bg-inset); }
+.chcard { min-width: 0; overflow-wrap: anywhere; padding: 16px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle); background: var(--bg-inset); }
 .chcard.is-on { border-color: var(--border-strong); }
-.chcard__head { display: flex; align-items: center; gap: 10px; }
+.chcard__head { flex-wrap: wrap; display: flex; align-items: center; gap: 10px; }
 .chcard__title { margin: 0; flex: 1 1 auto; font-size: 14px; font-weight: 600; }
 .chcard__kind { font-size: 11px; color: var(--text-tertiary); }
 .chcard__config { margin: 8px 0 0; font-size: 11px; color: var(--text-tertiary); word-break: break-all; }
 .chcard__err { margin: 8px 0 0; font-size: 11px; color: var(--danger); word-break: break-all; }
 .chcard__foot { margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chcard__state { margin-left: auto; }
+.chcard__state { background: var(--bg-surface); padding: 3px 8px; border-radius: var(--radius-full); margin-left: auto; }
 
 .track { width: 36px; height: 20px; flex: 0 0 auto; border: 0; border-radius: var(--radius-full); background: var(--border-strong); position: relative; cursor: pointer; }
 .track.is-on { background: var(--accent); }
@@ -326,10 +363,10 @@ onMounted(load)
 .track.is-on .knob { transform: translateX(16px); }
 
 .form { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
-.form__foot { display: flex; gap: 10px; justify-content: flex-end; }
+.form__foot { flex-wrap: wrap; display: flex; gap: 10px; justify-content: flex-end; }
 .req { color: var(--danger); margin-left: 3px; }
 .hint { margin: 4px 0 0; font-size: 11px; color: var(--text-tertiary); }
-.evt-list { display: flex; flex-direction: column; gap: 8px; }
+.evt-list { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .evt { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
 .evt__label { display: block; font-size: 13px; }
 .evt__desc { display: block; font-size: 11px; color: var(--text-tertiary); }
@@ -351,5 +388,14 @@ onMounted(load)
   .form__foot { flex-wrap: wrap; }
   .matrix { padding: 14px; }
   .check { width: 24px; height: 24px; font-size: 12px; }
+}
+@media (max-width: 480px) {
+  .cards, .form, .chcard { padding: 10px; }
+  .chcard__foot { gap: 4px; }
+  .chcard__foot .btn { padding-inline: 7px; }
+  .track::after, .check::after { content: ''; position: absolute; inset: -12px -4px; }
+  .check { position: relative; }
+  .check::after { inset: -10px; }
+  .matrix__cell { min-height: 44px; }
 }
 </style>

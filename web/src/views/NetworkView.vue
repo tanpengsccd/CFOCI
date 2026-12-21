@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /**
  * §4.5 网络：VCN / 子网 / 安全规则 / 公网 IP / 预留 IP / IPv6 聚合外壳。
  *
@@ -54,10 +55,12 @@ const groupable = computed(() => active.value !== 'rules' && active.value !== 'c
       <div class="net-actions">
         <button v-if="groupable" class="pill" :class="{ 'is-active': state.groupByAccount }"
                 @click="state.groupByAccount = !state.groupByAccount">{{ t.networkPage.groupByAccount }}</button>
-        <button class="btn" :disabled="ws.loading.value" @click="ws.loadNetwork">
+        <AccountGuard>
+          <button class="btn" :disabled="ws.loading.value" @click="ws.loadNetwork">
           <span v-if="ws.loading.value" class="btn-spin" aria-hidden="true" />
           {{ ws.loading.value ? t.networkPage.loadingShort : t.common.refresh }}
         </button>
+        </AccountGuard>
       </div>
     </header>
 

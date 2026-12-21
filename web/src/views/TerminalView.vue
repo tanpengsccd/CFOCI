@@ -24,12 +24,13 @@ import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 
 const route = useRoute()
 const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
+const validAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
 const isEn = computed(() => locale.value === 'en')
 
 /* ---------- 区块 A：OCI Cloud Shell 区域直达 ---------- */
 
 const visibleAccounts = computed(() =>
-  state.accounts.filter(a => matchesGlobalFilters(a.id, a.regions))
+  validAccounts.value.filter(a => matchesGlobalFilters(a.id, a.regions))
 )
 
 const cloudShellTargets = computed(() =>
@@ -48,7 +49,7 @@ const selectedInstanceId = ref('')
 
 const accountGroups = computed(() => [{
   label: isEn.value ? 'OCI Accounts' : 'OCI 账号',
-  options: state.accounts.map(a => ({
+  options: validAccounts.value.map(a => ({
     value: a.id,
     label: `${a.code} · ${a.alias}`,
     dot: acctColor(a.colorIndex)
@@ -56,7 +57,7 @@ const accountGroups = computed(() => [{
 }])
 
 const availableRegions = computed(() => {
-  const acct = state.accounts.find(a => a.id === selectedAccountId.value)
+  const acct = validAccounts.value.find(a => a.id === selectedAccountId.value)
   const fromInst = state.instances
     .filter(i => i.accountId === selectedAccountId.value)
     .map(i => i.region)
@@ -85,11 +86,11 @@ const instanceGroups = computed(() => [{
 }])
 
 watch(
-  () => [state.accounts, state.instances, initialAccountId.value, initialRegion.value, initialInstanceId.value] as const,
+  () => [validAccounts.value, state.instances, initialAccountId.value, initialRegion.value, initialInstanceId.value] as const,
   ([accounts, instances, initAcct, initReg, initInst]) => {
     if (initInst) {
       const matched = instances.find(i => i.id === initInst)
-      if (matched) {
+      if (matched && accounts.some(a => a.id === matched.accountId)) {
         selectedAccountId.value = matched.accountId
         selectedRegion.value = matched.region
         selectedInstanceId.value = matched.id
@@ -98,7 +99,7 @@ watch(
     }
     if (initAcct && accounts.some(a => a.id === initAcct)) {
       selectedAccountId.value = initAcct
-    } else if (!selectedAccountId.value && accounts[0]) {
+    } else if (!accounts.some(a => a.id === selectedAccountId.value) && accounts[0]) {
       selectedAccountId.value = accounts[0].id
     }
     if (initReg) {
@@ -133,8 +134,8 @@ const connError = ref('')
 const customSshPubKey = ref('')
 const activeConsoleConnId = ref('')
 
-const hasAccounts = computed(() => state.accounts.length > 0)
-const consoleLocked = computed(() => !hasAccounts.value || !selectedInstanceId.value)
+const hasAccounts = computed(() => validAccounts.value.length > 0)
+const consoleLocked = computed(() => !hasAccounts.value || !filteredInstances.value.some(i => i.id === selectedInstanceId.value))
 
 const consoleLockReason = computed(() => {
   if (!hasAccounts.value) {
@@ -161,8 +162,8 @@ const depChips = computed<DepChipItem[]>(() => [
   {
     key: 'accounts',
     label: isEn.value
-      ? `OCI Accounts: ${state.accounts.length}`
-      : `已接入账号：${state.accounts.length}`,
+      ? `OCI Accounts: ${validAccounts.value.length}`
+      : `已接入账号：${validAccounts.value.length}`,
     ok: hasAccounts.value,
     status: hasAccounts.value ? 'ok' : 'warning'
   },
@@ -184,7 +185,7 @@ const depChips = computed<DepChipItem[]>(() => [
 
 let loadSeq = 0
 async function loadConsoleConnections() {
-  if (!selectedAccountId.value || !selectedInstanceId.value || !selectedRegion.value) {
+  if (consoleLocked.value || !selectedRegion.value) {
     consoleItems.value = []
     cloudShellUrl.value = ''
     connError.value = ''
@@ -320,7 +321,7 @@ onBeforeUnmount(() => {
     >
       <div class="p-4 sm:p-5">
         <EmptyState
-          v-if="state.accounts.length === 0"
+          v-if="validAccounts.length === 0"
           :title="isEn ? 'No OCI accounts connected yet' : '尚未接入任何 OCI 账号'"
           :sub="isEn
             ? 'Add your first OCI account to generate one-click regional Cloud Shell shortcuts and manage instance rescue consoles.'
@@ -381,35 +382,32 @@ onBeforeUnmount(() => {
     >
       <div class="space-y-4 p-4 sm:p-5">
         <!-- 目标账号 / 区域 / 实例联动选择器 -->
-        <div class="grid gap-3 md:grid-cols-3">
+        <div v-if="hasAccounts" class="grid gap-3 md:grid-cols-3">
           <div class="field">
             <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
             <SelectMenu
               :model-value="selectedAccountId"
               :groups="accountGroups"
-              :disabled="!hasAccounts"
               :placeholder="isEn ? 'No accounts' : '暂无账号'"
               :aria-label="isEn ? 'OCI Account' : 'OCI 账号'"
               @update:model-value="v => selectedAccountId = String(v)"
             />
           </div>
-          <div class="field">
+          <div v-if="availableRegions.length" class="field">
             <label>{{ isEn ? 'Region' : '目标区域' }}</label>
             <SelectMenu
               :model-value="selectedRegion"
               :groups="regionGroups"
-              :disabled="!hasAccounts || availableRegions.length === 0"
               :placeholder="isEn ? 'No regions' : '暂无区域'"
               :aria-label="isEn ? 'Region' : '目标区域'"
               @update:model-value="v => selectedRegion = String(v)"
             />
           </div>
-          <div class="field">
+          <div v-if="filteredInstances.length" class="field">
             <label>{{ isEn ? 'Target Instance' : '目标实例' }}</label>
             <SelectMenu
               :model-value="selectedInstanceId"
               :groups="instanceGroups"
-              :disabled="!hasAccounts || filteredInstances.length === 0"
               :placeholder="isEn ? 'No instances in region' : '当前区域暂无实例'"
               :aria-label="isEn ? 'Target Instance' : '目标实例'"
               @update:model-value="v => selectedInstanceId = String(v)"
