@@ -350,9 +350,9 @@ onMounted(() => {
       </div>
     </header>
 
-    <!-- 顶部紧凑状态 KPI 条（四卡等高、底行对齐、无参差折行） -->
+    <!-- 顶部紧凑状态 KPI 条（四卡等高、底行对齐、1280/1440px 零截断零折行） -->
     <section class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="API & MCP Status">
-      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-3.5">
         <div class="flex items-center justify-between gap-2">
           <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:api" width="15" height="15" class="shrink-0 text-primary" />
@@ -383,30 +383,33 @@ onMounted(() => {
         </div>
       </article>
 
-      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-3.5">
         <div class="flex items-center justify-between gap-2">
           <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:plug-connected" width="15" height="15" class="shrink-0 text-primary" />
-            <span class="truncate">Streamable HTTP /mcp</span>
+            <span class="truncate">Streamable /mcp</span>
           </span>
           <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
             {{ formatDisplayVersion(info?.version || state.version) || 'JSON-RPC 2.0' }}
           </span>
         </div>
-        <div class="flex min-h-7 items-center gap-1.5 overflow-x-auto font-mono text-xs font-semibold whitespace-nowrap text-foreground tabular-nums">
-          <span>{{ toolCountDisplay }} Tools</span>
+        <div
+          class="flex min-h-7 items-center gap-1.5 whitespace-nowrap font-semibold text-foreground tabular-nums"
+          :class="isEn ? 'text-[11px] tracking-tight' : 'text-xs'"
+        >
+          <span>{{ isEn ? `${toolCountDisplay} Tools` : `${toolCountDisplay} 工具` }}</span>
           <span class="text-muted-foreground/60">·</span>
-          <span>{{ resourceCountDisplay }} Resources</span>
+          <span>{{ isEn ? `${resourceCountDisplay} Resources` : `${resourceCountDisplay} 资源` }}</span>
           <span class="text-muted-foreground/60">·</span>
-          <span>{{ promptCountDisplay }} Prompts</span>
+          <span>{{ isEn ? `${promptCountDisplay} Prompts` : `${promptCountDisplay} 提示` }}</span>
         </div>
       </article>
 
-      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-3.5">
         <div class="flex items-center justify-between gap-2">
           <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:shield-check" width="15" height="15" class="shrink-0 text-primary" />
-            <span class="truncate">OAuth 2.1 PKCE S256</span>
+            <span class="truncate">OAuth 2.1 PKCE</span>
           </span>
           <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">RFC 9728</span>
         </div>
@@ -423,7 +426,7 @@ onMounted(() => {
         </div>
       </article>
 
-      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
+      <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-3.5">
         <div class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Icon icon="tabler:key" width="15" height="15" class="text-primary" />

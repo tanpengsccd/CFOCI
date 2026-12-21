@@ -1,64 +1,44 @@
-# OCI Core web
+[← 返回首页 README](../README.md)
 
-按 `FRONTEND-DESIGN.md` v2.0 实现的前端工程。Vue 3 + TypeScript + Vite，产物可 embed 进 Go 单二进制。
+# CF-OCI 前端工程（`web/`）
 
-## 运行
+CF-OCI 管理控制台前端基于 **Vue 3 + TypeScript + Vite 6 + Tailwind CSS v4** 构建，编译产物输出至 `../internal/web/dist/` 并通过 `//go:embed all:dist` 直接内嵌进 Go 1.26 单静态二进制（采用 `base: './'` 与 Hash 路由，无需服务端 SPA rewrite）。
+
+## 常用开发与验证命令
 
 ```bash
 cd web
-npm install
-npm run dev        # http://localhost:5173
-npm run build      # 输出到 ../internal/web/dist
+
+# 安装依赖
+npm ci
+
+# 启动本地开发服务（默认 http://localhost:5173，/api 自动代理至 127.0.0.1:8080）
+npm run dev
+
+# TypeScript 类型检查
 npm run typecheck
+
+# 前端单元测试
+npm test
+
+# 构建生产产物（输出至 ../internal/web/dist/）
+npm run build
+
+# Playwright 端到端冒烟测试
+npm run test:e2e
 ```
 
-Vite 已配置 `base: './'` 与 hash 路由，Go 侧用 `embed.FS` 直接托管 `dist` 即可，无需 SPA rewrite。
-`/api` 在 dev 下代理到 `127.0.0.1:8080`。
+## 核心目录结构
 
-## 目录
+- `src/styles/`：语义颜色 Token（三态深浅主题与 Dark Reader 官方双态锁）及基础 `@layer base` 样式。
+- `src/lib/`：单源三级导航与 `⌘K` 路由注册表（`navigation.ts`）、DTO 适配器（`adapt.ts`）、脱敏工具（`mask.ts`）、列宽持久化与 Wave 2–6 核心业务纯函数。
+- `src/api/`：与 Go `internal/httpapi` 严格对齐的 HTTP 客户端、SSE 事件流与 DTO 类型定义。
+- `src/store/`：全局响应状态、二级验密队列（`secondaryAuth.ts`）与底部撤回/提示统一协调栈（`bottomStack.ts`）。
+- `src/components/cfsmx/`：全站复用的 `LockedControlGuard`、`CollapsibleSection`、`OverlayDrawer`、`SegmentedControl`、`DependencyChips`、`FieldHelpTip`、`DangerConfirmModal` 等核心控件。
+- `src/views/` 与 `src/views/drawers/`：各业务主视图与单层右侧详情抽屉。
+- `e2e/`：Playwright 真机多视口与浅深主题回归冒烟套件。
 
-```
-src/
-  styles/tokens.css      §5 设计令牌（Light/Dark 双 Mode + 8 身份色 + 4 套强调色）
-  styles/base.css        基础样式、通用类、§7 全部 keyframes、reduced-motion 降级
-  types.ts               Account / Instance / 六态 / 确认请求等类型
-  lib/lifecycle.ts       §6.2 六态元数据（色、实心/空心、是否过渡态）
-  lib/format.ts          配额语义色、count-up、复制、身份色取值
-  data/                  演示数据（8 账号 / 30 实例 / 6 区域）—— 换成 API 调用即可
-  lib/columns.ts         表格列显隐/调序/调宽 + 全局单例 viewportWidth / isMobile
-  store/index.ts         reactive 全局状态 + 动作（含 §6.3 过渡态时序与 mobileNavOpen）
-  router/index.ts        hash 路由（单套路由覆盖桌面与移动端）
-  components/            通用与业务组件
-  views/                 页面
-  views/drawers/         四个抽屉（≤767px 自动全屏）
-```
+## 工程红线
 
-## 规格书条目对照
-
-| 规格 | 实现位置 |
-|---|---|
-| §5.1–5.8 令牌 | `styles/tokens.css`，组件内一律 `var(--*)`，无硬编码色值 |
-| §5.2 身份色 + 短代号 | `AccountChip.vue`，实例表/网络/存储/日志/搜索每行都用 |
-| §6.1 AccountChip | `components/AccountChip.vue`（dot / chip / full + 异常叠加） |
-| §6.2 StateBadge | `components/StateBadge.vue`（仅过渡态脉冲，实心/空心第二重编码） |
-| §6.3 LifecycleTransition | `store/index.ts` → `runTransition()`：乐观更新只到过渡态、202 后进度条、落定 spring、失败可见回滚 |
-| §6.4 InstanceRow | `views/InstancesView.vue`（hover 提亮色条、选中 accent 条、两种密度） |
-| §6.5 三级门槛 | `components/ConfirmDialog.vue` + `InstanceRowActions.vue`（L3 输名、L2 取消为主按钮） |
-| §6.6 CredentialField | `components/CredentialField.vue` |
-| §6.7 QuotaMeter | `components/QuotaMeter.vue` |
-| §6.8 ShapeConfigurator | `components/BootVolumeEditor.vue`（双滑块联动 + 配额校验 + 关机前置提示） |
-| §7 Tier 1 | 脉冲、不定进度条、落定 spring + 行高光、按钮 spinner、KPI count-up、骨架屏、色条 hover 提亮 |
-| §7 Tier 2 | 玻璃拟态、登录/总览光晕、侧栏磁吸指示器、抽屉滑入、图表渐变、分组折叠 |
-| §7 Tier 3 | `instance-ready`：扫光 + 徽章回弹 + IP 浮现 + toast 带 SSH 复制，≤1.2s |
-| §7 性能红线 | 只动画 transform/opacity；`MAX_CONCURRENT_PULSES = 12`；reduced-motion 与「减弱动效」全量降级 |
-| §9 响应式 | 各视图与组件的媒体查询（1599 / 1279 / 1023 / 767 断点）+ `lib/columns.ts` 的 `isMobile` 移动端卡片视图与侧滑导航抽屉 |
-| §10 四态 | `SkeletonRows` / `EmptyState` / 错误保留原始错误码 / 权限自检列出缺失权限 |
-| §12 不在本期 | 未预留抢机相关视觉元素与入口 |
-
-## 接后端时要改的地方
-
-1. `src/data/*.ts` 换成 `GET /api/accounts`、`GET /api/instances`（字段与 `types.ts` 一致）。
-2. `store.runTransition()` 内的 `setTimeout` 换成真实 `POST /api/instances/:id/actions` + 轮询 `GET /api/instances/:id`，
-   失败分支已经写好可见回滚，直接接错误码即可。
-3. `AddAccountDrawer.runTest()` 换成 `POST /api/accounts/validate`，逐项结果流式返回或分次请求。
-4. 后台标签页应暂停轮询：`document.visibilityState` 监听接在轮询入口处。
+- **零外部 CDN 与零 Base64 字体**：可变字体通过 `@fontsource-variable/geist` 与 `@fontsource-variable/jetbrains-mono` 自托管打包为本地 `.woff2`，CI 自动拦截任何外链字体/CDN 与 `data:font/woff`。
+- **同步嵌入产物**：修改 `web/src/` 后须运行 `npm run build` 更新 `../internal/web/dist/`；完整工程规范见 [AGENTS.md](../AGENTS.md) 与 [架构与安全白皮书](../docs/ARCHITECTURE.md)。
