@@ -43,7 +43,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   <div
     role="radiogroup"
     :aria-label="ariaLabel"
-    class="inline-flex max-w-full shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-input bg-muted/70 p-0.5"
+    class="inline-flex max-w-full shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-input bg-muted/70 p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     :class="[
       block ? 'w-full' : 'w-fit self-start',
       wrap ? 'flex-wrap' : 'flex-nowrap overflow-x-auto',

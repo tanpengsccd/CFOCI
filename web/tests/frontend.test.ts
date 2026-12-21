@@ -2204,6 +2204,7 @@ describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable p
     assert.ok(groupCls.includes('shrink-0'), `expected shrink-0, got: ${groupCls}`)
     assert.ok(groupCls.includes('flex-nowrap'), `expected flex-nowrap, got: ${groupCls}`)
     assert.ok(groupCls.includes('whitespace-nowrap'), `expected whitespace-nowrap, got: ${groupCls}`)
+    assert.ok(groupCls.includes('[scrollbar-width:none]'), `expected scrollbar hidden utility, got: ${groupCls}`)
 
     const radios = host.querySelectorAll('[role="radio"]')
     assert.equal(radios.length, 3)

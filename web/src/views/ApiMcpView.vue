@@ -354,11 +354,11 @@ onMounted(() => {
     <section class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="API & MCP Status">
       <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
         <div class="flex items-center justify-between gap-2">
-          <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Icon icon="tabler:api" width="15" height="15" class="text-primary" />
-            <span>REST API v1</span>
+          <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Icon icon="tabler:api" width="15" height="15" class="shrink-0 text-primary" />
+            <span class="truncate">REST API v1</span>
           </span>
-          <span class="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+          <span class="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
             {{ isEn ? 'Online' : '运行中' }}
           </span>
         </div>
@@ -385,11 +385,11 @@ onMounted(() => {
 
       <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
         <div class="flex items-center justify-between gap-2">
-          <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Icon icon="tabler:plug-connected" width="15" height="15" class="text-primary" />
-            <span>Streamable HTTP /mcp</span>
+          <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Icon icon="tabler:plug-connected" width="15" height="15" class="shrink-0 text-primary" />
+            <span class="truncate">Streamable HTTP /mcp</span>
           </span>
-          <span class="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
             {{ formatDisplayVersion(info?.version || state.version) || 'JSON-RPC 2.0' }}
           </span>
         </div>
@@ -404,11 +404,11 @@ onMounted(() => {
 
       <article class="card flex min-h-[88px] flex-col justify-between gap-2 p-4">
         <div class="flex items-center justify-between gap-2">
-          <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Icon icon="tabler:shield-check" width="15" height="15" class="text-primary" />
-            <span>OAuth 2.1 PKCE S256</span>
+          <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Icon icon="tabler:shield-check" width="15" height="15" class="shrink-0 text-primary" />
+            <span class="truncate">OAuth 2.1 PKCE S256</span>
           </span>
-          <span class="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">RFC 9728</span>
+          <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">RFC 9728</span>
         </div>
         <div class="flex min-h-7 items-center justify-between gap-2">
           <code class="truncate font-mono text-xs text-foreground">/.well-known/oauth-*</code>

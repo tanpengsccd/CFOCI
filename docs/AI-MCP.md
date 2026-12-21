@@ -60,7 +60,7 @@ CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Res
 
 ---
 
-## 3. `scripts/mcp-stdio-bridge.mjs` 单站 / 多站聚合桥接
+## 3. Stdio 单站 / 多站聚合桥接
 
 仓库内置零额外依赖的 Node.js（≥ 20）桥接脚本 [scripts/mcp-stdio-bridge.mjs](../scripts/mcp-stdio-bridge.mjs)，适用于：
 - 仅支持本地 `stdio` 传输协议的 MCP 客户端；

@@ -59,7 +59,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
     <!-- 全局 Toast 锚定于顶栏正下方安全区：绝不遮挡顶栏面包屑/搜索栏，抽屉打开时自动左移避让右侧抽屉 -->
     <div
       data-toast-stack
-      class="pointer-events-none fixed inset-x-3 z-[66] flex flex-col items-center gap-2.5 sm:inset-x-auto sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
+      class="pointer-events-none fixed inset-x-3 z-[66] isolate flex flex-col items-center gap-2.5 sm:inset-x-auto sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
       :class="hasOpenDrawer
         ? 'sm:left-6 sm:items-start'
         : 'sm:right-6 sm:items-end'"
@@ -70,8 +70,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
           v-if="state.toast"
           role="status"
           aria-live="polite"
-          class="pointer-events-auto w-full rounded-2xl border bg-popover/95 p-4 text-popover-foreground shadow-xl backdrop-blur-md"
-          style="-webkit-backdrop-filter: blur(12px)"
+          class="pointer-events-auto w-full rounded-2xl border bg-popover p-4 text-popover-foreground shadow-2xl"
           :class="toastToneClass"
         >
           <div class="flex items-center gap-2.5">
@@ -114,7 +113,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
     <!-- 底部延迟撤回条协调栈：抽屉打开时桌面端自动左移避让右侧抽屉提交栏 -->
     <div
       data-bottom-stack
-      class="pointer-events-none fixed inset-x-3 bottom-[max(14px,env(safe-area-inset-bottom))] z-[65] flex flex-col gap-2.5 sm:inset-x-auto sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
+      class="pointer-events-none fixed inset-x-3 bottom-[max(14px,env(safe-area-inset-bottom))] z-[65] isolate flex flex-col gap-2.5 sm:inset-x-auto sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
       :class="hasOpenDrawer ? 'sm:left-6 sm:items-start' : 'sm:right-6 sm:items-end'"
     >
       <!-- 全局唯一跨页浮动延迟撤回条（最高优先级锚定最底端） -->
@@ -123,8 +122,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
         data-undo-bar
         role="region"
         :aria-label="locale === 'en' ? 'Pending destructive actions' : '待执行高危操作撤回条'"
-        class="pointer-events-auto w-full space-y-2 rounded-2xl border border-amber-500/45 bg-popover/98 p-3.5 text-popover-foreground shadow-2xl backdrop-blur-md"
-        style="-webkit-backdrop-filter: blur(14px)"
+        class="pointer-events-auto w-full space-y-2 rounded-2xl border border-amber-500/45 bg-popover p-3.5 text-popover-foreground shadow-2xl"
       >
         <div v-if="extraCount > 0 && !undoState.expanded" class="flex items-center justify-between gap-2 border-b border-border pb-2 text-xs">
           <span class="font-medium text-amber-800 dark:text-amber-300 tabular-nums">
