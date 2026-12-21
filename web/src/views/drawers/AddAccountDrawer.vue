@@ -8,7 +8,7 @@ import { acctColor } from '@/lib/format'
 import { accounts as accountsApi, errorText, type CheckStepDTO, type PermReportDTO } from '@/api'
 import type { AccountColorIndex, CheckItem } from '@/types'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
-import { isOciConfig, pemIssue } from '@/lib/accountInput'
+import { formatCheckError, isOciConfig, pemIssue } from '@/lib/accountInput'
 import SectionCard from '@/components/SectionCard.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import CheckList from '@/components/CheckList.vue'
@@ -190,7 +190,7 @@ async function runTest() {
     passed = result.ok
     steps.value = result.steps
     if (!result.ok) {
-      testError.value = [result.errorCode, result.errorText].filter(Boolean).join(' · ')
+      testError.value = formatCheckError(result.errorCode, result.errorText)
       testAdvice.value = result.accountMayBeInvalid ? t.ui.invalidAccount : result.advice ?? ''
     } else if (result.advice) {
       testAdvice.value = result.advice
@@ -339,11 +339,11 @@ async function save() {
       </SectionCard>
     <template #footer>
     <footer class="foot">
-      <span class="t-2xs dim-3">{{ t.addAcctProxy.add.keyNote }}</span>
-      <button class="btn" @click="closeDrawer()">{{ t.common.cancel }}</button>
-      <LockedControlGuard :block="false" :visible-reason="false" :locked="!canSave"
+      <span class="foot__note t-2xs dim-3">{{ t.addAcctProxy.add.keyNote }}</span>
+      <button class="btn whitespace-nowrap shrink-0" @click="closeDrawer()">{{ t.common.cancel }}</button>
+      <LockedControlGuard class="shrink-0" :block="false" :visible-reason="false" :locked="!canSave"
         :reason="locale === 'en' ? 'Enter credentials, alias and a unique code.' : '请补齐凭据、别名和唯一短代号。'">
-      <button class="btn btn--primary" :disabled="saving" @click="save()">
+      <button class="btn btn--primary whitespace-nowrap shrink-0" :disabled="saving" @click="save()">
         {{ saving ? t.common.saving : t.addAcctProxy.add.saveAccount }}
       </button>
       </LockedControlGuard>
@@ -354,7 +354,7 @@ async function save() {
 
 <style scoped>
 .pad { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.paste { height: 108px; }
+.paste { min-height: 132px; height: 132px; }
 .row { display: flex; gap: 8px; }
 .ok-tag { margin-left: 6px; font-size: 11px; color: var(--success); }
 .input.is-ok { border-color: var(--success); background: var(--success-soft); }
@@ -373,7 +373,7 @@ async function save() {
   flex: 0 0 auto; padding: 14px 20px; border-top: 1px solid var(--border-subtle);
   background: var(--bg-surface); display: flex; align-items: center; gap: 10px;
 }
-.foot > span { flex: 1 1 auto; }
+.foot > .foot__note { flex: 1 1 0%; min-width: 0; line-height: 1.45; }
 
 @media (max-width: 767px) {
 
@@ -386,6 +386,6 @@ async function save() {
     padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
     flex-wrap: wrap; justify-content: flex-end;
   }
-  .foot > span { flex-basis: 100%; }
+  .foot > .foot__note { flex-basis: 100%; }
 }
 </style>

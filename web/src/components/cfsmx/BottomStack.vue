@@ -9,12 +9,12 @@ import { computed, ref, watch } from 'vue'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { TOAST_STACK_TOP_OFFSET, useBottomStack } from '@/store/bottomStack'
-import { overlayLockCount } from '@/composables/useOverlayStack'
+import { rightDrawerCount } from '@/composables/useOverlayStack'
 import { copy } from '@/lib/format'
 
 const { state, dismissToast } = useStore()
 const { undoState, tasks, cancelUndoAction, executeUndoNow } = useBottomStack()
-const hasOpenDrawer = computed(() => overlayLockCount.value > 0)
+const hasOpenDrawer = computed(() => rightDrawerCount.value > 0)
 const toastStackStyle = { top: TOAST_STACK_TOP_OFFSET }
 
 const copied = ref(false)
@@ -56,13 +56,13 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
 
 <template>
   <Teleport to="body">
-    <!-- 全局 Toast 锚定于顶栏正下方安全区：绝不遮挡顶栏面包屑/搜索栏，抽屉打开时自动左移避让右侧抽屉 -->
+    <!-- 全局 Toast 锚定于顶栏正下方安全区：绝不遮挡顶栏面包屑/搜索栏，仅右侧抽屉打开时左移避让，居中弹窗保持右侧 340px 安全列宽 -->
     <div
       data-toast-stack
-      class="pointer-events-none fixed inset-x-3 z-[66] isolate flex flex-col items-center gap-2.5 sm:inset-x-auto sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
+      class="pointer-events-none fixed inset-x-3 z-[66] isolate flex flex-col items-center gap-2.5 sm:inset-x-auto sm:max-w-[calc(100vw-2rem)]"
       :class="hasOpenDrawer
-        ? 'sm:left-6 sm:items-start'
-        : 'sm:right-6 sm:items-end'"
+        ? 'sm:left-6 sm:w-[24rem] sm:items-start'
+        : 'sm:right-5 sm:w-[340px] sm:max-w-[340px] sm:items-end'"
       :style="toastStackStyle"
     >
       <Transition name="toast">
@@ -110,11 +110,13 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
       </Transition>
     </div>
 
-    <!-- 底部延迟撤回条协调栈：抽屉打开时桌面端自动左移避让右侧抽屉提交栏 -->
+    <!-- 底部延迟撤回条协调栈：仅右侧抽屉打开时左移避让右侧抽屉提交栏 -->
     <div
       data-bottom-stack
-      class="pointer-events-none fixed inset-x-3 bottom-[max(14px,env(safe-area-inset-bottom))] z-[65] isolate flex flex-col gap-2.5 sm:inset-x-auto sm:w-[24rem] sm:max-w-[calc(100vw-2rem)]"
-      :class="hasOpenDrawer ? 'sm:left-6 sm:items-start' : 'sm:right-6 sm:items-end'"
+      class="pointer-events-none fixed inset-x-3 bottom-[max(14px,env(safe-area-inset-bottom))] z-[65] isolate flex flex-col gap-2.5 sm:inset-x-auto sm:max-w-[calc(100vw-2rem)]"
+      :class="hasOpenDrawer
+        ? 'sm:left-6 sm:w-[24rem] sm:items-start'
+        : 'sm:right-5 sm:w-[340px] sm:max-w-[340px] sm:items-end'"
     >
       <!-- 全局唯一跨页浮动延迟撤回条（最高优先级锚定最底端） -->
       <div

@@ -72,6 +72,16 @@ function permBadge(a: Account): { text: string; tone: 'ok' | 'missing' | 'unknow
 
 const instancesOf = (id: string) => state.instances.filter(i => i.accountId === id && i.state !== 'TERMINATED')
 
+/** 账号卡片顶部已展示完整红条提示，底部状态行收敛为简洁短语，避免上下重复 45 字长句。 */
+function cardFooterStatusText(a: Account): string {
+  if (a.status === 'error' && a.accountMayBeInvalid) {
+    return locale.value === 'en'
+      ? 'Auth failed · Account may be invalid'
+      : '认证失败 · 账号可能已失效'
+  }
+  return accountStatusText(a)
+}
+
 /**
  * 卡片 / 列表两种视图。
  *
@@ -242,7 +252,7 @@ function accountDepChips(a: Account): DepChipItem[] {
 
           <footer class="acct__foot">
             <span class="acct__foot-status" :style="{ color: lampTone[a.status] }">
-              <span>{{ checkIcon[a.status] }}</span><span>{{ accountStatusText(a) }}</span>
+              <span>{{ checkIcon[a.status] }}</span><span>{{ cardFooterStatusText(a) }}</span>
             </span>
             <button class="perm-badge" :class="`is-${permBadge(a).tone}`" :title="permBadge(a).title"
                     @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'permissions' })">

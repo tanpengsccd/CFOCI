@@ -14,7 +14,7 @@ import {
 } from '@/lib/mask'
 import { ocidTail, shortAd, sshUserFor, toAccount, toInstance, toQuota } from '@/lib/adapt'
 import { cidrError, isWideOpenIngress, parsePorts } from '@/lib/securityRules'
-import { overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
+import { overlayLockCount, rightDrawerCount, useOverlayStack } from '@/composables/useOverlayStack'
 import {
   normalizeThemeMode,
   readStoredThemeMode,
@@ -2436,7 +2436,7 @@ describe('Wave 6: Safe form template reuse (all 5 UX boundaries)', () => {
   })
 })
 
-import { isOciConfig, pemIssue } from '@/lib/accountInput'
+import { formatCheckError, isOciConfig, pemIssue } from '@/lib/accountInput'
 import { accountStatusText } from '@/lib/adapt'
 import type { Account } from '@/types'
 
@@ -2461,5 +2461,76 @@ describe('实操反馈', () => {
     assert.equal(evaluateCloudflareGuards({
       configured: true, permissions: { tokenVerify: true, zonesRead: true, dnsRead: false, dnsWrite: true }
     } as any, 'zh-CN').canWriteDns, false)
+  })
+  it('P2-1: rightDrawerCount 仅在右侧抽屉打开时递增，居中 Modal 不触发 Toast 左移', async () => {
+    const modalOpen = ref(false)
+    const drawerOpen = ref(false)
+    const Harness = defineComponent({
+      setup() {
+        useOverlayStack({ active: modalOpen, onEscape: () => { modalOpen.value = false }, lockBackground: true })
+        useOverlayStack({
+          active: drawerOpen,
+          onEscape: () => { drawerOpen.value = false },
+          lockBackground: true,
+          placement: 'right-drawer'
+        })
+        return () => h('div')
+      }
+    })
+    const host = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.mount(host as unknown as Element)
+    await nextTick()
+
+    assert.equal(overlayLockCount.value, 0)
+    assert.equal(rightDrawerCount.value, 0)
+
+    modalOpen.value = true
+    await nextTick()
+    assert.equal(overlayLockCount.value, 1)
+    assert.equal(rightDrawerCount.value, 0)
+
+    drawerOpen.value = true
+    await nextTick()
+    assert.equal(overlayLockCount.value, 2)
+    assert.equal(rightDrawerCount.value, 1)
+
+    drawerOpen.value = false
+    await nextTick()
+    assert.equal(overlayLockCount.value, 1)
+    assert.equal(rightDrawerCount.value, 0)
+
+    modalOpen.value = false
+    await nextTick()
+    assert.equal(overlayLockCount.value, 0)
+    assert.equal(rightDrawerCount.value, 0)
+    app.unmount()
+  })
+  it('P3-1: formatCheckError 去重错误码前缀，杜绝重复拼接', () => {
+    assert.equal(
+      formatCheckError('NotAuthenticated', 'NotAuthenticated · 401 AuthFailed'),
+      'NotAuthenticated · 401 AuthFailed'
+    )
+    assert.equal(formatCheckError('NotAuthenticated', '401 AuthFailed'), 'NotAuthenticated · 401 AuthFailed')
+    assert.equal(formatCheckError('', 'Network timeout'), 'Network timeout')
+    assert.equal(formatCheckError('Timeout', ''), 'Timeout')
+  })
+  it('P2-3/P3-3: LockedControlGuard block=false 时按钮外框紧贴 w-fit，锁标不漂移', async () => {
+    const host = new FakeElement('DIV')
+    const app = createApp(defineComponent({
+      render: () => h(
+        LockedControlGuard,
+        { block: false, locked: true, reason: '请先填写 Bot Token、Chat ID' },
+        { default: () => h('button', { type: 'button' }, '发送测试') }
+      )
+    }))
+    app.mount(host as unknown as Element)
+    await nextTick()
+    const wrapper = host.querySelector('[data-locked="true"]')
+    assert.ok(wrapper?.getAttribute('class')?.includes('w-fit'))
+    const inner = wrapper?.children.find(c => c.tagName === 'DIV')
+    assert.ok(inner?.getAttribute('class')?.includes('w-fit'))
+    assert.ok(inner?.getAttribute('class')?.includes('inline-block'))
+    app.unmount()
   })
 })

@@ -26,10 +26,16 @@ function notifyLocked() {
 <template>
   <div
     class="min-w-0 max-w-full"
-    :class="block ? 'block w-full' : 'inline-block'"
+    :class="block ? 'block w-full' : 'inline-block w-fit'"
     :data-locked="locked ? 'true' : undefined"
   >
-    <div class="relative" :class="{ 'pr-8': locked }">
+    <div
+      class="relative"
+      :class="[
+        locked ? 'pr-8' : '',
+        block ? 'block w-full' : 'inline-block w-fit max-w-full'
+      ]"
+    >
       <fieldset
         :disabled="locked"
         :inert="locked"

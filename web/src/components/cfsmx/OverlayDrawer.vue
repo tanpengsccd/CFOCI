@@ -29,7 +29,8 @@ useOverlayStack({
   getContainer: () => root.value,
   onEscape: handleClose,
   trapFocus: true,
-  lockBackground: true
+  lockBackground: true,
+  placement: 'right-drawer'
 })
 </script>
 

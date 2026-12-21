@@ -350,7 +350,7 @@ onMounted(() => { void loadStatus() })
             >
           </div>
 
-          <LockedControlGuard :locked="!tokenInput.trim() && !status?.configured" :reason="isEn ? 'Enter a Token first' : '请先填写 Token'">
+          <LockedControlGuard :block="false" :locked="!tokenInput.trim() && !status?.configured" :reason="isEn ? 'Enter a Token first' : '请先填写 Token'">
           <div class="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"

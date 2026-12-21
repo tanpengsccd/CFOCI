@@ -5,6 +5,7 @@
  * 渠道的配置字段由后端下发（kinds），前端据此动态渲染表单——
  * 这样后端新增一种渠道时前端不用跟着改。
  */
+import { Icon } from '@iconify/vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { locale, t } from '@/i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -50,8 +51,14 @@ const currentKind = computed(() => kinds.value.find(k => k.kind === form.kind))
 const en = computed(() => locale.value === 'en')
 function missing(kind: string, config: Record<string, string>) {
   const def = kinds.value.find(k => k.kind === kind)
-  return def ? def.fields.filter(f => f.required && !config[f.key]?.trim()).map(f => f.label).join('、')
-    : t.capNotify.ntf.type
+  if (!def) {
+    return en.value ? `Select ${t.capNotify.ntf.type} first` : `请先选择${t.capNotify.ntf.type}`
+  }
+  const fields = def.fields.filter(f => f.required && !config[f.key]?.trim()).map(f => f.label)
+  if (fields.length === 0) return ''
+  return en.value
+    ? `Fill in ${fields.join(', ')} first`
+    : `请先填写 ${fields.join('、')}`
 }
 const required = computed(() => missing(form.kind, form.config))
 const saveReason = computed(() => !form.name.trim() ? t.capNotify.ntf.nameRequired : required.value)
@@ -233,7 +240,7 @@ onMounted(load)
           <header class="chcard__head">
             <h3 class="chcard__title">{{ ch.name }}</h3>
             <span class="chcard__kind">{{ kindLabel(ch.kind) }}</span>
-            <LockedControlGuard :block="false" :locked="!ch.enabled && !!missing(ch.kind, ch.config)" :reason="missing(ch.kind, ch.config)">
+            <LockedControlGuard class="shrink-0" :block="false" :visible-reason="false" :locked="!ch.enabled && !!missing(ch.kind, ch.config)" :reason="missing(ch.kind, ch.config)">
             <button :aria-label="ch.name" class="track" role="switch" :aria-checked="ch.enabled"
                     :class="{ 'is-on': ch.enabled }" @click="toggleEnabled(ch)">
               <span class="knob" />
@@ -246,7 +253,7 @@ onMounted(load)
           <p v-if="ch.lastError" class="chcard__err">{{ ch.lastError }}</p>
 
           <div class="chcard__foot">
-            <LockedControlGuard :block="false" :locked="!!missing(ch.kind, ch.config)" :reason="missing(ch.kind, ch.config)">
+            <LockedControlGuard :block="false" :visible-reason="false" :locked="!!missing(ch.kind, ch.config)" :reason="missing(ch.kind, ch.config)">
             <button class="btn btn--sm" :disabled="!!testing" @click="sendTest(ch)">
               {{ testing === ch.id ? t.capNotify.ntf.sending : t.capNotify.ntf.sendTest }}
             </button>
@@ -259,6 +266,14 @@ onMounted(load)
               {{ ch.lastError ? t.capNotify.ntf.lastFailed : ch.enabled ? t.capNotify.ntf.on : t.capNotify.ntf.off }}
             </span>
           </div>
+          <p
+            v-if="missing(ch.kind, ch.config)"
+            data-lock-reason
+            class="mt-2 mb-0 flex items-center gap-1 text-xs leading-5 break-words text-amber-800 dark:text-amber-300"
+          >
+            <Icon icon="tabler:info-circle" width="14" height="14" class="shrink-0" />
+            <span>{{ missing(ch.kind, ch.config) }}</span>
+          </p>
         </article>
       </div>
     </SectionCard>
@@ -288,7 +303,7 @@ onMounted(load)
           <p v-if="f.hint" class="hint">{{ f.hint }}</p>
         </div>
 
-        <LockedControlGuard :locked="!!testReason" :reason="testReason">
+        <LockedControlGuard class="self-start" :block="false" :locked="!!testReason" :reason="testReason">
           <button class="btn" :disabled="!!testing" @click="testDraft">
             {{ testing ? t.capNotify.ntf.sending : t.capNotify.ntf.sendTest }}
           </button>
@@ -349,9 +364,9 @@ onMounted(load)
 .cards { padding: 16px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; }
 .chcard { min-width: 0; overflow-wrap: anywhere; padding: 16px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle); background: var(--bg-inset); }
 .chcard.is-on { border-color: var(--border-strong); }
-.chcard__head { flex-wrap: wrap; display: flex; align-items: center; gap: 10px; }
-.chcard__title { margin: 0; flex: 1 1 auto; font-size: 14px; font-weight: 600; }
-.chcard__kind { font-size: 11px; color: var(--text-tertiary); }
+.chcard__head { display: flex; align-items: center; gap: 10px; }
+.chcard__title { margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+.chcard__kind { flex: 0 0 auto; font-size: 11px; color: var(--text-tertiary); }
 .chcard__config { margin: 8px 0 0; font-size: 11px; color: var(--text-tertiary); word-break: break-all; }
 .chcard__err { margin: 8px 0 0; font-size: 11px; color: var(--danger); word-break: break-all; }
 .chcard__foot { margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -363,7 +378,7 @@ onMounted(load)
 .track.is-on .knob { transform: translateX(16px); }
 
 .form { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
-.form__foot { flex-wrap: wrap; display: flex; gap: 10px; justify-content: flex-end; }
+.form__foot { flex-wrap: wrap; display: flex; align-items: flex-start; gap: 10px; justify-content: flex-end; }
 .req { color: var(--danger); margin-left: 3px; }
 .hint { margin: 4px 0 0; font-size: 11px; color: var(--text-tertiary); }
 .evt-list { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }

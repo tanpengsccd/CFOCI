@@ -12,3 +12,13 @@ export function pemIssue(text: string) {
 export function isOciConfig(text: string) {
   return !/PRIVATE KEY/.test(text) && /^\s*(?:user|tenancy|fingerprint|region)\s*[:=]/im.test(text)
 }
+
+/** 拼接错误码与详情时去重前缀，避免出现 `NotAuthenticated · NotAuthenticated · ...` */
+export function formatCheckError(errorCode?: string | null, errorText?: string | null): string {
+  const code = (errorCode ?? '').trim()
+  const text = (errorText ?? '').trim()
+  if (!code) return text
+  if (!text) return code
+  if (text.toLowerCase().startsWith(code.toLowerCase())) return text
+  return `${code} · ${text}`
+}
