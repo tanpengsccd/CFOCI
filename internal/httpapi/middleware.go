@@ -138,7 +138,7 @@ func (s *Server) withAccessLog(next http.Handler) http.Handler {
 		switch {
 		case rec.status >= http.StatusInternalServerError:
 			level = slog.LevelError
-		case r.URL.Path == "/api/healthz":
+		case r.URL.Path == "/api/healthz" || r.URL.Path == "/api/health":
 			level = slog.LevelDebug
 		}
 		slog.Log(r.Context(), level, "http_request",

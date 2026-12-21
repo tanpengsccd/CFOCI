@@ -337,6 +337,7 @@ func (s *Server) clearSetupToken() {
 
 func (s *Server) routes() {
 	// 无需认证：存活探针、首次设置、密码登录与 Passkey 登录。
+	s.mux.HandleFunc("GET /api/health", s.handleHealthz)
 	s.mux.HandleFunc("GET /api/healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("POST /api/setup", s.guard(s.handleSetup))
@@ -442,8 +443,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/network/security-lists/{id}", s.guard(s.requireAuth(s.danger(s.handleUpdateSecurityList))))
 	s.mux.HandleFunc("DELETE /api/accounts/{id}/vcns/{vcnId}", s.guard(s.requireAuth(s.danger(s.handleDeleteVcn))))
 	s.mux.HandleFunc("DELETE /api/accounts/{id}/subnets/{subnetId}", s.guard(s.requireAuth(s.danger(s.handleDeleteSubnet))))
-	s.mux.HandleFunc("POST /api/accounts/{id}/security-lists/{listId}/rules", s.guard(s.requireAuth(s.danger(s.handleAddSecurityListRule))))
-	s.mux.HandleFunc("DELETE /api/accounts/{id}/security-lists/{listId}/rules", s.guard(s.requireAuth(s.danger(s.handleDeleteSecurityListRule))))
+	s.mux.HandleFunc("POST /api/accounts/{id}/security-lists/{listId}/rules", s.guard(s.requireAuth(s.handleAddSecurityListRule)))
+	s.mux.HandleFunc("DELETE /api/accounts/{id}/security-lists/{listId}/rules", s.guard(s.requireAuth(s.handleDeleteSecurityListRule)))
 	s.mux.HandleFunc("GET /api/network/rule-templates", s.requireAuth(s.handleRuleTemplates))
 	s.mux.HandleFunc("GET /api/network/public-ips", s.requireAuth(s.handleListPublicIPs))
 	s.mux.HandleFunc("POST /api/network/reserved-ips", s.guard(s.requireAuth(s.handleCreateReservedIP)))

@@ -45,13 +45,19 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
 
 
 # ---------------------------------------------------------------------------
-# 3. 轻量非 root 运行时镜像（支持排障 + 最小攻击面）
+# 3. 轻量非 root 运行时镜像（零 curl/wget 依赖，最小攻击面）
 # ---------------------------------------------------------------------------
 FROM alpine:3.21
 
+LABEL org.opencontainers.image.title="CF-OCI" \
+      org.opencontainers.image.description="Self-hosted Oracle Cloud (OCI) multi-account management console with WebSSH, noVNC, REST API v1, OAuth 2.1, and MCP" \
+      org.opencontainers.image.source="https://github.com/tanpengsccd/cf-oci" \
+      org.opencontainers.image.licenses="MIT"
+
 # ca-certificates：校验 OCI / Cloudflare / Telegram HTTPS 证书链；
 # tzdata：本地时区日志与定时任务对齐。
-RUN apk add --no-cache ca-certificates tzdata wget \
+# 健康检查直接调用内置 `--healthcheck` 探针，无需安装 curl 或 wget。
+RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -g 10001 -S cfoci \
     && adduser -u 10001 -S -G cfoci -h /app cfoci \
     && mkdir -m 0700 -p /data /app \
@@ -73,8 +79,8 @@ ENV OCICORE_ADDR=0.0.0.0:8080 \
 
 EXPOSE 8080
 
-# /api/healthz 为纯内存存活探针，不访问 SQLite。
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/api/healthz >/dev/null || exit 1
+# 零外部依赖原生探针：通过二进制自身请求本地 /api/health（状态码 200 返回 0）。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["/usr/local/bin/cf-oci", "--healthcheck"]
 
 ENTRYPOINT ["/usr/local/bin/cf-oci"]

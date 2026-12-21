@@ -1,28 +1,19 @@
-# 打 tag 时编译全平台二进制并建 Release。
-#
-#     git tag v0.2.1 && git push origin v0.2.1
-#
-# 也可以在 Actions 页面手动触发（workflow_dispatch），用于试跑整条流水线
-# 而不真的发版——手动触发时只上传 artifact，不建 Release。
+# 打 v* 标签时交叉编译全平台单二进制、生成 SHA256SUMS.txt 并发布 GitHub Release。
+# 也支持 workflow_dispatch 手动试跑构建（仅上传 workflow artifact，不建 Release）。
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  # ---------------------------------------------------------------------------
-  # 1. 测试
-  #
-  # 作为发布的前置门槛。没有这一步，一个编得过但跑不起来的版本会直接
-  # 挂上 Release 页面——而 Release 一旦发出去就有人下载了。
-  # ---------------------------------------------------------------------------
   test:
-    name: 测试
+    name: 发布前测试
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -30,25 +21,27 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: true
-      - run: go vet ./...
-      - run: go test ./... -count=1
 
-  # ---------------------------------------------------------------------------
-  # 2. 前端
-  #
-  # 单独一个 job 而不是塞进下面的矩阵：前端产物与目标平台无关，
-  # 在矩阵里构建等于把同一份 npm ci + vite build 重复五遍。
-  #
-  # 这里**重新构建**而不是用仓库里提交的那份 dist：提交的产物可能落后于
-  # 前端源码（改了 .vue 忘了 npm run build 是常事），照着旧产物发版
-  # 会得到一个"后端是新的、界面是旧的"的二进制，而且完全不报错。
-  # ---------------------------------------------------------------------------
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -count=1 ./...
+
+      - name: MCP stdio 桥单测
+        run: node --test scripts/mcp-stdio-bridge.test.mjs
+
   web:
-    name: 构建前端
+    name: 构建内嵌前端
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -59,21 +52,20 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "24"
+          node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
 
       - name: 安装依赖
         run: npm --prefix web ci
 
-      - name: 类型检查
+      - name: TypeScript 检查
         run: npm --prefix web run typecheck
 
       - name: 前端单元测试
-        run: npm --prefix web test --if-present
+        run: npm --prefix web test
 
-      # vite.config.ts 的 outDir 指向 ../internal/web/dist
-      - name: 构建
+      - name: 构建产物
         run: npm --prefix web run build
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -83,13 +75,6 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # ---------------------------------------------------------------------------
-  # 3. 二进制
-  #
-  # CGO_ENABLED=0 是这里能做交叉编译的全部前提：SQLite 用的是
-  # modernc.org/sqlite（纯 Go 实现），不链 libc，所以五个平台都能在
-  # 同一台 ubuntu runner 上编出来，不需要任何交叉工具链。
-  # ---------------------------------------------------------------------------
   binaries:
     name: ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: [test, web]
@@ -101,8 +86,6 @@ jobs:
       matrix:
         include:
           - { goos: linux, goarch: amd64 }
-          # 甲骨文免费额度给的是 ARM（Ampere A1），自托管在自己那台
-          # 免费机器上的人需要这个。
           - { goos: linux, goarch: arm64 }
           - { goos: darwin, goarch: amd64 }
           - { goos: darwin, goarch: arm64 }
@@ -117,15 +100,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # 必须先清空再解压。
-      #
-      # download-artifact 是往目标目录里**解压**，不会清理已有内容，而 checkout
-      # 之后 internal/web/dist 里已经躺着仓库提交的那份产物了。Vite 用内容哈希
-      # 命名，本地构建（Windows，CRLF）与 CI 构建（Linux，.gitattributes 归一成
-      # LF）的哈希对不上，于是两套资源并存，go:embed all:dist 会把它们全打进去——
-      # 二进制平白多背一份完整前端，而且"在 CI 重新构建以避免陈旧产物"这个用意
-      # 也被架空了：旧文件根本没被替换掉，只是没人引用。
-      - name: 清空 embed 目录
+      - name: 清空并载入最新前端产物
         run: rm -rf internal/web/dist && mkdir -p internal/web/dist
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -142,9 +117,8 @@ jobs:
             version="dev-$(git rev-parse --short HEAD)"
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "构建版本: ${version}"
 
-      - name: 编译
+      - name: 交叉编译静态二进制
         env:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
@@ -152,16 +126,14 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          out="ocicore"
-          [ "$GOOS" = "windows" ] && out="ocicore.exe"
-          # -trimpath 去掉构建机的绝对路径，-s -w 去掉调试符号。
-          # 版本注到 main.version，程序启动日志与 /api/status 都读它。
+          out="cf-oci"
+          [ "$GOOS" = "windows" ] && out="cf-oci.exe"
           go build -trimpath \
             -ldflags="-s -w -X main.version=${VERSION}" \
             -o "dist/${out}" ./cmd/server
           ls -lh "dist/${out}"
 
-      - name: 打包
+      - name: 打包归档
         id: pack
         env:
           GOOS: ${{ matrix.goos }}
@@ -169,14 +141,14 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          name="ocicore_${VERSION}_${GOOS}_${GOARCH}"
+          name="cf-oci_${VERSION}_${GOOS}_${GOARCH}"
           cp README.md LICENSE dist/
           cd dist
           if [ "$GOOS" = "windows" ]; then
-            zip -q "../${name}.zip" ocicore.exe README.md LICENSE
+            zip -q "../${name}.zip" cf-oci.exe README.md LICENSE
             echo "asset=${name}.zip" >> "$GITHUB_OUTPUT"
           else
-            tar czf "../${name}.tar.gz" ocicore README.md LICENSE
+            tar czf "../${name}.tar.gz" cf-oci README.md LICENSE
             echo "asset=${name}.tar.gz" >> "$GITHUB_OUTPUT"
           fi
 
@@ -187,104 +159,33 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # ---------------------------------------------------------------------------
-  # 4. 发布
-  #
-  # 只有 tag 触发才建 Release。手动触发时前面的产物照样能在
-  # Actions 页面下载，但不会污染 Releases 列表。
-  # ---------------------------------------------------------------------------
   release:
-    name: 建 Release
-    needs: binaries
+    name: 发布 GitHub Release
+    needs: [binaries]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
-    # 唯一需要写权限的 job，单独提升，不放在工作流顶层。
     permissions:
       contents: write
     steps:
-      # 只取发布产物。不加 pattern 会把 web-dist 那个中间产物也拉下来，
-      # 混进 artifacts/ 里等着被 glob 扫到。
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: ocicore_*
+          pattern: cf-oci_*
           path: artifacts
           merge-multiple: true
 
-      - name: 生成校验和
+      - name: 生成 SHA256SUMS.txt
         run: |
           set -euo pipefail
           cd artifacts
           ls -lh
-          sha256sum *.tar.gz *.zip > checksums.txt
-          cat checksums.txt
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
-      # 发布说明 = tag 的注解（这个版本改了什么）+ 固定的安装说明。
-      # 更新内容放最前面：关注者首页的动态只显示开头几行，以前那里每个版本都是
-      # 同一段安装说明，看不出这次更新了什么。
-      #
-      # 走 API 而不是 git：actions/checkout 在 tag 触发时把标签当轻量引用拉下来，
-      # 注解会丢。读不到注解（比如轻量标签）就只是少一节，不挡发版。
-      - name: 生成发布说明
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -uo pipefail
-          api="repos/$GITHUB_REPOSITORY/git"
-          notes=""
-          if [ "$(gh api "$api/ref/tags/$GITHUB_REF_NAME" --jq .object.type)" = "tag" ]; then
-            sha=$(gh api "$api/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
-            # 第一行是版本号本身，发布标题里已经有了；再去掉紧随其后的空行。
-            notes=$(gh api "$api/tags/$sha" --jq .message | tail -n +2 | sed '/./,$!d')
-          fi
-          {
-            if [ -n "$notes" ]; then
-              printf '## 更新内容\n\n%s\n\n' "$notes"
-            fi
-            cat <<'INSTALL'
-          ## 安装
-
-          下载对应平台的压缩包，解开后直接运行：
-
-          ```bash
-          ./ocicore
-          ```
-
-          默认监听 `127.0.0.1:8080`，数据写入 `./data/`，首次启动自动生成主密钥。
-
-          > **这个面板持有你所有 Oracle 租户的完整控制权。**
-          > 不要直接暴露到公网，部署前请读 README 的「安全须知」。
-
-          Docker 部署见 README。校验和在 `checksums.txt`。
-
-          想先看看长什么样：[在线演示](https://jsongmax.github.io/oci-core/)（模拟数据）。
-          INSTALL
-          } > release-notes.md
-          cat release-notes.md
-
-      # 直接使用 runner 预装的官方 GitHub CLI 创建/更新 Release，消除高权限第三方 Action 供应链暴露面。
-      - name: 发布到 GitHub Releases
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" \
-              artifacts/*.tar.gz \
-              artifacts/*.zip \
-              artifacts/checksums.txt \
-              --clobber \
-              --repo "$GITHUB_REPOSITORY"
-            gh release edit "$GITHUB_REF_NAME" \
-              --notes-file release-notes.md \
-              --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$GITHUB_REF_NAME" \
-              artifacts/*.tar.gz \
-              artifacts/*.zip \
-              artifacts/checksums.txt \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$GITHUB_REF_NAME" \
-              --notes-file release-notes.md \
-              --generate-notes
-          fi
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+            artifacts/SHA256SUMS.txt

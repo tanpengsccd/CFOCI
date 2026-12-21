@@ -125,3 +125,206 @@ func TestIPv6ErrText(t *testing.T) {
 		t.Errorf("非 OCI 错误应原样返回，得到 %q", plain)
 	}
 }
+
+func TestSecurityListRulesDryRunValidationAndWarnings(t *testing.T) {
+	h := newHarness(t)
+	h.setupAndLogin()
+
+	var putCalls int
+	acc := attachMockOCI(t, h, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/securityLists/sl-1"):
+			w.Header().Set("ETag", "etag-v1")
+			_, _ = w.Write([]byte(`{
+				"id":"sl-1",
+				"displayName":"Default Security List",
+				"lifecycleState":"AVAILABLE",
+				"ingressSecurityRules":[
+					{"protocol":"6","source":"0.0.0.0/0","tcpOptions":{"destinationPortRange":{"min":22,"max":22}}}
+				],
+				"egressSecurityRules":[
+					{"protocol":"all","destination":"0.0.0.0/0"}
+				]
+			}`))
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/securityLists/sl-1"):
+			putCalls++
+			http.Error(w, "unexpected write during dry_run", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	// 1. 合法新增规则 dry_run=true（查询参数）返回 200 且零上游写调用。
+	resp := h.post("/api/accounts/"+acc.ID+"/security-lists/sl-1/rules?dry_run=true", map[string]any{
+		"region":    "ap-tokyo-1",
+		"direction": "ingress",
+		"ingressRule": map[string]any{
+			"protocol": "6",
+			"source":   "198.51.100.0/24",
+			"tcpOptions": map[string]any{
+				"destinationPortRange": map[string]any{"min": 443, "max": 443},
+			},
+		},
+	})
+	expectStatus(t, resp, http.StatusOK)
+	addOK := decode[securityRuleDryRunResult](t, resp)
+	if !addOK.DryRun || !addOK.Valid || len(addOK.Warnings) != 0 || addOK.IngressCount != 2 || addOK.Summary == "" {
+		t.Fatalf("unexpected valid add dry_run result: %+v", addOK)
+	}
+
+	// 2. 请求体 dryRun: true 放行全网端口时给出高风险告警，不拦截且不写上游。
+	resp = h.post("/api/accounts/"+acc.ID+"/security-lists/sl-1/rules", map[string]any{
+		"region":    "ap-tokyo-1",
+		"direction": "ingress",
+		"dryRun":    true,
+		"ingressRule": map[string]any{
+			"protocol": "all",
+			"source":   "0.0.0.0/0",
+		},
+	})
+	expectStatus(t, resp, http.StatusOK)
+	addWarn := decode[securityRuleDryRunResult](t, resp)
+	if !addWarn.DryRun || !addWarn.Valid || len(addWarn.Warnings) == 0 || addWarn.Warnings[0].Code != "public_allow_all" {
+		t.Fatalf("expected public_allow_all warning on dryRun, got: %+v", addWarn)
+	}
+
+	// 3. 非法 CIDR / 协议 / 端口区间 / 协议选项错配均返回 422。
+	invalidCases := []struct {
+		name     string
+		body     map[string]any
+		wantCode string
+	}{
+		{
+			name: "invalid_cidr",
+			body: map[string]any{
+				"region":    "ap-tokyo-1",
+				"direction": "ingress",
+				"ingressRule": map[string]any{
+					"protocol": "6",
+					"source":   "198.51.100.999/24",
+				},
+			},
+			wantCode: "invalid_cidr",
+		},
+		{
+			name: "invalid_cidr_missing_prefix",
+			body: map[string]any{
+				"region":    "ap-tokyo-1",
+				"direction": "egress",
+				"egressRule": map[string]any{
+					"protocol":    "all",
+					"destination": "198.51.100.10",
+				},
+			},
+			wantCode: "invalid_cidr",
+		},
+		{
+			name: "invalid_protocol",
+			body: map[string]any{
+				"region":    "ap-tokyo-1",
+				"direction": "ingress",
+				"ingressRule": map[string]any{
+					"protocol": "tcp-invalid",
+					"source":   "198.51.100.0/24",
+				},
+			},
+			wantCode: "invalid_protocol",
+		},
+		{
+			name: "invalid_port_range_inverted",
+			body: map[string]any{
+				"region":    "ap-tokyo-1",
+				"direction": "ingress",
+				"ingressRule": map[string]any{
+					"protocol": "6",
+					"source":   "198.51.100.0/24",
+					"tcpOptions": map[string]any{
+						"destinationPortRange": map[string]any{"min": 443, "max": 80},
+					},
+				},
+			},
+			wantCode: "invalid_port_range",
+		},
+		{
+			name: "invalid_port_range_overflow",
+			body: map[string]any{
+				"region":    "ap-tokyo-1",
+				"direction": "ingress",
+				"ingressRule": map[string]any{
+					"protocol": "17",
+					"source":   "198.51.100.0/24",
+					"udpOptions": map[string]any{
+						"destinationPortRange": map[string]any{"min": 1, "max": 70000},
+					},
+				},
+			},
+			wantCode: "invalid_port_range",
+		},
+		{
+			name: "invalid_protocol_options_mismatch",
+			body: map[string]any{
+				"region":    "ap-tokyo-1",
+				"direction": "ingress",
+				"ingressRule": map[string]any{
+					"protocol": "17",
+					"source":   "198.51.100.0/24",
+					"tcpOptions": map[string]any{
+						"destinationPortRange": map[string]any{"min": 80, "max": 80},
+					},
+				},
+			},
+			wantCode: "invalid_protocol_options",
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := h.post("/api/accounts/"+acc.ID+"/security-lists/sl-1/rules?dry_run=true", tc.body)
+			expectStatus(t, r, http.StatusUnprocessableEntity)
+			errBody := decode[struct {
+				Code string `json:"code"`
+			}](t, r)
+			if errBody.Code != tc.wantCode {
+				t.Fatalf("%s: code = %q, want %q", tc.name, errBody.Code, tc.wantCode)
+			}
+		})
+	}
+
+	// 4. DELETE dry_run=true：删除最后一条且包含 SSH 22 的入站规则，命中 delete_ssh_rule + last_ingress_rule。
+	resp = h.do(http.MethodDelete, "/api/accounts/"+acc.ID+"/security-lists/sl-1/rules?region=ap-tokyo-1&direction=ingress&index=0&dry_run=true", nil, true)
+	expectStatus(t, resp, http.StatusOK)
+	delIngress := decode[securityRuleDryRunResult](t, resp)
+	if !delIngress.DryRun || !delIngress.Valid || delIngress.IngressCount != 0 {
+		t.Fatalf("unexpected delete ingress dry_run result: %+v", delIngress)
+	}
+	warnCodes := map[string]bool{}
+	for _, w := range delIngress.Warnings {
+		warnCodes[w.Code] = true
+	}
+	if !warnCodes["delete_ssh_rule"] || !warnCodes["last_ingress_rule"] {
+		t.Fatalf("expected delete_ssh_rule and last_ingress_rule warnings, got: %+v", delIngress.Warnings)
+	}
+
+	// 5. DELETE dryRun: true（JSON 请求体）：删除最后一条出站规则，命中 last_egress_rule。
+	resp = h.do(http.MethodDelete, "/api/accounts/"+acc.ID+"/security-lists/sl-1/rules", map[string]any{
+		"region":    "ap-tokyo-1",
+		"direction": "egress",
+		"index":     0,
+		"dryRun":    true,
+	}, true)
+	expectStatus(t, resp, http.StatusOK)
+	delEgress := decode[securityRuleDryRunResult](t, resp)
+	if !delEgress.DryRun || !delEgress.Valid || delEgress.EgressCount != 0 || len(delEgress.Warnings) != 1 || delEgress.Warnings[0].Code != "last_egress_rule" {
+		t.Fatalf("expected last_egress_rule warning, got: %+v", delEgress)
+	}
+
+	// 6. DELETE 越界下标返回 422。
+	resp = h.do(http.MethodDelete, "/api/accounts/"+acc.ID+"/security-lists/sl-1/rules?region=ap-tokyo-1&direction=ingress&index=9&dry_run=true", nil, true)
+	expectStatus(t, resp, http.StatusUnprocessableEntity)
+	resp.Body.Close()
+
+	// 7. 全程零上游写调用。
+	if putCalls != 0 {
+		t.Fatalf("dry_run must not trigger upstream OCI writes, got %d PUT calls", putCalls)
+	}
+}

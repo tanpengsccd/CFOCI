@@ -115,14 +115,16 @@ func TestBuildHandlerSecurityHeadersAndHealthz(t *testing.T) {
 		}
 	}
 
-	// 2. /api/healthz 走 API 处理器且附带 X-Request-ID。
-	hzRec := httptest.NewRecorder()
-	handler.ServeHTTP(hzRec, httptest.NewRequest(http.MethodGet, "/api/healthz", nil))
-	if hzRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/healthz status = %d, want 200", hzRec.Code)
-	}
-	if hzRec.Header().Get("X-Request-ID") == "" {
-		t.Error("/api/healthz missing X-Request-ID header")
+	// 2. /api/health 与 /api/healthz 均走 API 处理器且附带 X-Request-ID。
+	for _, p := range []string{"/api/health", "/api/healthz"} {
+		hzRec := httptest.NewRecorder()
+		handler.ServeHTTP(hzRec, httptest.NewRequest(http.MethodGet, p, nil))
+		if hzRec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", p, hzRec.Code)
+		}
+		if hzRec.Header().Get("X-Request-ID") == "" {
+			t.Errorf("%s missing X-Request-ID header", p)
+		}
 	}
 
 	// 3. Wave 4 顶层路由（/.well-known/*、/oauth/*、/mcp）直达 API 处理器而非回落到 SPA HTML。
@@ -187,5 +189,82 @@ func TestWaitInstancesContext(t *testing.T) {
 	defer cancel()
 	if err := waitInstancesContext(ctx, svc); err != nil {
 		t.Fatalf("idle instancesvc Wait failed: %v", err)
+	}
+}
+
+func TestResolveHealthcheckURL(t *testing.T) {
+	cases := []struct {
+		name     string
+		explicit string
+		env      map[string]string
+		want     string
+	}{
+		{
+			name:     "explicit_flag_wins",
+			explicit: "http://127.0.0.1:9999/api/healthz",
+			env:      map[string]string{"LISTEN_ADDR": ":7070"},
+			want:     "http://127.0.0.1:9999/api/healthz",
+		},
+		{
+			name: "listen_addr_wildcard",
+			env:  map[string]string{"LISTEN_ADDR": "0.0.0.0:9090", "ADDR": ":7070"},
+			want: "http://127.0.0.1:9090/api/health",
+		},
+		{
+			name: "ocicore_addr_ipv6_wildcard",
+			env:  map[string]string{"OCICORE_ADDR": "[::]:8443"},
+			want: "http://127.0.0.1:8443/api/health",
+		},
+		{
+			name: "addr_loopback_ipv6",
+			env:  map[string]string{"ADDR": "[::1]:8181"},
+			want: "http://[::1]:8181/api/health",
+		},
+		{
+			name: "port_only",
+			env:  map[string]string{"PORT": "18080"},
+			want: "http://127.0.0.1:18080/api/health",
+		},
+		{
+			name: "default_8080",
+			env:  map[string]string{},
+			want: "http://127.0.0.1:8080/api/health",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolveHealthcheckURL(tc.explicit, func(k string) string { return tc.env[k] })
+			if got != tc.want {
+				t.Fatalf("resolveHealthcheckURL() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunHealthcheckStatusAndFailure(t *testing.T) {
+	healthySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer healthySrv.Close()
+
+	if err := runHealthcheck(context.Background(), healthySrv.URL+"/api/health", time.Second); err != nil {
+		t.Fatalf("expected healthy 200 check to succeed, got: %v", err)
+	}
+
+	unhealthySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer unhealthySrv.Close()
+
+	if err := runHealthcheck(context.Background(), unhealthySrv.URL+"/api/health", time.Second); err == nil {
+		t.Fatal("expected 500 healthcheck to fail")
+	}
+
+	// 关闭服务后连接应被拒绝并返回非空错误。
+	unhealthySrv.Close()
+	if err := runHealthcheck(context.Background(), unhealthySrv.URL+"/api/health", time.Second); err == nil {
+		t.Fatal("expected connection-refused healthcheck to fail")
 	}
 }

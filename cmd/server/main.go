@@ -4,10 +4,12 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,6 +32,28 @@ import (
 var version = "dev"
 
 func main() {
+	var (
+		healthcheck    bool
+		healthcheckURL string
+	)
+	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	fs.BoolVar(&healthcheck, "healthcheck", false, "探测本地运行中的服务健康状态（200 退出 0，其余退出 1）")
+	fs.StringVar(&healthcheckURL, "healthcheck-url", "", "覆盖 --healthcheck 目标 URL")
+	if err := fs.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		os.Exit(2)
+	}
+	if healthcheck {
+		target := resolveHealthcheckURL(healthcheckURL, os.Getenv)
+		if err := runHealthcheck(context.Background(), target, 3*time.Second); err != nil {
+			fmt.Fprintf(os.Stderr, "healthcheck failed (%s): %v\n", target, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
 	slog.SetDefault(newLogger(os.Stderr, "info", "text"))
 
 	if err := run(); err != nil {
@@ -41,6 +65,84 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+// resolveHealthcheckURL 按优先级解析健康探针目标地址：
+// 1. 显式 --healthcheck-url；
+// 2. LISTEN_ADDR / OCICORE_ADDR / OCI_TOOLS_ADDR / ADDR / PORT 环境变量；
+// 3. 默认 :8080。
+func resolveHealthcheckURL(explicitURL string, getenv func(string) string) string {
+	if u := strings.TrimSpace(explicitURL); u != "" {
+		return u
+	}
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	for _, key := range []string{"LISTEN_ADDR", "OCICORE_ADDR", "OCI_TOOLS_ADDR", "ADDR"} {
+		if addr := strings.TrimSpace(getenv(key)); addr != "" {
+			return healthURLFromAddr(addr)
+		}
+	}
+	if port := strings.TrimSpace(getenv("PORT")); port != "" {
+		port = strings.TrimPrefix(port, ":")
+		if port != "" {
+			return "http://127.0.0.1:" + port + "/api/health"
+		}
+	}
+	return "http://127.0.0.1:8080/api/health"
+}
+
+func healthURLFromAddr(addr string) string {
+	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
+		return strings.TrimRight(addr, "/") + "/api/health"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		port = strings.TrimPrefix(strings.TrimSpace(addr), ":")
+		if port == "" {
+			port = "8080"
+		}
+		return "http://127.0.0.1:" + port + "/api/health"
+	}
+	if port == "" {
+		port = "8080"
+	}
+	switch strings.TrimSpace(host) {
+	case "", "0.0.0.0", "::", "*":
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/api/health"
+}
+
+// runHealthcheck 发起零代理依赖的本地 HTTP GET 探针，仅状态码 200 视为健康。
+func runHealthcheck(ctx context.Context, targetURL string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return fmt.Errorf("构造健康探测请求失败: %w", err)
+	}
+	client := &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy: nil,
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // shutdownError 区分停机排空阶段的超时/错误与启动期失败，避免停机超时被误记为"启动失败"。
