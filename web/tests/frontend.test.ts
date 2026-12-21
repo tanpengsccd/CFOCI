@@ -120,8 +120,23 @@ import { formatDisplayVersion } from '@/lib/format'
 import { normalizeAdminActionDelay, updateAdminActionDelay } from '@/store/data'
 import { state } from '@/store/state'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
+import {
+  FORM_TEMPLATE_PREFIX,
+  adaptContextOption,
+  adaptContextSelection,
+  applySafeFormTemplate,
+  clearFormTemplate,
+  dedupeTemplateName,
+  isSensitiveFieldKey,
+  loadFormTemplate,
+  saveFormTemplate,
+  stripSensitiveFields,
+  templateStorageKey,
+  type StorageLike
+} from '@/lib/formTemplate'
 import type { AccountDTO, AccountQuotaDTO, IamSettingsDTO, InstanceDTO } from '@/api/types'
 
 describe('isSessionAuthCode (401 re-auth scoping)', () => {
@@ -2245,5 +2260,192 @@ describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable p
     assert.equal(formatDisplayVersion(null), '')
     assert.equal(formatDisplayVersion('v2.1.0'), 'v2.1.0')
     assert.equal(formatDisplayVersion(' 1.4.2 '), '1.4.2')
+  })
+})
+
+describe('Wave 6: Safe form template reuse (all 5 UX boundaries)', () => {
+  function createMemoryStorage(): StorageLike & { dump: () => Record<string, string> } {
+    const map = new Map<string, string>()
+    return {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, v) },
+      removeItem: (k) => { map.delete(k) },
+      dump: () => Object.fromEntries(map.entries())
+    }
+  }
+
+  it('Boundary ①: prevents name collisions via clear or auto-increment suffix deduplication', () => {
+    assert.equal(dedupeTemplateName('tokyo-arm-1', ['tokyo-arm-1']), '')
+    assert.equal(
+      dedupeTemplateName('arm-hunt', ['arm-hunt-jp'], { mode: 'suffix' }),
+      'arm-hunt-2'
+    )
+    assert.equal(
+      dedupeTemplateName('arm-hunt', ['arm-hunt', 'arm-hunt-2', 'ARM-HUNT-3'], { mode: 'suffix' }),
+      'arm-hunt-4'
+    )
+    assert.equal(
+      dedupeTemplateName('arm-hunt-2', [], { mode: 'suffix' }),
+      'arm-hunt-3'
+    )
+  })
+
+  it('Boundary ②: scrubs all sensitive credentials on write/read and forces them empty on apply', () => {
+    const mem = createMemoryStorage()
+    const ok = saveFormTemplate(
+      'ssh_connection',
+      {
+        name: 'prod-jp-1',
+        host: '198.51.100.10',
+        port: 2222,
+        username: 'opc',
+        authType: 'key',
+        secret: '-----BEGIN OPENSSH PRIVATE KEY-----',
+        passphrase: 'demo_passphrase_placeholder',
+        password: 'demo_password_placeholder',
+        token: 'demo_token_placeholder',
+        otp: '123456',
+        webhookSecret: 'demo_webhook_placeholder',
+        cloudInit: '#cloud-config\npassword: secret'
+      },
+      { storage: mem, excludeKeys: ['name', 'host'] }
+    )
+    assert.equal(ok, true)
+
+    const raw = mem.getItem(templateStorageKey('ssh_connection')) ?? ''
+    assert.ok(raw.length > 0)
+    assert.ok(templateStorageKey('ssh_connection').startsWith(FORM_TEMPLATE_PREFIX))
+    for (const forbidden of [
+      'OPENSSH', 'passphrase', 'demo_passphrase_placeholder',
+      'demo_password_placeholder', 'demo_token_placeholder',
+      '123456', 'webhookSecret', 'cloudInit', 'prod-jp-1', '198.51.100.10'
+    ]) {
+      assert.equal(raw.includes(forbidden), false, `localStorage must never persist ${forbidden}`)
+    }
+
+    // 即使缓存被外部篡改写入敏感字段，loadFormTemplate + applySafeFormTemplate 仍会彻底清零
+    mem.setItem(templateStorageKey('ssh_connection'), JSON.stringify({
+      v: 1,
+      savedAt: 1700000000000,
+      data: { port: 2200, username: 'opc', authType: 'password', secret: 'tampered', passphrase: 'leaked', name: 'old' }
+    }))
+    const loaded = loadFormTemplate<Record<string, unknown>>('ssh_connection', { storage: mem })
+    assert.ok(loaded)
+    assert.equal('secret' in loaded.data, false)
+    assert.equal('passphrase' in loaded.data, false)
+
+    const { values, applied } = applySafeFormTemplate({
+      defaults: { name: '', host: '', port: 22, username: 'ubuntu', authType: 'key', secret: 'dirty', passphrase: 'dirty' },
+      saved: loaded.data,
+      clearNameKeys: ['name', 'host'],
+      forceEmptyKeys: ['secret', 'passphrase']
+    })
+    assert.equal(applied, true)
+    assert.equal(values.name, '')
+    assert.equal(values.host, '')
+    assert.equal(values.secret, '')
+    assert.equal(values.passphrase, '')
+    assert.equal(values.port, 2200)
+    assert.equal(values.username, 'opc')
+    assert.equal(values.authType, 'password')
+
+    assert.equal(isSensitiveFieldKey('sshPrivateKey'), true)
+    assert.equal(isSensitiveFieldKey('webhook_secret'), true)
+    assert.equal(isSensitiveFieldKey('port'), false)
+    assert.deepEqual(stripSensitiveFields({ a: 1, apiKey: 'x', nested: { token: 'y', keep: true } }), {
+      a: 1,
+      nested: { keep: true }
+    })
+  })
+
+  it('Boundary ③: adapts stale account/region/multi-select options safely to current valid context', () => {
+    assert.equal(adaptContextOption('acc-deleted', ['acc-1', 'acc-2'], 'acc-1'), 'acc-1')
+    assert.equal(adaptContextOption('acc-2', ['acc-1', 'acc-2'], 'acc-1'), 'acc-2')
+    assert.equal(adaptContextOption('', ['ap-tokyo-1'], 'ap-tokyo-1'), 'ap-tokyo-1')
+
+    assert.deepEqual(
+      adaptContextSelection(['acc-deleted', 'acc-2'], ['acc-1', 'acc-2'], ['acc-1', 'acc-2']),
+      ['acc-2']
+    )
+    assert.deepEqual(
+      adaptContextSelection(['acc-deleted'], ['acc-1', 'acc-2'], ['acc-1']),
+      ['acc-1']
+    )
+  })
+
+  it('Boundary ④: renders FormTemplateBanner and emits reset + clears storage cleanly', async () => {
+    const mem = createMemoryStorage()
+    saveFormTemplate('ip_rotate', { intervalSec: 180, ipVersion: 'ipv6' }, { storage: mem })
+    assert.ok(loadFormTemplate('ip_rotate', { storage: mem }))
+
+    let resetCalls = 0
+    const host = new FakeElement('div')
+    const app = createApp(defineComponent({
+      render: () => h(FormTemplateBanner, {
+        visible: true,
+        onReset: () => {
+          resetCalls += 1
+          clearFormTemplate('ip_rotate', { storage: mem })
+        }
+      })
+    }))
+    app.mount(host as unknown as Element)
+    await nextTick()
+
+    const banner = host.querySelector('[data-template-banner]')
+    const btn = host.querySelector('[data-template-reset]')
+    assert.ok(banner, 'template banner should mount when visible')
+    assert.ok(btn, 'reset-to-blank button should render')
+    btn.dispatchEvent({ type: 'click', stopPropagation() {}, preventDefault() {} } as unknown as Event)
+    await nextTick()
+
+    assert.equal(resetCalls, 1)
+    assert.equal(loadFormTemplate('ip_rotate', { storage: mem }), null)
+    app.unmount()
+  })
+
+  it('Boundary ⑤: resets risky/topology-sensitive switches and tolerates corrupt/unavailable storage', () => {
+    const { values, applied } = applySafeFormTemplate({
+      defaults: {
+        intervalSec: 120,
+        ipVersion: 'ipv4',
+        cidrRaw: '',
+        enableDnsSync: false,
+        dnsProxied: false,
+        precheckCapacity: true,
+        enableIpv6: false
+      },
+      saved: {
+        intervalSec: 180,
+        cidrRaw: '198.51.100.0/24',
+        enableDnsSync: true,
+        dnsProxied: true,
+        precheckCapacity: false,
+        enableIpv6: true
+      },
+      safeSwitchDefaults: {
+        enableDnsSync: false,
+        dnsProxied: false,
+        precheckCapacity: true,
+        enableIpv6: false
+      }
+    })
+    assert.equal(applied, true)
+    assert.equal(values.intervalSec, 180)
+    assert.equal(values.cidrRaw, '198.51.100.0/24')
+    assert.equal(values.enableDnsSync, false)
+    assert.equal(values.dnsProxied, false)
+    assert.equal(values.precheckCapacity, true)
+    assert.equal(values.enableIpv6, false)
+
+    // 坏 JSON 与抛出异常的 Storage 均不崩溃
+    const broken: StorageLike = {
+      getItem: () => '{invalid-json',
+      setItem: () => { throw new Error('QuotaExceededError') },
+      removeItem: () => { throw new Error('SecurityError') }
+    }
+    assert.equal(loadFormTemplate('create_instance', { storage: broken }), null)
+    assert.equal(saveFormTemplate('create_instance', { shape: 'VM.Standard.A1.Flex' }, { storage: broken }), false)
+    assert.doesNotThrow(() => clearFormTemplate('create_instance', { storage: broken }))
   })
 })

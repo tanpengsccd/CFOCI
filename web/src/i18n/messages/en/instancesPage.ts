@@ -50,6 +50,8 @@ export const en: TopicMessages = {
   addAccount: 'Add account',
   dismissError: 'Dismiss error',
   selectAll: 'Select all visible instances',
+  batchMode: 'Batch Actions',
+  exitBatchMode: 'Exit Batch',
   clearFilter: 'Clear filters',
   selected: 'selected',
   bulkStart: 'Start all',

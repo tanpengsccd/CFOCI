@@ -5,6 +5,13 @@ import { useStore } from '@/store'
 import { baselineOptions } from '@/lib/adapt'
 import { ALWAYS_FREE } from '@/lib/freetier'
 import {
+  adaptContextOption,
+  applySafeFormTemplate,
+  clearFormTemplate,
+  loadFormTemplate,
+  saveFormTemplate
+} from '@/lib/formTemplate'
+import {
   errorText,
   hunt as huntApi,
   insights,
@@ -78,24 +85,108 @@ export function useLaunchDraft() {
     state.accounts.filter(a => a.status !== 'error' && a.status !== 'disabled')
   )
 
-  const form = reactive({
-    accountId: usableAccounts.value[0]?.id ?? state.accounts[0]?.id ?? '',
-    region: '',
-    ad: '',
-    shape: 'VM.Standard.A1.Flex',
-    ocpu: ALWAYS_FREE.armOcpus as number,
-    memGb: ALWAYS_FREE.armMemoryGB as number,
-    baseline: '',
-    imageId: '',
-    bootGb: 50,
-    autoVcn: true,
-    subnetId: '',
-    publicIp: true,
-    ipv6: false,
-    name: '',
-    sshKey: '',
-    cloudInit: ''
-  })
+  function buildDefaultForm() {
+    const validIds = usableAccounts.value.map(a => a.id)
+    const filteredIds = [...state.accountFilter].filter(id => validIds.includes(id))
+    const defaultAccountId = filteredIds.length === 1
+      ? (filteredIds[0] ?? '')
+      : (usableAccounts.value[0]?.id ?? state.accounts[0]?.id ?? '')
+    const acc = accountById(defaultAccountId)
+    return {
+      accountId: defaultAccountId,
+      region: acc.regions[0] ?? '',
+      ad: '',
+      shape: 'VM.Standard.A1.Flex',
+      ocpu: ALWAYS_FREE.armOcpus as number,
+      memGb: ALWAYS_FREE.armMemoryGB as number,
+      baseline: '',
+      imageId: '',
+      bootGb: 50,
+      autoVcn: true,
+      subnetId: '',
+      publicIp: true,
+      ipv6: false,
+      name: '',
+      sshKey: '',
+      cloudInit: ''
+    }
+  }
+
+  const form = reactive(buildDefaultForm())
+  const templateApplied = ref(false)
+
+  function applySavedLaunchTemplate() {
+    const defaults = buildDefaultForm()
+    const stored = loadFormTemplate<Record<string, unknown>>('create_instance')
+    const validAccountIds = usableAccounts.value.map(a => a.id)
+    const { values, applied } = applySafeFormTemplate({
+      defaults,
+      saved: stored?.data as Partial<typeof defaults> | undefined,
+      clearNameKeys: ['name'],
+      forceEmptyKeys: ['sshKey', 'cloudInit'],
+      safeSwitchDefaults: {
+        autoVcn: true,
+        subnetId: '',
+        ipv6: false,
+        publicIp: true
+      },
+      adaptContext: (merged) => {
+        const nextAccountId = adaptContextOption(merged.accountId, validAccountIds, defaults.accountId)
+        const targetRegions = accountById(nextAccountId).regions
+        const nextRegion = adaptContextOption(merged.region, targetRegions, targetRegions[0] ?? '')
+        return {
+          accountId: nextAccountId,
+          region: nextRegion,
+          ad: '',
+          imageId: '',
+          subnetId: ''
+        }
+      }
+    })
+    Object.assign(form, values)
+    const savedInterval = Number(stored?.data?.huntIntervalSeconds)
+    const savedExpires = Number(stored?.data?.huntExpiresInHours)
+    const savedMaxAttempts = Number(stored?.data?.huntMaxAttempts)
+    huntForm.intervalSeconds = Number.isFinite(savedInterval) ? Math.max(WARN_INTERVAL, Math.round(savedInterval)) : 60
+    huntForm.expiresInHours = Number.isFinite(savedExpires) && savedExpires > 0 ? Math.round(savedExpires) : 168
+    huntForm.maxAttempts = Number.isFinite(savedMaxAttempts) && savedMaxAttempts >= 0 ? Math.round(savedMaxAttempts) : 0
+    // 边界 ⑤：抢机容量预检强制复位为安全默认值 true
+    huntForm.precheckCapacity = true
+    templateApplied.value = applied
+  }
+
+  function persistLaunchTemplate() {
+    saveFormTemplate(
+      'create_instance',
+      {
+        accountId: form.accountId,
+        region: region.value,
+        shape: form.shape,
+        ocpu: form.ocpu,
+        memGb: form.memGb,
+        baseline: form.baseline,
+        bootGb: form.bootGb,
+        huntIntervalSeconds: Math.max(WARN_INTERVAL, Math.round(huntForm.intervalSeconds)),
+        huntExpiresInHours: huntForm.expiresInHours,
+        huntMaxAttempts: huntForm.maxAttempts
+      },
+      { excludeKeys: ['name', 'sshKey', 'cloudInit', 'ad', 'imageId', 'subnetId', 'ipv6', 'publicIp', 'autoVcn', 'precheckCapacity'] }
+    )
+  }
+
+  function resetTemplate() {
+    clearFormTemplate('create_instance')
+    templateApplied.value = false
+    Object.assign(form, buildDefaultForm())
+    huntForm.intervalSeconds = 60
+    huntForm.expiresInHours = 168
+    huntForm.maxAttempts = 0
+    huntForm.precheckCapacity = true
+    mode.value = 'now'
+    lastAutoName = ''
+    refreshAutoName()
+    void Promise.all([loadRegionOptions(), loadQuota()])
+  }
 
   const presets = ref<LaunchPresetDTO[]>([])
   const ads = ref<AvailabilityDomainDTO[]>([])
@@ -436,6 +527,7 @@ export function useLaunchDraft() {
             sshPublicKey: form.sshKey.trim() || undefined,
             cloudInit: form.cloudInit.trim() || undefined
           })
+          persistLaunchTemplate()
           closeDrawer()
           toast({ tone: 'accent', title: t.createInst.huntStarted, body: res.notice }, 9000)
           void router.push('/hunt')
@@ -464,7 +556,7 @@ export function useLaunchDraft() {
 
     submitting.value = true
     try {
-      await launchInstance({
+      const jobId = await launchInstance({
         accountId: form.accountId,
         region: region.value,
         availabilityDomain: form.ad,
@@ -482,6 +574,7 @@ export function useLaunchDraft() {
         sshPublicKey: form.sshKey.trim() || undefined,
         cloudInit: form.cloudInit.trim() || undefined
       })
+      if (jobId) persistLaunchTemplate()
     } finally {
       submitting.value = false
     }
@@ -502,6 +595,7 @@ export function useLaunchDraft() {
   }
 
   onMounted(async () => {
+    applySavedLaunchTemplate()
     await Promise.all([loadPresets(), loadHuntLimits()])
     if (!form.region) form.region = account.value.regions[0] ?? ''
     await Promise.all([loadRegionOptions(), loadQuota()])
@@ -577,6 +671,8 @@ export function useLaunchDraft() {
     hiddenBuilds,
     osFamilies,
     selectedImage,
+    templateApplied,
+    resetTemplate,
     next
   }
 }

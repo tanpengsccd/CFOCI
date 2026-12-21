@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
+    "test:e2e": "playwright test",
     "build:demo": "vue-tsc --noEmit && vite build --mode demo --outDir dist-demo --emptyOutDir"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@iconify-json/tabler": "^1.2.53",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.2.0",
     "@vitejs/plugin-vue": "^5.2.1",

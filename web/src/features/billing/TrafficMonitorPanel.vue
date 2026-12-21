@@ -155,7 +155,7 @@ onMounted(() => {
 
         <div class="h-2 w-full overflow-hidden rounded-full bg-muted">
           <div
-            class="h-full rounded-full transition-all duration-300"
+            class="h-full rounded-full transition-[width,background-color] duration-200 ease-[var(--ease-out)]"
             :style="{ width: `${Math.max(quotaPct > 0 ? 1.5 : 0, quotaPct)}%`, background: quotaColor }"
           />
         </div>

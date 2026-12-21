@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** §4.4.1 实例列表：跨账号聚合表格 · 筛选 · 分组 · 密度 · 批量条 */
 import { t, intlLocale } from '@/i18n'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useStore, type StateFilter } from '@/store'
 import { acctColor, copy } from '@/lib/format'
 import { maskIP } from '@/lib/mask'
@@ -140,6 +140,32 @@ function copyIp(ip: string) {
   void copy(ip).then(() => toast({ tone: 'accent', title: t.instancesPage.ipCopied, body: shown }))
 }
 
+const batchMode = ref(false)
+
+function toggleBatchMode() {
+  if (batchMode.value) {
+    batchMode.value = false
+    state.selection.clear()
+  } else if (state.options.allowBulk) {
+    batchMode.value = true
+  }
+}
+
+function exitBatchMode() {
+  batchMode.value = false
+  state.selection.clear()
+}
+
+watch(() => state.options.allowBulk, (allowed) => {
+  if (!allowed) exitBatchMode()
+})
+
+onUnmounted(() => {
+  if (batchMode.value || state.selection.size > 0) {
+    state.selection.clear()
+  }
+})
+
 const allVisibleSelected = computed(() =>
   filteredInstances.value.length > 0 &&
   filteredInstances.value.every(i => state.selection.has(i.id))
@@ -184,6 +210,17 @@ const INSTANCE_COLUMNS: ColumnDef[] = [
 ]
 
 const cols = useColumns('oci.cols.instances', INSTANCE_COLUMNS)
+
+/** 常规浏览态隐藏选择复选框列，仅在主动进入批量模式时按需展开（web-ux-engineering-standards §3）。 */
+const showCheckColumn = computed(() => batchMode.value && state.options.allowBulk)
+const displayColumns = computed(() =>
+  showCheckColumn.value ? cols.visible.value : cols.visible.value.filter(c => c.key !== 'check')
+)
+const displayTemplate = computed(() =>
+  displayColumns.value.map(c => (cols.widthOf(c.key) ? `${cols.widthOf(c.key)}px` : c.width)).join(' ')
+)
+const displayPositions = computed(() => new Map(displayColumns.value.map((c, idx) => [c.key, idx])))
+const displayPos = (key: string) => displayPositions.value.get(key) ?? 0
 
 /* ---------- 拖动调列宽 ---------- */
 
@@ -376,6 +413,15 @@ const bootTone = (i: Instance) =>
                 @click="ipsRevealed = !ipsRevealed">{{ ipsRevealed ? t.instancesPage.hideIp : t.instancesPage.showIp }}</button>
         <button class="pill" :class="{ 'is-active': state.groupByAccount }"
                 @click="state.groupByAccount = !state.groupByAccount">{{ t.instancesPage.groupByAccount }}</button>
+        <button v-if="state.options.allowBulk && filteredInstances.length > 0"
+                type="button"
+                data-batch-toggle
+                class="pill"
+                :class="{ 'is-active': batchMode }"
+                :aria-pressed="batchMode"
+                @click="toggleBatchMode()">
+          {{ batchMode ? t.instancesPage.exitBatchMode : t.instancesPage.batchMode }}
+        </button>
         <button v-if="!isMobile" class="pill" @click="state.density = state.density === 'comfy' ? 'compact' : 'comfy'">
           {{ state.density === 'comfy' ? t.instancesPage.comfy : t.instancesPage.compact }}
         </button>
@@ -384,12 +430,12 @@ const bootTone = (i: Instance) =>
     </div>
 
     <div v-if="!isMobile" class="card inst-table">
-      <div class="table-head cols" :style="{ gridTemplateColumns: cols.template.value }">
-        <span v-for="c in cols.visible.value" :key="c.key" class="th"
+      <div class="table-head cols" :style="{ gridTemplateColumns: displayTemplate }">
+        <span v-for="c in displayColumns" :key="c.key" class="th"
               :class="{ table__right: c.key === 'actions' || c.key === 'boot' || c.key === 'uptime' }"
               :aria-sort="SORTABLE.has(c.key) ? ariaSort(c.key as SortKey) : undefined">
           <template v-if="c.key === 'check'">
-            <input v-if="state.options.allowBulk && filteredInstances.length > 0" type="checkbox"
+            <input v-if="showCheckColumn && filteredInstances.length > 0" type="checkbox"
                    :checked="allVisibleSelected" :aria-label="t.instancesPage.selectAll"
                    @change="toggleSelectAll()" />
           </template>
@@ -423,22 +469,22 @@ const bootTone = (i: Instance) =>
         <TransitionGroup v-if="g.open" name="rows">
           <div v-for="i in g.rows" :key="i.id" class="row-wrap">
           <div class="table-row cols"
-               :class="{ 'is-selected': state.selection.has(i.id), 'is-dimmed': i.state === 'TERMINATING' || i.state === 'TERMINATED', 'has-err': !!i.lastError }"
-               :style="{ height: rowHeight + 'px', gridTemplateColumns: cols.template.value }">
+               :class="{ 'is-selected': showCheckColumn && state.selection.has(i.id), 'is-dimmed': i.state === 'TERMINATING' || i.state === 'TERMINATED', 'has-err': !!i.lastError }"
+               :style="{ height: rowHeight + 'px', gridTemplateColumns: displayTemplate }">
             <span class="acct-bar" :style="{ background: acctColor(accountById(i.accountId).colorIndex) }" />
-            <span v-if="state.selection.has(i.id)" class="sel-bar" />
+            <span v-if="showCheckColumn && state.selection.has(i.id)" class="sel-bar" />
 
-            <label class="cell cell--check" :style="{ order: cols.pos('check') }">
-              <input v-if="state.options.allowBulk" type="checkbox" :checked="state.selection.has(i.id)"
+            <label v-if="showCheckColumn" class="cell cell--check" :style="{ order: displayPos('check') }">
+              <input type="checkbox" :checked="state.selection.has(i.id)"
                      @change="toggleSelection(i.id)" :aria-label="t.instancesPage.select(i.name)" />
             </label>
 
-            <span class="cell" :style="{ order: cols.pos('state') }">
+            <span class="cell" :class="{ 'cell--leading': !showCheckColumn }" :style="{ order: displayPos('state') }">
               <StateBadge :state="i.state" :anomaly="i.anomaly" :settled="!!i.settledAt"
                           :static-dot="isTransitional(i.state) && !pulseBudget.has(i.id)" />
             </span>
 
-            <span class="cell cell--name" :style="{ order: cols.pos('name') }">
+            <span class="cell cell--name" :style="{ order: displayPos('name') }">
               <input v-if="editingName === i.id" class="name-edit" maxlength="255"
                      :value="nameDraft" @click.stop
                      @input="nameDraft = ($event.target as HTMLInputElement).value"
@@ -455,15 +501,15 @@ const bootTone = (i: Instance) =>
               <span class="mono t-2xs dim-3">ocid1…{{ i.ocidTail }}</span>
             </span>
 
-            <span v-if="cols.has('account')" class="cell" :style="{ order: cols.pos('account') }"><AccountChip :account="accountById(i.accountId)" /></span>
-            <span v-if="cols.has('region')" class="cell mono t-xs dim" :style="{ order: cols.pos('region') }">{{ i.region }} · {{ i.ad }}</span>
+            <span v-if="cols.has('account')" class="cell" :style="{ order: displayPos('account') }"><AccountChip :account="accountById(i.accountId)" /></span>
+            <span v-if="cols.has('region')" class="cell mono t-xs dim" :style="{ order: displayPos('region') }">{{ i.region }} · {{ i.ad }}</span>
 
-            <span v-if="cols.has('shape')" class="cell cell--shape" :style="{ order: cols.pos('shape') }">
+            <span v-if="cols.has('shape')" class="cell cell--shape" :style="{ order: displayPos('shape') }">
               <span class="mono t-xs">{{ i.shape }}</span>
               <span class="mono t-2xs dim-3">{{ i.ocpu }} OCPU · {{ i.memGb }} GB<template v-if="baselineText(i.baseline)"> · <span class="burst-tag">{{ baselineText(i.baseline) }}</span></template></span>
             </span>
 
-            <span v-if="cols.has('ip')" class="cell mono t-xs ip" :style="{ order: cols.pos('ip') }"
+            <span v-if="cols.has('ip')" class="cell mono t-xs ip" :style="{ order: displayPos('ip') }"
                   :class="{ 'is-fresh': i.settledAt, 'is-changed': i.previousIp }">
               <span class="ip__v">
                 <MaskedText :value="i.publicIp" kind="ip" :plain="ipsRevealed" />
@@ -479,7 +525,7 @@ const bootTone = (i: Instance) =>
                       @click.stop="copyIp(i.publicIp)">⧉</button>
             </span>
 
-            <span v-if="cols.has('boot')" class="cell cell--boot num-col" :style="{ order: cols.pos('boot') }">
+            <span v-if="cols.has('boot')" class="cell cell--boot num-col" :style="{ order: displayPos('boot') }">
               <!-- 0 表示还没查到（实例刚创建），不是真的 0 GB -->
               <template v-if="i.bootGb > 0">
                 <span class="mono t-xs" :style="{ color: bootTone(i) }">{{ i.bootGb }} GB</span>
@@ -488,7 +534,7 @@ const bootTone = (i: Instance) =>
               <span v-else class="mono t-xs dim-3" :title="t.instancesPage.bootLoading">—</span>
             </span>
 
-            <span v-if="cols.has('note')" class="cell col-note" :style="{ order: cols.pos('note') }">
+            <span v-if="cols.has('note')" class="cell col-note" :style="{ order: displayPos('note') }">
               <input v-if="editingNote === i.id" ref="noteInput" class="note-edit" maxlength="500"
                      :value="noteDraft" @click.stop
                      @input="noteDraft = ($event.target as HTMLInputElement).value"
@@ -500,14 +546,14 @@ const bootTone = (i: Instance) =>
                 {{ i.note || '＋' }}
               </button>
             </span>
-            <span v-if="cols.has('uptime')" class="cell mono t-xs dim col-uptime num-col" :style="{ order: cols.pos('uptime') }"
+            <span v-if="cols.has('uptime')" class="cell mono t-xs dim col-uptime num-col" :style="{ order: displayPos('uptime') }"
                   :title="instanceUptime(i).approx
                     ? t.instancesPage.uptimeApprox
                     : t.instancesPage.uptimeExact">
               <template v-if="instanceUptime(i).approx">~</template>{{ instanceUptime(i).text }}
             </span>
 
-            <span class="cell cell--actions" :style="{ order: cols.pos('actions') }"><InstanceRowActions :instance="i" /></span>
+            <span class="cell cell--actions" :style="{ order: displayPos('actions') }"><InstanceRowActions :instance="i" /></span>
 
             <!-- 过渡期间的不定进度条（§7 Tier 1.2） -->
             <span v-if="isTransitional(i.state)" class="row-progress"><span /></span>
@@ -553,12 +599,12 @@ const bootTone = (i: Instance) =>
 
         <div v-if="g.open" class="m-cards">
           <article v-for="i in g.rows" :key="i.id" class="card m-card"
-                   :class="{ 'is-selected': state.selection.has(i.id), 'is-dimmed': i.state === 'TERMINATING' || i.state === 'TERMINATED' }">
+                   :class="{ 'is-selected': showCheckColumn && state.selection.has(i.id), 'is-dimmed': i.state === 'TERMINATING' || i.state === 'TERMINATED' }">
             <span class="acct-bar" :style="{ background: acctColor(accountById(i.accountId).colorIndex) }" />
-            <span v-if="state.selection.has(i.id)" class="sel-bar" />
+            <span v-if="showCheckColumn && state.selection.has(i.id)" class="sel-bar" />
 
             <header class="m-card__head">
-              <label v-if="state.options.allowBulk" class="m-card__check" @click.stop>
+              <label v-if="showCheckColumn" class="m-card__check" @click.stop>
                 <input type="checkbox" :checked="state.selection.has(i.id)" @change="toggleSelection(i.id)"
                        :aria-label="t.instancesPage.select(i.name)" />
               </label>
@@ -657,9 +703,9 @@ const bootTone = (i: Instance) =>
       </div>
     </div>
 
-    <!-- 批量操作条：批量终止不提供（§4.4.1） -->
+    <!-- 批量操作条：仅在按需批量模式下且有选中项时显示，批量终止不提供（§4.4.1 / §3） -->
     <Transition name="scrim">
-      <div v-if="state.selection.size && state.options.allowBulk" class="bulk glass">
+      <div v-if="showCheckColumn && state.selection.size" class="bulk glass">
         <span class="t-sm"><span class="mono bulk__n">{{ state.selection.size }}</span> {{ t.instancesPage.selected }}</span>
         <span class="bulk__sep" />
         <button class="btn btn--sm" @click="bulk('start')">{{ t.instancesPage.bulkStart }}</button>
@@ -667,7 +713,7 @@ const bootTone = (i: Instance) =>
         <button class="btn btn--sm" @click="bulk('restart')">{{ t.instancesPage.bulkRestart }}</button>
         <button class="btn btn--sm" @click="bulk('force-restart')">{{ t.instancesPage.bulkForceRestart }}</button>
         <span class="t-2xs dim-3">{{ t.instancesPage.noBulkTerminate }}</span>
-        <button class="bulk__close" @click="state.selection.clear()">✕</button>
+        <button class="bulk__close" :aria-label="t.instancesPage.exitBatchMode" @click="exitBatchMode()">✕</button>
       </div>
     </Transition>
   </div>
@@ -769,6 +815,7 @@ const bootTone = (i: Instance) =>
 .table__right { text-align: right; padding-right: 14px; }
 
 .cell { min-width: 0; padding-right: 10px; display: flex; align-items: center; gap: 6px; }
+.cell--leading { padding-left: 14px; }
 .cell--check { padding-left: 14px; justify-content: flex-start; }
 .cell--check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
 .cell--name, .cell--shape, .cell--boot { flex-direction: column; align-items: flex-start; gap: 0; }
@@ -839,8 +886,8 @@ const bootTone = (i: Instance) =>
 .group__code { font-size: 11px; font-weight: 600; }
 .group__spacer { flex: 1 1 auto; }
 
-.rows-enter-active { animation: fade-in var(--dur-normal) var(--ease-decelerate); }
-.rows-leave-active { animation: fade-in var(--dur-fast) var(--ease-accelerate) reverse; }
+.rows-enter-active { animation: fade-in var(--dur-normal) var(--ease-out); }
+.rows-leave-active { animation: fade-out var(--dur-fast) var(--ease-out); }
 
 .bulk {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 40;

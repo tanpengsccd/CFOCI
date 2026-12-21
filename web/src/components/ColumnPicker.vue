@@ -15,7 +15,7 @@ const props = defineProps<{ columns: ColumnState }>()
 const open = ref(false)
 const triggerEl = ref<HTMLButtonElement>()
 const panelEl = ref<HTMLElement>()
-const pos = ref({ top: 0, left: 0 })
+const pos = ref({ top: 0, left: 0, origin: 'top right' })
 
 const PANEL_W = 236
 const GAP = 6
@@ -47,7 +47,14 @@ function place() {
   // 右对齐触发器，再夹回视口内——这个按钮通常靠右，左对齐会溢出屏幕。
   let left = r.right - PANEL_W
   left = Math.max(MARGIN, Math.min(left, window.innerWidth - PANEL_W - MARGIN))
-  pos.value = { top: r.bottom + GAP, left }
+  const h = panelEl.value?.offsetHeight ?? 0
+  let top = r.bottom + GAP
+  let above = false
+  if (h > 0 && top + h > window.innerHeight - MARGIN) {
+    top = Math.max(MARGIN, r.top - GAP - h)
+    above = true
+  }
+  pos.value = { top, left, origin: above ? 'bottom right' : 'top right' }
 }
 
 function toggleOpen() {
@@ -87,7 +94,7 @@ useOverlayStack({
     <template v-if="open">
       <div class="cp__scrim" @click="open = false" />
       <div ref="panelEl" class="cp__panel"
-           :style="{ top: pos.top + 'px', left: pos.left + 'px', width: PANEL_W + 'px' }"
+           :style="{ top: pos.top + 'px', left: pos.left + 'px', width: PANEL_W + 'px', transformOrigin: pos.origin }"
            role="group" :aria-label="t.ui.columnsGroup">
         <div v-for="(c, i) in columns.ordered.value" :key="c.key" class="cp__row"
              :class="{ 'is-dragging': dragging === c.key }" draggable="true"
@@ -134,6 +141,7 @@ useOverlayStack({
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-3);
   padding: 6px;
+  animation: pop var(--dur-fast) var(--ease-out);
 }
 
 .cp__row {

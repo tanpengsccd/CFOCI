@@ -19,10 +19,17 @@ import {
   validateSshConnectionForm,
   type SshConnectionFormState
 } from '@/lib/wave3'
+import {
+  applySafeFormTemplate,
+  clearFormTemplate,
+  loadFormTemplate,
+  saveFormTemplate
+} from '@/lib/formTemplate'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -82,18 +89,23 @@ const drawerOpen = ref(false)
 const editingConn = ref<SshConnectionDTO | null>(null)
 const savingConn = ref(false)
 const formError = ref('')
+const templateApplied = ref(false)
 
-const form = ref<SshConnectionFormState>({
-  name: '',
-  accountId: '',
-  instanceId: '',
-  host: '',
-  port: 22,
-  username: 'ubuntu',
-  authType: 'key',
-  secret: '',
-  passphrase: ''
-})
+function buildDefaultSshForm(): SshConnectionFormState {
+  return {
+    name: '',
+    accountId: '',
+    instanceId: '',
+    host: '',
+    port: 22,
+    username: 'ubuntu',
+    authType: 'key',
+    secret: '',
+    passphrase: ''
+  }
+}
+
+const form = ref<SshConnectionFormState>(buildDefaultSshForm())
 
 const authTypeOptions = computed(() => [
   { value: 'key', label: isEn.value ? 'SSH Key' : 'SSH 私钥' },
@@ -129,25 +141,41 @@ function applyInstancePreset(instanceId: string) {
 function openCreateDrawer(presetInstanceId?: string) {
   editingConn.value = null
   formError.value = ''
-  form.value = {
-    name: '',
-    accountId: '',
-    instanceId: '',
-    host: '',
-    port: 22,
-    username: 'ubuntu',
-    authType: 'key',
-    secret: '',
-    passphrase: ''
-  }
+  const defaults = buildDefaultSshForm()
+  const stored = loadFormTemplate<Record<string, unknown>>('ssh_connection')
+  const { values, applied } = applySafeFormTemplate({
+    defaults: defaults as unknown as Record<string, unknown>,
+    saved: stored?.data,
+    // 边界 ①：档案名与主机地址清空不复用，避免同名碰撞与旧主机 IP 残留
+    clearNameKeys: ['name', 'host', 'accountId', 'instanceId'],
+    // 边界 ②：SSH 密码、私钥与 Passphrase 强制置空且绝不持久化
+    forceEmptyKeys: ['secret', 'passphrase'],
+    adaptContext: (merged) => {
+      const portNum = Number(merged.port)
+      const safePort = Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : 22
+      const safeAuth: SshAuthType = merged.authType === 'password' ? 'password' : 'key'
+      const safeUser = typeof merged.username === 'string' && merged.username.trim() ? merged.username.trim() : 'ubuntu'
+      return { port: safePort, authType: safeAuth, username: safeUser }
+    }
+  })
+  form.value = values as unknown as SshConnectionFormState
+  templateApplied.value = applied
   if (presetInstanceId) {
     applyInstancePreset(presetInstanceId)
   }
   drawerOpen.value = true
 }
 
+function resetTemplate() {
+  clearFormTemplate('ssh_connection')
+  templateApplied.value = false
+  formError.value = ''
+  form.value = buildDefaultSshForm()
+}
+
 function openEditDrawer(conn: SshConnectionDTO) {
   editingConn.value = conn
+  templateApplied.value = false
   formError.value = ''
   form.value = {
     name: conn.name,
@@ -201,6 +229,16 @@ async function saveConnection() {
     } else {
       const created = await terminalApi.createConnection(payload)
       selectedId.value = created.id
+      // 仅缓存非敏感通用参数（port / username / authType），名称、主机 IP 与全部凭据严格排除
+      saveFormTemplate(
+        'ssh_connection',
+        {
+          port: payload.port,
+          username: payload.username,
+          authType: payload.authType
+        },
+        { excludeKeys: ['name', 'host', 'accountId', 'instanceId', 'secret', 'passphrase'] }
+      )
       toast({ tone: 'success', title: isEn.value ? 'SSH profile created' : 'SSH 连接档案已创建' })
     }
     drawerOpen.value = false
@@ -785,6 +823,12 @@ onBeforeUnmount(() => {
       </div>
 
       <form class="flex flex-1 flex-col gap-4 overflow-y-auto p-5" @submit.prevent="saveConnection">
+        <FormTemplateBanner
+          v-if="!editingConn"
+          :visible="templateApplied"
+          @reset="resetTemplate"
+        />
+
         <div class="field">
           <label>{{ isEn ? 'Quick Fill from OCI Instance' : '从现有 OCI 实例快速填充' }}</label>
           <SelectMenu

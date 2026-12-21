@@ -568,6 +568,8 @@ async function doLogout() {
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--shadow-3);
+  transform-origin: top right;
+  animation: pop var(--dur-fast) var(--ease-out);
 }
 .top__pop hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 4px 0; }
 .top__pop-all, .top__pop-row {

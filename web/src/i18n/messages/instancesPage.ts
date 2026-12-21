@@ -49,6 +49,8 @@ const zh = {
   addAccount: '添加账号',
   dismissError: '关闭错误提示',
   selectAll: '全选当前可见实例',
+  batchMode: '批量操作',
+  exitBatchMode: '退出批量',
   clearFilter: '清除筛选',
   selected: '台已选',
   bulkStart: '批量开机',

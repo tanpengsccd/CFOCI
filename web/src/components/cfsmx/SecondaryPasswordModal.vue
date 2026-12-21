@@ -79,7 +79,7 @@ useOverlayStack({
       >
         <form
           ref="dlgRef"
-          class="w-full max-w-[26rem] rounded-2xl border border-border bg-card p-6 text-foreground shadow-2xl"
+          class="modal-pop w-full max-w-[26rem] rounded-2xl border border-border bg-card p-6 text-foreground shadow-2xl"
           @submit.prevent="onSubmit"
         >
           <div class="flex items-start gap-3">

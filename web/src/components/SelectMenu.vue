@@ -41,7 +41,7 @@ const emit = defineEmits<{ 'update:modelValue': [string] }>()
 const open = ref(false)
 const triggerEl = ref<HTMLButtonElement>()
 const panelEl = ref<HTMLElement>()
-const pos = ref({ top: 0, left: 0, width: 0 })
+const pos = ref({ top: 0, left: 0, width: 0, origin: 'top left' })
 
 /** 摊平后的可选项，供键盘上下移动用。 */
 const flat = computed(() => props.groups.flatMap(g => g.options))
@@ -61,13 +61,15 @@ function place() {
   const w = Math.min(Math.max(r.width, p.offsetWidth), maxW)
 
   let top = r.bottom + GAP
+  let above = false
   // 下面放不下就翻到上方。列表长的时候这一步很关键，
   // 否则选项会掉出视口，用户只能看到前几条。
   if (top + h > window.innerHeight - MARGIN) {
     top = Math.max(MARGIN, r.top - GAP - h)
+    above = true
   }
   const left = Math.max(MARGIN, Math.min(r.left, window.innerWidth - w - MARGIN))
-  pos.value = { top, left, width: Math.min(r.width, maxW) }
+  pos.value = { top, left, width: Math.min(r.width, maxW), origin: above ? 'bottom left' : 'top left' }
 }
 
 async function toggle() {
@@ -150,7 +152,7 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <div v-if="open" class="sm__scrim" @click="open = false" />
     <div v-if="open" ref="panelEl" class="sm__panel" role="listbox"
-         :style="{ top: `${pos.top}px`, left: `${pos.left}px`, minWidth: `${pos.width}px` }">
+         :style="{ top: `${pos.top}px`, left: `${pos.left}px`, minWidth: `${pos.width}px`, transformOrigin: pos.origin }">
       <template v-for="g in groups" :key="g.label">
         <div v-if="g.label" class="sm__group">{{ g.label }}</div>
         <button v-for="o in g.options" :key="o.value" type="button" class="sm__option"
@@ -196,6 +198,7 @@ onBeforeUnmount(() => {
   padding: 6px; border-radius: var(--radius-md);
   border: 1px solid var(--border-default); background: var(--bg-elevated);
   box-shadow: var(--shadow-3);
+  animation: pop var(--dur-fast) var(--ease-out);
 }
 .sm__group {
   padding: 6px 10px 4px; font-size: 10px; font-weight: 600;

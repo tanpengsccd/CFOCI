@@ -66,10 +66,13 @@ async function onCopy() {
  *
  * transition 没有这个坑：属性值一变就必然产生 transitionend。
  */
-.toast-enter-active,
+.toast-enter-active {
+  transition: opacity var(--dur-normal) var(--ease-out),
+              transform var(--dur-normal) var(--ease-out);
+}
 .toast-leave-active {
-  transition: opacity var(--dur-normal) var(--ease-decelerate),
-              transform var(--dur-normal) var(--ease-decelerate);
+  transition: opacity var(--dur-fast) var(--ease-out),
+              transform var(--dur-fast) var(--ease-out);
 }
 .toast-enter-from,
 .toast-leave-to {

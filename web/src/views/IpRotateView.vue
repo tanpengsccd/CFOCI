@@ -17,6 +17,13 @@ import { acctColor } from '@/lib/format'
 import { useSecondTicker } from '@/lib/clock'
 import { formatTagSummary, mergeTagTokens, parseTagTokens, validateCidrToken } from '@/lib/tagChips'
 import { evaluateCloudflareGuards, validateIpRotateTaskForm } from '@/lib/wave2'
+import {
+  adaptContextOption,
+  applySafeFormTemplate,
+  clearFormTemplate,
+  loadFormTemplate,
+  saveFormTemplate
+} from '@/lib/formTemplate'
 import AccountChip from '@/components/AccountChip.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
@@ -27,6 +34,7 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
@@ -212,6 +220,7 @@ function askDelete(task: AutomationTaskDTO) {
 const drawerOpen = ref(false)
 const editingId = ref<string | null>(null)
 const saving = ref(false)
+const templateApplied = ref(false)
 const ociCidrs = ref<string[]>([])
 const ociCidrsLoading = ref(false)
 const ociCidrsError = ref('')
@@ -312,17 +321,16 @@ const validation = computed(() =>
   validateIpRotateTaskForm(form, { cfCanWriteDns: cfGuard.value.canWriteDns, lang: locale.value })
 )
 
-function openCreateDrawer() {
-  editingId.value = null
+function buildDefaultRotateForm() {
   const firstAcc = state.accounts[0]
   const firstInst = state.instances.find(i => i.state !== 'TERMINATED')
-  Object.assign(form, {
+  return {
     accountId: firstInst?.accountId ?? firstAcc?.id ?? '',
     region: firstInst?.region ?? firstAcc?.regions[0] ?? '',
     instanceId: firstInst?.id ?? '',
     instanceName: firstInst?.name ?? '',
     intervalSec: 120,
-    ipVersion: 'ipv4',
+    ipVersion: 'ipv4' as 'ipv4' | 'ipv6' | 'reserved',
     cidrRaw: '',
     reservedIpId: '',
     enableDnsSync: false,
@@ -330,14 +338,71 @@ function openCreateDrawer() {
     dnsZoneId: cfStatus.value?.defaultZoneId || '',
     dnsProxied: false,
     maxAttempts: 0
+  }
+}
+
+function openCreateDrawer() {
+  editingId.value = null
+  const defaults = buildDefaultRotateForm()
+  const stored = loadFormTemplate<Record<string, unknown>>('ip_rotate')
+  const validAccountIds = state.accounts.map(a => a.id)
+  const validZoneIds = ['', ...cfZones.value.map(z => z.id)]
+
+  const { values, applied } = applySafeFormTemplate({
+    defaults,
+    saved: stored?.data as Partial<typeof defaults> | undefined,
+    clearNameKeys: ['dnsRecord', 'reservedIpId'],
+    safeSwitchDefaults: {
+      // 边界 ⑤：自动 DNS 覆写与 Cloudflare 代理开关复位为安全默认关闭
+      enableDnsSync: false,
+      dnsProxied: false
+    },
+    adaptContext: (merged) => {
+      const nextAccountId = adaptContextOption(merged.accountId, validAccountIds, defaults.accountId)
+      const acc = state.accounts.find(a => a.id === nextAccountId)
+      const validRegions = [...new Set([
+        ...(acc?.regions ?? []),
+        ...state.instances.filter(i => i.accountId === nextAccountId).map(i => i.region)
+      ])]
+      const nextRegion = adaptContextOption(merged.region, validRegions, acc?.regions[0] ?? validRegions[0] ?? '')
+      const candidates = state.instances.filter(
+        i => i.state !== 'TERMINATED' && (!nextAccountId || i.accountId === nextAccountId) && (!nextRegion || i.region === nextRegion)
+      )
+      const firstMatch = candidates[0]
+      const nextIpVersion = (['ipv4', 'ipv6', 'reserved'] as const).includes(merged.ipVersion)
+        ? merged.ipVersion
+        : 'ipv4'
+      const nextZoneId = adaptContextOption(merged.dnsZoneId, validZoneIds, defaults.dnsZoneId)
+      return {
+        accountId: nextAccountId,
+        region: nextRegion,
+        instanceId: firstMatch?.id ?? '',
+        instanceName: firstMatch?.name ?? '',
+        ipVersion: nextIpVersion,
+        dnsZoneId: nextZoneId,
+        intervalSec: Math.max(60, Math.round(Number(merged.intervalSec) || 120))
+      }
+    }
   })
+
+  Object.assign(form, values)
+  templateApplied.value = applied
   ociCidrs.value = []
   ociCidrsError.value = ''
   drawerOpen.value = true
 }
 
+function resetTemplate() {
+  clearFormTemplate('ip_rotate')
+  templateApplied.value = false
+  Object.assign(form, buildDefaultRotateForm())
+  ociCidrs.value = []
+  ociCidrsError.value = ''
+}
+
 function openEditDrawer(task: AutomationTaskDTO) {
   editingId.value = task.id
+  templateApplied.value = false
   const sp = specOf(task)
   Object.assign(form, {
     accountId: task.accountId,
@@ -432,6 +497,19 @@ async function submitTask() {
         intervalSec: Math.round(form.intervalSec),
         spec
       })
+      saveFormTemplate(
+        'ip_rotate',
+        {
+          accountId: form.accountId,
+          region: form.region,
+          intervalSec: Math.max(60, Math.round(form.intervalSec)),
+          ipVersion: form.ipVersion,
+          cidrRaw: validation.value.cidrs.join(','),
+          dnsZoneId: form.dnsZoneId,
+          maxAttempts: form.maxAttempts
+        },
+        { excludeKeys: ['instanceId', 'instanceName', 'reservedIpId', 'enableDnsSync', 'dnsRecord', 'dnsProxied'] }
+      )
       toast({ tone: 'success', title: isEn.value ? 'IP rotate task created' : '换 IP 任务已创建并启动' })
     }
     drawerOpen.value = false
@@ -700,6 +778,12 @@ async function submitTask() {
 
         <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submitTask">
           <div class="space-y-4">
+            <FormTemplateBanner
+              v-if="!editingId"
+              :visible="templateApplied"
+              :sensitive-cleared="false"
+              @reset="resetTemplate"
+            />
             <div v-if="editingId" class="rounded-xl border border-border bg-muted/40 p-3.5 text-xs space-y-1">
               <div class="flex items-center justify-between gap-2 text-muted-foreground">
                 <span class="font-semibold text-foreground">{{ isEn ? 'Locked Target Instance' : '目标实例（编辑态不可变更）' }}</span>
