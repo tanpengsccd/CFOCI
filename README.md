@@ -2,111 +2,102 @@
 
 # CF-OCI
 
-**自托管甲骨文 OCI 多账号全栈运维底座 · Web 控制台 × WebSSH / noVNC × AI MCP × uTools**
+**自托管甲骨文 Oracle Cloud (OCI) 多账号全栈运维控制台 · Web × WebSSH / noVNC × AI MCP × OAuth 2.1**
+
+<sub>基于 <a href="https://github.com/jsongmax/oci-core">jsongmax/oci-core</a>（MIT）深度重构，交互体系对标 <a href="https://github.com/tanpengsccd/CF-Server-Monitor">tanpengsccd/CF-Server-Monitor</a>，融合 <a href="https://github.com/Yohann0617/oci-helper">Yohann0617/oci-helper</a> 实用运维场景。</sub>
 
 <p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="License MIT"></a>
   <img src="https://img.shields.io/badge/Go-1.26%20Single%20Binary-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26">
   <img src="https://img.shields.io/badge/UI-Vue%203%20%2B%20Tailwind%20v4-059669?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3 + Tailwind v4">
-  <img src="https://img.shields.io/badge/Storage-Pure%20Go%20SQLite%20WAL-0F766E?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL">
-  <a href="API.md"><img src="https://img.shields.io/badge/REST%20API%20v1-OpenAPI%203.1-0284C7?style=flat-square" alt="REST API v1"></a>
+  <a href="docs/DEPLOY.md"><img src="https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-0284C7?style=flat-square&logo=docker&logoColor=white" alt="GHCR Multi-Arch"></a>
   <a href="docs/AI-MCP.md"><img src="https://img.shields.io/badge/MCP%20%2B%20OAuth%202.1-24%20Tools-7C3AED?style=flat-square" alt="MCP + OAuth 2.1"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT License"></a>
 </p>
 
-<p><a href="#核心能力">核心能力</a> · <a href="#工作原理15-秒看懂">架构原理</a> · <a href="#30-秒极速上手">快速上手</a> · <a href="docs/AI-MCP.md">AI &amp; MCP 接入</a> · <a href="API.md">REST API v1 手册</a></p>
+<p><a href="#核心亮点">核心亮点</a> · <a href="#15-秒工作原理">工作原理</a> · <a href="#30-秒极速上手">极速上手</a> · <a href="docs/DEPLOY.md">部署指南</a> · <a href="docs/ARCHITECTURE.md">架构白皮书</a> · <a href="docs/AI-MCP.md">AI &amp; MCP</a> · <a href="API.md">REST API</a></p>
+
+<img src="docs/screenshots/hero-overview-split.png" alt="CF-OCI 总览仪表盘（左暗右亮双主题实景）" width="100%">
+
+<sub>总览仪表盘实景（左暗右亮双主题）：跨账号态势、区域分布矩阵、实时 SSE、抢机守候与配额用量一屏掌控。</sub>
 
 </div>
 
-基于 [jsongmax/oci-core](https://github.com/jsongmax/oci-core) 深度演进，融合 [Yohann0617/oci-helper](https://github.com/Yohann0617/oci-helper) 运维能力，交互体系与 API/MCP 生态对标 [CFSMX](https://github.com/tanpengsccd/CFSMX)。单二进制内嵌前端与纯 Go SQLite（零 CGO），所有 OCI 私钥与数据严格留存在你自己的服务器磁盘。
+## 核心亮点
 
-## 核心能力
+- **多账号零关联与权限闭环**：粘贴 OCI `config` 自动解析、23 项三态权限体检（策略解析 + 只读探测 + 一键补权）、单代理单账号隔离与 IDCS 身份域治理。
+- **全周期算力与网络自动化**：跨账号实例生命周期、ARM 定时抢机与容量守候、按目标 CIDR 自动换 IP 联动 Cloudflare DNS、免费 AMD 500Mbps NLB 解锁与 9 步安全自动救砖。
+- **原生终端、监控与机器人**：Go 原生 WebSSH + SFTP 文件管理 + noVNC 浏览器救砖、分钟级（`1m`–`1d`）流量与 10 TB 免费额度分析、Telegram Bot 双向指令与每日播报。
+- **分级安全与开放 AI 生态**：Argon2id + TOTP + WebAuthn Passkey、Tier 0/1/2 安全护栏与加密备份；内置 REST API v1（OpenAPI 3.1 / uTools 兼容）与 Streamable HTTP `/mcp`（24 工具 + OAuth 2.1 PKCE 零密钥直连）。
 
-| 维度 | 关键特性 |
-| :--- | :--- |
-| **多账号与权限体检** | 粘贴 OCI `config` 自动解析、三态权限体检（策略解析 + 只读探测 + 一键补权）、单代理单账号防关联隔离、IDCS 身份域管理 |
-| **算力、网络与自动化** | 跨账号实例批量生命周期、ARM 定时抢机与升配队列、按目标 CIDR 定时换 IP + Cloudflare DNS 自动同步、免费 AMD 500Mbps NLB 解锁、9 步一键自动救砖 |
-| **终端、流量与机器人** | Go 原生 WebSSH + SFTP 在线文件管理 + noVNC 浏览器救砖；ECharts 分钟级（`1m`–`1d`）流量与 10 TB 免费额度监控；Telegram Bot 双向指令与每日播报 |
-| **分级安全与 Passkey** | Argon2id + TOTP MFA + **WebAuthn Passkey**；Tier 0 防自锁死、Tier 1 延迟撤回、Tier 2 二次验密、AES-256-GCM 加密全量备份与不可变审计日志 |
-| **REST API v1 × MCP × uTools** | 实时 OpenAPI 3.1 + 弱 ETag + uTools 双轨响应头；无状态 Streamable HTTP `/mcp`（24 工具 / 5 Resources / 3 Prompts）、**OAuth 2.1 PKCE** 零密钥直连与零依赖 `stdio` 多站桥接 |
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/feature-instances-split.png" alt="跨账号实例聚合管理实景" width="100%">
+      <sub><b>跨账号实例聚合管理</b> · 状态筛选、规格与公网 IPv4/IPv6、引导卷与快捷电源操作</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/feature-apimcp-split.png" alt="API / MCP 与 OAuth 2.1 控制台实景" width="100%">
+      <sub><b>API / MCP 与 OAuth 2.1 控制台</b> · 24 工具、静态令牌、零密钥客户端与 403 凭据硬隔离</sub>
+    </td>
+  </tr>
+</table>
 
-## 工作原理（15 秒看懂）
+## 15 秒工作原理
 
 ```mermaid
 flowchart LR
-  Client["浏览器 / Claude·Gemini MCP / uTools"] -- "HTTPS / WebSocket / OAuth 2.1" --> Panel["你的 CF-OCI 单二进制 / Docker 容器"]
-  Panel -- "AES-256-GCM 本地密文库" --> DB[("SQLite WAL + master.key")]
-  Panel -- "OCI HTTP Signature（可选独立出口代理）" --> OCI["Oracle Cloud / Cloudflare API"]
+  User["浏览器 / Claude·Gemini / uTools"] -- "HTTPS · WSS · OAuth 2.1" --> App["CF-OCI 单二进制 / Docker 容器"]
+  App -- "AES-256-GCM 行绑定加密" --> DB[("纯 Go SQLite WAL + master.key")]
+  App -- "OCI HTTP Signature（可选独立代理）" --> Cloud["Oracle Cloud / Cloudflare API"]
 ```
 
-- **部署在哪里**：单个 ~20 MB 静态 Go 二进制或 Docker 容器即可运行，前端与 SQLite 引擎全部内置，无需外置数据库或 Node 运行时。
-- **流量经过谁**：所有界面访问、OCI API 签名、WebSSH/noVNC 隧道与 MCP 调用均直接走**你自己的实例**，零第三方中转与数据上报。
-- **如何接入实例与云端**：通过官方 OCI REST HTTP Signature 与可选一对一代理池连接各区域；WebSSH/noVNC 由后端按需建立 SSH/Console 隧道并自动回收。
-- **有哪些安全隔离**：私钥经本地 `master.key` 行绑定 AES-256-GCM 加密；Tier 0/1/2 三级防护阻断自锁与误删；所有 API/OAuth 令牌（含 `full`）均硬拦截 `403`，禁止改密、管理 Passkey/Token 与恢复备份。
+- **部署在哪里**：单个静态 Go 二进制或官方 Docker 容器即可运行，前端与纯 Go SQLite 全部内置，零外置数据库与运行时依赖。
+- **访问经不经过第三方**：所有 Web 控制、API 签名、WebSSH/noVNC 隧道与 MCP 请求均直连你的实例，零第三方中转与隐私上报。
+- **如何对接 OCI 与 Cloudflare**：后端按标准 OCI HTTP Signature 直连（或走一对一独立代理）各区域，并对 Cloudflare 主凭据提供无副作用多维只读体检。
+- **如何保障凭据与高危操作安全**：私钥由本地 `master.key` 加密落盘；Tier 0/1/2 防自锁、延迟撤回与二次验密层层兜底；全部 API/OAuth 令牌均硬拦截 `403` 禁止触碰凭据与恢复。
+
+> 深入阅读模块架构、安全分级与前端工程约定，请参阅 [完整架构与安全白皮书](docs/ARCHITECTURE.md)。
 
 ## 30 秒极速上手
 
-1. **Docker Compose 启动（推荐，默认仅监听回环防公网裸奔）**：
-   ```bash
-   docker compose up -d --build
-   ```
-   服务默认绑定 `127.0.0.1:8080`，请在前方挂接 HTTPS 反向代理（如 Nginx / Caddy / 1Panel OpenResty，访问 [https://oci.example.com](https://oci.example.com)）或通过 `ssh -L 8080:127.0.0.1:8080 user@192.0.2.10` 本地转发后打开浏览器完成首次初始化。
-2. **添加 OCI 账号与开启防护**：登录后在 **OCI 账号与权限** 粘贴配置并运行权限体检，随后在 **系统设置 → 账号安全与认证** 绑定 TOTP 与 Passkey。
-3. **AI / 桌面直连**：在 Claude Web / Gemini Web 填入 [https://oci.example.com/mcp](https://oci.example.com/mcp) 走 OAuth 2.1 零密钥授权，或在 **API / MCP 与生态** 签发令牌接入 IDE 与 uTools。
+```bash
+# 1. 下载官方 Compose 编排文件并创建数据目录（容器以非 root uid 10001 运行）
+curl -fsSLO https://raw.githubusercontent.com/tanpengsccd/cf-oci/main/docker-compose.yml
+mkdir -p ./data && chown -R 10001:10001 ./data
+
+# 2. 拉取 GHCR 多架构镜像（amd64 / arm64）并后台启动
+docker compose up -d
+```
+
+3. 浏览器打开 [http://localhost:8080](http://localhost:8080) 完成管理员首次初始化（生产建议挂接 HTTPS 反向代理并开启 `OCICORE_TRUST_PROXY=true` 以启用 Passkey 与 OAuth 2.1，详见 [部署指南](docs/DEPLOY.md)）。
 
 <details>
-<summary>⚙️ 核心环境变量速查</summary>
+<summary>⚙️ 常用环境变量、自动追新与本地编译 / 快捷键速查</summary>
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `OCICORE_ADDR` | `127.0.0.1:8080` | 监听地址；容器内为 `0.0.0.0:8080` 并映射宿主机 `127.0.0.1:8080` |
-| `OCICORE_DATA_DIR` | `./data` | SQLite 数据库与 `master.key` 目录（**请务必持久化并定期加密备份**） |
-| `OCICORE_TRUST_PROXY` | `false` | 仅当位于可信反代后开启，避免伪造 `X-Forwarded-For` 绕过限流 |
-| `OCICORE_SESSION_TTL` | `12h` | 会话滑动有效期 |
+| `CF_OCI_PORT` | `8080` | 宿主机映射端口（Compose） |
+| `OCICORE_TRUST_PROXY` | `false` | 位于 Nginx / Caddy / 1Panel 反代后设为 `true` |
+| `OCICORE_MASTER_KEY` | 空 | 64 位十六进制外置主密钥（启用后不写盘 `master.key`） |
 | `OCICORE_SETUP_TOKEN` | 空 | 公网首次初始化防抢注引导令牌 |
-| `OCICORE_MASTER_KEY` | 空 | 可选外部注入主密钥，开启后不在磁盘写入 `master.key` |
+| `TZ` | `Asia/Shanghai` | 日志时间、每日播报与定时调度时区 |
+
+- **可选自动追新**（仅更新显式打标的 `cf-oci` 容器，不波及宿主机其他服务）：`docker compose --profile auto-update up -d`
+- **本地源码编译**（Go 1.26 + Node 22）：`cd web && npm ci && npm run build && cd .. && CGO_ENABLED=0 go build -o cf-oci ./cmd/server && ./cf-oci`
+- **高频快捷键**：`⌘K` / `Ctrl+K` 唤起全局命令面板与设置定位；`Esc` 逐层关闭弹窗/右侧抽屉。
 
 </details>
 
-<details>
-<summary>🤖 IDE / CLI 快速接入 MCP（Streamable HTTP JSON）</summary>
-
-```json
-{
-  "mcpServers": {
-    "cf-oci": {
-      "url": "https://oci.example.com/mcp",
-      "headers": {
-        "Authorization": "Bearer cfoci_demo_token_placeholder"
-      }
-    }
-  }
-}
-```
-
-仅支持 `stdio` 或需同时聚合多个 CF-OCI 实例时，使用内置零依赖桥接脚本 [scripts/mcp-stdio-bridge.mjs](scripts/mcp-stdio-bridge.mjs)（`node scripts/mcp-stdio-bridge.mjs`），完整步骤见 [docs/AI-MCP.md](docs/AI-MCP.md)。
-
-</details>
-
-<details>
-<summary>🛠️ 本地源码构建（Go 1.26 + Node 22）</summary>
-
-```bash
-cd web && npm ci && npm test && npm run build
-cd .. && CGO_ENABLED=0 go build -o cf-oci ./cmd/server
-./cf-oci
-```
-
-</details>
-
-## 子文档导航
+## 文档导航
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [REST API v1 完整手册](API.md) | 全部 `/api/v1/*` 端点、Bearer / `X-API-Key` 双轨认证、弱 ETag、uTools 响应头、403 凭据硬隔离与 OpenAPI 3.1 |
-| [AI &amp; MCP 接入指南](docs/AI-MCP.md) | Claude Web / Gemini Web OAuth 2.1 直连、IDE JSON 配置、`mcp-stdio-bridge.mjs` 单/多站桥接与 24 工具 / 5 Resources / 3 Prompts 速查 |
-| [容量守候与抢机说明](docs/CAPACITY-HUNTER.md) | 只读容量报告预检、退避策略与风控说明 |
-| [前端设计参考](docs/FRONTEND-DESIGN.md) | 界面结构、交互约定与响应式说明 |
+| [部署与运维手册](docs/DEPLOY.md) | Docker Compose / 1Panel、可选 Watchtower 自动追新、单二进制 `systemd`、Nginx/Caddy 反代、完整环境变量、加密备份与排障 |
+| [架构与安全白皮书](docs/ARCHITECTURE.md) | 单二进制分层架构、核心服务模块、Tier 0/1/2 安全模型、403 凭据硬隔离、UX 工程规范与上游演进对比 |
+| [AI &amp; MCP 接入指南](docs/AI-MCP.md) | Claude Web / Gemini Web OAuth 2.1 零密钥直连、IDE Streamable HTTP、`stdio` 多站桥接与 24 工具速查 |
+| [REST API v1 手册](API.md) | 全部 `/api/v1/*` 端点、双轨认证、弱 ETag、uTools 响应头与实时 OpenAPI 3.1（索引页见 [docs/API.md](docs/API.md)） |
+| [工程协作规范](AGENTS.md) | 构建验证命令、工程不变量、Skill 路由与提交前脱敏红线 |
 
 ---
 
-致谢 [jsongmax/oci-core](https://github.com/jsongmax/oci-core)、[Yohann0617/oci-helper](https://github.com/Yohann0617/oci-helper)、[tanpengsccd/CFSMX](https://github.com/tanpengsccd/CFSMX) 及 Go / Vue / Tailwind / ECharts / xterm.js / SimpleWebAuthn 开源社区 · 基于 [MIT License](LICENSE) 开源。
+致谢 [jsongmax/oci-core](https://github.com/jsongmax/oci-core)、[Yohann0617/oci-helper](https://github.com/Yohann0617/oci-helper)、[tanpengsccd/CF-Server-Monitor](https://github.com/tanpengsccd/CF-Server-Monitor) 及 Go / Vue / Tailwind / ECharts / xterm.js / SimpleWebAuthn 开源社区 · 基于 [MIT License](LICENSE) 开源。
