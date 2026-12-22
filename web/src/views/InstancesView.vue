@@ -210,7 +210,7 @@ const INSTANCE_COLUMNS: ColumnDef[] = [
   { key: 'actions', get label() { return t.instancesPage.col.actions }, width: '136px',                 fixed: true, minWidth: 0 }
 ]
 
-const cols = useColumns('oci.cols.instances', INSTANCE_COLUMNS)
+const cols = useColumns('cfoci-cols.instances', INSTANCE_COLUMNS)
 
 /** 常规浏览态隐藏选择复选框列，仅在主动进入批量模式时按需展开（web-ux-engineering-standards §3）。 */
 const showCheckColumn = computed(() => batchMode.value && state.options.allowBulk)
@@ -279,7 +279,7 @@ const pulseBudget = computed(() => {
 type SortKey = 'name' | 'state' | 'account' | 'region' | 'shape' | 'boot' | 'note' | 'uptime'
 interface SortState { key: SortKey; dir: 1 | -1 }
 
-const SORT_STORAGE = 'oci.sort.instances'
+const SORT_STORAGE = 'cfoci-sort.instances'
 const SORTABLE = new Set<string>(['name', 'state', 'account', 'region', 'shape', 'boot', 'note', 'uptime'])
 
 function loadSort(): SortState | null {

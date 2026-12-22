@@ -1,10 +1,10 @@
 <div align="center">
 
-# CF-OCI v2
+# CFOCI v2
 
 **Self-hosted Oracle Cloud (OCI) Multi-Account Operations Console · Cloudflare Workers · Docker · REST · MCP**
 
-<sub>Deeply refactored from <a href="https://github.com/jsongmax/oci-core">jsongmax/oci-core</a> (MIT), UX aligned with <a href="https://github.com/tanpengsccd/CF-Server-Monitor">tanpengsccd/CF-Server-Monitor</a>, incorporating practical operational workflows from <a href="https://github.com/Yohann0617/oci-helper">Yohann0617/oci-helper</a>.</sub>
+<sub>Deeply refactored from <a href="https://github.com/jsongmax/oci-core">jsongmax/oci-core</a> (MIT), UX aligned with <a href="https://github.com/tanpengsccd/CFSMX">tanpengsccd/CFSMX</a>, incorporating practical operational workflows from <a href="https://github.com/Yohann0617/oci-helper">Yohann0617/oci-helper</a>.</sub>
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="License MIT"></a>
@@ -14,11 +14,11 @@
   <a href="docs/AI-MCP.md"><img src="https://img.shields.io/badge/MCP%20%2B%20OAuth%202.1-24%20Tools-7C3AED?style=flat-square" alt="MCP + OAuth 2.1"></a>
 </p>
 
-<p><a href="https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/cf-oci"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a></p>
+<p><a href="https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFOCI"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a></p>
 
 <p><a href="README.md">简体中文</a> · <b>English</b> · <a href="#key-highlights">Highlights</a> · <a href="#how-it-works-in-15-seconds">How It Works</a> · <a href="#30-second-quick-start">Quick Start</a> · <a href="docs/DEPLOY.md">Deploy</a> · <a href="docs/AI-MCP.md">AI &amp; MCP</a></p>
 
-<img src="docs/screenshots/hero-overview-split.png" alt="CF-OCI Overview Dashboard (Dark / Light Split)" width="100%">
+<img src="docs/screenshots/hero-overview-split.png" alt="CFOCI Overview Dashboard (Dark / Light Split)" width="100%">
 
 <sub>Overview dashboard (Dark / Light dual-theme split): cross-account status, regional matrix, real-time SSE, capacity hunter, and Always Free quotas at a glance.</sub>
 
@@ -73,8 +73,8 @@ flowchart LR
 From the v2 source directory, follow the [deployment guide](docs/DEPLOY.md) to set secrets or restrict access before starting.
 
 ```bash
-docker build -t cf-oci:local .
-docker run -d --name cf-oci -p 127.0.0.1:8080:8080 -v cf-oci-data:/data cf-oci:local
+docker build -t cfoci:local .
+docker run -d --name cfoci -p 127.0.0.1:8080:8080 -v cfoci-data:/data cfoci:local
 ```
 
 Open the [local console](http://localhost:8080) to initialize it. [Compose](docker-compose.yml) is also available for published v2 images.

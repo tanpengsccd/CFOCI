@@ -139,7 +139,7 @@ describe('mcp-stdio-bridge', () => {
     prodServer.calls.length = 0;
     const cfg = parseBridgeConfig([], {
       CFOCI_URL: prodServer.url,
-      CFOCI_TOKEN: 'cfoci_prod_demo_token'
+      CFOCI_API_TOKEN: 'cfoci_prod_demo_token'
     });
     let fakeNow = 1_000_000;
     const dispatcher = createBridgeDispatcher(cfg, globalThis.fetch, () => fakeNow);
@@ -262,11 +262,19 @@ describe('mcp-stdio-bridge', () => {
   it('propagates HTTP 401 authentication errors cleanly', async () => {
     const cfg = parseBridgeConfig([], {
       CFOCI_URL: prodServer.url,
-      CFOCI_TOKEN: 'cfoci_wrong_token'
+      CFOCI_API_TOKEN: 'cfoci_wrong_token'
     });
     const dispatcher = createBridgeDispatcher(cfg);
     const res = await dispatcher.handleMessage({ jsonrpc: '2.0', id: 20, method: 'tools/list' });
     assert.ok(res.error);
     assert.match(res.error.message, /Unauthorized token/);
   });
+});
+
+it('兼容旧令牌变量并拒绝非法超时', () => {
+  const old = { CF_OCI_URL: 'https://oci.example.com', CF_OCI_TOKEN: 'demo_token_placeholder' };
+  const config = parseBridgeConfig([], old);
+  assert.equal(config.sites[0].token, old.CF_OCI_TOKEN);
+  assert.equal(config.timeoutMs, 30000);
+  assert.throws(() => parseBridgeConfig([], { ...old, CFOCI_MCP_TIMEOUT_MS: '-1' }), /CFOCI_MCP_TIMEOUT_MS/);
 });

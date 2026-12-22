@@ -19,7 +19,7 @@ import {
 import { ensureSchema, nowUnixSec } from '../db';
 import { unixSecToIso, unixSecToIsoRequired } from '../eco/helpers';
 
-export const PASSKEY_RP_NAME = 'CF-OCI';
+export const PASSKEY_RP_NAME = 'CFOCI';
 export const PASSKEY_CHALLENGE_TTL_SEC = 5 * 60;
 const CHALLENGE_KEY_PREFIX = 'webauthn.challenge.';
 

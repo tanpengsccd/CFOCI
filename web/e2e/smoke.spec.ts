@@ -101,7 +101,7 @@ async function ensureSignedIn(page: Page) {
   }
 }
 
-test.describe.serial('CF-OCI Wave 6 E2E Smoke Suite', () => {
+test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
   test('1. 首次初始化（Setup）→ 刷新持久化 → 退出重登，全程零外链与零报错', async ({ page }) => {
     const guard = attachTelemetryGuard(page)
 
@@ -472,4 +472,21 @@ test('添加账号弹窗、私钥拖入与选取、Token 向导、通知门禁',
     }
   }
   guard.assertClean('live-polish')
+})
+
+test('旧版主题、语言和隐私偏好迁移后以新键为准', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('cf-oci-theme', 'dark')
+    localStorage.setItem('ocicore.locale', 'zh-CN')
+    localStorage.setItem('oci.privacy', 'off')
+    localStorage.setItem('cf_oci_density', 'compact')
+  })
+  await page.goto('/#/login')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  expect(await page.evaluate(() =>
+    ['theme', 'locale', 'privacy', 'density'].map(key => localStorage.getItem('cfoci-' + key))
+  )).toEqual(['dark', 'zh-CN', 'off', 'compact'])
+  await page.evaluate(() => localStorage.setItem('cfoci-theme', 'light'))
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 })

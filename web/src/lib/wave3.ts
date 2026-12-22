@@ -423,7 +423,7 @@ export function evaluatePassphraseStrength(passphrase: string): PassphraseStreng
 export function formatBackupFilename(date: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   const stamp = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-  return `cf-oci-backup-${stamp}.enc.json`
+  return `cfoci-backup-${stamp}.enc.json`
 }
 
 export function parseBackupJsonText(raw: string): { ok: true; data: Record<string, unknown> } | { ok: false; error: string } {

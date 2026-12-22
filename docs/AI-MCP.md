@@ -2,7 +2,7 @@
 
 # AI & MCP 接入指南
 
-CF-OCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Resources + 3 个 Prompts）**、完整 **OAuth 2.1（PKCE `S256`）** 授权服务、零依赖多站 `stdio` 桥接脚本以及 **uTools** 桌面插件兼容协议，支持网页端 AI、桌面 IDE 与终端 CLI 安全直连。
+CFOCI 内置无状态 **Streamable HTTP MCP（`/mcp`，24 个工具 + 5 个 Resources + 3 个 Prompts）**、完整 **OAuth 2.1（PKCE `S256`）** 授权服务、零依赖多站 `stdio` 桥接脚本以及 **uTools** 桌面插件兼容协议，支持网页端 AI、桌面 IDE 与终端 CLI 安全直连。
 
 > 本文档所有示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、[https://oci-lab.example.com](https://oci-lab.example.com) 与 `demo_token_placeholder`。
 
@@ -14,10 +14,7 @@ Cloudflare 与 Docker 使用相同的 [MCP 路由](../worker/src/mcp/routes.ts)�
 
 ### 接入步骤
 
-1. 在自定义 Remote MCP 连接器中直接填入你的 CF-OCI `/mcp` 地址（例如 [https://oci.example.com/mcp](https://oci.example.com/mcp)）：
-   ```text
-   https://oci.example.com/mcp
-   ```
+1. 在自定义 Remote MCP 连接器中直接填入你的 CFOCI `/mcp` 地址（例如 [https://oci.example.com/mcp](https://oci.example.com/mcp)）。
 2. 客户端自动通过以下标准发现与注册端点完成握手（遵循 RFC 9728 / RFC 8414 / RFC 7591 / RFC 7009 + PKCE `S256`）：
    - `GET /.well-known/oauth-protected-resource`（含 `/mcp` 变体）
    - `GET /.well-known/oauth-authorization-server`（含 `/mcp` 与 `openid-configuration` 变体）
@@ -46,7 +43,7 @@ Cloudflare 与 Docker 使用相同的 [MCP 路由](../worker/src/mcp/routes.ts)�
 ```json
 {
   "mcpServers": {
-    "cf-oci": {
+    "cfoci": {
       "url": "https://oci.example.com/mcp",
       "headers": {
         "Authorization": "Bearer demo_token_placeholder"
@@ -64,7 +61,7 @@ Cloudflare 与 Docker 使用相同的 [MCP 路由](../worker/src/mcp/routes.ts)�
 
 仓库内置零额外依赖的 Node.js（≥ 20）桥接脚本 [scripts/mcp-stdio-bridge.mjs](../scripts/mcp-stdio-bridge.mjs)，适用于：
 - 仅支持本地 `stdio` 传输协议的 MCP 客户端；
-- 同时管理多个独立部署的 CF-OCI 实例：自动为所有工具注入可选 `site` 参数，并额外提供 `cfoci_list_sites` 站点列表工具。
+- 同时管理多个独立部署的 CFOCI 实例：自动为所有工具注入可选 `site` 参数，并额外提供 `cfoci_list_sites` 站点列表工具。
 
 ### 内置省流与缓存机制
 
@@ -76,26 +73,28 @@ Cloudflare 与 Docker 使用相同的 [MCP 路由](../worker/src/mcp/routes.ts)�
 ```json
 {
   "mcpServers": {
-    "cf-oci": {
+    "cfoci": {
       "command": "node",
-      "args": ["/path/to/cf-oci/scripts/mcp-stdio-bridge.mjs"],
+      "args": ["/path/to/cfoci/scripts/mcp-stdio-bridge.mjs"],
       "env": {
         "CFOCI_URL": "https://oci.example.com",
-        "CFOCI_TOKEN": "demo_token_placeholder"
+        "CFOCI_API_TOKEN": "demo_token_placeholder"
       }
     }
   }
 }
 ```
 
+单次请求默认超时 30 秒，可通过 `CFOCI_MCP_TIMEOUT_MS` 设置正整数毫秒值。旧版 `CFOCI_TOKEN` 仍可读取。
+
 ### 3.2 多站点聚合配置（`CFOCI_SITES` 或 `--config`）
 
 ```json
 {
   "mcpServers": {
-    "cf-oci": {
+    "cfoci": {
       "command": "node",
-      "args": ["/path/to/cf-oci/scripts/mcp-stdio-bridge.mjs"],
+      "args": ["/path/to/cfoci/scripts/mcp-stdio-bridge.mjs"],
       "env": {
         "CFOCI_SITES": "[{\"alias\":\"prod\",\"url\":\"https://oci.example.com\",\"token\":\"demo_token_placeholder\"},{\"alias\":\"lab\",\"url\":\"https://oci-lab.example.com\",\"token\":\"demo_token_placeholder\"}]"
       }

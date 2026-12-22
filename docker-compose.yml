@@ -1,9 +1,9 @@
 services:
-  cf-oci:
-    image: ghcr.io/tanpengsccd/cf-oci:latest
+  cfoci:
+    image: ghcr.io/tanpengsccd/cfoci:latest
     # build: .
     restart: unless-stopped
-    ports: ["${CF_OCI_PORT:-8080}:8080"]
+    ports: ["${CFOCI_PORT:-8080}:8080"]
     volumes: ["./data:/data"]
     environment:
       TZ: Asia/Shanghai

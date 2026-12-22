@@ -18,7 +18,7 @@ export const CF_SCOPES = [
 const dashboard = 'https://dash.cloudflare.com/profile/api-tokens'
 const groups = CF_SCOPES.map(({ key, type }) => ({ key, type }))
 export const DEFAULT_CF_TOKEN_URL = dashboard + '?permissionGroupKeys=' +
-  encodeURIComponent(JSON.stringify(groups)) + '&accountId=%2A&zoneId=all&name=CF-OCI'
+  encodeURIComponent(JSON.stringify(groups)) + '&accountId=%2A&zoneId=all&name=CFOCI'
 
 export interface CloudflareGuardState {
   configured: boolean
@@ -527,8 +527,8 @@ export function evaluateIdentityDomainsGuard(
   const fixStatements = item?.fix?.length
     ? item.fix
     : [
-        "Allow group 'OCI Core' to manage domains in tenancy",
-        "Allow group 'OCI Core' to manage users in tenancy"
+        "Allow group 'CFOCI' to manage domains in tenancy",
+        "Allow group 'CFOCI' to manage users in tenancy"
       ]
   const reason = locked
     ? (isEn

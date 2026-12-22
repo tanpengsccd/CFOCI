@@ -22,7 +22,7 @@ import { registerTgBotRoutes } from './tgbot';
 import { registerUserRoutes } from './users';
 
 /**
- * 统一装配 CF-OCI v2 全量面板业务路由（/api/*），与 W2-Eco 路由完全隔离，无路径冲突。
+ * 统一装配 CFOCI v2 全量面板业务路由（/api/*），与 W2-Eco 路由完全隔离，无路径冲突。
  */
 export function registerOpsRoutes(ops: Hono<OpsAppEnv>): void {
 

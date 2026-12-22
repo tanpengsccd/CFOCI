@@ -939,7 +939,7 @@ onMounted(() => {
           <div class="space-y-3 text-xs leading-5 text-muted-foreground">
             <p class="m-0">
               {{ isEn
-                ? 'CF-OCI exposes X-CFOCI-Token-Scope, ETag, and X-Request-Id via Access-Control-Expose-Headers. Desktop plugins call GET /api/v1/me to verify connectivity and inspect the active token scope.'
+                ? 'CFOCI exposes X-CFOCI-Token-Scope, ETag, and X-Request-Id via Access-Control-Expose-Headers. Desktop plugins call GET /api/v1/me to verify connectivity and inspect the active token scope.'
                 : '服务端 CORS 显式暴露 X-CFOCI-Token-Scope、ETag 与 X-Request-Id 响应头；uTools 插件填入面板地址与静态令牌后，调用 GET /api/v1/me 即可完成测通并识别当前令牌作用域（read / full）。' }}
             </p>
             <pre class="m-0 overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-xs leading-5 text-foreground">{{ utoolsSnippet }}</pre>

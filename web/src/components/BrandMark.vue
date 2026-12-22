@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * OCI Core 的标记。
+ * CFOCI 的标记。
  *
  * 原 logo 有云形、OCI 三个字母、三个圆点和一行中文副标题。整套搬进 18px
  * 的侧栏或 16px 的标签页只会糊成一团——字母永远是最先垮掉的部分。
@@ -14,12 +14,12 @@
 withDefaults(defineProps<{ size?: number }>(), { size: 18 })
 
 // 每个实例一个渐变 id：同一页出现多次时（侧栏 + 登录页）不会互相覆盖。
-const gid = `ocicore-${Math.random().toString(36).slice(2, 9)}`
+const gid = `cfoci-${Math.random().toString(36).slice(2, 9)}`
 </script>
 
 <template>
   <svg :width="size" :height="size" viewBox="0 0 32 32" fill="none"
-       role="img" aria-label="OCI Core">
+       role="img" aria-label="CFOCI">
     <defs>
       <linearGradient :id="gid" x1="4" y1="14" x2="28" y2="8" gradientUnits="userSpaceOnUse">
         <stop offset="0" stop-color="#F04E23" />

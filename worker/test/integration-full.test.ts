@@ -41,7 +41,7 @@ it('从面板登录、Tier 2 验密到双作用域 REST、MCP 和定时调度', 
   const login = await send('/api/auth/login', credentials);
   expect(login.status).toBe(200);
   cookie = login.headers.get('set-cookie')!.split(';')[0]!;
-  expect(cookie).toMatch(/^oci_session=.+/);
+  expect(cookie).toMatch(/^cfoci_session=.+/);
   for (const path of ['/api/auth/me', '/api/settings', '/api/overview', '/api/accounts', '/api/instances',
     '/api/cloudflare/status', '/api/tgbot/config', '/api/api-mcp/info', '/api/passkeys', '/api/auth/passkey/status']) {
     expect((await send(path, undefined, 'GET')).status, path).toBe(200);

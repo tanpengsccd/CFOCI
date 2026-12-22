@@ -1,9 +1,10 @@
-# 构建 CF-OCI 多架构镜像（linux/amd64, linux/arm64）并推送至 GHCR。
+# 构建 CFOCI 多架构镜像（linux/amd64, linux/arm64）并推送至 GHCR。
 #
-#   ghcr.io/<owner>/<repo>:latest     main 与 tag 最新镜像
+#   ghcr.io/<owner>/<repo>:latest     main 与 v* 稳定镜像
+#   ghcr.io/<owner>/<repo>:beta       beta 分支测试镜像，仅另发 sha 标签
 #   ghcr.io/<owner>/<repo>:sha-xxxxxx 提交短哈希标签
-#   ghcr.io/<owner>/<repo>:1.2.3      语义版本 tag
-#   ghcr.io/<owner>/<repo>:1.2        次版本线标签
+#   ghcr.io/<owner>/<repo>:2.0.3      语义版本 tag
+#   ghcr.io/<owner>/<repo>:2.0        次版本线标签
 #
 # 首次推送完成后，请前往 GitHub Packages 将镜像可见性设为 public，
 # 以便服务器直接执行 `docker compose pull && docker compose up -d`。
@@ -11,8 +12,7 @@ name: Docker
 
 on:
   push:
-    branches:
-      - main
+    branches: [main, beta]
     tags:
       - "v*"
   workflow_dispatch:
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   image:
-    if: ${{ github.repository == 'tanpengsccd/cf-oci' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.repository == 'tanpengsccd/CFOCI' || github.event_name == 'workflow_dispatch' }}
     name: 构建并推送多架构镜像
     runs-on: ubuntu-latest
     permissions:
@@ -49,18 +49,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # main 使用根包版本，v* 发布使用实际 Git 标签。
+      - name: 读取主分支版本
+        if: github.ref == 'refs/heads/main'
+        id: package
+        run: node -p "'version=' + require('./package.json').version" >> "$GITHUB_OUTPUT"
+
       - name: 生成小写镜像名与版本标签
         id: meta
+        env:
+          DOCKER_METADATA_SHORT_SHA_LENGTH: 6
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}
+            type=semver,enable=${{ startsWith(github.ref, 'refs/tags/v') }},pattern={{version}}
+            type=semver,enable=${{ startsWith(github.ref, 'refs/tags/v') }},pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ steps.package.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.package.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref_type == 'tag' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
           labels: |
-            org.opencontainers.image.title=CF-OCI
+            org.opencontainers.image.title=CFOCI
+            org.opencontainers.image.source=https://github.com/tanpengsccd/CFOCI
             org.opencontainers.image.description=Self-hosted Oracle Cloud (OCI) multi-account management console
             org.opencontainers.image.licenses=MIT
 
@@ -79,7 +92,7 @@ jobs:
 
       - name: 输出镜像摘要
         run: |
-          echo "### CF-OCI 镜像已推送" >> "$GITHUB_STEP_SUMMARY"
+          echo "### CFOCI 镜像已推送" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "${{ steps.meta.outputs.tags }}" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"

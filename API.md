@@ -1,8 +1,8 @@
 [← 返回首页 README](README.md)
 
-# CF-OCI REST API v1 完整手册
+# CFOCI REST API v1 完整手册
 
-CF-OCI 提供面向脚本、自动化平台、uTools 桌面插件与第三方集成的 **REST API v1（`/api/v1/*`）** 以及实时生成的 **OpenAPI 3.1 规范（`/api/v1/openapi.json`）**，并与无状态 Streamable HTTP `/mcp`（详见 [AI & MCP 接入指南](docs/AI-MCP.md)）共用同一套细粒度令牌与安全护栏体系。
+CFOCI 提供面向脚本、自动化平台、uTools 桌面插件与第三方集成的 **REST API v1（`/api/v1/*`）** 以及实时生成的 **OpenAPI 3.1 规范（`/api/v1/openapi.json`）**，并与无状态 Streamable HTTP `/mcp`（详见 [AI & MCP 接入指南](docs/AI-MCP.md)）共用同一套细粒度令牌与安全护栏体系。
 
 > 本文档示例均已脱敏，统一使用 [https://oci.example.com](https://oci.example.com)、`198.51.100.x` 与 `demo_token_placeholder`。
 

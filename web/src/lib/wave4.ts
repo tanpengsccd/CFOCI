@@ -444,7 +444,7 @@ export function buildMcpHttpSnippet(
   const base = normalizeOriginForSnippet(origin)
   return JSON.stringify({
     mcpServers: {
-      'cf-oci': {
+      'cfoci': {
         url: `${base}/mcp`,
         headers: {
           Authorization: `Bearer ${tokenPlaceholder}`
@@ -461,12 +461,12 @@ export function buildMcpStdioSingleSnippet(
   const base = normalizeOriginForSnippet(origin)
   return JSON.stringify({
     mcpServers: {
-      'cf-oci': {
+      'cfoci': {
         command: 'node',
         args: ['scripts/mcp-stdio-bridge.mjs'],
         env: {
           CFOCI_URL: base,
-          CFOCI_TOKEN: tokenPlaceholder
+          CFOCI_API_TOKEN: tokenPlaceholder
         }
       }
     }
@@ -485,7 +485,7 @@ export function buildMcpStdioMultiSnippet(
   ])
   return JSON.stringify({
     mcpServers: {
-      'cf-oci': {
+      'cfoci': {
         command: 'node',
         args: ['scripts/mcp-stdio-bridge.mjs'],
         env: {

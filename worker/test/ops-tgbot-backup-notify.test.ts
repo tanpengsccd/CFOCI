@@ -19,7 +19,7 @@ function generateTestRsaKey(): { pem: string; fingerprint: string } {
 
 function extractCookie(resp: Response): string {
   const setCookie = resp.headers.get('Set-Cookie') ?? '';
-  const match = setCookie.match(/oci_session=[^;]+/);
+  const match = setCookie.match(/cfoci_session=[^;]+/);
   return match ? match[0] : '';
 }
 
@@ -414,7 +414,7 @@ describe('Ops Notifications, TG Bot Pure Webhook & Anti-Replay, and PBKDF2 Encry
     expect(envelopeText).not.toContain('BEGIN PRIVATE KEY');
     expect(envelopeText).not.toContain('demo_tg_token_placeholder');
     const envelope = JSON.parse(envelopeText) as Record<string, unknown>;
-    expect(envelope.format).toBe('cf-oci-backup-v2');
+    expect(envelope.format).toBe('cfoci-backup-v2');
     expect(envelope.kdf).toBe('pbkdf2-sha256');
 
     // 3. Dry-run returns structured counts and conflicts

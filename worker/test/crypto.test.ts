@@ -68,7 +68,7 @@ describe('CryptoBox (HKDF-SHA256 + AES-256-GCM)', () => {
     );
   });
 
-  it('resolves master key from ENCRYPTION_SECRET > CF_OCI_MASTER_KEY > KEY_SECRET', async () => {
+  it('resolves master key from ENCRYPTION_SECRET > CFOCI_MASTER_KEY > CF_OCI_MASTER_KEY > KEY_SECRET', async () => {
     const box1 = await CryptoBox.resolve({
       ENCRYPTION_SECRET: 'primary-secret',
       CF_OCI_MASTER_KEY: 'secondary-secret',
@@ -110,10 +110,10 @@ describe('TOTP (RFC 6238 HMAC-SHA1)', () => {
     expect(Array.from(base32Decode(b32))).toEqual(Array.from(raw));
 
     const secret = generateTotpSecret();
-    const uri = buildTotpUri({ secret, accountName: 'admin', issuer: 'CF-OCI' });
+    const uri = buildTotpUri({ secret, accountName: 'admin', issuer: 'CFOCI' });
     expect(uri).toContain('otpauth://totp/');
     expect(uri).toContain(`secret=${secret}`);
-    expect(uri).toContain('issuer=CF-OCI');
+    expect(uri).toContain('issuer=CFOCI');
 
     const baseMs = 1_760_000_010_000;
     const currentCode = await generateTotpCode(secret, baseMs);
@@ -147,9 +147,9 @@ describe('Tokens & Rescue Password Generator', () => {
     expect(randomHex(16)).toMatch(/^[0-9a-f]{32}$/);
     expect(randomBase64Url(24).length).toBeGreaterThanOrEqual(32);
 
-    const h = await sha256Hex('cf-oci');
+    const h = await sha256Hex('cfoci');
     expect(h).toMatch(/^[0-9a-f]{64}$/);
-    expect((await sha256Base64Url('cf-oci')).length).toBeGreaterThan(40);
+    expect((await sha256Base64Url('cfoci')).length).toBeGreaterThan(40);
 
     const sig = await hmacSha256Sign('demo_token_placeholder', 'payload-123');
     expect(await hmacSha256Verify('demo_token_placeholder', 'payload-123', sig)).toBe(true);

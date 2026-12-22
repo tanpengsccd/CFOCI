@@ -190,7 +190,7 @@ onBeforeUnmount(() => {
           <BrandMark :size="18" />
         </span>
         <span class="side__title-wrap">
-          <span class="side__name">CF-OCI</span>
+          <span class="side__name">CFOCI</span>
           <span v-if="formatDisplayVersion(state.version)" class="side__ver mono">{{ formatDisplayVersion(state.version) }}</span>
         </span>
       </RouterLink>

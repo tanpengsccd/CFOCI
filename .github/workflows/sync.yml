@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   sync:
-    if: ${{ github.repository != 'tanpengsccd/cf-oci' }}
+    if: ${{ github.repository != 'tanpengsccd/CFOCI' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,7 +19,7 @@ jobs:
       - name: 仅快进同步上游 main
         run: |
           set -euo pipefail
-          git fetch --no-tags https://github.com/tanpengsccd/cf-oci.git main
+          git fetch --no-tags https://github.com/tanpengsccd/CFOCI.git main
           if git merge-base --is-ancestor FETCH_HEAD HEAD; then
             echo "已包含上游最新提交"
             exit 0

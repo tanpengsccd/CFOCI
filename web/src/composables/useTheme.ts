@@ -2,8 +2,7 @@ import { computed, ref } from 'vue'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
-export const THEME_STORAGE_KEY = 'cfoci.theme'
-const LEGACY_THEME_KEY = 'oci.theme'
+export const THEME_STORAGE_KEY = 'cfoci-theme'
 
 export function normalizeThemeMode(value: unknown, fallback: ThemeMode = 'system'): ThemeMode {
   const v = String(value ?? '').trim().toLowerCase()
@@ -23,7 +22,8 @@ export function readStoredThemeMode(storage?: Pick<Storage, 'getItem'> | null): 
   try {
     const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null)
     if (!store) return 'system'
-    const raw = store.getItem(THEME_STORAGE_KEY) ?? store.getItem(LEGACY_THEME_KEY)
+    const raw = store.getItem(THEME_STORAGE_KEY) ?? store.getItem('cfoci.theme') ??
+      store.getItem('cf-oci-theme') ?? store.getItem('cf_oci_theme') ?? store.getItem('oci.theme')
     return normalizeThemeMode(raw, 'system')
   } catch {
     return 'system'

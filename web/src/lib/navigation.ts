@@ -357,7 +357,7 @@ export function resolveBreadcrumbs(
 ): BreadcrumbSegment[] {
   const isEn = lang === 'en'
   const root: BreadcrumbSegment = {
-    label: 'CF-OCI',
+    label: 'CFOCI',
     to: { path: '/overview' }
   }
 
@@ -453,11 +453,11 @@ export function resolveDocumentTitle(opts: {
     const label = opts.setupRequired
       ? (lang === 'en' ? 'Initial setup' : '首次设置')
       : (lang === 'en' ? 'Sign in' : '登录')
-    return `${label} · CF-OCI`
+    return `${label} · CFOCI`
   }
   const crumbs = resolveBreadcrumbs(opts.path, opts.query ?? {}, lang)
   const leaf = crumbs[crumbs.length - 1]?.label || opts.fallbackLabel || ''
-  return leaf ? `${leaf} · CF-OCI` : 'CF-OCI'
+  return leaf ? `${leaf} · CFOCI` : 'CFOCI'
 }
 
 /** ⌘K 全局命令面板静态页面与设置项索引（与 NAV_TREE 同源） */

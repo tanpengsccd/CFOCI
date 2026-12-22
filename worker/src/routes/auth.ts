@@ -35,7 +35,7 @@ import {
 import { runtimeNowMs, runtimeNowSec } from '../services/runtime';
 import { SETTING_KEYS } from '../services/settings';
 
-const TOTP_ISSUER = 'OCI Core';
+const TOTP_ISSUER = 'CFOCI';
 
 async function handleStatus(c: OpsContext) {
   await ensureSchema(c.env.DB);

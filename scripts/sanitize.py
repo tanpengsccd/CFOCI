@@ -8,7 +8,7 @@ forbidden = re.compile(
     rb"|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{30,}"
     rb"|ocid1\.(?:user|tenancy|instance)\.oc1\.[a-z0-9-]*\.[a-z0-9]{48,}"
     rb"|/(?:Users|home)/[A-Za-z0-9_.-]+/\.(?:oci|ssh|config)/"
-    rb"|\b(?:ENCRYPTION_SECRET|SETUP_TOKEN|CFOCI_TOKEN)\s*=\s*['\"]?[\w-]{32,}"
+    rb"|\b(?:ENCRYPTION_SECRET|SETUP_TOKEN|(?:CFOCI|CF_OCI)_(?:MASTER_KEY|(?:API_)?TOKEN))\s*=\s*['\"]?[\w-]{32,}"
 )
 violations = []
 for raw in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0"):

@@ -1,6 +1,6 @@
 [← 返回首页](../README.md) · [架构](ARCHITECTURE.md) · [接口](API.md)
 
-# CF-OCI v2 部署与运维
+# CFOCI v2 部署与运维
 
 Cloudflare 和 Docker 共用[同一 Worker](../worker/src/index.ts)。选择一种运行方式即可。旧版数据库和密钥文件不能直接挂载给 v2。升级前保存原环境和备份，在独立目录验证新版本。
 
@@ -8,7 +8,9 @@ Cloudflare 和 Docker 共用[同一 Worker](../worker/src/index.ts)。选择一�
 
 ## Cloudflare Workers
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/cf-oci)
+新部署使用 Worker `cfoci` 和 D1 `cfoci-db`。已有 v2 部署请先备份，保留原 Worker、域名和 DB 绑定的数据库 ID，核对密钥后再升级，避免自动创建空库。
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFOCI)
 
 1. 按[部署按钮说明](https://developers.cloudflare.com/workers/platform/deploy-buttons/)授权创建仓库。按钮使用上游默认分支，部署前确认所选代码为 v2。
 2. 选 Node.js 22。项目根目录构建命令为 `npm run build`，部署命令为 `npx wrangler deploy`。前者安装前端依赖并生成静态资源。
@@ -33,16 +35,20 @@ npm run dev
 
 ## Docker Compose
 
+升级已有 v2 实例时，沿用原数据卷和密钥，先停旧服务，再启动新服务。将原端口设置转到 `CFOCI_PORT`。
+
 [Compose 编排](../docker-compose.yml)默认使用 GHCR 的 latest 标签。先确认镜像已发布为 v2。测试未发布的分支时，可在源码根目录取消 `build: .` 的注释，换成本地镜像标签，再使用 `docker compose up -d --build --pull never`。
 
 1. 在编排中取消两个密钥环境变量的注释，在本地受限的 `.env` 中赋值。默认端口映射会监听所有地址，宿主机反代时改成 `127.0.0.1:8080:8080`。
 2. 新建独立数据目录，确认挂载可写。升级已有实例前核对实际挂载并备份。
 3. 使用已发布镜像时执行以下命令，再访问[本地控制台](http://localhost:8080)。
 
+[GHCR 镜像构建流程](../.github/workflows/docker.yml)发布多个标签。默认使用 `ghcr.io/tanpengsccd/cfoci:latest`。测试用 `:beta`，生产可用 `:2.0` 锁定次版本线，固定补丁版本请指定完整版本号。
+
 ```bash
 docker compose config --quiet
-docker compose pull cf-oci
-docker compose up -d cf-oci
+docker compose pull cfoci
+docker compose up -d cfoci
 docker compose ps
 curl -fsS http://127.0.0.1:8080/api/health
 ```
@@ -53,12 +59,12 @@ curl -fsS http://127.0.0.1:8080/api/health
 
 | 名称 | 默认值 | 用途 |
 | --- | --- | --- |
-| `CF_OCI_PORT` | 8080 | Compose 宿主机端口 |
+| `CFOCI_PORT` | 8080 | Compose 宿主机端口 |
 | `HOST` / `PORT` | 0.0.0.0 / 8080 | 容器内监听地址与端口 |
 | `DATA_DIR` | /data | D1 和 Durable Objects 的持久化根目录 |
 | `ENCRYPTION_SECRET` | 未设置 | 缺省时自动生成主密钥存入 D1，数据库副本也会包含密钥 |
 | `SETUP_TOKEN` | 未设置 | 首次注册引导口令 |
-| `CF_OCI_DISABLE_CRON` | 未设置 | 设为 `1` 可暂停容器内分钟调度，适合恢复演练 |
+| `CFOCI_DISABLE_CRON` | 未设置 | 设为 `1` 可暂停容器内分钟调度，适合恢复演练 |
 
 ### 更新与恢复
 
@@ -69,6 +75,6 @@ curl -fsS http://127.0.0.1:8080/api/health
 ## 常见问题
 
 - 首页空白时检查构建日志和静态资源目录，确认构建发生在部署前。
-- 健康检查失败时检查 D1 绑定或数据目录写权限。容器日志可用 `docker compose logs --tail 80 cf-oci` 查看。
+- 健康检查失败时检查 D1 绑定或数据目录写权限。容器日志可用 `docker compose logs --tail 80 cfoci` 查看。
 - 初始化提示口令错误时检查运行时 `SETUP_TOKEN`。已有数据解密失败时先恢复原主密钥，避免继续写入。
 - MCP 返回 HTML 时检查代理是否转发 `/mcp`、`/oauth/*` 和 `/.well-known/*`，并核对[接入指南](AI-MCP.md)。

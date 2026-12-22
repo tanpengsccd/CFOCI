@@ -110,7 +110,7 @@ interface Net {
 }
 const nets: Net[] = []
 
-function makeNet(accountId: string, region: string, name = 'ocicore-vcn', withGw = true, v6 = true): Net {
+function makeNet(accountId: string, region: string, name = 'cfoci-vcn', withGw = true, v6 = true): Net {
   const vcnId = ocid('vcn', region)
   const slId = ocid('securitylist', region)
   const n: Net = {
@@ -135,7 +135,7 @@ function makeNet(accountId: string, region: string, name = 'ocicore-vcn', withGw
       egressSecurityRules: [{ protocol: 'all', destination: '0.0.0.0/0' }],
       allowAllRules: [], noEgress: false
     },
-    igw: withGw ? { id: ocid('internetgateway', region), name: 'ocicore-igw', isEnabled: true } : null
+    igw: withGw ? { id: ocid('internetgateway', region), name: 'cfoci-igw', isEnabled: true } : null
   }
   nets.push(n)
   return n
@@ -367,7 +367,7 @@ function log(action: string, target = '', accountId = '', detail = '', result = 
 ;([
   [9 * DAY, 'setup', USER, ''], [9 * DAY - 5 * MIN, 'account_create', L('东京主号', 'Tokyo main'), 'acc-tok'],
   [8 * DAY, 'account_create', L('新加坡', 'Singapore'), 'acc-sin'], [6 * DAY, 'instance_launch', 'tok-web', 'acc-tok'],
-  [5 * DAY, 'security_list_update', 'Default Security List for ocicore-vcn', 'acc-tok'],
+  [5 * DAY, 'security_list_update', 'Default Security List for cfoci-vcn', 'acc-tok'],
   [3 * DAY, 'account_create', L('凤凰城试用', 'Phoenix trial'), 'acc-pho'], [2 * DAY, 'instance_change_ip', 'osaka-edge', 'acc-tok'],
   [30 * HOUR, 'instance_enable_ipv6', 'sg-arm', 'acc-sin'], [20 * HOUR, 'instance_attach_vnic', 'tok-web', 'acc-tok'],
   [6 * HOUR, 'account_check_auto', L('法兰克福', 'Frankfurt'), 'acc-fra', 'fail'], [3 * HOUR, 'instance_softreset', 'sg-micro', 'acc-sin'],
@@ -711,7 +711,7 @@ on('GET', '/api/accounts/{id}/cloud-audit', (p, q) => {
       code: 'oci_error',
       ociCode: 'NotAuthorizedOrNotFound',
       message: L('OCI 拒绝访问云端审计日志（演示数据）', 'OCI denied access to cloud audit logs (demo data)'),
-      advice: L("请为该用户所在组授予：Allow group 'OCI Core' to read audit-events in tenancy", "Grant the user's group: Allow group 'OCI Core' to read audit-events in tenancy")
+      advice: L("请为该用户所在组授予：Allow group 'CFOCI' to read audit-events in tenancy", "Grant the user's group: Allow group 'CFOCI' to read audit-events in tenancy")
     })
   }
   const region = q.region || a.homeRegion || a.defaultRegion
@@ -754,7 +754,7 @@ on('GET', '/api/accounts/{id}/cloud-audit', (p, q) => {
       callerName: '',
       authType: 'natv',
       ipAddress: idx % 2 === 0 ? '203.0.113.42' : '198.51.100.17',
-      userAgent: 'OCICore/0.1 (+https://github.com/ocicore)',
+      userAgent: 'CFOCI/2.0 (+https://github.com/tanpengsccd/CFOCI)',
       detail: {
         cloudEventsVersion: '0.1',
         eventTypeVersion: '2.0',
@@ -788,7 +788,7 @@ on('GET', '/api/accounts/{id}/cloud-audit', (p, q) => {
       eventName: 'UpdateSecurityList',
       source: 'virtualnetwork',
       resourceId: `ocid1.securitylist.oc1.${region}.demoseclist01`,
-      resourceName: 'Default Security List for ocicore-vcn',
+      resourceName: 'Default Security List for cfoci-vcn',
       action: 'PUT',
       path: `/20160918/securityLists/ocid1.securitylist.oc1.${region}.demoseclist01`,
       isWrite: true,

@@ -8,7 +8,7 @@
 import { computed } from 'vue'
 import { locale } from '@/i18n'
 
-const repo = 'https://github.com/jsongmax/oci-core'
+const repo = 'https://github.com/tanpengsccd/CFOCI'
 // 只有演示站用到这三句，不进主字典。
 const text = computed(() => locale.value === 'en'
   ? { tag: 'Demo', body: 'All data is simulated and no Oracle account is connected; actions live only in browser memory and reset on reload.', link: 'Deploy your own →' }

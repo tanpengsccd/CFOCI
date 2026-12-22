@@ -12,7 +12,7 @@ const zh = {
   setupSub: '创建管理员账户。口令至少 10 个字符。',
   setupToken: '引导令牌（Setup Token）',
   setupTokenPlaceholder: '粘贴服务端日志或 data/setup.token 中的令牌',
-  setupTokenHint: '公网监听或配置了 OCICORE_SETUP_TOKEN 时必填，用于防止首次设置被抢注。',
+  setupTokenHint: '公网监听或配置了 SETUP_TOKEN 时必填，用于防止首次设置被抢注。',
   setupTokenRequired: '请填写引导令牌',
   username: '用户名',
   password: '口令',

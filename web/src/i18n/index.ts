@@ -23,7 +23,7 @@ export const LOCALES: { value: Locale; label: string }[] = [
   { value: 'en', label: 'English' }
 ]
 
-const STORAGE_KEY = 'ocicore.locale'
+const STORAGE_KEY = 'cfoci-locale'
 
 const isLocale = (v: unknown): v is Locale => v === 'zh-CN' || v === 'en'
 

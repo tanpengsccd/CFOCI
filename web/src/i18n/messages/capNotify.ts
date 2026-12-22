@@ -46,7 +46,7 @@ const zh = {
     deleted: (name: string) => `${name} 已删除`,
     deleteFailed: '删除失败',
     testSent: (name: string) => `${name} 测试已发送`,
-    testSentBody: '请检查该渠道是否收到「OCI Core 测试通知」',
+    testSentBody: '请检查该渠道是否收到「CFOCI 测试通知」',
     testFailed: (name: string) => `${name} 测试失败`,
     testFailedShort: '测试失败',
     subFailed: '保存订阅失败',

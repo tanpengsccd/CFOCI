@@ -47,7 +47,7 @@ export const en: TopicMessages = {
     deleted: (name: string) => `${name} deleted`,
     deleteFailed: 'Couldn\'t delete',
     testSent: (name: string) => `Test sent to ${name}`,
-    testSentBody: 'Check whether the channel received "OCI Core test notification".',
+    testSentBody: 'Check whether the channel received "CFOCI test notification".',
     testFailed: (name: string) => `Test to ${name} failed`,
     testFailedShort: 'Test failed',
     subFailed: 'Couldn\'t save subscriptions',

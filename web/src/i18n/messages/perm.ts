@@ -45,12 +45,12 @@ const zh = {
     intro: 'API 密钥本身不带权限。权限通过策略授予 IAM 用户所在的组：先建组、把用户加入组，再为该组编写策略。',
     stepsTitle: '步骤',
     steps: [
-      'OCI 控制台导航菜单 → Identity & Security → Domains，选择 Default 域。在 Groups 中创建组（例如 OCI Core）；在 Users 中创建专用用户（或选择现有用户），将其加入该组。',
+      'OCI 控制台导航菜单 → Identity & Security → Domains，选择 Default 域。在 Groups 中创建组（例如 CFOCI）；在 Users 中创建专用用户（或选择现有用户），将其加入该组。',
       '进入该用户详情 → API keys → Add API key → Generate API key pair，下载私钥。添加完成后页面显示的配置预览（user、fingerprint、tenancy、region）可直接粘贴到下方「粘贴 OCI config」。',
       'Identity & Security → Identity → Policies，区间选择根区间（root compartment）→ Create Policy → 打开 Show manual editor，粘贴下方语句。'
     ],
     groupLabel: '组名',
-    groupHint: '用户不在 Default 域时，写成 域名/组名，例如 MyDomain/OCI Core。',
+    groupHint: '用户不在 Default 域时，写成 域名/组名，例如 MyDomain/CFOCI。',
     policyTitle: '策略语句（点击复制）',
     purposeTitle: '各语句的用途',
     colStatement: '语句',

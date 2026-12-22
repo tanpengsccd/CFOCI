@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Zero-dependency Node.js (>= 20) MCP stdio bridge for CF-OCI
+// Zero-dependency Node.js (>= 20) MCP stdio bridge for CFOCI
 //
 // Features:
-//   1. Bridges local stdio JSON-RPC 2.0 <-> remote CF-OCI Streamable HTTP (/mcp)
+//   1. Bridges local stdio JSON-RPC 2.0 <-> remote CFOCI Streamable HTTP (/mcp)
 //   2. Single-site mode:
-//        CFOCI_URL=https://oci.example.com CFOCI_TOKEN=cfoci_... node scripts/mcp-stdio-bridge.mjs
+//        CFOCI_URL=https://oci.example.com CFOCI_API_TOKEN=cfoci_... node scripts/mcp-stdio-bridge.mjs
 //   3. Multi-site aggregation mode:
 //        CFOCI_SITES='[{"alias":"prod","url":"https://prod.example.com","token":"demo_token_placeholder"},{"alias":"lab","url":"https://lab.example.com","token":"demo_token_placeholder"}]'
 //        or --config /path/to/sites.json
@@ -38,11 +38,19 @@ export function parseBridgeConfig(argv = process.argv.slice(2), env = process.en
   }
 
   let rawSites = null;
-  const envSites = env.CFOCI_SITES && env.CFOCI_SITES.trim() ? env.CFOCI_SITES : '';
-  const envUrl = env.CFOCI_URL || '';
-  const envAlias = env.CFOCI_ALIAS || '';
-  const envToken = env.CFOCI_TOKEN || env.MCP_API_KEY || '';
-  const envDebug = env.CFOCI_MCP_DEBUG === '1';
+  // 兼容历史变量，优先使用新名称。
+  const setting = key => env['CFOCI_' + key]?.trim() || env['CF_OCI_' + key]?.trim() || '';
+  const envSites = setting('SITES');
+  const envUrl = setting('URL');
+  const envAlias = setting('ALIAS');
+  const envToken = env.CFOCI_API_TOKEN?.trim() || env.CFOCI_TOKEN?.trim() ||
+    env.CF_OCI_API_TOKEN?.trim() || env.CF_OCI_TOKEN?.trim() || env.MCP_API_KEY || '';
+  const envDebug = setting('MCP_DEBUG') === '1';
+  const timeoutMs = Number(setting('MCP_TIMEOUT_MS') || 30000);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) {
+    throw new Error('Invalid CFOCI_MCP_TIMEOUT_MS');
+  }
+
 
   if (args.config) {
     const fileContent = fs.readFileSync(args.config, 'utf8');
@@ -60,7 +68,7 @@ export function parseBridgeConfig(argv = process.argv.slice(2), env = process.en
   }
 
   if (!Array.isArray(rawSites) || rawSites.length === 0) {
-    throw new Error('Missing CF-OCI configuration: set CFOCI_URL + CFOCI_TOKEN, CFOCI_SITES, or pass --url/--token/--config');
+    throw new Error('Missing CFOCI configuration: set CFOCI_URL + CFOCI_API_TOKEN, CFOCI_SITES, or pass --url/--token/--config');
   }
 
   const sites = rawSites.map((item, idx) => {
@@ -77,6 +85,7 @@ export function parseBridgeConfig(argv = process.argv.slice(2), env = process.en
   return {
     sites,
     cacheTtlMs: Number.isFinite(args.cacheTtlMs) && args.cacheTtlMs >= 0 ? args.cacheTtlMs : DEFAULT_METADATA_TTL_MS,
+    timeoutMs,
     debug: Boolean(args.debug || envDebug)
   };
 }
@@ -103,6 +112,7 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch, now
   async function callRemoteRpc(site, method, params = {}, id = 1) {
     const res = await fetchImpl(site.mcpUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(config.timeoutMs ?? 30000),
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -165,7 +175,7 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch, now
             type: 'string',
             enum: aliases,
             default: aliases[0],
-            description: `Target CF-OCI site alias (${aliases.join(', ')})`
+            description: `Target CFOCI site alias (${aliases.join(', ')})`
           },
           ...(baseSchema.properties || {})
         }
@@ -204,8 +214,8 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch, now
               version: '1.0.0'
             },
             instructions: isMultiSite
-              ? `Multi-site CF-OCI bridge (${sites.map(s => s.alias).join(', ')}). Pass "site" in tool arguments to target a specific deployment.`
-              : `Connected to CF-OCI (${sites[0].baseUrl}).`
+              ? `Multi-site CFOCI bridge (${sites.map(s => s.alias).join(', ')}). Pass "site" in tool arguments to target a specific deployment.`
+              : `Connected to CFOCI (${sites[0].baseUrl}).`
           }
         };
       }
@@ -220,8 +230,8 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch, now
         if (isMultiSite) {
           tools.unshift({
             name: 'cfoci_list_sites',
-            title: 'List Configured CF-OCI Sites',
-            description: 'List all CF-OCI site aliases bridged by this MCP server.',
+            title: 'List Configured CFOCI Sites',
+            description: 'List all CFOCI site aliases bridged by this MCP server.',
             annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
             inputSchema: { type: 'object', properties: {} }
           });

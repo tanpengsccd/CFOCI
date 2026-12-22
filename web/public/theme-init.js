@@ -1,7 +1,24 @@
 (function () {
   var mode = 'system';
   try {
-    var stored = localStorage.getItem('cfoci.theme') || localStorage.getItem('oci.theme');
+    // 首屏渲染前仅迁移已知偏好，已有新值优先。
+    var keys = ['theme', 'locale', 'accent', 'density', 'privacy', 'motion', 'groupByAccount',
+      'accountView', 'cloudAudit.account', 'resources.account', 'cols.instances', 'sort.instances'];
+    keys.forEach(function (key) {
+      var target = 'cfoci-' + key;
+      if (localStorage.getItem(target) !== null) return;
+      var aliases = key === 'locale' ? ['locale', 'lang', 'language'] : [key];
+      for (var alias of aliases) {
+        for (var prefix of ['cfoci.', 'cf-oci-', 'cf_oci_', 'oci.', 'ocicore.']) {
+          var value = localStorage.getItem(prefix + alias);
+          if (value !== null) {
+            localStorage.setItem(target, value);
+            return;
+          }
+        }
+      }
+    });
+    var stored = localStorage.getItem('cfoci-theme');
     if (stored === 'light' || stored === 'dark' || stored === 'system') {
       mode = stored;
     }

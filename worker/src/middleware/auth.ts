@@ -12,7 +12,8 @@ import { getAppSettings } from '../services/settings';
 import type { Env } from '../types/env';
 import { ApiHttpError, getClientIp, isSecureRequest, jsonError } from './errors';
 
-export const SESSION_COOKIE = 'oci_session';
+export const SESSION_COOKIE = 'cfoci_session';
+const SESSION_NAMES = [SESSION_COOKIE, 'oci_session', 'cf_oci_session', 'cf-oci-session'];
 export const CSRF_HEADER = 'X-OCI-Tools';
 export const CSRF_VALUE = '1';
 export const DANGER_CODE_HEADER = 'X-OCI-TOTP-Code';
@@ -85,9 +86,9 @@ export function setSessionCookie(c: Context, token: string, maxAgeSec = DEFAULT_
 
 export function clearSessionCookie(c: Context): void {
   const secure = isSecureRequest(c) ? '; Secure' : '';
-  c.header(
+  for (const name of SESSION_NAMES) c.header(
     'Set-Cookie',
-    `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
+    `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
     { append: true },
   );
 }
@@ -95,7 +96,7 @@ export function clearSessionCookie(c: Context): void {
 export async function loadSession(
   c: OpsContext,
 ): Promise<{ session: SessionRow; user: UserRow; token: string } | null> {
-  const token = parseCookie(c.req.header('Cookie'), SESSION_COOKIE);
+  const token = SESSION_NAMES.map(name => parseCookie(c.req.header('Cookie'), name)).find(Boolean);
   if (!token) return null;
 
   await ensureSchema(c.env.DB);

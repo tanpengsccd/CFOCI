@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- OCI Core。与 web/src/components/BrandMark.vue 同源，改一处要改两处
+  <!-- CFOCI。与 web/src/components/BrandMark.vue 同源，改一处要改两处
        ——favicon 引用不了 Vue 组件。
        这里用固定色而不是 currentColor：标签页底色由浏览器决定，
        白色圆角底自带地面，深浅两种标签栏上都看得清。 -->

@@ -9,7 +9,7 @@ import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 
 const open = ref(false)
-const group = ref('OCI Core')
+const group = ref('CFOCI')
 
 /** 组名按官方示例加单引号；带身份域时写成 'Domain'/'Name'。 */
 const subject = computed(() => {
@@ -60,7 +60,7 @@ const notes = computed(() => t.perm.setup.notes.map(text => ({ tone: 'warn' as c
 
       <label class="guide__field">
         <span class="guide__label">{{ t.perm.setup.groupLabel }}</span>
-        <input v-model="group" class="input mono" spellcheck="false" placeholder="OCI Core" />
+        <input v-model="group" class="input mono" spellcheck="false" placeholder="CFOCI" />
         <span class="guide__hint">{{ t.perm.setup.groupHint }}</span>
       </label>
 

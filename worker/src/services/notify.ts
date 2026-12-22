@@ -105,7 +105,7 @@ export function getChannelKinds(): ChannelKindDef[] {
       label: 'Bark',
       fields: [
         { key: 'url', label: '推送地址', required: true, secret: true, hint: '如 https://api.day.app/your-device-key' },
-        { key: 'group', label: '消息分组', required: false, secret: false, hint: '默认 CF-OCI' },
+        { key: 'group', label: '消息分组', required: false, secret: false, hint: '默认 CFOCI' },
       ],
     },
     {
@@ -411,7 +411,7 @@ export async function sendViaChannelConfig(
       body: JSON.stringify({
         title: msg.title,
         body: msg.body || text,
-        group: config.group?.trim() || 'CF-OCI',
+        group: config.group?.trim() || 'CFOCI',
       }),
     });
     if (!resp.ok) throw new Error(`Bark 推送失败: HTTP ${resp.status}`);

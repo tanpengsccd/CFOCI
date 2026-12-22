@@ -7,7 +7,7 @@ import type { Env } from '../src/types/env';
 
 function extractCookie(resp: Response): string {
   const setCookie = resp.headers.get('Set-Cookie') ?? '';
-  const match = setCookie.match(/oci_session=[^;]+/);
+  const match = setCookie.match(/cfoci_session=[^;]+/);
   return match ? match[0] : '';
 }
 
@@ -95,7 +95,7 @@ describe('Ops Auth, CSRF, TOTP, Tier 0/1/2, Settings, Audit & Overview', () => {
     expect(setCookieHdr).toContain('HttpOnly');
     expect(setCookieHdr).toContain('SameSite=Lax');
     const cookie = extractCookie(loginResp);
-    expect(cookie).toContain('oci_session=');
+    expect(cookie).toContain('cfoci_session=');
 
     // 6. Mutation without X-OCI-Tools: 1 header is rejected with 403 csrf
     const noCsrf = await app.request(

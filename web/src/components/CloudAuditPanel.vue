@@ -32,8 +32,8 @@ import LoadingBar from '@/components/LoadingBar.vue'
 
 const { state, accountById, openDrawer, toast } = useStore()
 
-const ACCOUNT_KEY = 'oci.cloudAudit.account'
-const AUDIT_POLICY = `Allow group 'OCI Core' to read audit-events in tenancy`
+const ACCOUNT_KEY = 'cfoci-cloudAudit.account'
+const AUDIT_POLICY = `Allow group 'CFOCI' to read audit-events in tenancy`
 
 interface RegionOption {
   regionName: string

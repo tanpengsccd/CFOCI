@@ -78,7 +78,7 @@ export function buildWwwAuthenticateHeader(
   const origin = deriveCanonicalOrigin(req);
   const metadataUrl = `${origin}/.well-known/oauth-protected-resource`;
   const parts = [
-    `realm="CF-OCI MCP"`,
+    `realm="CFOCI MCP"`,
     `resource_metadata="${metadataUrl}"`,
     `scope="mcp:read mcp:full"`,
   ];
@@ -255,7 +255,7 @@ export function handleProtectedResourceMetadata(c: Context<EcoHonoEnv>): Respons
 
   return oauthJson(c, 200, {
     resource,
-    resource_name: 'CF-OCI MCP',
+    resource_name: 'CFOCI MCP',
     authorization_servers: [origin],
     bearer_methods_supported: ['header'],
     scopes_supported: ['mcp:read', 'mcp:full'],
@@ -390,7 +390,7 @@ function renderErrorHtml(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(title)} - CF-OCI OAuth</title>
+<title>${escapeHtml(title)} - CFOCI OAuth</title>
 <style>
 :root{color-scheme:light dark;--bg:#f8fafc;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--danger:#dc2626;}
 @media(prefers-color-scheme:dark){:root{--bg:#0b0f14;--card:#111827;--text:#f1f5f9;--muted:#94a3b8;--border:#1f2937;--danger:#f87171;}}
@@ -429,7 +429,7 @@ function renderConsentHtml(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>授权访问 - CF-OCI</title>
+<title>授权访问 - CFOCI</title>
 <style>
 :root{color-scheme:light dark;--bg:#f8fafc;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--primary:#059669;--primary-fg:#ffffff;--surface:#f1f5f9;--danger-bg:#fef2f2;--danger-fg:#b91c1c;--danger-bd:#fecaca;}
 @media(prefers-color-scheme:dark){:root{--bg:#090d12;--card:#111820;--text:#f1f5f9;--muted:#94a3b8;--border:#1e293b;--primary:#34d399;--primary-fg:#052e23;--surface:#0f172a;--danger-bg:#2a1215;--danger-fg:#fca5a5;--danger-bd:#7f1d1d;}}
@@ -457,9 +457,9 @@ button.secondary{background:transparent;color:var(--text);}
 </head>
 <body>
 <main class="card">
-  <span class="badge">CF-OCI · OAuth 2.1 + PKCE</span>
+  <span class="badge">CFOCI · OAuth 2.1 + PKCE</span>
   <h1>确认客户端授权</h1>
-  <p class="sub">外部 MCP 客户端正在请求访问您的 CF-OCI 面板，授权后可随时在「API / MCP」页一键吊销。</p>
+  <p class="sub">外部 MCP 客户端正在请求访问您的 CFOCI 面板，授权后可随时在「API / MCP」页一键吊销。</p>
   <div class="meta">
     <div><span>客户端</span><strong>${escapeHtml(params.client.n)}</strong></div>
     <div><span>回调域</span><strong>${escapeHtml(redirectHost)}</strong></div>

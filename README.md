@@ -1,10 +1,10 @@
 <div align="center">
 
-# CF-OCI v2
+# CFOCI v2
 
 **自托管甲骨文 Oracle Cloud (OCI) 多账号全栈运维控制台 · Cloudflare Workers · Docker · REST · MCP**
 
-<sub>基于 <a href="https://github.com/jsongmax/oci-core">jsongmax/oci-core</a>（MIT）深度重构，交互体系对标 <a href="https://github.com/tanpengsccd/CF-Server-Monitor">tanpengsccd/CF-Server-Monitor</a>，融合 <a href="https://github.com/Yohann0617/oci-helper">Yohann0617/oci-helper</a> 实用运维场景。</sub>
+<sub>基于 <a href="https://github.com/jsongmax/oci-core">jsongmax/oci-core</a>（MIT）深度重构，交互体系对标 <a href="https://github.com/tanpengsccd/CFSMX">tanpengsccd/CFSMX</a>，融合 <a href="https://github.com/Yohann0617/oci-helper">Yohann0617/oci-helper</a> 实用运维场景。</sub>
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="License MIT"></a>
@@ -14,11 +14,11 @@
   <a href="docs/AI-MCP.md"><img src="https://img.shields.io/badge/MCP%20%2B%20OAuth%202.1-24%20Tools-7C3AED?style=flat-square" alt="MCP + OAuth 2.1"></a>
 </p>
 
-<p><a href="https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/cf-oci"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a></p>
+<p><a href="https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFOCI"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a></p>
 
 <p><b>简体中文</b> · <a href="README.en.md">English</a> · <a href="#核心亮点">核心亮点</a> · <a href="#15-秒工作原理">工作原理</a> · <a href="#30-秒极速上手">极速上手</a> · <a href="docs/DEPLOY.md">部署指南</a> · <a href="docs/ARCHITECTURE.md">架构白皮书</a> · <a href="docs/AI-MCP.md">AI &amp; MCP</a> · <a href="API.md">REST API</a></p>
 
-<img src="docs/screenshots/hero-overview-split.png" alt="CF-OCI 总览仪表盘（左暗右亮双主题实景）" width="100%">
+<img src="docs/screenshots/hero-overview-split.png" alt="CFOCI 总览仪表盘（左暗右亮双主题实景）" width="100%">
 
 <sub>总览仪表盘实景（左暗右亮双主题）：跨账号态势、区域分布矩阵、实时 SSE、抢机守候与配额用量一屏掌控。</sub>
 
@@ -72,9 +72,11 @@ flowchart LR
 
 在 v2 源码根目录执行以下命令。首次启动前请按[部署指南](docs/DEPLOY.md)设置密钥或限制访问。
 
+[GHCR 镜像构建流程](.github/workflows/docker.yml)发布多个标签。默认使用 `ghcr.io/tanpengsccd/cfoci:latest`。测试用 `:beta`，生产可用 `:2.0` 锁定次版本线，固定补丁版本请指定完整版本号。
+
 ```bash
-docker build -t cf-oci:local .
-docker run -d --name cf-oci -p 127.0.0.1:8080:8080 -v cf-oci-data:/data cf-oci:local
+docker build -t cfoci:local .
+docker run -d --name cfoci -p 127.0.0.1:8080:8080 -v cfoci-data:/data cfoci:local
 ```
 
 打开[本地控制台](http://localhost:8080)初始化。使用已发布的 v2 镜像时也可用 [Compose](docker-compose.yml)。

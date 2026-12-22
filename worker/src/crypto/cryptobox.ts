@@ -10,6 +10,7 @@ import {
 } from './tokens';
 
 const CRYPTOBOX_PREFIX = 'v2';
+// 历史 v2 密文依赖此固定派生域。
 const HKDF_INFO = utf8Encode('cf-oci:cryptobox:v2');
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
@@ -21,6 +22,7 @@ export type MasterKeySource = 'env' | 'auto_db';
 
 export interface MasterKeyEnv {
   ENCRYPTION_SECRET?: string;
+  CFOCI_MASTER_KEY?: string;
   CF_OCI_MASTER_KEY?: string;
   KEY_SECRET?: string;
 }
@@ -76,13 +78,14 @@ export class CryptoBox {
 
   /**
    * 解析主密钥来源：
-   * 1. 优先读取 env.ENCRYPTION_SECRET（兼容 CF_OCI_MASTER_KEY / KEY_SECRET）
+   * 1. 优先读取 env.ENCRYPTION_SECRET（依次回退 CFOCI_MASTER_KEY / CF_OCI_MASTER_KEY / KEY_SECRET）
    * 2. 若未配置 secret（如 Deploy to Cloudflare 首次一键部署），自动生成 32B 随机主密钥写入 D1 settings
    *    （键 security.auto_master_key）并标记 masterKeySource = 'auto_db'。
    */
   static async resolve(env: MasterKeyEnv, db?: D1Database): Promise<CryptoBox> {
     const envSecret =
       env.ENCRYPTION_SECRET?.trim() ||
+      env.CFOCI_MASTER_KEY?.trim() ||
       env.CF_OCI_MASTER_KEY?.trim() ||
       env.KEY_SECRET?.trim() ||
       '';

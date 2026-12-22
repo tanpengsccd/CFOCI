@@ -8,7 +8,8 @@ import {
   utf8Encode,
 } from './tokens';
 
-export const BACKUP_FORMAT_V2 = 'cf-oci-backup-v2';
+const LEGACY_FORMAT = 'cf-oci-backup-v2';
+export const BACKUP_FORMAT_V2 = 'cfoci-backup-v2';
 export const BACKUP_KDF_PBKDF2 = 'pbkdf2-sha256';
 export const BACKUP_PBKDF2_ITERATIONS = 100_000;
 export const MIN_BACKUP_PASSPHRASE_LENGTH = 12;
@@ -28,7 +29,7 @@ export class BackupCryptoError extends Error {
 
 export interface EncryptedBackupEnvelope {
   version: 2;
-  format: typeof BACKUP_FORMAT_V2;
+  format: typeof BACKUP_FORMAT_V2 | typeof LEGACY_FORMAT;
   kdf: typeof BACKUP_KDF_PBKDF2;
   iterations: number;
   salt: string;
@@ -128,7 +129,7 @@ export async function decryptBackupPayload<T = unknown>(
   }
   if (
     envelope.version !== 2 ||
-    envelope.format !== BACKUP_FORMAT_V2 ||
+    (envelope.format !== BACKUP_FORMAT_V2 && envelope.format !== LEGACY_FORMAT) ||
     envelope.kdf !== BACKUP_KDF_PBKDF2
   ) {
     throw new BackupCryptoError('UNSUPPORTED_FORMAT', '不支持的备份文件格式或版本');
@@ -176,7 +177,7 @@ export async function decryptBackupPayload<T = unknown>(
       {
         name: 'AES-GCM',
         iv,
-        additionalData: utf8Encode(BACKUP_FORMAT_V2),
+        additionalData: utf8Encode(envelope.format),
       },
       key,
       ct,

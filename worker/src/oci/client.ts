@@ -12,7 +12,7 @@ import {
 } from './errors';
 import { methodHasBody, OciSigner, type OciCredentials } from './signer';
 
-export const OCI_USER_AGENT = 'CF-OCI/2.0 (+https://github.com/cf-oci)';
+export const OCI_USER_AGENT = 'CFOCI/2.0 (+https://github.com/tanpengsccd/CFOCI)';
 const DEFAULT_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_RETRIES = 2;
 const MAX_BACKOFF_MS = 4_000;

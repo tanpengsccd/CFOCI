@@ -365,7 +365,7 @@ export async function testTelegramBot(
   for (const chatId of chatIds) {
     await callTelegramApi(token, 'sendMessage', {
       chat_id: chatId,
-      text: `✅ CF-OCI Telegram Bot 连通性测试成功（@${botUsername || 'bot'}）`,
+      text: `✅ CFOCI Telegram Bot 连通性测试成功（@${botUsername || 'bot'}）`,
     });
     sent++;
   }
@@ -384,7 +384,7 @@ export async function buildDailyReportText(db: D1Database): Promise<string> {
   const okAccounts = accounts.filter((a) => a.status === 'ok').length;
 
   return [
-    `📊 CF-OCI 每日状态播报 (${new Date(runtimeNowMs()).toISOString().slice(0, 10)})`,
+    `📊 CFOCI 每日状态播报 (${new Date(runtimeNowMs()).toISOString().slice(0, 10)})`,
     `• 账号总数：${accounts.length}（正常 ${okAccounts}）`,
     `• 实例总数：${instances.length}（运行中 ${runningInst} / 已停机 ${stoppedInst}）`,
     `• 活跃抢机任务：${activeHunts}`,
@@ -495,7 +495,7 @@ export async function handleTelegramWebhookUpdate(
 
   if (cmd === '/start' || cmd === '/help') {
     const reply = [
-      '🤖 CF-OCI 控制机器人（Workers Webhook 模式）',
+      '🤖 CFOCI 控制机器人（Workers Webhook 模式）',
       '可用命令：',
       '/status — 查看账号、实例与任务总览',
       '/instances — 列出当前实例与公网 IP',

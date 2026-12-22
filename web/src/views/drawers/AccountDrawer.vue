@@ -500,11 +500,11 @@ function askDelete() {
         </SectionCard>
 
         <SectionCard :title="t.acctDrawer.policyExample" :note="t.acctDrawer.policyExampleNote">
-          <CodeBlock copyable :code="`Allow group 'OCI Core' to manage instance-family in tenancy
-Allow group 'OCI Core' to manage virtual-network-family in tenancy
-Allow group 'OCI Core' to manage volume-family in tenancy
-Allow group 'OCI Core' to manage compute-capacity-reports in tenancy
-Allow group 'OCI Core' to read all-resources in tenancy`" />
+          <CodeBlock copyable :code="`Allow group 'CFOCI' to manage instance-family in tenancy
+Allow group 'CFOCI' to manage virtual-network-family in tenancy
+Allow group 'CFOCI' to manage volume-family in tenancy
+Allow group 'CFOCI' to manage compute-capacity-reports in tenancy
+Allow group 'CFOCI' to read all-resources in tenancy`" />
         </SectionCard>
       </template>
 

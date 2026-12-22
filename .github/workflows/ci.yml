@@ -44,6 +44,10 @@ jobs:
       - name: 检查静态资源和离线字体
         run: |
           test -s dist/index.html
+          if grep -rlE 'CF[-_]OCI|tanpengsccd/cf[-_]oci' dist; then
+            echo "::error::构建产物含旧品牌或仓库地址"
+            exit 1
+          fi
           if grep -rilE 'fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|data:font/woff' dist; then
             echo "::error::发现外链字体、CDN 或内联字体"
             exit 1

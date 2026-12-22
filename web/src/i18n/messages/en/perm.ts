@@ -46,12 +46,12 @@ export const en: TopicMessages = {
     intro: 'An API key carries no permissions by itself. Permissions are granted by policies to the groups the IAM user belongs to: create a group, add the user to it, then write policies for that group.',
     stepsTitle: 'Steps',
     steps: [
-      'In the OCI Console navigation menu, go to Identity & Security → Domains and select the Default domain. Under Groups, create a group (for example OCI Core). Under Users, create a dedicated user (or pick an existing one) and add it to the group.',
+      'In the OCI Console navigation menu, go to Identity & Security → Domains and select the Default domain. Under Groups, create a group (for example CFOCI). Under Users, create a dedicated user (or pick an existing one) and add it to the group.',
       "Open the user's details → API keys → Add API key → Generate API key pair, and download the private key. The configuration file preview shown afterwards (user, fingerprint, tenancy, region) can be pasted into “Paste OCI config” below.",
       'Go to Identity & Security → Identity → Policies, select the root compartment → Create Policy → turn on Show manual editor, and paste the statements below.'
     ],
     groupLabel: 'Group name',
-    groupHint: 'If the user is not in the Default domain, write DomainName/GroupName, for example MyDomain/OCI Core.',
+    groupHint: 'If the user is not in the Default domain, write DomainName/GroupName, for example MyDomain/CFOCI.',
     policyTitle: 'Policy statements (click to copy)',
     purposeTitle: 'What each statement is for',
     colStatement: 'Statement',

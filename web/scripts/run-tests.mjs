@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const webDir = path.resolve(__dirname, '..')
-const tmpDir = mkdtempSync(path.join(tmpdir(), 'ocicore-web-tests-'))
+const tmpDir = mkdtempSync(path.join(tmpdir(), 'cfoci-web-tests-'))
 const outfile = path.join(tmpDir, 'frontend.test.mjs')
 
 const vueSfcPlugin = {

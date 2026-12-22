@@ -112,8 +112,8 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
     try {
       await sendViaChannelConfig(row.kind, config, {
         event: 'test',
-        title: 'CF-OCI 通知通道测试',
-        body: '这是一条来自 CF-OCI 面板的连通性测试消息。',
+        title: 'CFOCI 通知通道测试',
+        body: '这是一条来自 CFOCI 面板的连通性测试消息。',
         fields: { 渠道: row.name, 类型: row.kind },
       });
       await c.env.DB.prepare(
@@ -146,8 +146,8 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
     try {
       await sendViaChannelConfig(kind, config, {
         event: 'test',
-        title: 'CF-OCI 通知草稿测试',
-        body: '这是一条来自 CF-OCI 面板的草稿直测消息。',
+        title: 'CFOCI 通知草稿测试',
+        body: '这是一条来自 CFOCI 面板的草稿直测消息。',
         fields: { 渠道: body.name || kind, 类型: kind },
       });
       return c.json({ ok: true });

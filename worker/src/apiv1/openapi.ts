@@ -27,10 +27,10 @@ export function buildOpenApiSpec(origin: string, version: string): Record<string
   return {
     openapi: '3.1.0',
     info: {
-      title: 'CF-OCI REST API v1',
+      title: 'CFOCI REST API v1',
       version,
       description:
-        'CF-OCI 多账号 Oracle Cloud 管理面板 REST API v1。支持静态令牌（cfoci_*）与 OAuth 2.1 访问令牌（cfoci_oat.*），严格执行 read/full 作用域分离与凭据修改硬隔离。',
+        'CFOCI 多账号 Oracle Cloud 管理面板 REST API v1。支持静态令牌（cfoci_*）与 OAuth 2.1 访问令牌（cfoci_oat.*），严格执行 read/full 作用域分离与凭据修改硬隔离。',
     },
     servers: [{ url: origin }],
     components: {

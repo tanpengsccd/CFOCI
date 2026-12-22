@@ -22,7 +22,7 @@ function generateTestRsaKey(): { pem: string; fingerprint: string } {
 
 function extractCookie(resp: Response): string {
   const setCookie = resp.headers.get('Set-Cookie') ?? '';
-  const match = setCookie.match(/oci_session=[^;]+/);
+  const match = setCookie.match(/cfoci_session=[^;]+/);
   return match ? match[0] : '';
 }
 

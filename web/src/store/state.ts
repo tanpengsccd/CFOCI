@@ -42,19 +42,19 @@ export const state = reactive({
   /** SSE 连接是否正常。断开时顶栏提示，用户才知道状态可能不是最新的 */
   live: false,
 
-  theme: (localStorage.getItem('cfoci.theme') || localStorage.getItem('oci.theme') || 'system') as 'system' | 'dark' | 'light',
-  accentName: localStorage.getItem('oci.accent') ?? 'emerald',
+  theme: (localStorage.getItem('cfoci-theme') || 'system') as 'system' | 'dark' | 'light',
+  accentName: localStorage.getItem('cfoci-accent') ?? 'emerald',
   sidebarCollapsed: false,
   /** 移动端/窄屏导航抽屉开关，与桌面端 sidebarCollapsed 独立，避免缩放污染桌面偏好 */
   mobileNavOpen: false,
-  density: (localStorage.getItem('oci.density') as Density) ?? 'comfy',
+  density: (localStorage.getItem('cfoci-density') as Density) ?? 'comfy',
   /** 隐私模式：邮箱、IP、OCID、指纹默认打码，只影响显示不影响复制 */
-  privacyMode: localStorage.getItem('oci.privacy') !== 'off',
+  privacyMode: localStorage.getItem('cfoci-privacy') !== 'off',
   /** 重新开启隐私模式时自增，MaskedText 据此把所有「单独展开」收回 */
   revealEpoch: 0,
   /** 最近一次网卡增减落定的实例。详情抽屉据此重拉网络信息 */
   networkChanged: { id: '', at: 0 },
-  groupByAccount: localStorage.getItem('oci.groupByAccount') === '1',
+  groupByAccount: localStorage.getItem('cfoci-groupByAccount') === '1',
   stateFilter: 'all' as StateFilter,
   /** 账号筛选器：选中的账号 id 集合，跨页面保持（§3.2） */
   accountFilter: new Set<string>(),
@@ -81,7 +81,7 @@ export const state = reactive({
     allowBulk: true,
     reauthForDanger: false,
     confirmForceRestart: true,
-    reduceMotion: localStorage.getItem('oci.motion') === 'reduced',
+    reduceMotion: localStorage.getItem('cfoci-motion') === 'reduced',
     syncIntervalMinutes: 5,
     checkIntervalHours: 6,
     auditRetentionDays: 0,
@@ -199,7 +199,7 @@ watch(filteredInstances, (rows) => {
 
 watch(() => state.theme, th => {
   try {
-    localStorage.setItem('cfoci.theme', th)
+    localStorage.setItem('cfoci-theme', th)
   } catch {
     // ignore
   }
@@ -207,18 +207,18 @@ watch(() => state.theme, th => {
 
 watch(() => state.accentName, a => {
   document.documentElement.dataset.accent = a
-  localStorage.setItem('oci.accent', a)
+  localStorage.setItem('cfoci-accent', a)
 }, { immediate: true })
 
-watch(() => state.density, d => localStorage.setItem('oci.density', d))
-watch(() => state.groupByAccount, g => localStorage.setItem('oci.groupByAccount', g ? '1' : ''))
+watch(() => state.density, d => localStorage.setItem('cfoci-density', d))
+watch(() => state.groupByAccount, g => localStorage.setItem('cfoci-groupByAccount', g ? '1' : ''))
 
 watch(() => state.privacyMode, v => {
-  localStorage.setItem('oci.privacy', v ? 'on' : 'off')
+  localStorage.setItem('cfoci-privacy', v ? 'on' : 'off')
   if (v) state.revealEpoch++
 })
 
 watch(() => state.options.reduceMotion, r => {
   document.documentElement.dataset.motion = r ? 'reduced' : ''
-  localStorage.setItem('oci.motion', r ? 'reduced' : '')
+  localStorage.setItem('cfoci-motion', r ? 'reduced' : '')
 }, { immediate: true })

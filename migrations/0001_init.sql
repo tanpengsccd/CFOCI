@@ -1,4 +1,4 @@
--- CF-OCI v2 D1 SQLite Initial Schema (Idempotent)
+-- CFOCI v2 D1 SQLite Initial Schema (Idempotent)
 -- All timestamps are stored as INTEGER Unix epoch seconds (UTC).
 
 CREATE TABLE IF NOT EXISTS users (

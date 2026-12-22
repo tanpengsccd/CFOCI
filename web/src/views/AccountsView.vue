@@ -94,9 +94,9 @@ function cardFooterStatusText(a: Account): string {
  */
 type AccountView = 'card' | 'list'
 const view = ref<AccountView>(
-  (localStorage.getItem('oci.accountView') as AccountView) ?? 'card'
+  (localStorage.getItem('cfoci-accountView') as AccountView) ?? 'card'
 )
-watch(view, v => localStorage.setItem('oci.accountView', v))
+watch(view, v => localStorage.setItem('cfoci-accountView', v))
 const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : view.value))
 
 const viewOptions = computed(() => [

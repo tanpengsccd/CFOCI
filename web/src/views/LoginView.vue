@@ -269,7 +269,7 @@ function onTotpPaste(e: ClipboardEvent) {
         <span class="login__mark">
           <BrandMark :size="16" />
         </span>
-        <span class="flex-1">CF-OCI</span>
+        <span class="flex-1">CFOCI</span>
         <button
           type="button"
           class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"

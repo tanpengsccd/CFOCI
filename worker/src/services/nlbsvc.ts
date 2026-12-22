@@ -236,7 +236,7 @@ export async function enableNlb500mJob(
                 protocol: 'all',
                 source: '0.0.0.0/0',
                 sourceType: 'CIDR_BLOCK',
-                description: 'CF-OCI AMD 500Mbps NLB allow inbound',
+                description: 'CFOCI AMD 500Mbps NLB allow inbound',
               },
             ],
             sl.egressSecurityRules ?? [],

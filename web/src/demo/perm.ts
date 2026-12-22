@@ -75,7 +75,7 @@ function family(type: string): string {
 function statementFor(grants: Record<string, string>, type: string, verb: string): string | undefined {
   for (const fam of [family(type), type, 'all-resources']) {
     const v = grants[fam]
-    if (v && (VERB[v] ?? 0) >= (VERB[verb] ?? 0)) return `Allow group 'OCI Core' to ${v} ${fam} in tenancy`
+    if (v && (VERB[v] ?? 0) >= (VERB[verb] ?? 0)) return `Allow group 'CFOCI' to ${v} ${fam} in tenancy`
   }
   return undefined
 }
@@ -118,7 +118,7 @@ export function demoPermReport(scenario: Scenario, L: L, checkedAt: string): D.P
           ? L(`只读探测 ${c.probe} 证实了部分所需权限，其余权限无法判断。`, `The read-only probe ${c.probe} confirmed some of the required permissions; the rest cannot be determined.`)
           : needs.find(n => n.status === 'unknown')?.reason,
       fix: status === 'missing'
-        ? Object.keys(missing).sort().map(f => `Allow group 'OCI Core' to ${missing[f]} ${f} in tenancy`)
+        ? Object.keys(missing).sort().map(f => `Allow group 'CFOCI' to ${missing[f]} ${f} in tenancy`)
         : undefined
     }
   })
@@ -130,7 +130,7 @@ export function demoPermReport(scenario: Scenario, L: L, checkedAt: string): D.P
       ? [L('无法读取根区间的策略。策略解析需要 inspect policies in tenancy；未授予时仅依据只读探测判断。',
         'Policies in the root compartment could not be read. Policy analysis requires inspect policies in tenancy; without it, results rely on read-only probes only.')]
       : undefined,
-    groups: scenario === 'probe' ? [] : ['OCI Core'],
+    groups: scenario === 'probe' ? [] : ['CFOCI'],
     summary: { ok: count('ok'), missing: count('missing'), unknown: count('unknown'), checkedAt },
     items
   }

@@ -13,9 +13,9 @@ RUN npm prune --omit=dev && node -e "require('miniflare')"
 FROM node:22-slim AS runtime
 WORKDIR /app
 ARG VERSION=2.0.0
-LABEL org.opencontainers.image.title="CF-OCI" \
+LABEL org.opencontainers.image.title="CFOCI" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.source="https://github.com/tanpengsccd/cf-oci" \
+      org.opencontainers.image.source="https://github.com/tanpengsccd/CFOCI" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* && mkdir -p /data

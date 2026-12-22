@@ -1055,7 +1055,7 @@ export class ApiV1Handlers {
     const interval = Math.max(MIN_HUNT_INTERVAL_SEC, Number(body.intervalSeconds) || 60);
     const expHours = Math.max(1, Number(body.expiresInHours) || 7 * 24);
     const displayName =
-      String(body.displayName ?? '').trim() || String(body.name ?? '').trim() || 'cf-oci-hunt';
+      String(body.displayName ?? '').trim() || String(body.name ?? '').trim() || 'cfoci-hunt';
     const ads = Array.isArray(body.availabilityDomains)
       ? body.availabilityDomains.map((v) => String(v).trim()).filter(Boolean).join(',')
       : '';
@@ -1486,7 +1486,7 @@ export class ApiV1Handlers {
       return v1Error(c, 400, 'bad_request', parsed.error);
     }
 
-    const title = parsed.data.title?.trim() || 'CF-OCI API 测试通知';
+    const title = parsed.data.title?.trim() || 'CFOCI API 测试通知';
     const body = parsed.data.body?.trim() || '这是一条由 REST API v1 / MCP 触发的连通性测试消息。';
     const channelId = parsed.data.channelId?.trim() || '';
 

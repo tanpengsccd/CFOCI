@@ -13,7 +13,7 @@ export const en: TopicMessages = {
   setupSub: 'Create the admin account. The password must be at least 10 characters.',
   setupToken: 'Setup token',
   setupTokenPlaceholder: 'Paste token from server log or data/setup.token',
-  setupTokenHint: 'Required when listening publicly or when OCICORE_SETUP_TOKEN is configured.',
+  setupTokenHint: 'Required when listening publicly or when SETUP_TOKEN is configured.',
   setupTokenRequired: 'Enter the setup token',
   username: 'Username',
   password: 'Password',

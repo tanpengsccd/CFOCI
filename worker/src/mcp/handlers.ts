@@ -236,9 +236,9 @@ export async function dispatchMcpRpc(
           result: {
             protocolVersion,
             capabilities: { tools: {}, resources: {}, prompts: {} },
-            serverInfo: { name: 'cf-oci', version: ctx.env.APP_VERSION ?? '2.0.0' },
+            serverInfo: { name: 'cfoci', version: ctx.env.APP_VERSION ?? '2.0.0' },
             instructions:
-              'CF-OCI Streamable HTTP MCP Server（支持 24 项 OCI 运维工具、5 项只读资源与 3 项审计提示词）。受凭据硬隔离保护，无法修改管理员密码或导出 OCI 私钥。',
+              'CFOCI Streamable HTTP MCP Server（支持 24 项 OCI 运维工具、5 项只读资源与 3 项审计提示词）。受凭据硬隔离保护，无法修改管理员密码或导出 OCI 私钥。',
           },
         };
       }
@@ -735,7 +735,7 @@ async function executeTool(
       if (!acc) throw new RpcFail(RPC_INVALID_PARAMS, '账号不存在');
       const region = normalizeRegionOrDefault(strArg(args, 'region'), acc.default_region);
       const interval = Math.max(MIN_HUNT_INTERVAL_SEC, Math.floor(numArg(args, 'interval_seconds', 60)));
-      const displayName = firstNonEmpty(strArg(args, 'display_name'), strArg(args, 'name'), 'cf-oci-hunt');
+      const displayName = firstNonEmpty(strArg(args, 'display_name'), strArg(args, 'name'), 'cfoci-hunt');
       const spec = {
         displayName,
         shape,
@@ -951,7 +951,7 @@ async function executeTool(
     }
 
     case 'cfoci_send_test_notification': {
-      const title = firstNonEmpty(strArg(args, 'title'), 'CF-OCI MCP 测试通知');
+      const title = firstNonEmpty(strArg(args, 'title'), 'CFOCI MCP 测试通知');
       const body = firstNonEmpty(
         strArg(args, 'body'),
         '这是一条由 Streamable HTTP /mcp 触发的连通性测试消息。',

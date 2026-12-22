@@ -102,7 +102,7 @@ const zh = {
   permCap: 'manage compute-capacity-reports —— 容量查询、容量监控与守候预检（不含在 instance-family 里）',
   permRead: 'read all-resources —— 配额与用量（已覆盖账单所需的 usage-report）',
   policyExample: '策略示例',
-  policyExampleNote: '策略位置：OCI 控制台导航菜单 → Identity & Security → Identity → Policies，区间选择根区间（root compartment）。将「OCI Core」替换为实际组名，组名含空格时须保留引号。',
+  policyExampleNote: '策略位置：OCI 控制台导航菜单 → Identity & Security → Identity → Policies，区间选择根区间（root compartment）。将「CFOCI」替换为实际组名，组名含空格时须保留引号。',
   pwExpiry: '密码有效期',
   domain: (d: string) => `身份域 ${d}`,
   readingShort: '读取中',

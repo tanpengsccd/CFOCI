@@ -104,7 +104,7 @@ export const en: TopicMessages = {
   permCap: 'manage compute-capacity-reports — capacity checks, capacity watch and hunt pre-checks (not part of instance-family)',
   permRead: 'read all-resources — quota and usage (covers the usage-report billing needs)',
   policyExample: 'Example policy',
-  policyExampleNote: 'Location: OCI Console navigation menu → Identity & Security → Identity → Policies, with the root compartment selected. Replace "OCI Core" with your group name, and keep the quotes if the name contains spaces.',
+  policyExampleNote: 'Location: OCI Console navigation menu → Identity & Security → Identity → Policies, with the root compartment selected. Replace "CFOCI" with your group name, and keep the quotes if the name contains spaces.',
   pwExpiry: 'Password expiry',
   domain: (d: string) => `Identity domain ${d}`,
   readingShort: 'Reading',

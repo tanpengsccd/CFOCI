@@ -1,10 +1,10 @@
-# AGENTS.md — CF-OCI 协作与工程规范
+# AGENTS.md — CFOCI 协作与工程规范
 
-本文件为 CF-OCI 仓库的根级协作约束，面向所有人类贡献者与 AI Coding Agent。
+本文件为 CFOCI 仓库的根级协作约束，面向所有人类贡献者与 AI Coding Agent。
 
 ## 1. 项目定位与技术栈
 
-CF-OCI v2 是基于 TypeScript 的 Oracle Cloud 多账号运维控制台。
+CFOCI v2 是基于 TypeScript 的 Oracle Cloud 多账号运维控制台。
 
 - [Worker](worker/src/index.ts)统一装配 Hono 面板、REST v1、OAuth 2.1、MCP、Passkey 和 Cron。
 - [Vue 前端](web/README.md)由 Vite 构建至根目录 dist，Cloudflare Assets 与 Docker 共用。

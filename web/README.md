@@ -1,10 +1,12 @@
 [← 返回首页 README](../README.md)
 
-# CF-OCI 前端工程（`web/`）
+# CFOCI 前端工程（`web/`）
 
 使用 Node.js 22、Vue 3、TypeScript、Vite 和 Tailwind CSS v4。构建产物写入仓库根目录 dist，供 Workers Assets 与 Docker 共用。详见 [Vite 配置](vite.config.ts)。
 
 ## 常用开发与验证命令
+
+[前端开发服务](http://localhost:5173)默认将 API 请求代理到[本地 Worker](http://127.0.0.1:8787)。
 
 ```bash
 cd web
@@ -12,7 +14,7 @@ cd web
 # 安装依赖
 npm ci
 
-# 启动本地开发服务（默认 http://localhost:5173，/api 自动代理至 127.0.0.1:8787）
+# 启动本地开发服务
 npm run dev
 
 # TypeScript 类型检查

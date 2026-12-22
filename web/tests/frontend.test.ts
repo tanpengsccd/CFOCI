@@ -432,13 +432,13 @@ describe('Single-source navigation registry & full-path breadcrumbs', () => {
     assert.equal(ov[0]?.current, true)
 
     const netRules = resolveBreadcrumbs('/network', { tab: 'rules' }, 'zh-CN')
-    assert.deepEqual(netRules.map(s => s.label), ['CF-OCI', '云资源管理', '网络与 IP', '安全组规则'])
+    assert.deepEqual(netRules.map(s => s.label), ['CFOCI', '云资源管理', '网络与 IP', '安全组规则'])
     assert.equal(netRules[1]?.to?.path, '/instances')
     assert.equal(netRules[2]?.to?.path, '/network')
     assert.equal(netRules[3]?.current, true)
 
     const cfSettings = resolveBreadcrumbs('/settings', { section: 'cloudflare' }, 'zh-CN')
-    assert.deepEqual(cfSettings.map(s => s.label), ['CF-OCI', '系统设置', 'Cloudflare 凭据'])
+    assert.deepEqual(cfSettings.map(s => s.label), ['CFOCI', '系统设置', 'Cloudflare 凭据'])
     assert.equal(cfSettings[1]?.to?.path, '/settings')
     assert.equal(cfSettings[2]?.current, true)
 
@@ -686,19 +686,19 @@ describe('Wave 1 QA fixes: Tier 2 delay update, narrow breadcrumbs, audit i18n, 
   it('P3-1: login and initial setup document titles are localized and never expose raw /login', () => {
     assert.equal(
       resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: false, lang: 'zh-CN' }),
-      '登录 · CF-OCI'
+      '登录 · CFOCI'
     )
     assert.equal(
       resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: true, lang: 'zh-CN' }),
-      '首次设置 · CF-OCI'
+      '首次设置 · CFOCI'
     )
     assert.equal(
       resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: false, lang: 'en' }),
-      'Sign in · CF-OCI'
+      'Sign in · CFOCI'
     )
     assert.equal(
       resolveDocumentTitle({ name: 'login', path: '/login', bare: true, setupRequired: true, lang: 'en' }),
-      'Initial setup · CF-OCI'
+      'Initial setup · CFOCI'
     )
     assert.ok(!resolveBreadcrumbs('/login', {}, 'zh-CN')[0]?.label.includes('/login'))
   })
@@ -1036,7 +1036,7 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
     const locked = evaluateIdentityDomainsGuard({
       checkedAt: '2026-12-21T00:00:00Z',
       policy: 'ok',
-      groups: ['OCI Core'],
+      groups: ['CFOCI'],
       summary: { ok: 5, missing: 1, unknown: 0, checkedAt: '2026-12-21T00:00:00Z' },
       items: [
         {
@@ -1044,7 +1044,7 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
           category: 'account',
           label: 'Identity Domains',
           status: 'missing',
-          fix: ["Allow group 'OCI Core' to manage domains in tenancy"],
+          fix: ["Allow group 'CFOCI' to manage domains in tenancy"],
           needs: []
         }
       ]
@@ -1057,7 +1057,7 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
     assert.equal(validateEmailToken('invalid-email'), false)
 
     const cfCrumb = resolveBreadcrumbs('/network', { tab: 'cloudflareDns' }, 'zh-CN')
-    assert.deepEqual(cfCrumb.map(s => s.label), ['CF-OCI', '云资源管理', '网络与 IP', 'Cloudflare DNS'])
+    assert.deepEqual(cfCrumb.map(s => s.label), ['CFOCI', '云资源管理', '网络与 IP', 'Cloudflare DNS'])
   })
 
   it('translates all Wave 2 audit action keys in zh-CN and en without raw underscore leakage', async () => {
@@ -1594,7 +1594,7 @@ describe('Wave 3: Cloud Shell/Console Rescue, Traffic, TG Bot Webhook, Encrypted
     assert.equal(strong.level, 'strong')
     assert.equal(strong.score, 4)
 
-    assert.equal(formatBackupFilename(new Date(2026, 11, 21)), 'cf-oci-backup-2026-12-21.enc.json')
+    assert.equal(formatBackupFilename(new Date(2026, 11, 21)), 'cfoci-backup-2026-12-21.enc.json')
     assert.equal(parseBackupJsonText('{"version":"1"}').ok, true)
     assert.equal(parseBackupJsonText('[1,2,3]').ok, false)
     assert.equal(parseBackupJsonText('{bad').ok, false)

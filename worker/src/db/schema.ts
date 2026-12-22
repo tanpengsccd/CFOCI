@@ -1,5 +1,5 @@
 /**
- * CF-OCI v2 D1 SQLite 幂等建表语句集合（与 migrations/0001_init.sql 保持单源同步）。
+ * CFOCI v2 D1 SQLite 幂等建表语句集合（与 migrations/0001_init.sql 保持单源同步）。
  * 每个 Isolate 生命周期内通过 WeakMap 缓存 ensureSchema Promise，仅初始化一次。
  */
 export const SCHEMA_STATEMENTS: readonly string[] = [

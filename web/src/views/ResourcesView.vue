@@ -33,7 +33,7 @@ const { state, accountById, openDrawer, ask, toast, toastError } = useStore()
 
 /* ---------- 账号与区域 ---------- */
 
-const ACCOUNT_KEY = 'oci.resources.account'
+const ACCOUNT_KEY = 'cfoci-resources.account'
 const usableAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
 
 function rememberedAccount(): string {
