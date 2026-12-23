@@ -2,7 +2,7 @@ import { FakeElement, FakeKeyboardEvent } from './setup-env'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { defineComponent, h, nextTick, ref, createApp } from 'vue'
-import { isSessionAuthCode, resolveSecurityErrorMessage } from '@/api/http'
+import { ApiError, isSessionAuthCode, resolveSecurityErrorMessage } from '@/api/http'
 import { getLifecycleMeta, isTransitional, LIFECYCLE } from '@/lib/lifecycle'
 import {
   mask,
@@ -65,6 +65,8 @@ import {
   buildUtoolsConfigSnippet,
   DEFAULT_EXAMPLE_ORIGIN,
   DEMO_TOKEN_PLACEHOLDER,
+  defaultEnrollMethod,
+  passkeyLoginState,
   evaluatePasskeySectionGate,
   formatOAuthClientId,
   formatPasskeyTransport,
@@ -2533,4 +2535,71 @@ describe('实操反馈', () => {
     assert.ok(inner?.getAttribute('class')?.includes('inline-block'))
     app.unmount()
   })
+})
+
+describe('首次设置与登录 Passkey', () => {
+  it('区分默认标签、未绑定、环境受限、状态未知与可登录', () => {
+    assert.equal(defaultEnrollMethod(true), 'passkey')
+    assert.equal(defaultEnrollMethod(false), 'totp')
+    const bound = { count: 1, available: true }
+    assert.equal(passkeyLoginState(null, true), 'unknown')
+    assert.equal(passkeyLoginState({ count: 0, available: false, rpSupported: false }, false), 'unbound')
+    assert.equal(passkeyLoginState(bound, false), 'restricted')
+    assert.equal(passkeyLoginState({ ...bound, rpSupported: false }, true), 'restricted')
+    assert.equal(passkeyLoginState({ ...bound, available: false }, true), 'unknown')
+    assert.equal(passkeyLoginState(bound, true), 'ready')
+  })
+
+  it('换域名或重建库后给出恢复路径，注册取消保持中性', () => {
+    const unknown = new ApiError(401, { code: 'passkey_unknown_credential' })
+    assert.match(mapPasskeyError(unknown, 'verify').message, /域名.*数据库.*口令.*重新绑定/)
+    assert.match(mapPasskeyError({ name: 'NotFoundError' }, 'ceremony', 'en').message, /domain.*database.*password/)
+    const cancel = { cause: { name: 'NotAllowedError' } }
+    assert.equal(mapPasskeyError(cancel, 'ceremony').cancelled, true)
+    assert.doesNotMatch(mapPasskeyError(cancel, 'ceremony').message, /数据库/)
+    assert.match(mapPasskeyError(cancel, 'ceremony', 'zh-CN', 'login').message, /数据库/)
+  })
+})
+
+it('首次设置复用局部口令发起绑定，取消可重试，卸载即清空', async (ctx) => {
+  const { default: LoginView } = await import('@/views/LoginView.vue')
+  const { state } = await import('@/store/state')
+  const { auth, passkeys } = await import('@/api')
+  const { routerKey } = await import('vue-router')
+  const previous = { authed: state.authed, setupRequired: state.setupRequired }
+  const pkc = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential')
+  const creds = Object.getOwnPropertyDescriptor(navigator, 'credentials')
+  const app = createApp({ ...LoginView, render: () => h('div') })
+  app.provide(routerKey, {} as never)
+  ctx.after(() => {
+    Object.assign(state, previous)
+    if (pkc) Object.defineProperty(window, 'PublicKeyCredential', pkc)
+    else Reflect.deleteProperty(window, 'PublicKeyCredential')
+    if (creds) Object.defineProperty(navigator, 'credentials', creds)
+    else Reflect.deleteProperty(navigator, 'credentials')
+  })
+  Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: class {} })
+  Object.defineProperty(navigator, 'credentials', { configurable: true, value: { create() {}, get() {} } })
+  Object.assign(state, { authed: false, setupRequired: true })
+  ctx.mock.method(auth, 'setup', async () => ({}))
+  ctx.mock.method(auth, 'login', async () => ({}))
+  ctx.mock.method(auth, 'totpSetup', async () => ({ secret: '', uri: '' }))
+  const options = ctx.mock.method(passkeys, 'registerOptions', async () => {
+    throw new DOMException('', 'NotAllowedError')
+  })
+  const vm = app.mount(new FakeElement('DIV') as unknown as Element)
+  const form = vm.$.setupState as any
+  const password = 'demo_token_placeholder'
+  form.password = form.passwordConfirm = password
+  await form.doSetup()
+  assert.equal(form.mode, 'enroll')
+  assert.equal(form.password, '')
+  assert.equal(form.passwordConfirm, '')
+  await form.registerPasskey()
+  assert.deepEqual(options.mock.calls[0]?.arguments, [password])
+  assert.equal(form.error, '')
+  assert.ok(form.passkeyHint)
+  assert.equal(form.setupPassword, password)
+  app.unmount()
+  assert.equal(form.setupPassword, '')
 })

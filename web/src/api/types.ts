@@ -1518,6 +1518,7 @@ export interface BackupImportResultDTO {
 /* ---------- Wave 4: WebAuthn Passkey ---------- */
 
 export interface PasskeyStatusDTO {
+  rpSupported?: boolean
   available: boolean
   count: number
 }

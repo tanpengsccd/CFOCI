@@ -2,19 +2,21 @@
 /**
  * §4.1 登录：两步式，TOTP 六格自动跳格 + 粘贴分配 + 填满自动提交。
  *
- * 同一张卡片承载四个阶段：首次设置 → 登录 → 两步验证 → 绑定验证器。
+ * 同一张卡片承载四个阶段：首次设置 → 登录 → 两步验证 → 保护管理员账户。
  * 做成一个视图而不是四个路由，是因为它们共用同一套外壳与动画，
  * 拆开只会让"设置完自动进入绑定"这类衔接变得别扭。
  */
 import { Icon } from '@iconify/vue'
 import { t, locale, setLocale } from '@/i18n'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
 import { auth, passkeys, ApiError, errorText } from '@/api'
 import { copy, formatDisplayVersion } from '@/lib/format'
-import { isPasskeySupported, mapPasskeyError, unwrapWebAuthnOptions } from '@/lib/wave4'
+import { defaultEnrollMethod, passkeyLoginState, isPasskeySupported, mapPasskeyError, unwrapWebAuthnOptions } from '@/lib/wave4'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import QrCode from '@/components/QrCode.vue'
 
@@ -46,14 +48,27 @@ const error = ref('')
 const passkeyHint = ref('')
 const busy = ref(false)
 const passkeyBusy = ref(false)
-const passkeyAvailable = ref(false)
 const shakeKey = ref(0)
-
-const isEn = computed(() => locale.value === 'en')
 const passkeySupport = computed(() => isPasskeySupported(undefined, locale.value))
-const canUsePasskey = computed(() =>
-  mode.value === 'login' && passkeyAvailable.value && passkeySupport.value.supported
-)
+const status = ref<Awaited<ReturnType<typeof passkeys.status>> | null>(null)
+const loginState = computed(() => passkeyLoginState(status.value, passkeySupport.value.supported))
+const setupPassword = ref('')
+const method = ref(defaultEnrollMethod(passkeySupport.value.supported))
+const deviceName = ref('')
+const registeredName = ref('')
+const qrError = ref('')
+let disposed = false
+
+onBeforeUnmount(() => {
+  disposed = true
+  setupPassword.value = ''
+  password.value = passwordConfirm.value = ''
+})
+
+watch(method, () => {
+  error.value = passkeyHint.value = ''
+  totpFocused.value = false
+})
 
 /** 当前输入焦点所在的视觉格下标（0..5） */
 const activeSlot = computed(() => Math.min(totpCode.value.length, 5))
@@ -72,13 +87,8 @@ onMounted(async () => {
   mode.value = state.setupRequired ? 'setup' : state.totpRequired ? 'totp' : 'login'
   await nextTick()
   if (mode.value === 'totp') totpInput.value?.focus()
-  if (mode.value === 'login' && passkeySupport.value.supported) {
-    try {
-      const status = await passkeys.status()
-      passkeyAvailable.value = Boolean(status.available && (status.count ?? 0) > 0)
-    } catch {
-      passkeyAvailable.value = false
-    }
+  if (mode.value === 'login') {
+    status.value = await passkeys.status().catch(() => null)
   }
 })
 
@@ -96,6 +106,7 @@ function resetCode() {
 /* ---------- 首次设置 ---------- */
 
 async function doSetup() {
+  if (busy.value) return
   error.value = ''
   if (state.setupTokenRequired && !setupToken.value.trim()) { fail(t.loginPage.setupTokenRequired); return }
   if (!username.value.trim()) { fail(t.loginPage.usernameRequired); return }
@@ -106,21 +117,60 @@ async function doSetup() {
   try {
     await auth.setup(username.value.trim(), password.value, setupToken.value.trim() || undefined)
     setupToken.value = ''
-    // 创建完账户直接登录，再引导绑定验证器——
-    // 后端的 nextStep 明确要求走这一步。
+    if (disposed) return
     await auth.login(username.value.trim(), password.value)
-    const setup = await auth.totpSetup()
-    totpSecret.value = setup.secret
-    totpUri.value = setup.uri
-    totpCode.value = ''
+    if (disposed) return
+    setupPassword.value = password.value
+    password.value = passwordConfirm.value = ''
     mode.value = 'enroll'
-    passwordConfirm.value = ''
-    await nextTick()
-    totpInput.value?.focus()
+    void prepareTotp()
   } catch (err) {
     fail(errorText(err))
   } finally {
     busy.value = false
+  }
+}
+
+async function prepareTotp() {
+  qrError.value = ''
+  try {
+    const setup = await auth.totpSetup()
+    totpSecret.value = setup.secret
+    totpUri.value = setup.uri
+    await nextTick()
+    if (method.value === 'totp') totpInput.value?.focus()
+  } catch (err) {
+    qrError.value = errorText(err)
+  }
+}
+
+async function registerPasskey() {
+  if (busy.value || passkeyBusy.value || !passkeySupport.value.supported || !setupPassword.value) return
+  error.value = passkeyHint.value = ''
+  passkeyBusy.value = true
+  let stage: 'options' | 'ceremony' | 'verify' = 'options'
+  try {
+    const { challengeId, options } = await passkeys.registerOptions(setupPassword.value)
+    const { startRegistration } = await import('@simplewebauthn/browser')
+    if (disposed) return
+    stage = 'ceremony'
+    const credential = await startRegistration({
+      optionsJSON: unwrapWebAuthnOptions(options) as unknown as Parameters<typeof startRegistration>[0]['optionsJSON']
+    })
+    if (disposed) return
+    stage = 'verify'
+    const { item } = await passkeys.registerVerify({
+      challengeId, credential, name: deviceName.value.trim() || t.loginPage.deviceHint,
+      admin_password: setupPassword.value
+    })
+    setupPassword.value = ''
+    registeredName.value = item.name
+  } catch (err) {
+    const mapped = mapPasskeyError(err, stage, locale.value)
+    if (mapped.cancelled) passkeyHint.value = mapped.message
+    else fail(mapped.message)
+  } finally {
+    passkeyBusy.value = false
   }
 }
 
@@ -181,7 +231,7 @@ async function doPasskeyLogin() {
     await passkeys.loginVerify(challenge.challengeId, credential)
     await enter()
   } catch (err) {
-    const mapped = mapPasskeyError(err, stage, locale.value)
+    const mapped = mapPasskeyError(err, stage, locale.value, 'login')
     if (mapped.cancelled) {
       passkeyHint.value = mapped.message
     } else {
@@ -220,12 +270,14 @@ async function submitCode() {
 }
 
 async function enter() {
+  setupPassword.value = ''
   await afterLogin()
   router.push('/overview')
 }
 
 /** 跳过绑定。允许但要说清后果——面板持有全部租户的控制权。 */
 async function skipEnroll() {
+  setupPassword.value = ''
   toast({
     tone: 'warning',
     title: t.loginPage.skippedTitle,
@@ -282,7 +334,7 @@ function onTotpPaste(e: ClipboardEvent) {
       </div>
 
       <!-- 首次设置 -->
-      <form v-if="mode === 'setup'" class="login__form" @submit.prevent="doSetup">
+      <form v-if="mode === 'setup'" class="login__form" :inert="busy" @submit.prevent="doSetup">
         <p class="login__step-title">{{ t.loginPage.setupTitle }}</p>
         <p class="login__step-sub">{{ t.loginPage.setupSub }}</p>
         <div v-if="state.setupTokenRequired" class="field">
@@ -325,9 +377,9 @@ function onTotpPaste(e: ClipboardEvent) {
           {{ busy ? t.loginPage.signingIn : t.loginPage.signIn }}
         </button>
 
-        <template v-if="canUsePasskey">
+        <template v-if="loginState === 'ready'">
           <div class="login__divider" aria-hidden="true">
-            <span>{{ isEn ? 'or' : '或' }}</span>
+            <span>{{ t.loginPage.or }}</span>
           </div>
           <button
             type="button"
@@ -339,47 +391,88 @@ function onTotpPaste(e: ClipboardEvent) {
             <Icon v-else icon="tabler:fingerprint" width="16" height="16" />
             <span>
               {{ passkeyBusy
-                ? (isEn ? 'Waiting for Passkey…' : '等待设备验证 Passkey…')
-                : (isEn ? 'Sign in with Passkey' : '使用 Passkey 快捷登录') }}
+                ? t.loginPage.waiting
+                : t.loginPage.quickLogin }}
             </span>
           </button>
         </template>
-      </form>
-
-      <!-- 绑定验证器 -->
-      <form v-else-if="mode === 'enroll'" class="login__form" @submit.prevent="submitCode">
-        <p class="login__step-title">{{ t.loginPage.enrollTitle }}</p>
-        <p class="login__step-sub">
-          {{ t.loginPage.enrollSub }}
+        <p v-else-if="loginState === 'unbound' || loginState === 'restricted'" class="login__note" role="status">
+          {{ t.loginPage[loginState] }}
         </p>
-
-        <QrCode v-if="totpUri" class="login__qr" :value="totpUri" :label="t.loginPage.enrollQr" />
-
-        <div class="login__secret">
-          <code class="login__secret-value mono">
-            <span v-for="(chunk, idx) in secretChunks" :key="idx" class="whitespace-nowrap">{{ chunk }}</span>
-          </code>
-          <button class="btn login__copy" type="button" @click="copy(totpSecret)">{{ t.common.copy }}</button>
-        </div>
-        <a class="login__uri mono" :href="totpUri">{{ t.loginPage.openInApp }}</a>
-
-        <label class="sr-only" for="totp-code">{{ t.loginPage.totpTitle }}</label>
-        <div class="login__totp">
-          <div class="login__boxes" aria-hidden="true">
-            <span v-for="i in 6" :key="i" class="login__box mono"
-                  :class="{ 'is-active': totpFocused && activeSlot === i - 1, 'is-error': error }">
-              {{ totpCode[i - 1] ?? '' }}
-            </span>
-          </div>
-          <input id="totp-code" ref="totpInput" :value="totpCode" class="login__totp-input mono"
-                 name="totp" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6"
-                 autocomplete="one-time-code" spellcheck="false" autocapitalize="off"
-                 @focus="totpFocused = true" @blur="totpFocused = false"
-                 @input="onTotpInput" @paste.prevent="onTotpPaste" />
-        </div>
-        <p v-if="error" class="login__error" role="alert">{{ error }}</p>
-        <button class="btn login__skip" type="button" @click="skipEnroll">{{ t.loginPage.enrollLater }}</button>
       </form>
+
+      <div v-else-if="mode === 'enroll'" class="login__form">
+        <p class="login__step-title">{{ t.loginPage.enrollTitle }}</p>
+        <p v-if="passkeySupport.supported && !registeredName" class="login__step-sub">{{ t.loginPage.enrollSub }}</p>
+        <SegmentedControl v-model="method" block class="login__methods" :disabled="busy || passkeyBusy"
+          :aria-label="t.loginPage.enrollTitle" :options="[
+            { value: 'passkey', label: t.loginPage.passkeyTab },
+            { value: 'totp', label: t.loginPage.totpTab }
+          ]" />
+        <p v-if="registeredName" role="status" class="login__success">
+          {{ t.loginPage.registered }} · <bdi>{{ registeredName }}</bdi>
+        </p>
+        <template v-if="method === 'passkey'">
+          <form v-if="!registeredName" class="login__form" @submit.prevent="registerPasskey">
+            <p class="login__note">
+              <span v-if="passkeySupport.supported" class="login__badge">{{ t.loginPage.recommended }}</span>
+              {{ t.loginPage.passkeySub }}
+            </p>
+            <div v-if="passkeySupport.supported" class="field">
+              <label for="device-name">{{ t.loginPage.deviceName }}</label>
+              <input id="device-name" v-model="deviceName" class="input" maxlength="80" autocomplete="off"
+                     :readonly="passkeyBusy" :placeholder="t.loginPage.deviceHint" />
+            </div>
+            <LockedControlGuard :locked="!passkeySupport.supported" :reason="passkeySupport.reason">
+              <button type="submit" class="btn btn--primary w-full" :disabled="passkeyBusy">
+                {{ passkeyBusy ? t.loginPage.waiting : t.loginPage.register }}
+              </button>
+            </LockedControlGuard>
+          </form>
+        </template>
+        <template v-else>
+          <p class="login__note">{{ t.loginPage.totpGuide }}</p>
+          <template v-if="qrError">
+            <p role="alert" class="login__error">{{ qrError }}</p>
+            <button class="btn" type="button" @click="prepareTotp">{{ t.loginPage.retry }}</button>
+          </template>
+          <span v-else-if="!totpUri" class="btn-spin self-center" aria-busy="true" />
+          <form v-else class="login__form" @submit.prevent="submitCode">
+            <QrCode class="login__qr" :value="totpUri" :label="t.loginPage.enrollQr" />
+
+            <div class="login__secret">
+              <code class="login__secret-value mono">
+                <span v-for="(chunk, idx) in secretChunks" :key="idx" class="whitespace-nowrap">{{ chunk }}</span>
+              </code>
+              <button class="btn login__copy" type="button" @click="copy(totpSecret)">{{ t.common.copy }}</button>
+            </div>
+            <a class="login__uri mono" :href="totpUri">{{ t.loginPage.openInApp }}</a>
+
+            <label class="sr-only" for="totp-code">{{ t.loginPage.totpTitle }}</label>
+            <div class="login__totp">
+              <div class="login__boxes" aria-hidden="true">
+                <span v-for="i in 6" :key="i" class="login__box mono"
+                      :class="{ 'is-active': totpFocused && activeSlot === i - 1, 'is-error': error }">
+                  {{ totpCode[i - 1] ?? '' }}
+                </span>
+              </div>
+              <input id="totp-code" ref="totpInput" :value="totpCode" class="login__totp-input mono"
+                     name="totp" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+                     autocomplete="one-time-code" spellcheck="false" autocapitalize="off"
+                     @focus="totpFocused = true" @blur="totpFocused = false"
+                     @input="onTotpInput" @paste.prevent="onTotpPaste" />
+            </div>
+          </form>
+        </template>
+        <p v-if="error" class="login__error" role="alert">{{ error }}</p>
+        <p v-else-if="passkeyHint" class="login__note" role="status">{{ passkeyHint }}</p>
+        <button v-if="registeredName" class="btn btn--primary" type="button" :disabled="busy" @click="enter">
+          {{ t.loginPage.finish }}
+        </button>
+        <button v-else class="btn login__skip" type="button" :disabled="busy || passkeyBusy" @click="skipEnroll">
+          {{ t.loginPage.enrollLater }}
+        </button>
+      </div>
 
       <!-- 两步验证 -->
       <form v-else class="login__form" @submit.prevent="submitCode">
@@ -457,6 +550,13 @@ function onTotpPaste(e: ClipboardEvent) {
   background: var(--accent-surface); color: var(--primary);
 }
 .login__form { display: flex; flex-direction: column; gap: 14px; }
+.login__methods :deep(button) { padding-inline: 4px; min-height: 36px; }
+.login__methods :deep([aria-checked="true"]) { background: var(--accent-surface); color: var(--text-primary); transition: none; }
+.login__note, .login__success { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.login__badge { display: block; width: fit-content; margin-bottom: 8px; padding: 2px 8px; background: var(--bg-inset); border-radius: var(--radius-md); font-size: 12px; }
+.login__success { padding: 12px; background: var(--success-soft); color: color-mix(in oklch, var(--success) 80%, var(--text-primary)); border-radius: var(--radius-md); }
+.login__form .input::placeholder { color: var(--text-secondary); opacity: 1; }
+.login__form .btn { min-height: 36px; white-space: nowrap; }
 .login__submit { margin-top: 6px; height: 40px; }
 .login__divider {
   display: flex; align-items: center; gap: 10px;
@@ -528,7 +628,8 @@ function onTotpPaste(e: ClipboardEvent) {
   .login { padding: 16px 12px calc(16px + env(safe-area-inset-bottom, 0px)); }
   .login__card { padding: 24px 18px; border-radius: var(--radius-lg); }
   .login__brand { margin-bottom: 20px; }
-  .login__submit { height: 42px; }
+  .login__form .btn, .login__methods :deep(button) { min-height: 44px; }
+  .login__form .input { font-size: 16px; }
   .login__skip { height: 38px; }
   .login__boxes { gap: 6px; }
   .login__box { height: 46px; font-size: 20px; }

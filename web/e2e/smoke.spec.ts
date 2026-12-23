@@ -115,7 +115,17 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await page.locator('#p2').fill(ADMIN_PASS)
     await page.locator('button[type="submit"]').click()
 
-    // 跳过可选 TOTP 绑定进入控制台
+    const totp = page.getByRole('radio', { name: /TOTP/ })
+    const passkey = page.getByRole('radio', { name: /Passkey/ })
+    await expect(totp).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('.login__uri')).toHaveAttribute('href', /^otpauth:/)
+    await passkey.click()
+    await expect(page.locator('.login__form fieldset[disabled][inert] button')).toBeDisabled()
+    await expect(page.locator('[data-lock-reason]')).toContainText('localhost')
+    await totp.click()
+    await expect(page.locator('#totp-code')).toBeVisible()
+
+    // 跳过绑定进入控制台
     const skipBtn = page.locator('.login__skip')
     await expect(skipBtn).toBeVisible({ timeout: 10_000 })
     await skipBtn.click()
@@ -131,6 +141,9 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await page.locator('.top__pop-row--danger').click()
     await page.waitForURL('**/login', { timeout: 10_000 })
     await expect(page.locator('#u2')).toBeVisible()
+
+    await expect(page.getByRole('status').filter({ hasText: /尚未绑定 Passkey|No Passkey bound yet/ })).toBeVisible()
+    await expect(page.locator('.login__passkey')).toHaveCount(0)
 
     // 重新登录
     await page.locator('#u2').fill(ADMIN_USER)

@@ -5,6 +5,7 @@
 import type {
   ApiTokenDTO,
   ApiTokenScope,
+  PasskeyStatusDTO,
   McpToolInfoDTO
 } from '@/api/types'
 import { ApiError } from '@/api/http'
@@ -16,6 +17,20 @@ export const DEMO_TOKEN_PLACEHOLDER = 'cfoci_demo_token_placeholder'
 export const TOKEN_EXPIRY_PRESETS = [30, 90, 365, 0] as const
 
 /* ---------- WebAuthn Passkey ---------- */
+
+export function defaultEnrollMethod(supported: boolean) {
+  return supported ? 'passkey' : 'totp'
+}
+
+export function passkeyLoginState(status: PasskeyStatusDTO | null, supported: boolean) {
+  if (!status) return 'unknown'
+  if (status.count === 0) return 'unbound'
+  if (status.count > 0) {
+    if (!supported || status.rpSupported === false) return 'restricted'
+    if (status.available) return 'ready'
+  }
+  return 'unknown'
+}
 
 export interface PasskeySupportEnv {
   isSecureContext?: boolean
@@ -181,17 +196,32 @@ export interface MappedPasskeyError {
 export function mapPasskeyError(
   err: unknown,
   stage: 'options' | 'ceremony' | 'verify',
-  lang: Wave4Lang = 'zh-CN'
+  lang: Wave4Lang = 'zh-CN',
+  operation: 'login' | 'register' = 'register'
 ): MappedPasskeyError {
   const isEn = lang === 'en'
-  if (err instanceof ApiError) {
-    return { message: err.display, cancelled: false }
-  }
 
   const e = err as { name?: string; code?: string; message?: string; cause?: { name?: string } } | null
   const name = e?.cause?.name || e?.name || ''
   const code = e?.code || ''
 
+  const recovery = isEn
+    ? 'If the domain changed or the database was rebuilt, sign in with your password and register a new Passkey.'
+    : '若更换了域名或重建了数据库，请先用口令登录，再重新绑定 Passkey。'
+  const noCredential = stage === 'ceremony' && name !== 'NotAllowedError' && (
+    name === 'NotFoundError' || e?.message === 'Authentication was not completed' ||
+    /no (?:matching |available )?(?:credentials?|passkeys?)/i.test(e?.message ?? '')
+  )
+  if (code === 'passkey_unknown_credential' || noCredential) {
+    return { cancelled: false, message: (isEn ? 'No matching Passkey. ' : '未找到匹配的 Passkey。') + recovery }
+  }
+  if (err instanceof ApiError) return { message: err.display, cancelled: false }
+  if (operation === 'login' && name === 'NotAllowedError') {
+    return {
+      cancelled: true,
+      message: (isEn ? 'Sign-in cancelled, timed out or no matching Passkey found. ' : '已取消、超时或没有匹配的 Passkey。') + recovery
+    }
+  }
   if (
     name === 'NotAllowedError' ||
     name === 'AbortError' ||
