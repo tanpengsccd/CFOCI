@@ -1,3 +1,4 @@
+export { suggestAlias, suggestAccountCode } from '../../../worker/src/accountIdentity'
 export function pemIssue(text: string) {
   if (/ENCRYPTED/.test(text)) return 'pemEncrypted'
   if (/PUBLIC KEY/.test(text)) return 'pemIsPublic'

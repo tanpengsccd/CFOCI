@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * 系统设置（CFSMX 6 个三级深链子域，主切换完全由左侧导航树承接，不再重复顶栏主 Tab）：
- * - general: 常规与安全策略（含 admin_action_delay_secs、三态主题、语言、密度与低频关于折叠）
- * - auth: 账号安全与认证（TOTP、Tier 2 二次验密改密、会话吊销、Tier 0 自锁保护与 Passkey 就绪卡）
+ * - general: 常规与策略（含 admin_action_delay_secs、三态主题、语言、密度与低频关于折叠）
+ * - auth: 安全与认证（TOTP、Tier 2 二次验密改密、会话吊销、Tier 0 自锁保护与 Passkey 就绪卡）
  * - cloudflare: Cloudflare 单一主凭据与多维权限体检（Wave 2 就绪）
  * - notify: 通知渠道矩阵 + Telegram Bot 双向控制（Wave 3 就绪）
  * - backup: AES-256-GCM 加密备份与 dry-run 恢复（Wave 3 就绪）
@@ -51,46 +51,30 @@ const section = computed<SettingsSectionId>(() => normalizeSettingsSection(route
 const sectionMeta = computed(() => {
   const map: Record<SettingsSectionId, { title: string; sub: string }> = {
     general: {
-      title: isEn.value ? 'General & Safety Policy' : '常规与安全策略',
+      title: isEn.value ? 'General & Policy' : '常规与策略',
       sub: isEn.value
         ? 'Global undo delay, destructive action guardrails, tri-state theme, language, and background sync intervals.'
         : '配置全局延迟撤回秒数、高危操作防呆、三态外观与 Dark Reader 协同、语言及后台同步间隔。'
     },
     auth: {
-      title: isEn.value ? 'Auth & Security' : '账号安全与认证',
+      title: isEn.value ? 'Security & Auth' : '安全与认证',
       sub: isEn.value
         ? 'TOTP 2FA enrollment, Tier 2 password verification, active session revocation, and Tier 0 self-lockout protection.'
         : '管理两步验证（TOTP）、Tier 2 二次验密口令修改、活跃会话吊销与 Tier 0 管理员防自锁死保护。'
     },
-    cloudflare: {
-      title: isEn.value ? 'Cloudflare Credentials' : 'Cloudflare 凭据与权限体检',
-      sub: isEn.value
-        ? 'Single primary API Token with read-only multi-dimensional permission checks for DDNS & DNS sync.'
-        : '极简单一主凭据架构：无副作用多维只读权限体检、缺失权限芯片外显与按缺权一键补权闭环。'
+    integrations: {
+      title: isEn.value ? 'Integrations' : '外部集成',
+      sub: isEn.value ? 'Cloudflare, notifications and Telegram Bot' : 'Cloudflare 凭据、通知渠道与 Telegram Bot'
     },
-    notify: {
-      title: isEn.value ? 'Notifications & TG Bot' : '通知渠道与 TG Bot',
-      sub: isEn.value
-        ? 'Notification channel matrix, event subscriptions, and optional Telegram Bot bidirectional commands.'
-        : '多渠道告警矩阵、事件订阅配置，以及可选 Telegram Bot 双向指令与每日定时播报。'
-    },
-    backup: {
-      title: isEn.value ? 'Backup & Data Restore' : '备份与数据恢复',
-      sub: isEn.value
-        ? 'Passphrase-encrypted full export (PBKDF2-SHA256 + AES-256-GCM) and dry-run verified transactional restore.'
-        : '支持导出口令 PBKDF2-SHA256 + AES-256-GCM 全量加密备份（绝不裸导私钥）与 dry-run 差异预检恢复。'
-    },
-    audit: {
-      title: isEn.value ? 'Audit Logs' : '审计日志',
-      sub: isEn.value
-        ? 'Immutable panel operation trail with full CSV export and read-only OCI Cloud Audit events.'
-        : '不可变面板操作审计日志（支持按账号/动作筛选与全量 CSV 导出）及 OCI 官方云端审计。'
+    maintenance: {
+      title: isEn.value ? 'Backup & Logs' : '备份与日志',
+      sub: isEn.value ? 'Encrypted backups, audit logs and background jobs' : '加密备份与恢复、面板审计与后台作业'
     }
   }
   return map[section.value]
 })
 
-/* ---------- 常规与安全策略：延迟撤回秒数 ---------- */
+/* ---------- 常规与策略：延迟撤回秒数 ---------- */
 
 const delayDraft = ref(state.options.adminActionDelaySecs)
 const savingDelay = ref(false)
@@ -213,7 +197,7 @@ const aboutItems = computed(() => [
   { k: t.settingsPage.kLive, v: state.live ? t.settingsPage.vLiveOk : t.settingsPage.vLiveDown, tone: state.live ? 'var(--success)' : 'var(--warning)' }
 ])
 
-/* ---------- 账号安全与认证（TOTP / Tier 2 / Tier 0） ---------- */
+/* ---------- 安全与认证（TOTP / Tier 2 / Tier 0） ---------- */
 
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -387,7 +371,8 @@ async function testTier2Now() {
 
 /* ---------- 审计日志 ---------- */
 
-const auditSource = ref<'panel' | 'cloud'>('panel')
+const cloudOpen = ref(false)
+const JobsView = defineAsyncComponent(() => import('./JobsView.vue'))
 const audit = ref<AuditEntryDTO[]>([])
 const auditLoading = ref(false)
 const auditMore = ref(false)
@@ -482,7 +467,15 @@ async function consumeFocusParam() {
   const focusId = typeof route.query.focus === 'string' ? route.query.focus : ''
   if (!focusId) return
   await nextTick()
-  setTimeout(() => focusSettingTarget(focusId), 80)
+  if (!/^[a-z0-9-]+$/.test(focusId)) return
+  for (let retry = 0; retry < 40; retry++) {
+    if (route.query.focus !== focusId) return
+    const el = document.querySelector(`[data-setting-id="${focusId}"]`)
+    if (el?.childElementCount) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  if (route.query.focus !== focusId) return
+  focusSettingTarget(focusId)
   const nextQuery = { ...route.query }
   delete nextQuery.focus
   void router.replace({ path: route.path, query: nextQuery })
@@ -490,12 +483,12 @@ async function consumeFocusParam() {
 
 onMounted(() => {
   void loadMe()
-  if (section.value === 'audit') void loadAudit()
+  if (section.value === 'maintenance') void loadAudit()
   void consumeFocusParam()
 })
 
 watch(section, (sec) => {
-  if (sec === 'audit') void loadAudit()
+  if (sec === 'maintenance') void loadAudit()
 })
 watch(() => route.query.focus, () => { void consumeFocusParam() })
 </script>
@@ -511,7 +504,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
 
     <Transition name="swap" mode="out-in">
       <div :key="section" class="space-y-4">
-        <!-- 1. 常规与安全策略 -->
+        <!-- 1. 常规与策略 -->
         <template v-if="section === 'general'">
           <SectionCard :title="t.settingsPage.dangerOps" :note="t.settingsPage.dangerOpsNote">
             <!-- 全局延迟撤回秒数（admin_action_delay_secs） -->
@@ -586,7 +579,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 :reason="isEn
                   ? 'Bind Two-Factor Auth (TOTP) first before enabling danger-action TOTP re-verification.'
                   : '未绑定两步验证（TOTP），请先完成绑定再开启危险操作二次验码保护。'"
-                :action-label="isEn ? 'Bind TOTP in Auth & Security' : '前往「账号安全与认证」绑定 TOTP'"
+                :action-label="isEn ? 'Bind TOTP in Security & Auth' : '前往「安全与认证」绑定 TOTP'"
                 :action="goBindTotp"
               >
                 <SwitchRow
@@ -736,7 +729,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
           </CollapsibleSection>
         </template>
 
-        <!-- 2. 账号安全与认证 -->
+        <!-- 2. 安全与认证 -->
         <template v-else-if="section === 'auth'">
           <SectionCard data-setting-id="setting-totp" :title="t.settingsPage.totp">
             <div class="pad space-y-3">
@@ -912,47 +905,14 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
         </template>
 
         <!-- 3. Cloudflare 凭据（Wave 2 全功能落地） -->
-        <template v-else-if="section === 'cloudflare'">
-          <CloudflareSettingsPanel />
-        </template>
-
-        <!-- 4. 通知渠道与 TG Bot -->
-        <template v-else-if="section === 'notify'">
-          <NotificationsView embedded />
+        <template v-else-if="section === 'integrations'">
+          <div data-setting-id="section-cloudflare"><CloudflareSettingsPanel /></div>
+          <div data-setting-id="section-notify"><NotificationsView embedded /></div>
           <TgBotSettingsPanel />
         </template>
-
-        <!-- 5. 备份与数据恢复 -->
-        <template v-else-if="section === 'backup'">
-          <BackupRestorePanel />
-        </template>
-
-        <!-- 6. 审计日志 -->
-        <template v-else-if="section === 'audit'">
-          <div class="audit-switch" role="tablist">
-            <button
-              type="button"
-              class="pill"
-              role="tab"
-              :aria-selected="auditSource === 'panel'"
-              :class="{ 'is-active': auditSource === 'panel' }"
-              @click="auditSource = 'panel'"
-            >
-              {{ t.settingsPage.auditPanelTab }}
-            </button>
-            <button
-              type="button"
-              class="pill"
-              role="tab"
-              :aria-selected="auditSource === 'cloud'"
-              :class="{ 'is-active': auditSource === 'cloud' }"
-              @click="auditSource = 'cloud'"
-            >
-              {{ t.settingsPage.auditCloudTab }}
-            </button>
-          </div>
-
-          <SectionCard v-if="auditSource === 'panel'" :title="t.settingsPage.audit" :note="auditNote">
+        <template v-else-if="section === 'maintenance'">
+          <div data-setting-id="section-backup"><BackupRestorePanel /></div>
+          <SectionCard data-setting-id="section-audit"  :title="t.settingsPage.audit" :note="auditNote">
             <template #action>
               <button type="button" class="btn btn--sm" :disabled="auditLoading" @click="loadAudit(false)">{{ t.common.refresh }}</button>
               <button type="button" class="btn btn--sm" @click="exportCsv">{{ t.settingsPage.exportCsv }}</button>
@@ -1056,7 +1016,10 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             </template>
           </SectionCard>
 
-          <CloudAuditPanel v-else />
+          <div data-setting-id="section-jobs"><JobsView /></div>
+          <CollapsibleSection id="cloud-audit" v-model:open="cloudOpen" :title="isEn ? 'OCI Cloud Audit' : 'OCI 官方云端审计日志'">
+            <CloudAuditPanel v-if="cloudOpen" />
+          </CollapsibleSection>
         </template>
       </div>
     </Transition>

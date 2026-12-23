@@ -2,8 +2,7 @@
 import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.4 创建实例向导（520）：账号 → 区域·AD → 规格 → 镜像 → 网络 → 初始化 */
 import { t } from '@/i18n'
-import AppDrawer from '@/components/AppDrawer.vue'
-import DrawerBody from '@/components/DrawerBody.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import { useLaunchDraft } from '@/features/launch/useLaunchDraft'
 import StepAccountRegion from '@/features/launch/StepAccountRegion.vue'
@@ -16,8 +15,8 @@ const { STEPS, step, submitting, mode, optionError, maxPerOcpu, canNext, closeDr
 </script>
 
 <template>
-  <AppDrawer width="narrow" @close="closeDrawer()">
-    <header class="head">
+  <ModalDialog size="lg" :title="t.createInst.title" @close="closeDrawer()">
+    <template #header><header class="head">
       <div class="head__row">
         <h2 class="head__title">{{ t.createInst.title }}</h2>
         <button class="head__close" :aria-label="t.common.close" @click="closeDrawer()">✕</button>
@@ -27,25 +26,23 @@ const { STEPS, step, submitting, mode, optionError, maxPerOcpu, canNext, closeDr
           <span class="steps__bar" /><span class="steps__label">{{ s }}</span>
         </li>
       </ol>
-    </header>
+    </header></template>
 
-    <DrawerBody>
       <div v-if="d.templateApplied.value" class="px-4 pt-3">
         <FormTemplateBanner :visible="d.templateApplied.value" @reset="d.resetTemplate()" />
       </div>
       <p v-if="optionError" class="err">{{ optionError }}</p>
 
-      <StepAccountRegion v-if="step === 0 || step === 1" :d="d" />
-      <StepShapeQuota v-else-if="step === 2" :d="d" />
-      <StepImageNetwork v-else-if="step === 3 || step === 4" :d="d" />
+      <StepAccountRegion v-if="step === 0" :d="d" />
+      <StepShapeQuota v-else-if="step === 1" :d="d" />
+      <StepImageNetwork v-else-if="step === 2" :d="d" />
       <StepInitConfirm v-else :d="d" />
-    </DrawerBody>
 
-    <footer class="foot">
+    <template #footer><footer class="foot">
       <button class="btn" :disabled="step === 0 || submitting" @click="step--">{{ t.common.prev }}</button>
       <span class="t-2xs dim-3">
-        {{ step === 2 ? t.createInst.sliderHint(maxPerOcpu)
-          : step === 5 ? (mode === 'hunt'
+        {{ step === 1 ? t.createInst.sliderHint(maxPerOcpu)
+          : step === 3 ? (mode === 'hunt'
             ? t.createInst.huntFirst
             : t.createInst.nowFirst)
           : '' }}
@@ -57,8 +54,8 @@ const { STEPS, step, submitting, mode, optionError, maxPerOcpu, canNext, closeDr
           : t.common.next }}
       </button>
         </AccountGuard>
-    </footer>
-  </AppDrawer>
+    </footer></template>
+  </ModalDialog>
 </template>
 
 <style scoped>

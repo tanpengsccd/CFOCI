@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { buildCloudShellUrl } from '@/lib/wave3'
 /** §4.4.2 行内操作安全分级：L1 直接 / L2 确认 / L3 输名确认（藏在 ⋯ 底部） */
 import { t } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -183,6 +184,7 @@ function askTerminate() {
     <div v-if="menuOpen" class="acts__scrim" @click="menuOpen = false" />
     <div v-if="menuOpen" ref="menuEl" class="acts__menu" role="menu"
          :style="{ top: `${pos.top}px`, right: `${pos.right}px`, transformOrigin: pos.origin }">
+      <a role="menuitem" class="flex min-h-11 items-center px-3" :href="buildCloudShellUrl(instance.region)" target="_blank" rel="noopener noreferrer" @click="menuOpen = false">Cloud Shell ↗</a>
       <button role="menuitem" @click="menuOpen = false; openDrawer({ kind: 'instance', id: instance.id, tab: 'overview' })">
         {{ t.rowActions.viewDetails }}
       </button>

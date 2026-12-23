@@ -23,6 +23,7 @@
   -webkit-overflow-scrolling: touch;
   padding: 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   grid-auto-rows: max-content;
   gap: 18px;

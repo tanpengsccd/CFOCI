@@ -195,7 +195,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
 
     let created = await createAccountRow(c.env.DB, box, {
       alias: body.alias ?? '',
-      code: body.code ?? '',
+      code: body.code,
       colorIndex: body.colorIndex,
       tenancyOcid: body.tenancyOcid ?? '',
       userOcid: body.userOcid ?? '',

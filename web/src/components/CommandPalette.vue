@@ -11,7 +11,7 @@ import { useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useOverlayStack } from '@/composables/useOverlayStack'
-import { buildCommandCatalog, focusSettingTarget, type CommandCatalogItem } from '@/lib/navigation'
+import { buildCommandCatalog, type CommandCatalogItem } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
 import MaskedText from '@/components/MaskedText.vue'
 
@@ -51,7 +51,7 @@ const navHits = computed(() => {
   return catalog.filter((item) => {
     const hay = `${item.titleZh} ${item.titleEn} ${item.pathZh} ${item.pathEn} ${item.keywords}`.toLowerCase()
     return terms.every(term => hay.includes(term))
-  }).slice(0, 8)
+  }).sort((a, b) => Number(b.id.startsWith('segment:')) - Number(a.id.startsWith('segment:'))).slice(0, 8)
 })
 
 const instanceHits = computed(() => {
@@ -89,10 +89,7 @@ function scrollActiveIntoView() {
 async function goNav(item: CommandCatalogItem) {
   state.paletteOpen = false
   await router.push(item.to)
-  if (item.settingId) {
-    await nextTick()
-    setTimeout(() => focusSettingTarget(item.settingId!), 120)
-  }
+
 }
 
 function goInstance(id: string) {

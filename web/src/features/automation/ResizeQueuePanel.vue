@@ -13,7 +13,7 @@ import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
-import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 
 const emit = defineEmits<{
   stats: [payload: { total: number; running: number }]
@@ -401,14 +401,14 @@ defineExpose({
     </SectionCard>
 
     <!-- 单层右侧 Sheet：新建 / 编辑定时升配任务 -->
-    <OverlayDrawer
+    <ModalDialog
       v-if="drawerOpen"
-      width="narrow"
-      :aria-label="editingId ? (isEn ? 'Edit Resize Task' : '编辑升配任务') : (isEn ? 'New Resize Task' : '新建升配任务')"
+      size="md"
+      :title="editingId ? (isEn ? 'Edit Resize Task' : '编辑升配任务') : (isEn ? 'New Resize Task' : '新建升配任务')"
       @close="drawerOpen = false"
     >
-      <div class="flex h-full flex-col">
-        <header class="flex items-center justify-between border-b border-border px-5 py-4">
+
+        <template #header><header class="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 class="m-0 text-base font-semibold">
               {{ editingId ? (isEn ? 'Edit Resize Task' : '编辑升配任务') : (isEn ? 'New Resize Task' : '新建定时升配任务') }}
@@ -420,9 +420,9 @@ defineExpose({
           <button type="button" class="icon-btn" :aria-label="t.common.close" @click="drawerOpen = false">
             <Icon icon="tabler:x" width="16" height="16" />
           </button>
-        </header>
+        </header></template>
 
-        <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submit">
+        <form id="modal-submit" class="flex flex-1 flex-col gap-4" @submit.prevent="submit">
           <div class="space-y-4">
             <div v-if="editingId" class="rounded-xl border border-border bg-muted/40 p-3.5 text-xs space-y-1">
               <div class="flex items-center justify-between gap-2 text-muted-foreground">
@@ -493,16 +493,16 @@ defineExpose({
               {{ validation.errors[0] }}
             </div>
           </div>
-
-          <footer class="mt-6 flex justify-end gap-2 border-t border-border pt-4">
+      </form>
+      <template #footer>
+        <footer class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
             <button type="button" class="btn" @click="drawerOpen = false">{{ t.common.cancel }}</button>
-            <button type="submit" class="btn btn--primary" :disabled="saving || !validation.valid">
+            <button form="modal-submit" type="submit" class="btn btn--primary" :disabled="saving || !validation.valid">
               <span v-if="saving" class="btn-spin" aria-hidden="true" />
               <span>{{ saving ? t.common.saving : (editingId ? t.common.save : (isEn ? 'Add to Queue' : '加入升配队列')) }}</span>
             </button>
           </footer>
-        </form>
-      </div>
-    </OverlayDrawer>
+      </template>
+      </ModalDialog>
   </div>
 </template>

@@ -94,6 +94,29 @@ describe('Ops Accounts, Security List dry_run, Traffic Aggregation & Console Con
     expect(parsed.profiles[0]!.region).toBe('ap-singapore-1');
     expect(parsed.profiles[0]!.complete).toBe(true);
 
+    for (const [n, expected] of ['OSA', 'OSA2', 'OSA3'].entries()) {
+      const createResp = await app.request(
+        '/api/accounts',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            alias: 'Demo-OSA',
+            code: n === 0 ? undefined : '  ',
+            tenancyOcid: `ocid1.tenancy.oc1..demoosa${n}`,
+            userOcid: 'ocid1.user.oc1..demo1',
+            fingerprint: rsa.fingerprint,
+            privateKeyPem: rsa.pem,
+            defaultRegion: 'ap-osaka-1',
+            skipCheck: true,
+          }),
+        },
+        env,
+      );
+      expect(createResp.status).toBe(201);
+      expect(await createResp.json()).toMatchObject({ account: { code: expected } });
+    }
+
     const createResp = await app.request(
       '/api/accounts',
       {

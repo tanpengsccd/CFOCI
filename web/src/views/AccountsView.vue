@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { buildCloudShellUrl } from '@/lib/wave3'
 /** §4.3 账号管理：卡片网格 + 四种连通性状态 */
 import { t, locale } from '@/i18n'
 import { computed, ref, watch } from 'vue'
@@ -193,6 +194,7 @@ function accountDepChips(a: Account): DepChipItem[] {
             <span class="acct__lamp" :style="{ '--l': lampTone[a.status] }"
                   :class="{ 'is-solid': a.status !== 'disabled', 'is-pulsing': a.status === 'checking' }" />
             <h2 class="acct__alias">{{ a.alias }}</h2>
+            <a class="text-xs underline" :href="buildCloudShellUrl(a.regions[0])" target="_blank" rel="noopener noreferrer" @click.stop @keydown.stop>Cloud Shell ↗</a>
             <span class="acct__code mono">{{ a.code }}</span>
             <button class="acct__menu" :aria-label="t.accountsPage.accountMenu"
                     @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'keys' })">⋯</button>
@@ -281,6 +283,7 @@ function accountDepChips(a: Account): DepChipItem[] {
             <span class="acct__lamp" :style="{ '--l': lampTone[a.status] }"
                   :class="{ 'is-solid': a.status !== 'disabled', 'is-pulsing': a.status === 'checking' }" />
             <span class="lcell__alias">{{ a.alias }}</span>
+            <a class="text-xs underline" :href="buildCloudShellUrl(a.regions[0])" target="_blank" rel="noopener noreferrer" @click.stop @keydown.stop>Cloud Shell ↗</a>
             <span class="acct__code mono">{{ a.code }}</span>
           </span>
           <span class="lcell__sub"><MaskedText :value="a.email" kind="email" /></span>

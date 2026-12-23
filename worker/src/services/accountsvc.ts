@@ -1,3 +1,5 @@
+import { suggestAccountCode } from '../accountIdentity';
+export { suggestAccountCode };
 import { newId, type CryptoBox } from '../crypto';
 import { ensureSchema } from '../db';
 import { ApiHttpError } from '../middleware/errors';
@@ -296,7 +298,7 @@ export function buildOciClientFromDraft(
 
 export interface CreateAccountParams {
   alias: string;
-  code: string;
+  code?: string;
   colorIndex?: number;
   tenancyOcid: string;
   userOcid: string;
@@ -313,15 +315,15 @@ export async function createAccountRow(
 ): Promise<AccountRow> {
   await ensureSchema(db);
   const alias = input.alias.trim();
-  const code = input.code.trim().toUpperCase();
+  const explicit = input.code?.trim().toUpperCase();
   const tenancyOcid = input.tenancyOcid.trim();
   const userOcid = input.userOcid.trim();
   const region = normalizeRegion(input.defaultRegion);
   const privateKeyPem = input.privateKeyPem.trim();
   let fingerprint = input.fingerprint.trim().toLowerCase();
 
-  if (!alias || !code || !tenancyOcid || !userOcid || !region || !privateKeyPem) {
-    throw new ApiHttpError(400, 'missing_fields', '请完整填写账号别名、短代号、OCID、区域与私钥');
+  if (!alias || !tenancyOcid || !userOcid || !region || !privateKeyPem) {
+    throw new ApiHttpError(400, 'missing_fields', '请完整填写账号别名、OCID、区域与私钥');
   }
 
   // 自动校验私钥与指纹一致性（若指纹留空则自动计算）
@@ -366,29 +368,40 @@ export async function createAccountRow(
   const ciphertext = await box.encrypt(privateKeyPem, accountKeyAad(id));
   const compartmentOcid = (input.compartmentOcid ?? '').trim() || tenancyOcid;
 
-  await db
-    .prepare(
-      `INSERT INTO accounts (
-        id, alias, code, color_index, tenancy_ocid, user_ocid, fingerprint,
-        key_ciphertext, key_nonce, default_region, compartment_ocid,
-        enabled, status, status_message, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 1, 'unchecked', '', ?, ?)`,
-    )
-    .bind(
-      id,
-      alias,
-      code,
-      colorIndex,
-      tenancyOcid,
-      userOcid,
-      fingerprint,
-      ciphertext,
-      region,
-      compartmentOcid,
-      now,
-      now,
-    )
-    .run();
+  // 并发占用时重新读取，显式代号始终尊重调用者。
+  for (let attempt = 0; ; attempt++) {
+    const code = explicit || suggestAccountCode('', region,
+      (await db.prepare('SELECT code FROM accounts').all<{ code: string }>()).results.map(row => row.code));
+    try {
+      await db
+        .prepare(
+          `INSERT INTO accounts (
+            id, alias, code, color_index, tenancy_ocid, user_ocid, fingerprint,
+            key_ciphertext, key_nonce, default_region, compartment_ocid,
+            enabled, status, status_message, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 1, 'unchecked', '', ?, ?)`,
+        )
+        .bind(
+          id,
+          alias,
+          code,
+          colorIndex,
+          tenancyOcid,
+          userOcid,
+          fingerprint,
+          ciphertext,
+          region,
+          compartmentOcid,
+          now,
+          now,
+        )
+        .run();
+      break;
+    } catch (err) {
+      if (!/UNIQUE constraint failed: accounts[.]code/i.test(String(err))) throw err;
+      if (explicit || attempt >= 4) throw new ApiHttpError(409, 'code_taken', '短代号已占用');
+    }
+  }
 
   return (await getAccountRow(db, id))!;
 }
@@ -570,18 +583,4 @@ export async function runAndSaveAccountPermissions(
     .bind(JSON.stringify(dto.summary), JSON.stringify(dto), now, row.id)
     .run();
   return dto;
-}
-
-export function suggestAccountCode(name: string, region?: string): string {
-  const cleaned = name
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toUpperCase()
-    .slice(0, 4);
-  if (cleaned && cleaned !== 'DEFA') return cleaned;
-  if (region) {
-    const parts = region.split('-');
-    const mid = (parts[1] ?? parts[0] ?? 'OCI').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 3);
-    if (mid) return mid;
-  }
-  return 'OCI';
 }

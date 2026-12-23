@@ -13,8 +13,6 @@ export interface OverlayLayerOptions {
   restoreFocus?: boolean
   /** 是否在打开时锁定主壳层背景 inert 与滚动锁（关闭即刻释放，绝不拖延到离场动画结束） */
   lockBackground?: boolean
-  /** 浮层位置：仅 right-drawer 触发 Toast/BottomStack 左移避让右侧抽屉，居中弹窗保持右侧 */
-  placement?: 'center' | 'right-drawer'
 }
 
 interface InternalLayer {
@@ -24,7 +22,6 @@ interface InternalLayer {
   trapFocus: boolean
   restoreFocus: boolean
   lockBackground: boolean
-  placement: 'center' | 'right-drawer'
   previousFocus: HTMLElement | null
 }
 
@@ -33,7 +30,6 @@ const FOCUSABLE_SELECTOR =
 
 const stack: InternalLayer[] = []
 const activeLockCount = ref(0)
-const activeRightDrawerCount = ref(0)
 let nextLayerId = 1
 let listenerAttached = false
 let prevBodyOverflow = ''
@@ -41,17 +37,21 @@ let prevBodyOverflow = ''
 /** 当前锁定背景的模态/抽屉层数。 */
 export const overlayLockCount = readonly(activeLockCount)
 
-/** 当前打开的右侧抽屉层数（供 Toast/BottomStack 仅在右侧抽屉打开时左移避让）。 */
-export const rightDrawerCount = readonly(activeRightDrawerCount)
 
 function isFocusableVisible(el: HTMLElement): boolean {
-  return el.offsetParent !== null || el.getClientRects().length > 0
+  return !el.closest?.('[inert]') && (el.offsetParent !== null || el.getClientRects().length > 0)
 }
 
 function syncBackgroundLock(): void {
   const lockCount = stack.filter(item => item.lockBackground).length
   activeLockCount.value = lockCount
-  activeRightDrawerCount.value = stack.filter(item => item.placement === 'right-drawer').length
+  let covered = false
+  for (const layer of [...stack].reverse()) {
+    if (!layer.lockBackground) continue
+    const panel = layer.getContainer?.()
+    if (panel) panel.inert = covered
+    covered = true
+  }
   if (typeof document === 'undefined') return
   const shell = typeof document.querySelector === 'function'
     ? document.querySelector<HTMLElement>('[data-app-shell]')
@@ -110,7 +110,7 @@ function handleGlobalKeydown(e: KeyboardEvent): void {
       }
       const active = document.activeElement as HTMLElement | null
 
-      if (!active || !container.contains(active)) {
+      if (!active || active === container || !container.contains(active)) {
         e.preventDefault()
         ;(e.shiftKey ? last : first).focus()
       } else if (!e.shiftKey && active === last) {
@@ -148,12 +148,14 @@ function removeLayer(id: number): void {
   const idx = stack.findIndex(item => item.id === id)
   if (idx < 0) return
   const [removed] = stack.splice(idx, 1)
+  const panel = removed?.getContainer?.()
+  if (panel && removed?.lockBackground) panel.inert = true
   syncListener()
   syncBackgroundLock()
   if (removed && removed.restoreFocus && removed.previousFocus?.isConnected) {
     const target = removed.previousFocus
     requestAnimationFrame(() => {
-      if (target.isConnected && (document.activeElement === document.body || !document.activeElement)) {
+      if (target.isConnected && (!document.activeElement || document.activeElement === document.body || panel?.contains(document.activeElement))) {
         target.focus()
       }
     })
@@ -173,7 +175,6 @@ export function useOverlayStack(options: OverlayLayerOptions): void {
     trapFocus: options.trapFocus ?? true,
     restoreFocus: options.restoreFocus ?? true,
     lockBackground: options.lockBackground ?? false,
-    placement: options.placement ?? 'center',
     previousFocus: null
   }
 

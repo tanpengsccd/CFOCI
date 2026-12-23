@@ -15,7 +15,7 @@ import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
 const props = defineProps<{ ctx: InstanceDetailWorkspace }>()
 const router = useRouter()
-const { closeDrawer, toast, toastError, trackJob } = useStore()
+const { state, closeDrawer, toast, toastError, trackJob } = useStore()
 const isEn = computed(() => locale.value === 'en')
 
 const form = reactive(
@@ -26,6 +26,8 @@ const form = reactive(
 )
 
 const submitting = ref(false)
+const running = computed(() => state.jobs.some(j => j.kind === 'instance.auto_rescue' &&
+  j.instanceId === props.ctx.inst.value?.id && ['queued', 'running'].includes(j.status)))
 const lastJobId = ref('')
 
 watch(
@@ -148,8 +150,8 @@ function goJobs() {
       ? 'Safe automated boot repair or shrink to 47 GB with backup volume preservation and zero hardcoded passwords'
       : '自动化 9 步无损救砖与引导卷缩容（默认保留原卷备份、支持 SSH 公钥或随机 20 位高熵密码）'"
     icon="tabler:first-aid-kit"
-    :badge="isEn ? '9 Steps' : '9 步编排'"
-    tone="warning"
+    :badge="running ? (isEn ? 'Running' : '救砖中') : (isEn ? '9 Steps' : '9 步编排')"
+    :tone="running ? 'on' : 'neutral'"
     :dep-chips="depChips"
     :locked="ctx.inst.value?.state === 'TERMINATED'"
     :lock-reason="isEn ? 'Terminated instances cannot run Auto-Rescue.' : '已终止的实例不可执行自动救砖与缩容。'"

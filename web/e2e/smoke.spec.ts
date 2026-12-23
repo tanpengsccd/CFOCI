@@ -300,13 +300,16 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
 
     // 5a. 验证 Cloud Shell 与控制台救砖页（0 账号时展示清晰空态引导 + 控制台操作区真实 LockedControlGuard）
     await page.goto('/#/terminal', { waitUntil: 'domcontentloaded' })
+    await expect(page).toHaveURL(/#\/instances$/)
+    await expect(page.locator('.side__item:not(.side__collapse-btn):visible')).toHaveCount(7)
+    await page.goto('/#/instances?tab=console')
     await expect(page.locator('h1.page-title')).toContainText(/Cloud Shell/, { timeout: 10_000 })
     const lockedConsole = page.locator('.page [data-locked="true"] fieldset[disabled][inert]').first()
     await expect(lockedConsole).toBeVisible()
 
     // 5b. 验证 Hunt / CreateInstanceDrawer 安全模板复用顶部提示条、60s Cron 下限与一键「恢复默认空白」
     await page.goto('/#/hunt', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.page')).toContainText(/60/)
+    await expect(page.locator('header.page-head').locator('..')).toContainText(/60/)
 
     await page.evaluate(() => {
       localStorage.setItem('cfoci_tpl_v1:create_instance', JSON.stringify({
@@ -340,6 +343,30 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     guard.assertClean('cloudshell-and-form-template-reuse')
   })
 
+  test('兼容深链、低频折叠与任务胶囊', async ({ page }) => {
+    await ensureSignedIn(page)
+    for (const [from, dest] of Object.entries({
+      storage: 'network?tab=storage', resources: 'accounts?tab=inventory', billing: 'accounts?tab=traffic',
+      capacity: 'hunt?tab=capacity', 'automation/ip-rotate': 'hunt?tab=ip-rotate',
+      notifications: 'settings?section=integrations', jobs: 'settings?section=maintenance'
+    })) {
+      await page.goto('/#/' + from)
+      await expect.poll(() => page.url().split('#/')[1]?.split('&')[0]).toBe(dest)
+      if (from === 'billing') await expect(page.locator('#body-oracle-usage')).toHaveAttribute('inert', '')
+      if (from === 'jobs') await expect(page.locator('#body-cloud-audit')).toHaveAttribute('inert', '')
+    }
+    await page.goto('/#/network')
+    await expect(page.locator('#body-network-structure')).toHaveAttribute('inert', '')
+    for (const tab of ['vcn', 'subnet', 'ipv6']) {
+      await page.goto('/#/network?tab=' + tab)
+      await expect(page.locator('#body-network-structure [aria-checked=true]')).toHaveCount(1)
+    }
+    await page.getByRole('button', { name: /后台作业|Background jobs/ }).first().click()
+    await expect(page.locator('.modal-panel')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-app-shell]')).not.toHaveAttribute('inert', '')
+  })
+
   test('6. /api-mcp 页面正常加载且 KPI 卡片零报错', async ({ page }) => {
     const guard = attachTelemetryGuard(page)
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -356,7 +383,7 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await expect(page.locator('.page')).toContainText('OAuth 2.1 PKCE S256')
 
     const trigger = page.locator('header button.btn--primary').first()
-    const drawer = page.locator('aside[role="dialog"]')
+    const drawer = page.locator('.modal-panel[role="dialog"]')
     await trigger.click()
     await page.locator('#token-name').fill('demo-read')
     await drawer.locator('[type="submit"]').click()
@@ -502,4 +529,57 @@ test('旧版主题、语言和隐私偏好迁移后以新键为准', async ({ pa
   await page.evaluate(() => localStorage.setItem('cfoci-theme', 'light'))
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+})
+
+test('模拟账号与实例验证徽标、宽详情、二次确认焦点与低频区', async ({ page }) => {
+  const guard = attachTelemetryGuard(page)
+  const account = {
+    id: 'demo', alias: 'Demo Osaka', code: 'OSA', colorIndex: 1, enabled: true, status: 'ok',
+    defaultRegion: 'ap-osaka-1', tenancyOcid: 'demo', fingerprint: '', createdAt: new Date().toISOString()
+  }
+  const instance = {
+    id: 'demo-vm', accountId: 'demo', displayName: 'Demo-VM', region: 'ap-osaka-1', availabilityDomain: 'AD-1',
+    lifecycleState: 'RUNNING', shape: 'VM.Standard.E2.1.Micro', ocpus: 1, memoryGb: 1, bootVolumeGb: 50,
+    lastError: '', timeCreated: new Date().toISOString()
+  }
+  await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: [account] } }))
+  await page.route('**/api/launch/shapes?*', r => r.fulfill({ json: { shapes: [] } }))
+  await page.route('**/api/accounts/demo/permissions', r => r.fulfill({ json: { report: null } }))
+  await page.route('**/api/accounts/demo/instances/demo-vm/nlb-500m*', r => r.fulfill({ json: { enabled: false } }))
+  await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: [instance], sync: {} } }))
+  await page.route('**/api/instances/demo-vm', r => r.fulfill({ json: { instance, vnics: [], warnings: [] } }))
+  await ensureSignedIn(page)
+  await page.goto('/#/accounts')
+  await page.locator('header.page-head .btn--primary').click()
+  const modal = page.locator('.modal-panel')
+  const region = modal.locator('input[placeholder="ap-tokyo-1"]')
+  await modal.locator('textarea.paste').fill('[DEFAULT]\nregion=ap-osaka-1')
+  await modal.locator('textarea.paste').locator('..').locator('button').first().click()
+  await expect(modal.locator('#acct-alias')).toHaveValue(/大阪|Osaka/)
+  await expect(modal.locator('.preview__code')).toHaveText('OSA2')
+  await expect(modal.locator('#acct-code')).toBeHidden()
+  await modal.locator('.preview button').click()
+  await modal.locator('#acct-code').fill('abc')
+  await region.fill('ap-tokyo-1')
+  await expect(modal.locator('.preview__code')).toHaveText('ABC')
+  await page.keyboard.press('Escape')
+  await page.locator('article.acct').first().click()
+  await expect(modal).toHaveAttribute('data-size', 'xl')
+  await expect(page.locator('#body-account-iam')).toHaveAttribute('inert', '')
+  await modal.getByRole('tab').last().click()
+  const remove = modal.locator('button.btn--danger.rule__desc')
+  await remove.click()
+  await expect(modal).toHaveAttribute('inert', '')
+  await expect(page.locator('.modal-pop')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(remove).toBeFocused()
+  await expect(page.locator('[data-app-shell]')).toHaveAttribute('inert', '')
+  await page.keyboard.press('Escape')
+  await page.goto('/#/instances')
+  await page.getByText('Demo-VM', { exact: true }).first().click()
+  await modal.getByRole('tab').nth(1).click()
+  await expect(page.locator('#body-instance-nlb')).toHaveAttribute('inert', '')
+  await modal.getByRole('tab').nth(2).click()
+  await expect(page.locator('#body-instance-auto-rescue-wizard')).toHaveAttribute('inert', '')
+  guard.assertClean('nested-dialogs')
 })

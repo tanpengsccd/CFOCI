@@ -15,7 +15,7 @@ import {
 } from '@/lib/formTemplate'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
-import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 
 const props = withDefaults(defineProps<{
   existingNames?: string[]
@@ -209,13 +209,13 @@ async function submitBatch() {
 </script>
 
 <template>
-  <OverlayDrawer
-    width="wide"
-    :aria-label="isEn ? 'Batch Cross-Account Hunt' : '批量跨账号抢机'"
+  <ModalDialog
+    size="md"
+    :title="isEn ? 'Batch Cross-Account Hunt' : '批量跨账号抢机'"
     @close="emit('close')"
   >
-    <div class="flex h-full flex-col">
-      <header class="flex items-center justify-between border-b border-border px-5 py-4">
+
+      <template #header><header class="flex items-center justify-between border-b border-border px-5 py-4">
         <div>
           <h2 class="m-0 text-base font-semibold">{{ isEn ? 'Batch Cross-Account Hunt' : '批量跨账号抢机' }}</h2>
           <p class="mt-0.5 mb-0 text-xs text-muted-foreground">
@@ -227,9 +227,9 @@ async function submitBatch() {
         <button type="button" class="icon-btn" :aria-label="t.common.close" @click="emit('close')">
           <Icon icon="tabler:x" width="16" height="16" />
         </button>
-      </header>
+      </header></template>
 
-      <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submitBatch">
+      <form id="modal-submitBatch" class="flex flex-1 flex-col gap-4" @submit.prevent="submitBatch">
         <div class="space-y-4">
           <FormTemplateBanner :visible="templateApplied" @reset="resetTemplate" />
           <!-- 多选账号复选卡片 -->
@@ -357,15 +357,15 @@ async function submitBatch() {
             </label>
           </div>
         </div>
-
-        <footer class="mt-6 flex justify-end gap-2 border-t border-border pt-4">
+      </form>
+      <template #footer>
+        <footer class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
           <button type="button" class="btn" @click="emit('close')">{{ t.common.cancel }}</button>
-          <button type="submit" class="btn btn--primary" :disabled="submitting || !canSubmit">
+          <button form="modal-submitBatch" type="submit" class="btn btn--primary" :disabled="submitting || !canSubmit">
             <span v-if="submitting" class="btn-spin" aria-hidden="true" />
             <span>{{ submitting ? t.common.submitting : (isEn ? `Submit ${selectedAccountIds.length} Hunt Tasks` : `批量提交 ${selectedAccountIds.length} 个任务`) }}</span>
           </button>
         </footer>
-      </form>
-    </div>
-  </OverlayDrawer>
+      </template>
+    </ModalDialog>
 </template>

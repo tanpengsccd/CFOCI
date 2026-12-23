@@ -116,12 +116,19 @@ defineExpose({ expand: () => setOpen(true), collapse: () => setOpen(false) })
     </div>
 
     <div
-      v-show="expanded"
+      :class="{ expanded }"
       :id="`body-${id}`"
       :inert="!expanded"
-      class="space-y-4 border-t border-border p-4 sm:p-5"
+      class="fold"
     >
-      <slot />
+      <div class="min-h-0 overflow-hidden">
+        <div class="space-y-4 border-t border-border p-4 sm:p-5"><slot /></div>
+      </div>
     </div>
   </section>
 </template>
+<style scoped>
+.fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 180ms cubic-bezier(.23,1,.32,1); }
+.fold.expanded { grid-template-rows: 1fr; transition-duration: 240ms; }
+@media (prefers-reduced-motion: reduce) { .fold { transition: none; } }
+</style>

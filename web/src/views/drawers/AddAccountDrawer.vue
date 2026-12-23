@@ -8,7 +8,7 @@ import { acctColor } from '@/lib/format'
 import { accounts as accountsApi, errorText, type CheckStepDTO, type PermReportDTO } from '@/api'
 import type { AccountColorIndex, CheckItem } from '@/types'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
-import { formatCheckError, isOciConfig, pemIssue } from '@/lib/accountInput'
+import { suggestAlias, suggestAccountCode, formatCheckError, isOciConfig, pemIssue } from '@/lib/accountInput'
 import SectionCard from '@/components/SectionCard.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import CheckList from '@/components/CheckList.vue'
@@ -102,9 +102,13 @@ function pasteConfig(event: ClipboardEvent) {
   form.paste = text
   void parseConfig()
 }
+let parseVersion = 0
 async function parseConfig() {
+  const version = ++parseVersion
+  const source = form.paste
   try {
-    const { profiles } = await accountsApi.parseConfig(form.paste)
+    const { profiles } = await accountsApi.parseConfig(source)
+    if (version !== parseVersion || source !== form.paste) return
     const p = profiles[0]
     if (!p) return
 
@@ -113,7 +117,8 @@ async function parseConfig() {
     form.fingerprint = p.fingerprint
     form.region = p.region
     form.parsed = true
-    if (!form.code && p.suggestedCode) form.code = p.suggestedCode
+    profile.value = p.name
+    if (!form.alias.trim()) form.alias = suggestAlias(p.name, p.region, locale.value)
 
     const found = ['user', 'fingerprint', 'tenancy', 'region']
       .filter(k => !(p.missing ?? []).includes(k))
@@ -137,6 +142,13 @@ async function parseConfig() {
   }
 }
 
+const profile = ref('')
+const custom = ref(false)
+const manual = ref(false)
+watch(() => suggestAccountCode(profile.value, form.region, state.accounts.map(a => a.code)), code => {
+  if (!manual.value) form.code = code
+}, { immediate: true })
+const validCode = computed(() => /^[A-Z0-9]{2,4}$/.test(form.code))
 const takenColors = computed(() => new Set(state.accounts.map(a => a.colorIndex)))
 const codeTaken = computed(() =>
   state.accounts.some(a => a.code.toUpperCase() === form.code.toUpperCase())
@@ -148,7 +160,7 @@ const canTest = computed(() =>
 
 const canSave = computed(() =>
   canTest.value && !testing.value && !!form.alias.trim() &&
-  form.code.length >= 2 && form.code.length <= 4 && !codeTaken.value
+  validCode.value && !codeTaken.value
 )
 
 /** 把后端的逐项校验结果映射成 CheckList 的条目。 */
@@ -212,7 +224,7 @@ async function save() {
   try {
     const { account, check } = await accountsApi.create({
       alias: form.alias.trim(),
-      code: form.code.toUpperCase(),
+      code: manual.value ? form.code : undefined,
       colorIndex: form.colorIndex,
       tenancyOcid: form.tenancy,
       userOcid: form.user,
@@ -278,39 +290,44 @@ async function save() {
         </div>
       </SectionCard>
 
-      <SectionCard :title="t.addAcctProxy.add.identityTitle" :note="t.addAcctProxy.add.identityNote">
+      <SectionCard :title="t.addAcctProxy.add.identityTitle">
         <div class="pad">
-          <div class="identity">
-            <div class="field">
-              <label>{{ t.addAcctProxy.add.alias }}</label>
-              <input v-model="form.alias" class="input" :placeholder="t.addAcctProxy.add.aliasPlaceholder" />
-            </div>
-            <div class="field">
-              <label>{{ t.addAcctProxy.add.code }}</label>
-              <input v-model="form.code" class="input mono code-input" maxlength="4" placeholder="TYO"
-                     :style="{ color: acctColor(form.colorIndex) }"
-                     @input="form.code = form.code.toUpperCase()" />
-            </div>
-          </div>
-          <p v-if="codeTaken" class="warn-note">{{ t.addAcctProxy.add.codeTaken }}</p>
-          <p v-else-if="form.code && (form.code.length < 2)" class="warn-note">{{ t.addAcctProxy.add.codeLength }}</p>
-
           <div class="field">
-            <label>{{ t.addAcctProxy.add.color }}</label>
-            <div class="swatches">
-              <button v-for="n in 8" :key="n" class="swatch"
-                      :class="{ 'is-picked': form.colorIndex === n, 'is-taken': takenColors.has(n as AccountColorIndex) }"
-                      :style="{ background: acctColor(n) }"
-                      :aria-label="t.addAcctProxy.add.colorN(n, takenColors.has(n as AccountColorIndex))"
-                      @click="form.colorIndex = n as AccountColorIndex" />
-            </div>
+            <label for="acct-alias">{{ t.addAcctProxy.add.alias }}</label>
+            <input id="acct-alias" required v-model="form.alias" class="input" :placeholder="t.addAcctProxy.add.aliasPlaceholder" />
           </div>
-
           <div class="preview">
             <span class="preview__bar" :style="{ background: acctColor(form.colorIndex) }" />
             <span class="mono preview__code" :style="{ color: acctColor(form.colorIndex) }">{{ form.code || '???' }}</span>
             <span class="t-xs dim">{{ form.alias || t.addAcctProxy.add.unnamedAccount }}</span>
-            <span class="preview__hint t-2xs dim-3">{{ t.addAcctProxy.add.previewHint }}</span>
+            <span class="preview__hint t-xs dim">{{ t.addAcctProxy.add.previewHint }}</span>
+            <button class="btn btn--sm" :aria-expanded="custom" @click="custom = !custom">{{ locale === 'en' ? 'Customize badge and color' : '自定义短徽标与颜色' }}</button>
+          </div>
+          <div class="badge-options" :class="{ expanded: custom }" :inert="!custom">
+            <div class="min-h-0 overflow-hidden">
+              <div class="space-y-3 p-1">
+                <p class="text-xs text-muted-foreground">{{ locale === 'en' ? 'Compact badge for instances and filters. Generated by region to avoid duplicates.' : '仅用于实例表与筛选器的紧凑徽标，已按区域自动生成并避重' }}</p>
+                <div class="field">
+                  <label for="acct-code">{{ t.addAcctProxy.add.code }}</label>
+                  <input id="acct-code" :value="form.code" class="input mono code-input" pattern="[A-Z0-9]{2,4}" :aria-invalid="!validCode || codeTaken" placeholder="TYO"
+                         :style="{ color: acctColor(form.colorIndex) }"
+                         @input="manual = true; form.code = ($event.target as HTMLInputElement).value.toUpperCase()" />
+                </div>
+                <p v-if="codeTaken" class="warn-note">{{ t.addAcctProxy.add.codeTaken }}</p>
+                <p v-else-if="!validCode" class="warn-note">{{ t.addAcctProxy.add.codeLength }}</p>
+
+                <div class="field">
+                  <label>{{ t.addAcctProxy.add.color }}</label>
+                  <div class="swatches">
+                    <button v-for="n in 8" :key="n" class="swatch"
+                            :class="{ 'is-picked': form.colorIndex === n, 'is-taken': takenColors.has(n as AccountColorIndex) }"
+                            :style="{ background: acctColor(n) }"
+                            :aria-label="t.addAcctProxy.add.colorN(n, takenColors.has(n as AccountColorIndex))"
+                            @click="form.colorIndex = n as AccountColorIndex" />
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </SectionCard>
@@ -353,19 +370,23 @@ async function save() {
 </template>
 
 <style scoped>
+.badge-options { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 180ms cubic-bezier(.23,1,.32,1); }
+.badge-options.expanded { grid-template-rows: 1fr; transition-duration: 240ms; }
+.badge-options:not(.expanded) { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .badge-options { transition: none; } }
 .pad { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .paste { min-height: 132px; height: 132px; }
 .row { display: flex; gap: 8px; }
 .ok-tag { margin-left: 6px; font-size: 11px; color: var(--success); }
 .input.is-ok { border-color: var(--success); background: var(--success-soft); }
-.identity { display: grid; grid-template-columns: 1fr 104px; gap: 10px; }
+
 .code-input { font-weight: 600; text-transform: uppercase; }
-.warn-note { margin: 0; font-size: 11px; color: var(--warning); }
-.swatches { display: flex; gap: 8px; }
+.warn-note { margin: 0; font-size: 12px; color: var(--warning); }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .swatch { width: 28px; height: 28px; border: 0; border-radius: var(--radius-full); cursor: pointer; opacity: 0.8; }
 .swatch.is-taken { opacity: 0.4; }
 .swatch.is-picked { opacity: 1; box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent); }
-.preview { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-inset); }
+.preview { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: center; gap: 9px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-inset); }
 .preview__bar { width: 3px; height: 22px; }
 .preview__code { font-size: 11px; font-weight: 600; }
 .preview__hint { margin-left: auto; }
@@ -379,7 +400,7 @@ async function save() {
 
   .pad { padding: 14px; }
   .row { flex-wrap: wrap; }
-  .identity { grid-template-columns: 1fr; }
+
   .swatches { flex-wrap: wrap; }
   .swatch { width: 44px; height: 44px; }
   .foot {

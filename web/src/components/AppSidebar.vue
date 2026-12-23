@@ -21,9 +21,6 @@ const { state, visibleInstances, activeJobCount } = useStore()
 
 const isEn = computed(() => locale.value === 'en')
 const expandedGroups = reactive<Record<string, boolean>>({
-  resources: true,
-  automation: true,
-  'accounts-cost': true,
   settings: false
 })
 

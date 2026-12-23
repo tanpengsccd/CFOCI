@@ -13,7 +13,7 @@
  * 一段可以直接照抄的策略，不是一句「查询失败」。
  */
 import { t, intlLocale, locale } from '@/i18n'
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor, byteScale, formatGB, pct, usageTone } from '@/lib/format'
 import { relativeTime } from '@/lib/adapt'
@@ -64,8 +64,9 @@ async function load(refresh = false) {
   }
 }
 
-onMounted(() => {
-  void load()
+const usageOpen = ref(false)
+watch(usageOpen, open => {
+  if (open && !summaries.value.length && !loading.value) void load()
 })
 
 /**
@@ -316,6 +317,10 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 
 <template>
   <div class="page">
+    <TrafficMonitorPanel class="mb-4" />
+    <CollapsibleSection id="oracle-usage" v-model:open="usageOpen"
+      :title="isEn ? 'Oracle Usage charges' : 'Oracle Usage 账单费用'"
+      :subtitle="isEn ? 'Free accounts usually cost $0 · Expand to query Usage API' : '默认免费账号费用为 $0 · 按需展开查询 Usage API'">
     <header class="page-head">
       <div>
         <h1 class="page-title">{{ t.billing.title }}</h1>
@@ -376,7 +381,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
     </SectionCard>
 
     <!-- 跨账号 / 跨区域实时流量监控（ECharts 6 多粒度 + 10TB 免费额度进度条 + TOP 排行） -->
-    <TrafficMonitorPanel class="mb-4" />
+
 
     <!-- 按币种分开的合计。绝不把不同币种加成一个数 -->
     <div v-if="totals.length" class="kpis">
@@ -609,6 +614,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
         </template>
       </template>
     </SectionCard>
+    </CollapsibleSection>
   </div>
 </template>
 

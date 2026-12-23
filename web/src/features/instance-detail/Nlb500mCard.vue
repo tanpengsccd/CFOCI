@@ -14,7 +14,7 @@ import {
 import { locale } from '@/i18n'
 import { useStore } from '@/store'
 import { evaluateNlb500mGuard, extractPermItemStatus, formatNlbIpAddresses } from '@/lib/wave2'
-import SectionCard from '@/components/SectionCard.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
@@ -201,18 +201,19 @@ watch(() => props.ctx.inst.value?.id, () => {
 </script>
 
 <template>
-  <SectionCard
+  <CollapsibleSection id="instance-nlb" :default-open="false"
+    :badge="status?.activeNlb ? (isEn ? 'Active' : '已绑定') : undefined" tone="on"
     :title="isEn ? 'Free AMD 500Mbps NLB Boost' : '免费 AMD 500Mbps 解锁（NLB）'"
-    :note="isAmdMicro
+    :subtitle="isAmdMicro
       ? (isEn ? 'Recommended for VM.Standard.E2.1.Micro (50Mbps → 500Mbps via free OCI NLB)' : '专为 AMD Micro 免费机打造：挂载免费 NLB 将带宽由 50Mbps 提升至 500Mbps')
       : (isEn ? 'Attach a regional free OCI Network Load Balancer to boost ingress/egress bandwidth' : '通过免费区域级 OCI 网络负载均衡器解锁更高网络带宽')"
   >
-    <template #action>
+    <div>
       <button type="button" class="btn btn--xs" :disabled="loading" @click="loadStatus">
         <span v-if="loading" class="btn-spin" aria-hidden="true" />
         <span>{{ isEn ? 'Check Quota' : '检测配额' }}</span>
       </button>
-    </template>
+    </div>
 
     <div class="space-y-3.5 p-4">
       <!-- 显性前置条件芯片 -->
@@ -332,5 +333,5 @@ watch(() => props.ctx.inst.value?.id, () => {
         </div>
       </LockedControlGuard>
     </div>
-  </SectionCard>
+  </CollapsibleSection>
 </template>

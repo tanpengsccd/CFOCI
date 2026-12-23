@@ -6,11 +6,12 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
  * 具体各页签与跨账号 AbortController 扇出调度拆至 @/features/network/*，
  * 各页签按需异步加载，首屏只挂当前激活页签。
  */
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { t } from '@/i18n'
 import { useStore } from '@/store'
-import PageTabs from '@/components/PageTabs.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
+import { currentSegment } from '@/lib/navigation'
 import LoadingBar from '@/components/LoadingBar.vue'
 import { useNetworkWorkspace } from '@/features/network/useNetworkWorkspace'
 
@@ -25,18 +26,9 @@ const CloudflareDnsTab = defineAsyncComponent(() => import('@/features/network/C
 const route = useRoute()
 const router = useRouter()
 const { state } = useStore()
-const TABS = ['vcn', 'subnet', 'rules', 'publicIp', 'reservedIp', 'ipv6', 'cloudflareDns']
-const initialTab = typeof route.query.tab === 'string' && TABS.includes(route.query.tab) ? route.query.tab : 'vcn'
-const active = ref(initialTab)
-watch(() => route.query.tab, (tab) => {
-  if (typeof tab === 'string' && TABS.includes(tab) && tab !== active.value) {
-    active.value = tab
-  }
-})
-watch(active, (tab) => {
-  if (route.query.tab !== tab) {
-    void router.replace({ path: '/network', query: tab === 'vcn' ? {} : { tab } })
-  }
+const active = computed(() => {
+  const tab = currentSegment('/network', route.query.tab)?.[0] || 'rules'
+  return tab === 'ip' ? (route.query.ip === 'reservedIp' ? 'reservedIp' : 'publicIp') : tab
 })
 const ws = useNetworkWorkspace(active)
 
@@ -65,7 +57,9 @@ const groupable = computed(() => active.value !== 'rules' && active.value !== 'c
     </header>
 
     <LoadingBar :active="ws.loading.value && ws.hasNet.value" />
-    <PageTabs :tabs="TABS" :labels="t.networkPage.tabs" v-model:active="active" />
+    <SegmentedControl v-if="route.query.tab === 'ip'" wrap :model-value="active" aria-label="IP"
+      :options="[{ value: 'publicIp', label: t.networkPage.tabs.publicIp || 'Public IP' }, { value: 'reservedIp', label: t.networkPage.tabs.reservedIp || 'Reserved IP' }]"
+      @update:model-value="router.replace({ query: { ...route.query, ip: String($event) } })" />
 
     <p v-if="ws.loadError.value" class="net-warn">{{ ws.loadError.value }}</p>
 

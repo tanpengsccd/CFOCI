@@ -53,7 +53,7 @@ export const auth = {
 
 export interface CreateAccountInput {
   alias: string
-  code: string
+  code?: string
   colorIndex?: number
   tenancyOcid: string
   userOcid: string

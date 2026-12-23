@@ -7,16 +7,23 @@ import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
 import { breadcrumbTier, resolveBreadcrumbs } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
+import ModalDialog from './cfsmx/ModalDialog.vue'
 import AccountChip from './AccountChip.vue'
 
 const route = useRoute()
 const router = useRouter()
 const {
-  state, transitioning, allRegions,
+  activeJobCount, state, transitioning, allRegions,
   toggleAccountFilter, selectAllAccounts,
   toggleRegionFilter, clearRegionFilter, logout
 } = useStore()
 
+const jobsOpen = ref(false)
+const recentJobs = computed(() => [
+  ...state.jobs.filter(j => ['queued', 'running'].includes(j.status)),
+  ...state.jobs.filter(j => !['queued', 'running'].includes(j.status)).slice(0, 5)
+])
+const jobsLabel = computed(() => locale.value === 'en' ? 'Background jobs' : '后台作业')
 const { themeMode, cycleThemeMode } = useTheme()
 
 type PopKind = 'account' | 'region' | 'filters' | 'user'
@@ -162,6 +169,22 @@ async function doLogout() {
 
     <span class="top__spacer" />
 
+    <button class="top__icon-btn top__jobs relative" :aria-label="jobsLabel" @click="jobsOpen = true">
+      <Icon icon="tabler:list-details" width="18" />
+      <span v-if="activeJobCount" class="absolute -right-1 -top-1 rounded-full bg-emerald-700 px-1 text-xs text-white">{{ activeJobCount }}</span>
+    </button>
+    <ModalDialog v-if="jobsOpen" size="sm" :title="jobsLabel" @close="jobsOpen = false">
+      <p v-if="!recentJobs.length">{{ locale === 'en' ? 'No recent jobs' : '暂无近期作业' }}</p>
+      <div v-for="job in recentJobs" :key="job.id" class="grid gap-1 text-sm">
+        <span>{{ job.title }} · {{ job.status }} · {{ job.progress }}%</span>
+        <progress class="w-full accent-emerald-600" :value="job.progress" max="100" />
+      </div>
+      <template #footer>
+        <RouterLink class="btn m-3" to="/settings?section=maintenance&focus=section-jobs" @click="jobsOpen = false">
+          {{ locale === 'en' ? 'All jobs' : '查看全部作业历史' }}
+        </RouterLink>
+      </template>
+    </ModalDialog>
     <!-- ⌘K 全局命令面板触发胶囊 -->
     <button
       type="button"
@@ -694,6 +717,7 @@ async function doLogout() {
 
 @media (max-width: 639px) {
   .top { padding: 0 8px; gap: 5px; }
+  .top__jobs::before { content: ''; position: absolute; inset: -4px; }
   .top__desktop-filter, .top__lang-btn { display: none; }
   .top__mobile-filter { display: block; flex: 0 0 auto; }
   .top__pop-lang-row { display: flex; }

@@ -11,7 +11,7 @@ defineProps<{ d: LaunchDraft }>()
 </script>
 
 <template>
-  <SectionCard v-if="d.step.value === 3" :title="t.createInst.image" :note="t.createInst.imageNote(d.form.shape)">
+  <SectionCard :title="t.createInst.image" :note="t.createInst.imageNote(d.form.shape)">
     <SkeletonRows v-if="d.loadingImages.value" :rows="4" />
     <EmptyState v-else-if="d.images.value.length === 0" :title="t.createInst.noImages"
                 :sub="t.createInst.noImagesBody" />
@@ -48,7 +48,7 @@ defineProps<{ d: LaunchDraft }>()
     </template>
   </SectionCard>
 
-  <div v-else class="step-stack">
+  <div class="step-stack">
     <SectionCard :title="t.createInst.subnet" :note="t.createInst.subnetNote">
       <SkeletonRows v-if="d.loadingSubnets.value" :rows="2" />
       <template v-else>

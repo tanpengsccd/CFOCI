@@ -42,7 +42,7 @@ import { formatTagSummary } from '@/lib/tagChips'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
-import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -1086,13 +1086,13 @@ onMounted(() => {
     </template>
 
     <!-- 单层右侧 Sheet：签发新令牌 -->
-    <OverlayDrawer
+    <ModalDialog
       v-if="issueDrawerOpen"
-      width="narrow"
-      :aria-label="isEn ? 'Issue New API Token' : '签发新 API 令牌'"
+      size="md"
+      :title="isEn ? 'Issue New API Token' : '签发新 API 令牌'"
       @close="closeIssueDrawer"
     >
-      <header class="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+      <template #header><header class="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div class="min-w-0">
           <h2 class="m-0 text-base font-semibold text-foreground">
             {{ isEn ? 'Issue New API Token' : '签发新 API 令牌' }}
@@ -1109,10 +1109,10 @@ onMounted(() => {
         >
           <Icon icon="tabler:x" width="16" height="16" />
         </button>
-      </header>
+      </header></template>
 
-      <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submitIssueToken">
-        <div v-if="confirmIssue" class="flex-1 space-y-5 overflow-y-auto p-5">
+      <form id="modal-submitIssueToken" class="flex min-h-0 flex-1 flex-col" @submit.prevent="submitIssueToken">
+        <div v-if="confirmIssue" class="flex-1 space-y-5">
           <h3 id="issue-review" tabindex="-1" class="m-0 break-all text-sm font-semibold">
             {{ formName }} · {{ formScope }}
           </h3>
@@ -1122,7 +1122,7 @@ onMounted(() => {
             <input id="issue-password" ref="passwordInput" v-model="issuePassword" class="input" type="password" autocomplete="current-password" required>
           </div>
         </div>
-        <div v-else class="flex-1 space-y-5 overflow-y-auto p-5">
+        <div v-else class="flex-1 space-y-5">
           <!-- 名称 -->
           <div class="field">
             <label for="token-name">{{ isEn ? 'Token Name' : '令牌名称' }}</label>
@@ -1260,18 +1260,19 @@ onMounted(() => {
         >
           {{ formError }}
         </p>
-
+      </form>
+      <template #footer>
         <footer class="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-5 py-3.5">
           <button type="button" class="btn" :disabled="busy" @click="confirmIssue ? editIssue() : closeIssueDrawer()">
             {{ confirmIssue ? (isEn ? 'Back' : '返回修改') : t.common.cancel }}
           </button>
-          <button type="submit" class="btn btn--primary" :disabled="busy || !formName.trim()">
+          <button form="modal-submitIssueToken" type="submit" class="btn btn--primary" :disabled="busy || !formName.trim()">
             <span v-if="busy" class="btn-spin" aria-hidden="true" />
             <Icon v-else icon="tabler:shield-lock" width="15" height="15" />
             <span>{{ confirmIssue ? (isEn ? 'Confirm issuance' : '确认签发') : (isEn ? 'Next: Tier 2' : '下一步：Tier 2 验密') }}</span>
           </button>
         </footer>
-      </form>
-    </OverlayDrawer>
+      </template>
+    </ModalDialog>
   </div>
 </template>

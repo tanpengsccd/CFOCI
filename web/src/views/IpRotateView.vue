@@ -37,7 +37,7 @@ import DependencyChips, { type DepChipItem } from '@/components/cfsmx/Dependency
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
-import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
@@ -758,14 +758,14 @@ async function submitTask() {
     </CollapsibleSection>
 
     <!-- 单层右侧 Sheet：创建 / 编辑按 CIDR 换 IP 任务 -->
-    <OverlayDrawer
+    <ModalDialog
       v-if="drawerOpen"
-      width="wide"
-      :aria-label="editingId ? (isEn ? 'Edit IP Rotate Task' : '编辑换 IP 任务') : (isEn ? 'New IP Rotate Task' : '新建换 IP 任务')"
+      size="md"
+      :title="editingId ? (isEn ? 'Edit IP Rotate Task' : '编辑换 IP 任务') : (isEn ? 'New IP Rotate Task' : '新建换 IP 任务')"
       @close="drawerOpen = false"
     >
-      <div class="flex h-full flex-col">
-        <header class="flex items-center justify-between border-b border-border px-5 py-4">
+
+        <template #header><header class="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 class="m-0 text-base font-semibold">
               {{ editingId ? (isEn ? 'Edit IP Rotate Task' : '编辑换 IP 任务') : (isEn ? 'New IP Rotate Task' : '新建按 CIDR 换 IP 任务') }}
@@ -777,9 +777,9 @@ async function submitTask() {
           <button type="button" class="icon-btn" :aria-label="t.common.close" @click="drawerOpen = false">
             <Icon icon="tabler:x" width="16" height="16" />
           </button>
-        </header>
+        </header></template>
 
-        <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submitTask">
+        <form id="modal-submitTask" class="flex flex-1 flex-col gap-4" @submit.prevent="submitTask">
           <div class="space-y-4">
             <FormTemplateBanner
               v-if="!editingId"
@@ -974,17 +974,17 @@ async function submitTask() {
               {{ validation.errors[0] }}
             </div>
           </div>
-
-          <footer class="mt-6 flex justify-end gap-2 border-t border-border pt-4">
+      </form>
+      <template #footer>
+        <footer class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
             <button type="button" class="btn" @click="drawerOpen = false">{{ t.common.cancel }}</button>
-            <button type="submit" class="btn btn--primary" :disabled="saving || !validation.valid">
+            <button form="modal-submitTask" type="submit" class="btn btn--primary" :disabled="saving || !validation.valid">
               <span v-if="saving" class="btn-spin" aria-hidden="true" />
               <span>{{ saving ? t.common.saving : (editingId ? t.common.save : (isEn ? 'Create & Start' : '创建并启动')) }}</span>
             </button>
           </footer>
-        </form>
-      </div>
-    </OverlayDrawer>
+      </template>
+      </ModalDialog>
   </div>
 </template>
 

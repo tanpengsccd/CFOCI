@@ -37,11 +37,12 @@ useOverlayStack({
   active: () => !!req.value,
   getContainer: () => dlgRef.value,
   onEscape: cancel,
-  trapFocus: true
+  lockBackground: true, trapFocus: true
 })
 </script>
 
 <template>
+  <Teleport to="body">
   <Transition name="scrim">
     <div v-if="req" class="scrim" role="dialog" aria-modal="true" aria-labelledby="danger-totp-title"
          @click.self="cancel">
@@ -60,11 +61,12 @@ useOverlayStack({
       </form>
     </div>
   </Transition>
+  </Teleport>
 </template>
 
 <style scoped>
 .scrim {
-  position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+  position: fixed; inset: 0; z-index: 76; display: flex; align-items: center; justify-content: center;
   padding: 16px;
   background: var(--scrim);
   -webkit-backdrop-filter: blur(3px);

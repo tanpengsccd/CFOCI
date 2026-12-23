@@ -2,7 +2,8 @@
 import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.1 实例列表：跨账号聚合表格 · 筛选 · 分组 · 密度 · 批量条 */
 import { t, intlLocale } from '@/i18n'
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { defineAsyncComponent, computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useStore, type StateFilter } from '@/store'
 import { acctColor, copy } from '@/lib/format'
 import { maskIP } from '@/lib/mask'
@@ -377,10 +378,13 @@ const subtitle = computed(() => {
 
 const bootTone = (i: Instance) =>
   i.bootGb / i.bootLimitGb >= 0.9 ? 'var(--warning)' : 'var(--text-primary)'
+const route = useRoute()
+const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
 </script>
 
 <template>
-  <div class="page">
+  <TerminalView v-if="route.query.tab === 'console' || route.query.instanceId" />
+  <div v-else class="page">
     <header class="page-head">
       <div>
         <h1 class="page-title">{{ t.instancesPage.title }}</h1>

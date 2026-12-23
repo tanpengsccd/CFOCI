@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** §4.3.2 账号详情抽屉（720）：概览 / 区域订阅 / 配额 / 权限自检 / 密钥 */
-import { t } from '@/i18n'
+import { t, locale } from '@/i18n'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
@@ -11,10 +11,10 @@ import { accountAgeText, accountStatusText, trialDaysLeft } from '@/lib/adapt'
 import { ALWAYS_FREE, armFreeText } from '@/lib/freetier'
 import { accounts as accountsApi, errorText, type CheckStepDTO, type PermReportDTO } from '@/api'
 import type { CheckItem } from '@/types'
-import AppDrawer from '@/components/AppDrawer.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import DrawerHeader from '@/components/DrawerHeader.vue'
 import DrawerTabs from '@/components/DrawerTabs.vue'
-import DrawerBody from '@/components/DrawerBody.vue'
 import SectionCard from '@/components/SectionCard.vue'
 import KeyValueList from '@/components/KeyValueList.vue'
 import CheckList from '@/components/CheckList.vue'
@@ -114,7 +114,7 @@ const permissionChecks = computed<CheckItem[]>(() => {
   return items
 })
 
-const TABS = ['overview', 'regions', 'quota', 'permissions', 'iam', 'signin', 'keys']
+const TABS = ['overview', 'regions', 'quota', 'permissions', 'keys']
 
 /* ---------- 登录策略（身份域密码有效期） ---------- */
 
@@ -187,6 +187,7 @@ const drawerSub = computed(() => {
   const mail = state.privacyMode ? mask(a.email, 'email') : a.email
   return `ocid1.tenancy…${tail} · ${mail}`
 })
+const iamOpen = ref(props.tab === 'iam' || props.tab === 'signin')
 const active = ref(props.tab && TABS.includes(props.tab) ? props.tab : 'overview')
 
 /* ---------- 功能权限 ---------- */
@@ -356,7 +357,8 @@ function askDelete() {
 </script>
 
 <template>
-  <AppDrawer v-if="account" width="wide" @close="closeDrawer()">
+  <ModalDialog v-if="account" size="xl" :title="account.alias" @close="closeDrawer()">
+    <template #header>
     <DrawerHeader :color="color" :code="account.code" :title="account.alias"
                   :sub="drawerSub" @close="closeDrawer()">
       <template #badge>
@@ -377,10 +379,10 @@ function askDelete() {
         </button>
       </template>
     </DrawerHeader>
+    </template>
 
-    <DrawerTabs :tabs="TABS" :labels="t.acctDrawer.tabs" v-model:active="active" />
+    <template #tabs><DrawerTabs :tabs="TABS" :labels="t.acctDrawer.tabs" v-model:active="active" /></template>
 
-    <DrawerBody>
       <!-- 切标签时内容淡入淡出：外层按标签换 key，Transition 需要单一子元素 -->
       <Transition name="swap" mode="out-in">
       <div :key="active">
@@ -415,6 +417,72 @@ function askDelete() {
         <SectionCard v-else :title="t.acctDrawer.connectivity">
           <CheckList :items="[{ tone: 'ok', text: `${t.acctDrawer.status[account.status]} · ${accountStatusText(account)}` }]" />
         </SectionCard>
+        <CollapsibleSection id="account-iam" v-model:open="iamOpen" :title="locale === 'en' ? 'IAM users, passwords & expiry alerts' : 'IAM 子用户、密码与到期告警'">
+          <AccountIamTab v-if="iamOpen" :account="account" @open-permissions="active = 'permissions'" />
+        <SectionCard :title="t.acctDrawer.pwExpiry"
+                     :note="policy?.domainName ? t.acctDrawer.domain(policy.domainName) : ''">
+          <template #action>
+            <button class="btn btn--sm" :disabled="policyLoading" @click="loadPolicy()">
+              <span v-if="policyLoading" class="btn-spin" aria-hidden="true" />{{ policyLoading ? t.acctDrawer.readingShort : (policy ? t.acctDrawer.reread : t.acctDrawer.read) }}
+            </button>
+          </template>
+
+          <SkeletonRows v-if="policyLoading && !policy" :rows="2" :height="40" />
+          <CheckList v-else-if="!policy" :items="[
+            { tone: 'info', text: t.acctDrawer.clickRead }
+          ]" />
+
+          <!-- 老租户根本没有身份域，也就没有密码过期这回事。
+               这不是错误，说清楚比报错有用 -->
+          <CheckList v-else-if="!policy.supported" :items="[
+            { tone: policy.error ? 'fail' : 'info',
+              text: policy.error
+                ? t.acctDrawer.readFailed(policy.error)
+                : t.acctDrawer.noDomain },
+            { tone: 'info', text: t.acctDrawer.needAdmin }
+          ]" />
+
+          <template v-else>
+            <KeyValueList :items="[
+              { k: t.acctDrawer.kExpiry, v: expiryText, mono: true,
+                tone: policy.expiresAfterDays ? 'var(--warning)' : 'var(--success)' },
+              { k: t.acctDrawer.kWarn, v: policy.warnBeforeDays ? t.acctDrawer.days(policy.warnBeforeDays) : t.acctDrawer.notSet, mono: true },
+              { k: t.acctDrawer.kMinLen, v: policy.minLength ? t.acctDrawer.chars(policy.minLength) : t.acctDrawer.notSet, mono: true },
+              { k: t.acctDrawer.kPolicy, v: policy.policyName || '—', mono: true }
+            ]" />
+
+            <div class="pad">
+              <CheckList :items="[
+                { tone: 'info', text: policyNotice },
+                { tone: 'warn',
+                  text: t.acctDrawer.policyScope },
+                { tone: 'info',
+                  text: t.acctDrawer.policyNist }
+              ]" />
+
+              <div class="pol">
+                <button class="btn btn--sm" :disabled="policySaving"
+                        @click="applyPolicy(true)">{{ t.acctDrawer.tryDisable }}</button>
+                <span class="pol__sep">{{ t.acctDrawer.or }}</span>
+                <label class="pol__num">
+                  <span class="t-2xs dim-3">{{ t.acctDrawer.setTo }}</span>
+                  <input v-model.number="policyDays" class="input mono" type="number"
+                         min="1" max="3650" step="30" />
+                  <span class="t-2xs dim-3">{{ t.acctDrawer.daysUnit }}</span>
+                </label>
+                <button class="btn btn--sm btn--primary"
+                        :disabled="policySaving || !policyDays"
+                        @click="applyPolicy(false)">
+                  {{ policySaving ? t.common.submitting : t.acctDrawer.apply }}
+                </button>
+              </div>
+              <p class="t-2xs dim-3 pol__hint">
+                {{ t.acctDrawer.disableHint }}
+              </p>
+            </div>
+          </template>
+        </SectionCard>
+        </CollapsibleSection>
       </template>
 
       <template v-else-if="active === 'regions'">
@@ -508,76 +576,6 @@ Allow group 'CFOCI' to read all-resources in tenancy`" />
         </SectionCard>
       </template>
 
-      <template v-else-if="active === 'iam'">
-        <AccountIamTab :account="account" @open-permissions="active = 'permissions'" />
-      </template>
-
-      <template v-else-if="active === 'signin'">
-        <SectionCard :title="t.acctDrawer.pwExpiry"
-                     :note="policy?.domainName ? t.acctDrawer.domain(policy.domainName) : ''">
-          <template #action>
-            <button class="btn btn--sm" :disabled="policyLoading" @click="loadPolicy()">
-              <span v-if="policyLoading" class="btn-spin" aria-hidden="true" />{{ policyLoading ? t.acctDrawer.readingShort : (policy ? t.acctDrawer.reread : t.acctDrawer.read) }}
-            </button>
-          </template>
-
-          <SkeletonRows v-if="policyLoading && !policy" :rows="2" :height="40" />
-          <CheckList v-else-if="!policy" :items="[
-            { tone: 'info', text: t.acctDrawer.clickRead }
-          ]" />
-
-          <!-- 老租户根本没有身份域，也就没有密码过期这回事。
-               这不是错误，说清楚比报错有用 -->
-          <CheckList v-else-if="!policy.supported" :items="[
-            { tone: policy.error ? 'fail' : 'info',
-              text: policy.error
-                ? t.acctDrawer.readFailed(policy.error)
-                : t.acctDrawer.noDomain },
-            { tone: 'info', text: t.acctDrawer.needAdmin }
-          ]" />
-
-          <template v-else>
-            <KeyValueList :items="[
-              { k: t.acctDrawer.kExpiry, v: expiryText, mono: true,
-                tone: policy.expiresAfterDays ? 'var(--warning)' : 'var(--success)' },
-              { k: t.acctDrawer.kWarn, v: policy.warnBeforeDays ? t.acctDrawer.days(policy.warnBeforeDays) : t.acctDrawer.notSet, mono: true },
-              { k: t.acctDrawer.kMinLen, v: policy.minLength ? t.acctDrawer.chars(policy.minLength) : t.acctDrawer.notSet, mono: true },
-              { k: t.acctDrawer.kPolicy, v: policy.policyName || '—', mono: true }
-            ]" />
-
-            <div class="pad">
-              <CheckList :items="[
-                { tone: 'info', text: policyNotice },
-                { tone: 'warn',
-                  text: t.acctDrawer.policyScope },
-                { tone: 'info',
-                  text: t.acctDrawer.policyNist }
-              ]" />
-
-              <div class="pol">
-                <button class="btn btn--sm" :disabled="policySaving"
-                        @click="applyPolicy(true)">{{ t.acctDrawer.tryDisable }}</button>
-                <span class="pol__sep">{{ t.acctDrawer.or }}</span>
-                <label class="pol__num">
-                  <span class="t-2xs dim-3">{{ t.acctDrawer.setTo }}</span>
-                  <input v-model.number="policyDays" class="input mono" type="number"
-                         min="1" max="3650" step="30" />
-                  <span class="t-2xs dim-3">{{ t.acctDrawer.daysUnit }}</span>
-                </label>
-                <button class="btn btn--sm btn--primary"
-                        :disabled="policySaving || !policyDays"
-                        @click="applyPolicy(false)">
-                  {{ policySaving ? t.common.submitting : t.acctDrawer.apply }}
-                </button>
-              </div>
-              <p class="t-2xs dim-3 pol__hint">
-                {{ t.acctDrawer.disableHint }}
-              </p>
-            </div>
-          </template>
-        </SectionCard>
-      </template>
-
       <template v-else>
         <SectionCard :title="t.acctDrawer.currentKey">
           <KeyValueList :items="[
@@ -622,8 +620,7 @@ Allow group 'CFOCI' to read all-resources in tenancy`" />
       </template>
       </div>
       </Transition>
-    </DrawerBody>
-  </AppDrawer>
+  </ModalDialog>
 </template>
 
 <style scoped>

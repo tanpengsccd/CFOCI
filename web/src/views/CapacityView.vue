@@ -11,7 +11,7 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
  * 的整体状态，真正的分配还要看那一瞬间的争抢。把它写成"抢到了"会得到一个
  * 总是骗人的界面。
  */
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
@@ -28,7 +28,7 @@ import CheckList from '@/components/CheckList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import AccountChip from '@/components/AccountChip.vue'
 
-const { state, accountById, matchesGlobalFilters, ask, toast, toastError } = useStore()
+const { openDrawer, state, accountById, matchesGlobalFilters, ask, toast, toastError } = useStore()
 
 /* ---------- 监控项 ---------- */
 
@@ -308,6 +308,10 @@ const availableCount = computed(() =>
             </span>
             <span v-if="r.error" class="mono t-2xs result__err">{{ r.error }}</span>
             <span class="results__spacer" />
+            <button v-if="probedWith && !r.error && r.availableCount > 0" class="btn btn--xs"
+                    @click="openDrawer({ kind: 'create-instance', hunt: { ...probedWith, region: probeResult.region, ad: r.availabilityDomain } })">
+              {{ locale === 'en' ? 'Start hunt setup' : '转抢机' }}
+            </button>
             <button v-if="!r.error" class="btn btn--xs"
                     :disabled="alreadyWatched(r.availabilityDomain)"
                     @click="watchThis(r.availabilityDomain)">

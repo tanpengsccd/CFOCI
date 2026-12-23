@@ -1,3 +1,5 @@
+import { suggestAccountCode, suggestAlias } from '@/lib/accountInput'
+import { readFileSync, readdirSync } from 'node:fs'
 import { FakeElement, FakeKeyboardEvent } from './setup-env'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +16,7 @@ import {
 } from '@/lib/mask'
 import { ocidTail, shortAd, sshUserFor, toAccount, toInstance, toQuota } from '@/lib/adapt'
 import { cidrError, isWideOpenIngress, parsePorts } from '@/lib/securityRules'
-import { overlayLockCount, rightDrawerCount, useOverlayStack } from '@/composables/useOverlayStack'
+import { overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
 import {
   normalizeThemeMode,
   readStoredThemeMode,
@@ -306,7 +308,7 @@ describe('DTO adapters & security rule helpers', () => {
 })
 
 describe('useOverlayStack (LIFO Escape & Tab focus trap)', () => {
-  it('dispatches Escape strictly in LIFO order (ConfirmDialog over AppDrawer) and traps Tab focus', async () => {
+  it('dispatches Escape strictly in LIFO order (ConfirmDialog over ModalDialog) and traps Tab focus', async () => {
     const drawerOpen = ref(true)
     const confirmOpen = ref(true)
     const events: string[] = []
@@ -358,14 +360,14 @@ describe('useOverlayStack (LIFO Escape & Tab focus trap)', () => {
     window.dispatchEvent(new FakeKeyboardEvent('keydown', { key: 'Tab', shiftKey: true }) as unknown as Event)
     assert.equal(document.activeElement, confirmOk)
 
-    // First Escape must close ONLY the topmost ConfirmDialog, keeping AppDrawer open
+    // First Escape must close ONLY the topmost ConfirmDialog, keeping ModalDialog open
     window.dispatchEvent(new FakeKeyboardEvent('keydown', { key: 'Escape' }) as unknown as Event)
     await nextTick()
     assert.deepEqual(events, ['confirm'])
     assert.equal(confirmOpen.value, false)
     assert.equal(drawerOpen.value, true)
 
-    // Second Escape closes AppDrawer
+    // Second Escape closes ModalDialog
     window.dispatchEvent(new FakeKeyboardEvent('keydown', { key: 'Escape' }) as unknown as Event)
     await nextTick()
     assert.deepEqual(events, ['confirm', 'drawer'])
@@ -413,15 +415,10 @@ describe('Theme & Dark Reader official <meta> lock protocol (useTheme)', () => {
 })
 
 describe('Single-source navigation registry & full-path breadcrumbs', () => {
-  it('contains all 6 settings 3rd-level sub-domains, removes /proxies, and renames /terminal to Cloud Shell & Console', () => {
-    assert.equal(NAV_TREE.length, 6)
-    assert.equal(SETTINGS_SECTIONS.length, 6)
-    const allLeaves = NAV_TREE.flatMap(n => n.children ?? [])
-    assert.equal(allLeaves.some(leaf => leaf.path === '/proxies'), false, '/proxies must be removed for Workers')
-    const termLeaf = allLeaves.find(leaf => leaf.path === '/terminal')
-    assert.equal(termLeaf?.labelZh, 'Cloud Shell 与救砖')
-    assert.equal(termLeaf?.labelEn, 'Cloud Shell & Console')
-    assert.equal(normalizeSettingsSection('cloudflare'), 'cloudflare')
+  it('7 个入口与 4 个设置子域', () => {
+    assert.deepEqual(NAV_TREE.map(n => n.id), ['overview', 'instances', 'network', 'hunt', 'accounts', 'api-mcp', 'settings'])
+    assert.deepEqual(SETTINGS_SECTIONS.map(n => n.query?.section), ['general', 'auth', 'integrations', 'maintenance'])
+    assert.equal(normalizeSettingsSection('cloudflare'), 'integrations')
     assert.equal(normalizeSettingsSection('security'), 'auth')
     assert.equal(normalizeSettingsSection('policy'), 'general')
     assert.equal(normalizeSettingsSection('unknown-x'), 'general')
@@ -430,23 +427,22 @@ describe('Single-source navigation registry & full-path breadcrumbs', () => {
   it('resolves clickable breadcrumbs for overview, network?tab=, settings?section=, and /notifications alias', () => {
     const ov = resolveBreadcrumbs('/overview', {}, 'zh-CN')
     assert.equal(ov.length, 1)
-    assert.equal(ov[0]?.label, '总览仪表盘')
+    assert.equal(ov[0]?.label, '总览')
     assert.equal(ov[0]?.current, true)
 
     const netRules = resolveBreadcrumbs('/network', { tab: 'rules' }, 'zh-CN')
-    assert.deepEqual(netRules.map(s => s.label), ['CFOCI', '云资源管理', '网络与 IP', '安全组规则'])
-    assert.equal(netRules[1]?.to?.path, '/instances')
-    assert.equal(netRules[2]?.to?.path, '/network')
-    assert.equal(netRules[3]?.current, true)
+    assert.deepEqual(netRules.map(s => s.label), ['CFOCI', '网络与存储', '安全组规则'])
+    assert.equal(netRules[1]?.to?.path, '/network')
+    assert.equal(netRules[2]?.current, true)
 
     const cfSettings = resolveBreadcrumbs('/settings', { section: 'cloudflare' }, 'zh-CN')
-    assert.deepEqual(cfSettings.map(s => s.label), ['CFOCI', '系统设置', 'Cloudflare 凭据'])
+    assert.deepEqual(cfSettings.map(s => s.label), ['CFOCI', '系统设置', '外部集成'])
     assert.equal(cfSettings[1]?.to?.path, '/settings')
     assert.equal(cfSettings[2]?.current, true)
 
     const notifyCtx = findActiveNavContext('/notifications', {})
     assert.equal(notifyCtx.group?.id, 'settings')
-    assert.equal(notifyCtx.leaf?.id, 'settings-notify')
+    assert.equal(notifyCtx.leaf?.id, 'settings-integrations')
   })
 })
 
@@ -1059,7 +1055,7 @@ describe('Wave 2: Cloudflare permission guard, CIDR rotation, AMD 500M NLB, Auto
     assert.equal(validateEmailToken('invalid-email'), false)
 
     const cfCrumb = resolveBreadcrumbs('/network', { tab: 'cloudflareDns' }, 'zh-CN')
-    assert.deepEqual(cfCrumb.map(s => s.label), ['CFOCI', '云资源管理', '网络与 IP', 'Cloudflare DNS'])
+    assert.deepEqual(cfCrumb.map(s => s.label), ['CFOCI', '网络与存储', 'Cloudflare DNS'])
   })
 
   it('translates all Wave 2 audit action keys in zh-CN and en without raw underscore leakage', async () => {
@@ -2464,7 +2460,7 @@ describe('实操反馈', () => {
       configured: true, permissions: { tokenVerify: true, zonesRead: true, dnsRead: false, dnsWrite: true }
     } as any, 'zh-CN').canWriteDns, false)
   })
-  it('P2-1: rightDrawerCount 仅在右侧抽屉打开时递增，居中 Modal 不触发 Toast 左移', async () => {
+  it('嵌套弹窗逐层释放背景锁', async () => {
     const modalOpen = ref(false)
     const drawerOpen = ref(false)
     const Harness = defineComponent({
@@ -2474,7 +2470,6 @@ describe('实操反馈', () => {
           active: drawerOpen,
           onEscape: () => { drawerOpen.value = false },
           lockBackground: true,
-          placement: 'right-drawer'
         })
         return () => h('div')
       }
@@ -2485,27 +2480,22 @@ describe('实操反馈', () => {
     await nextTick()
 
     assert.equal(overlayLockCount.value, 0)
-    assert.equal(rightDrawerCount.value, 0)
 
     modalOpen.value = true
     await nextTick()
     assert.equal(overlayLockCount.value, 1)
-    assert.equal(rightDrawerCount.value, 0)
 
     drawerOpen.value = true
     await nextTick()
     assert.equal(overlayLockCount.value, 2)
-    assert.equal(rightDrawerCount.value, 1)
 
     drawerOpen.value = false
     await nextTick()
     assert.equal(overlayLockCount.value, 1)
-    assert.equal(rightDrawerCount.value, 0)
 
     modalOpen.value = false
     await nextTick()
     assert.equal(overlayLockCount.value, 0)
-    assert.equal(rightDrawerCount.value, 0)
     app.unmount()
   })
   it('P3-1: formatCheckError 去重错误码前缀，杜绝重复拼接', () => {
@@ -2602,4 +2592,25 @@ it('首次设置复用局部口令发起绑定，取消可重试，卸载即清�
   assert.equal(form.setupPassword, password)
   app.unmount()
   assert.equal(form.setupPassword, '')
+})
+
+describe('身份与浮层约束', () => {
+  it('区域优先，递推去重，按语言回填别名', () => {
+    const codes: string[] = []
+    for (let n = 1; n <= 10; n++) codes.push(suggestAccountCode('Demo', 'ap-osaka-1', codes))
+    assert.deepEqual(codes, ['OSA','OSA2','OSA3','OSA4','OSA5','OSA6','OSA7','OSA8','OSA9','OS10'])
+    assert.equal(suggestAccountCode('DEFAULT', 'us-ashburn-1'), 'IAD')
+    assert.equal(suggestAccountCode('DEFAULT', 'xx-foobar-1'), 'FOO')
+    assert.equal(suggestAccountCode('DEFAULT'), 'OCI')
+    assert.equal(suggestAlias('DEFAULT', 'ap-osaka-1', 'zh-CN'), '大阪')
+    assert.equal(suggestAlias('Demo', 'ap-osaka-1', 'en'), 'Demo')
+  })
+  it('清除旧抽屉引用并保留低频入口', () => {
+    const files = readdirSync('src', { recursive: true }).map(String).filter(f => /[.](vue|ts)$/.test(f))
+    const src = files.map(f => readFileSync('src/' + f, 'utf8')).join('\n')
+    for (const prefix of ['Overlay', 'App']) assert.ok(!src.includes(prefix + 'Drawer'))
+    for (const id of ['oracle-usage', 'account-iam', 'network-structure', 'instance-nlb', 'instance-auto-rescue-wizard', 'cloud-audit']) {
+      assert.match(src, new RegExp('<CollapsibleSection[^>]*id="' + id + '"'))
+    }
+  })
 })

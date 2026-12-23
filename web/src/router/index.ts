@@ -2,7 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { watch } from 'vue'
 import { useStore } from '@/store'
 import { locale, t } from '@/i18n'
-import { resolveBreadcrumbs, resolveDocumentTitle } from '@/lib/navigation'
+import { sectionAliases, resolveBreadcrumbs, resolveDocumentTitle } from '@/lib/navigation'
 
 /** hash 路由：适配 Cloudflare Workers Assets 与静态托管，无需额外服务端 rewrite */
 const router = createRouter({
@@ -11,21 +11,21 @@ const router = createRouter({
     { path: '/', redirect: '/overview' },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { bare: true } },
     { path: '/overview', name: 'overview', component: () => import('@/views/OverviewView.vue') },
-    { path: '/accounts', name: 'accounts', component: () => import('@/views/AccountsView.vue') },
+    { path: '/accounts', name: 'accounts', component: () => import('@/views/WorkspaceView.vue') },
     { path: '/instances', name: 'instances', component: () => import('@/views/InstancesView.vue') },
-    { path: '/network', name: 'network', component: () => import('@/views/NetworkView.vue') },
-    { path: '/jobs', name: 'jobs', component: () => import('@/views/JobsView.vue') },
-    { path: '/hunt', name: 'hunt', component: () => import('@/views/HuntView.vue') },
-    { path: '/capacity', name: 'capacity', component: () => import('@/views/CapacityView.vue') },
-    { path: '/storage', name: 'storage', component: () => import('@/views/StorageView.vue') },
-    { path: '/resources', name: 'resources', component: () => import('@/views/ResourcesView.vue') },
-    { path: '/billing', name: 'billing', component: () => import('@/views/BillingView.vue') },
+    { path: '/network', name: 'network', component: () => import('@/views/WorkspaceView.vue') },
+    { path: '/jobs', redirect: to => ({ path: '/settings', query: { ...to.query, section: 'jobs' } }) },
+    { path: '/hunt', name: 'hunt', component: () => import('@/views/WorkspaceView.vue') },
+    { path: '/capacity', redirect: to => ({ path: '/hunt', query: { ...to.query, tab: 'capacity' } }) },
+    { path: '/storage', redirect: to => ({ path: '/network', query: { ...to.query, tab: 'storage' } }) },
+    { path: '/resources', redirect: to => ({ path: '/accounts', query: { ...to.query, tab: 'inventory' } }) },
+    { path: '/billing', redirect: to => ({ path: '/accounts', query: { ...to.query, tab: 'traffic' } }) },
     // 保留 /notifications 兼容深链，统一重定向至三级设置子域 /settings?section=notify
-    { path: '/notifications', redirect: { path: '/settings', query: { section: 'notify' } } },
+    { path: '/notifications', redirect: to => ({ path: '/settings', query: { ...to.query, section: 'notify' } }) },
     { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
     // Wave 2–4 规划就绪视图（零死链、零白屏）
-    { path: '/automation/ip-rotate', name: 'ip-rotate', component: () => import('@/views/IpRotateView.vue') },
-    { path: '/terminal', name: 'terminal', component: () => import('@/views/TerminalView.vue') },
+    { path: '/automation/ip-rotate', redirect: to => ({ path: '/hunt', query: { ...to.query, tab: 'ip-rotate' } }) },
+    { path: '/terminal', redirect: to => ({ path: '/instances', query: { ...to.query } }) },
     { path: '/api-mcp', name: 'api-mcp', component: () => import('@/views/ApiMcpView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/overview' }
   ]
@@ -40,6 +40,13 @@ export function resetAuthProbe(): void {
 }
 
 router.beforeEach(async (to) => {
+  const key = String(to.query.section)
+  if (to.path === '/settings' && Object.hasOwn(sectionAliases, key)) {
+    return { path: to.path, query: { ...to.query, section: sectionAliases[key], focus: to.query.focus || 'section-' + key }, replace: true }
+  }
+  if (to.path === '/network' && ['publicIp', 'reservedIp'].includes(String(to.query.tab))) {
+    return { path: to.path, query: { ...to.query, tab: 'ip', ip: to.query.tab }, replace: true }
+  }
   const store = useStore()
   const shouldReprobeLogin =
     to.name === 'login' && !store.state.authed && Date.now() - lastProbeAt > 1000

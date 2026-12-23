@@ -277,12 +277,10 @@ export function useLaunchDraft() {
 
   const canNext = computed(() => {
     if (!usableAccounts.value.some(a => a.id === form.accountId)) return false
-    if (step.value === 0) return true
-    if (step.value === 1) return !!region.value && !!form.ad
-    if (step.value === 2) return !overQuota.value && !shapeUnavailable.value
-    if (step.value === 3) return !!form.imageId
-    if (step.value === 4) return !subnetConflict.value
-    if (step.value === 5) return form.name.trim().length > 0
+    if (step.value === 0) return !!region.value && !!form.ad && !loadingAds.value
+    if (step.value === 1) return !overQuota.value && !shapeUnavailable.value
+    if (step.value === 2) return !loadingImages.value && !loadingSubnets.value && !!form.imageId && !subnetConflict.value
+    if (step.value === 3) return form.name.trim().length > 0
     return true
   })
 
@@ -390,6 +388,7 @@ export function useLaunchDraft() {
     } catch (err) {
       if (key !== `${form.accountId}|${region.value}|${form.shape}`) return
       optionError.value = t.createInst.imagesFailed(errorText(err))
+      form.imageId = ''
       images.value = []
     } finally {
       loadingImages.value = false
@@ -545,8 +544,7 @@ export function useLaunchDraft() {
     if (!canNext.value || submitting.value) return
     if (step.value < STEPS.value.length - 1) {
       step.value++
-      if (step.value === 3) void loadImages()
-      if (step.value === 4) void loadSubnets()
+      if (step.value === 2) await Promise.all([loadImages(), loadSubnets()])
       return
     }
 
@@ -597,6 +595,14 @@ export function useLaunchDraft() {
 
   onMounted(async () => {
     applySavedLaunchTemplate()
+    const probe = state.drawer?.kind === 'create-instance' && state.drawer.hunt
+    if (probe && usableAccounts.value.some(a => a.id === probe.accountId)) {
+      Object.assign(form, {
+        accountId: probe.accountId, region: probe.region, ad: probe.ad, shape: probe.shape,
+        ocpu: probe.ocpus ?? 1, memGb: probe.memoryGb ?? 1
+      })
+      mode.value = 'hunt'
+    }
     await Promise.all([loadPresets(), loadHuntLimits()])
     if (!form.region) form.region = account.value.regions[0] ?? ''
     await Promise.all([loadRegionOptions(), loadQuota()])
@@ -604,14 +610,15 @@ export function useLaunchDraft() {
   })
 
   watch(() => form.accountId, async () => {
-    form.region = accountById(form.accountId).regions[0] ?? ''
+    const regions = accountById(form.accountId).regions
+    if (!regions.includes(form.region)) form.region = regions[0] ?? ''
     await Promise.all([loadRegionOptions(), loadQuota()])
   })
   watch(() => form.region, () => void loadRegionOptions())
   watch(region, refreshAutoName)
   watch(() => form.ad, () => void loadShapes())
   watch(() => form.shape, () => {
-    if (step.value >= 3) void loadImages()
+    if (step.value >= 2) void loadImages()
   })
 
   return {

@@ -188,13 +188,13 @@ onBeforeUnmount(() => {
 .sm__label.is-placeholder { color: var(--text-tertiary); }
 .sm__caret { flex: 0 0 auto; font-size: 10px; color: var(--text-tertiary); }
 
-/* 层级要压过抽屉（47）。面板 Teleport 到 body，抽屉也是 fixed，
+/* 层级要压过弹窗（55）。面板 Teleport 到 body，抽屉也是 fixed，
    低于它就会被整个盖住——面板确实展开了，只是看不见，点一下还会被自己的
    遮罩关掉，表现出来就是「下拉框点不动」。
    上限是确认对话框（50）：弹确认时该由对话框盖住下拉，不能反过来。 */
-.sm__scrim { position: fixed; inset: 0; z-index: 48; }
+.sm__scrim { position: fixed; inset: 0; z-index: 58; }
 .sm__panel {
-  position: fixed; z-index: 49; max-height: 320px; max-width: calc(100vw - 16px); overflow-y: auto;
+  position: fixed; z-index: 59; max-height: 320px; max-width: calc(100vw - 16px); overflow-y: auto;
   padding: 6px; border-radius: var(--radius-md);
   border: 1px solid var(--border-default); background: var(--bg-elevated);
   box-shadow: var(--shadow-3);

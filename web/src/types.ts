@@ -161,7 +161,9 @@ export type DrawerRequest =
   | { kind: 'instance'; id: string; tab?: string }
   | { kind: 'account'; id: string; tab?: string }
   | { kind: 'add-account' }
-  | { kind: 'create-instance' }
+  | { kind: 'create-instance'; hunt?: {
+      accountId: string; region: string; ad: string; shape: string; ocpus?: number; memoryGb?: number
+    } }
 
 /** KeyValueList 的一行 */
 export interface KvItem {

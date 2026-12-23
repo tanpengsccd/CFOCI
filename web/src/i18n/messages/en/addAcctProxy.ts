@@ -30,7 +30,7 @@ export const en: TopicMessages = {
     aliasPlaceholder: 'e.g. Tokyo main',
     code: 'Short code',
     codeTaken: 'This short code is taken — pick another (codes must be unique)',
-    codeLength: 'Codes need 2–4 characters',
+    codeLength: 'Use 2–4 uppercase letters or digits',
     color: 'Identity color · a free one was picked automatically',
     colorN: (n: number, taken: boolean) => `Identity color ${n}${taken ? ' (taken)' : ''}`,
     unnamedAccount: 'Unnamed account',

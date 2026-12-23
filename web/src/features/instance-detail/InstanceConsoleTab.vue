@@ -41,9 +41,9 @@ function openConsoleRescueCenter() {
   if (!inst) return
   closeDrawer()
   void router.push({
-    path: '/terminal',
+    path: '/instances',
     query: {
-      accountId: inst.accountId,
+      tab: 'console', accountId: inst.accountId,
       region: inst.region,
       instanceId: inst.id
     }

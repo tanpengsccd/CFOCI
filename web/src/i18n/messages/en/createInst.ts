@@ -1,7 +1,7 @@
 import type { TopicMessages } from '../createInst'
 
 export const en: TopicMessages = {
-  steps: ['Account', 'Region·AD', 'Shape', 'Image', 'Network', 'Setup'],
+  steps: ['Account & region', 'Shape', 'Image & network', 'Setup'],
   dur1d: '1 day', dur3d: '3 days', dur1w: '1 week', dur2w: '2 weeks', dur1m: '1 month', dur3m: '3 months',
   hours: (h: number) => `${h} ${h === 1 ? 'hour' : 'hours'}`,
   days: (d: number) => `${d} ${d === 1 ? 'day' : 'days'}`,

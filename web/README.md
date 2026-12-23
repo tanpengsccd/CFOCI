@@ -36,7 +36,7 @@ E2E_BASE_URL=http://127.0.0.1:18112 npm run test:e2e
 - `src/lib/`：单源三级导航与 `⌘K` 路由注册表（`navigation.ts`）、DTO 适配器（`adapt.ts`）、脱敏工具（`mask.ts`）、列宽持久化与 Wave 2–6 核心业务纯函数。
 - `src/api/`：与 [Worker 路由](../worker/src/routes/) 严格对齐的 HTTP 客户端、SSE 事件流与 DTO 类型定义。
 - `src/store/`：全局响应状态、二级验密队列（`secondaryAuth.ts`）与底部撤回/提示统一协调栈（`bottomStack.ts`）。
-- `src/components/cfsmx/`：全站复用的 `LockedControlGuard`、`CollapsibleSection`、`OverlayDrawer`、`SegmentedControl`、`DependencyChips`、`FieldHelpTip`、`DangerConfirmModal` 等核心控件。
+- `src/components/cfsmx/`：全站复用的 `LockedControlGuard`、`CollapsibleSection`、`ModalDialog`、`SegmentedControl`、`DependencyChips`、`FieldHelpTip`、`DangerConfirmModal` 等核心控件。
 - `src/views/` 与 `src/views/drawers/`：各业务主视图与单层右侧详情抽屉。
 - `e2e/`：Playwright 真机多视口与浅深主题回归冒烟套件。
 

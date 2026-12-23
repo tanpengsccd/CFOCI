@@ -36,7 +36,7 @@ const emit = defineEmits<{ close: [] }>()
   .dh__body { padding: 14px 14px 14px 16px; }
   .dh__title { font-size: 17px; line-height: 24px; }
   .dh__close {
-    width: 34px; height: 34px; flex: 0 0 auto;
+    width: 44px; height: 44px; flex: 0 0 auto;
     display: inline-flex; align-items: center; justify-content: center;
     border-radius: var(--radius-md); font-size: 15px;
   }

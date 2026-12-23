@@ -29,7 +29,7 @@ const zh = {
     aliasPlaceholder: '例如：东京主号',
     code: '短代号',
     codeTaken: '该短代号已被占用，请换一个（代号必须唯一）',
-    codeLength: '代号需要 2–4 个字符',
+    codeLength: '请输入 2–4 位大写字母或数字',
     color: '身份色 · 已自动分配未被占用的一色',
     colorN: (n: number, taken: boolean) => `身份色 ${n}${taken ? '（已被占用）' : ''}`,
     unnamedAccount: '未命名账号',

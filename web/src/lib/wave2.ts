@@ -164,8 +164,8 @@ export function evaluateCloudflareGuards(
   let dnsLockReason = ''
   if (!configured) {
     dnsLockReason = isEn
-      ? 'Cloudflare primary API Token is not configured. Configure and verify permissions in System Settings → Cloudflare Credentials.'
-      : '尚未配置 Cloudflare 主凭据，请先前往「系统设置 → Cloudflare 凭据」配置并完成权限体检。'
+      ? 'Cloudflare primary API Token is not configured. Configure and verify permissions in Settings → Integrations → Cloudflare Credentials.'
+      : '尚未配置 Cloudflare 主凭据，请先前往「系统设置 → 外部集成 → Cloudflare 凭据」配置并完成权限体检。'
   } else if (!canReadZones || !canReadDns || !canWriteDns) {
     const lackLabels: string[] = []
     if (!tokenVerified) lackLabels.push(formatCloudflarePermissionLabel('tokenVerify', lang))

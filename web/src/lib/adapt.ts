@@ -199,7 +199,7 @@ export function toAccount(dto: AccountDTO, quota?: AccountQuotaDTO): Account {
     id: dto.id,
     alias: dto.alias,
     code: dto.code,
-    colorIndex: (dto.colorIndex || 1) as AccountColorIndex,
+    colorIndex: (dto.colorIndex === 0 ? 8 : dto.colorIndex || 1) as AccountColorIndex,
     tenancyOcid: dto.tenancyOcid,
     tenancyTail: ocidTail(dto.tenancyOcid),
     regions: dto.subscribedRegions?.length ? dto.subscribedRegions : [dto.defaultRegion].filter(Boolean),

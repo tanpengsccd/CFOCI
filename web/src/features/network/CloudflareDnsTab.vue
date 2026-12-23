@@ -21,7 +21,7 @@ import MaskedText from '@/components/MaskedText.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
-import OverlayDrawer from '@/components/cfsmx/OverlayDrawer.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
 const router = useRouter()
@@ -576,14 +576,14 @@ onMounted(() => { void loadAll() })
     </SectionCard>
 
     <!-- 单层右侧 Sheet：新建 / 编辑 DNS 记录 -->
-    <OverlayDrawer
+    <ModalDialog
       v-if="editorOpen"
-      width="narrow"
-      :aria-label="editingRecordId ? (isEn ? 'Edit DNS Record' : '编辑 DNS 记录') : (isEn ? 'New DNS Record' : '新建 DNS 记录')"
+      size="md"
+      :title="editingRecordId ? (isEn ? 'Edit DNS Record' : '编辑 DNS 记录') : (isEn ? 'New DNS Record' : '新建 DNS 记录')"
       @close="editorOpen = false"
     >
-      <div class="flex h-full flex-col">
-        <header class="flex items-center justify-between border-b border-border px-5 py-4">
+
+        <template #header><header class="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 class="m-0 text-base font-semibold">
               {{ editingRecordId ? (isEn ? 'Edit DNS Record' : '编辑 DNS 记录') : (isEn ? 'New DNS Record' : '新建 DNS 记录') }}
@@ -593,9 +593,9 @@ onMounted(() => { void loadAll() })
           <button type="button" class="icon-btn" :aria-label="t.common.close" @click="editorOpen = false">
             <Icon icon="tabler:x" width="16" height="16" />
           </button>
-        </header>
+        </header></template>
 
-        <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submitRecord">
+        <form id="modal-submitRecord" class="flex flex-1 flex-col gap-4" @submit.prevent="submitRecord">
           <div class="space-y-4">
             <div class="field">
               <label>{{ isEn ? 'Record Type' : '记录类型' }}</label>
@@ -659,27 +659,27 @@ onMounted(() => { void loadAll() })
               </LockedControlGuard>
             </div>
           </div>
-
-          <footer class="mt-6 flex justify-end gap-2 border-t border-border pt-4">
+      </form>
+      <template #footer>
+        <footer class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
             <button type="button" class="btn" @click="editorOpen = false">{{ t.common.cancel }}</button>
-            <button type="submit" class="btn btn--primary" :disabled="savingRecord">
+            <button form="modal-submitRecord" type="submit" class="btn btn--primary" :disabled="savingRecord">
               <span v-if="savingRecord" class="btn-spin" aria-hidden="true" />
               <span>{{ savingRecord ? t.common.saving : t.common.save }}</span>
             </button>
           </footer>
-        </form>
-      </div>
-    </OverlayDrawer>
+      </template>
+      </ModalDialog>
 
     <!-- 单层右侧 Sheet：一键同步实例 IP 到 Cloudflare DNS -->
-    <OverlayDrawer
+    <ModalDialog
       v-if="syncOpen"
-      width="narrow"
-      :aria-label="isEn ? 'Sync Instance IP to Cloudflare DNS' : '一键同步实例 IP 到 Cloudflare DNS'"
+      size="md"
+      :title="isEn ? 'Sync Instance IP to Cloudflare DNS' : '一键同步实例 IP 到 Cloudflare DNS'"
       @close="syncOpen = false"
     >
-      <div class="flex h-full flex-col">
-        <header class="flex items-center justify-between border-b border-border px-5 py-4">
+
+        <template #header><header class="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 class="m-0 text-base font-semibold">{{ isEn ? 'Sync Instance IP to DNS' : '一键同步实例 IP 到 DNS' }}</h2>
             <p class="mt-0.5 mb-0 text-xs text-muted-foreground">
@@ -689,9 +689,9 @@ onMounted(() => { void loadAll() })
           <button type="button" class="icon-btn" :aria-label="t.common.close" @click="syncOpen = false">
             <Icon icon="tabler:x" width="16" height="16" />
           </button>
-        </header>
+        </header></template>
 
-        <form class="flex flex-1 flex-col justify-between overflow-y-auto p-5" @submit.prevent="submitSyncDns">
+        <form id="modal-submitSyncDns" class="flex flex-1 flex-col gap-4" @submit.prevent="submitSyncDns">
           <div class="space-y-4">
             <div v-if="eligibleInstances.length > 0" class="field">
               <label>{{ isEn ? 'Source Instance' : '快速选取 OCI 实例' }}</label>
@@ -734,17 +734,17 @@ onMounted(() => { void loadAll() })
               <input v-model="syncForm.proxied" type="checkbox" class="size-4 accent-[var(--primary)]">
             </div>
           </div>
-
-          <footer class="mt-6 flex justify-end gap-2 border-t border-border pt-4">
+      </form>
+      <template #footer>
+        <footer class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
             <button type="button" class="btn" @click="syncOpen = false">{{ t.common.cancel }}</button>
-            <button type="submit" class="btn btn--primary" :disabled="syncingDns">
+            <button form="modal-submitSyncDns" type="submit" class="btn btn--primary" :disabled="syncingDns">
               <span v-if="syncingDns" class="btn-spin" aria-hidden="true" />
               <span>{{ syncingDns ? (isEn ? 'Syncing…' : '同步中…') : (isEn ? 'Sync DNS Now' : '立即同步 DNS') }}</span>
             </button>
           </footer>
-        </form>
-      </div>
-    </OverlayDrawer>
+      </template>
+      </ModalDialog>
   </div>
 </template>
 

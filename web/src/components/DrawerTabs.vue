@@ -27,6 +27,6 @@ const emit = defineEmits<{ 'update:active': [string] }>()
 @media (max-width: 767px) {
   .tabs { padding: 0 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
-  .tabs__tab { height: 42px; padding: 0 12px; }
+  .tabs__tab { height: 44px; padding: 0 12px; }
 }
 </style>

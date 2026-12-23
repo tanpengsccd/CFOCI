@@ -175,6 +175,7 @@ export function resetSessionState(): void {
   state.confirm = null
   state.drawer = null
   state.paletteOpen = false
+  state.toast = null
   state.authed = false
   state.totpRequired = false
   state.username = ''

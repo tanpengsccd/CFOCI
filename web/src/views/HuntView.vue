@@ -23,7 +23,7 @@ import CheckList from '@/components/CheckList.vue'
 import AccountChip from '@/components/AccountChip.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
-import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
+import { useRoute } from 'vue-router'
 
 const BatchHuntDrawer = defineAsyncComponent(() => import('@/features/automation/BatchHuntDrawer.vue'))
 const ResizeQueuePanel = defineAsyncComponent(() => import('@/features/automation/ResizeQueuePanel.vue'))
@@ -32,7 +32,8 @@ const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastE
 const isEn = computed(() => locale.value === 'en')
 const secNow = useSecondTicker()
 
-const activeQueue = ref<'hunt' | 'resize'>('hunt')
+const route = useRoute()
+const activeQueue = computed(() => route.query.tab === 'resize' ? 'resize' : 'hunt')
 const batchOpen = ref(false)
 const resizeRef = ref<{ refresh: () => Promise<void>; openCreate: () => void } | null>(null)
 const resizeStats = ref({ total: 0, running: 0 })
@@ -51,11 +52,6 @@ const pageSubtitle = computed(() => {
   }
   return t.overviewHunt.hunt.subtitle(visibleTasks.value.length, running.value)
 })
-
-const queueOptions = computed(() => [
-  { value: 'hunt', label: isEn.value ? 'Hunt Tasks' : '定时抢机任务' },
-  { value: 'resize', label: isEn.value ? 'Resize Queue' : '定时升配队列' }
-])
 
 const tasks = ref<HuntTaskDTO[]>([])
 const limits = ref<HuntLimitsDTO | null>(null)
@@ -234,12 +230,6 @@ function openInstance(id: string) {
     <LoadingBar :active="refreshing" />
 
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <SegmentedControl
-        :model-value="activeQueue"
-        :options="queueOptions"
-        :aria-label="isEn ? 'Automation queue type' : '抢机与升配队列切换'"
-        @update:model-value="v => activeQueue = String(v) as 'hunt' | 'resize'"
-      />
       <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
         <span>{{ isEn ? 'Cron Floor: ≥60s' : '调度粒度下限：≥ 60 秒' }}</span>
         <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60 seconds.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。'" />

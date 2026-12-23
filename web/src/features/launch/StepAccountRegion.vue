@@ -13,7 +13,7 @@ defineProps<{ d: LaunchDraft }>()
 </script>
 
 <template>
-  <SectionCard v-if="d.step.value === 0" :title="t.createInst.pickAccount" :note="t.createInst.pickAccountNote">
+  <SectionCard :title="t.createInst.pickAccount" :note="t.createInst.pickAccountNote">
     <EmptyState v-if="d.state.accounts.length === 0" :title="t.createInst.noAccounts" />
     <LockedControlGuard v-for="a in d.state.accounts" :key="a.id" :locked="a.status !== 'ok'"
       :reason="accountStatusText(a)" :visible-reason="false">
@@ -36,7 +36,7 @@ defineProps<{ d: LaunchDraft }>()
     </LockedControlGuard>
   </SectionCard>
 
-  <div v-else class="step-stack">
+  <div class="step-stack">
     <SectionCard :title="t.createInst.region" :note="t.createInst.regionNote">
       <button v-for="r in d.account.value.regions" :key="r" class="opt" :class="{ 'is-picked': d.region.value === r }"
               @click="d.form.region = r">

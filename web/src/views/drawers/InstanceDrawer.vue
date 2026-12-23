@@ -5,10 +5,10 @@ import { useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { mask } from '@/lib/mask'
-import AppDrawer from '@/components/AppDrawer.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import DrawerHeader from '@/components/DrawerHeader.vue'
 import DrawerTabs from '@/components/DrawerTabs.vue'
-import DrawerBody from '@/components/DrawerBody.vue'
 import StateBadge from '@/components/StateBadge.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { useInstanceDetail } from '@/features/instance-detail/useInstanceDetail'
@@ -38,6 +38,7 @@ const active = ref(props.tab && TABS.includes(props.tab) ? props.tab : 'overview
 
 const ctx = useInstanceDetail(() => props.id)
 const { inst, account, color, locked, runningJobs, detail, detailError } = ctx
+const rescueJob = computed(() => runningJobs.value.find(j => j.kind === 'instance.auto_rescue'))
 
 function askTerminate() {
   const i = inst.value
@@ -63,7 +64,8 @@ function askTerminate() {
 </script>
 
 <template>
-  <AppDrawer v-if="inst && account" width="wide" @close="closeDrawer()">
+  <ModalDialog v-if="inst && account" size="xl" :title="inst.name" @close="closeDrawer()">
+    <template #header>
     <DrawerHeader :color="color" :code="account.code" :title="inst.name"
                   :sub="`${inst.region} · ${inst.shape} · ocid1…${inst.ocidTail}`"
                   @close="closeDrawer()">
@@ -84,8 +86,8 @@ function askTerminate() {
           :block="false"
           :visible-reason="false"
           :reason="isEn
-            ? 'Instance termination is disabled in General & Safety Policy settings.'
-            : '系统安全策略已关闭「允许终止实例」，请先在常规与安全策略中开启。'"
+            ? 'Instance termination is disabled in General & Policy settings.'
+            : '系统安全策略已关闭「允许终止实例」，请先在常规与策略中开启。'"
           :action-label="isEn ? 'Open Safety Policy' : '前往安全策略'"
           :action="goGeneralSafetySettings"
         >
@@ -94,10 +96,10 @@ function askTerminate() {
         </LockedControlGuard>
       </template>
     </DrawerHeader>
+    </template>
 
-    <DrawerTabs :tabs="TABS" :labels="t.instDrawer.tabs" v-model:active="active" />
+    <template #tabs><DrawerTabs :tabs="TABS" :labels="t.instDrawer.tabs" v-model:active="active" /></template>
 
-    <DrawerBody>
       <p v-if="locked" class="warn" role="status">
         {{ inst.state }} · {{ isEn ? 'Actions require a verified account and a stable, active instance.' : '操作需要账号认证通过，且实例未终止、状态稳定、无执行中任务。' }}
       </p>
@@ -117,6 +119,10 @@ function askTerminate() {
       <Transition name="swap" mode="out-in">
         <div :key="active">
           <InstanceOverviewTab v-if="active === 'overview'" :ctx="ctx" @navigate-tab="tab => active = tab" />
+          <CollapsibleSection v-else-if="active === 'storage' && rescueJob" id="active-rescue"
+            :title="isEn ? 'Auto-Rescue' : '9 步自动救砖'" tone="on" :badge="isEn ? 'Running' : '救砖中'">
+            <RouterLink to="/jobs" @click="closeDrawer()">{{ rescueJob.title }} · {{ rescueJob.progress }}%</RouterLink>
+          </CollapsibleSection>
           <template v-else-if="locked && ['network', 'storage', 'console'].includes(active)" />
           <InstanceNetworkTab v-else-if="active === 'network'" :ctx="ctx" />
           <InstanceStorageRescueTab v-else-if="active === 'storage'" :ctx="ctx" />
@@ -125,8 +131,7 @@ function askTerminate() {
           <InstanceHistoryTab v-else :ctx="ctx" />
         </div>
       </Transition>
-    </DrawerBody>
-  </AppDrawer>
+  </ModalDialog>
 </template>
 
 <style scoped>
