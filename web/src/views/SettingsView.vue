@@ -9,7 +9,7 @@
  * - audit: 面板审计日志 + OCI 官方云端审计日志
  */
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { t, fmtDateTime, locale, setLocale, LOCALES, type Locale } from '@/i18n'
 import { useStore } from '@/store'
@@ -17,7 +17,7 @@ import { updateAdminActionDelay } from '@/store/data'
 import { useTheme, type ThemeMode } from '@/composables/useTheme'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { focusSettingTarget, normalizeSettingsSection, type SettingsSectionId } from '@/lib/navigation'
-import { acctColor, copy, formatDisplayVersion } from '@/lib/format'
+import { acctColor, copy, formatDisplayVersion, selectElementText } from '@/lib/format'
 import { auth, insights, http, type AuditEntryDTO } from '@/api'
 import { actionLabel, actorKindLabel, auditDetail, auditTarget } from '@/lib/audit'
 import MaskedText from '@/components/MaskedText.vue'
@@ -84,6 +84,101 @@ watch(() => state.options.adminActionDelaySecs, (v) => {
 
 const delayPresets = [0, 5, 10, 15, 30]
 
+/* ---------- 常规与策略：4 项安全护栏草稿态 + 放宽验密 ---------- */
+
+const policyDraft = reactive({
+  allowTerminate: state.options.allowTerminate,
+  allowBulk: state.options.allowBulk,
+  reauthForDanger: state.options.reauthForDanger,
+  confirmForceRestart: state.options.confirmForceRestart
+})
+const savingPolicy = ref(false)
+
+watch(
+  () => [
+    state.options.allowTerminate,
+    state.options.allowBulk,
+    state.options.reauthForDanger,
+    state.options.confirmForceRestart
+  ] as const,
+  ([allowTerminate, allowBulk, reauthForDanger, confirmForceRestart]) => {
+    policyDraft.allowTerminate = allowTerminate
+    policyDraft.allowBulk = allowBulk
+    policyDraft.reauthForDanger = reauthForDanger
+    policyDraft.confirmForceRestart = confirmForceRestart
+  }
+)
+
+const policyDirty = computed(() =>
+  policyDraft.allowTerminate !== state.options.allowTerminate ||
+  policyDraft.allowBulk !== state.options.allowBulk ||
+  policyDraft.reauthForDanger !== state.options.reauthForDanger ||
+  policyDraft.confirmForceRestart !== state.options.confirmForceRestart
+)
+
+const policyLoosens = computed(() =>
+  (!state.options.allowTerminate && policyDraft.allowTerminate) ||
+  (!state.options.allowBulk && policyDraft.allowBulk) ||
+  (state.options.reauthForDanger && !policyDraft.reauthForDanger) ||
+  (state.options.confirmForceRestart && !policyDraft.confirmForceRestart)
+)
+
+function resetPolicyDraft() {
+  policyDraft.allowTerminate = state.options.allowTerminate
+  policyDraft.allowBulk = state.options.allowBulk
+  policyDraft.reauthForDanger = state.options.reauthForDanger
+  policyDraft.confirmForceRestart = state.options.confirmForceRestart
+}
+
+async function savePolicyDraft() {
+  if (!policyDirty.value || savingPolicy.value) return
+  const patch: Record<string, unknown> = {}
+  if (policyDraft.allowTerminate !== state.options.allowTerminate) patch.allowTerminate = policyDraft.allowTerminate
+  if (policyDraft.allowBulk !== state.options.allowBulk) patch.allowBulkActions = policyDraft.allowBulk
+  if (policyDraft.reauthForDanger !== state.options.reauthForDanger) patch.requireTotpForDanger = policyDraft.reauthForDanger
+  if (policyDraft.confirmForceRestart !== state.options.confirmForceRestart) patch.confirmForceRestart = policyDraft.confirmForceRestart
+
+  if (policyLoosens.value) {
+    const hasActiveDangerTotp = totpEnabled.value && state.options.reauthForDanger
+    if (hasActiveDangerTotp) {
+      ask({
+        level: 2,
+        undoable: false,
+        title: isEn.value ? 'Confirm Relaxing Safety Guardrails' : '确认放宽安全护栏',
+        body: isEn.value
+          ? 'This change weakens panel safety protections and requires TOTP danger re-verification.'
+          : '本次修改包含放宽安全护栏操作，保存时将触发两步验证（TOTP）危险复核。',
+        okLabel: isEn.value ? 'Verify & Save' : '验证并保存',
+        onConfirm: async () => {
+          savingPolicy.value = true
+          try {
+            await updateOptions(patch)
+          } finally {
+            savingPolicy.value = false
+          }
+        }
+      })
+      return
+    }
+    const verified = await requestSecondaryPassword({
+      title: isEn.value ? 'Verify Admin Password to Relax Guardrails (Tier 2)' : '放宽安全护栏（Tier 2 二次验密）',
+      description: isEn.value
+        ? 'Relaxing safety policy guardrails without active TOTP danger re-auth requires administrator password verification.'
+        : '当前未启用两步验证危险复核，放宽任何安全护栏开关前须先验证当前管理员登录密码。',
+      force: true
+    })
+    if (!verified.verified) return
+    if (verified.password) patch.admin_password = verified.password
+  }
+
+  savingPolicy.value = true
+  try {
+    await updateOptions(patch)
+  } finally {
+    savingPolicy.value = false
+  }
+}
+
 async function saveDelaySecs(nextVal?: number) {
   const target = nextVal !== undefined ? nextVal : Number(delayDraft.value)
   if (!Number.isFinite(target) || target < 0 || target > 60) {
@@ -142,16 +237,33 @@ const retentionGroups = computed(() => [{
 
 function confirmRetention(days: number) {
   if (days === state.options.auditRetentionDays) return
+  const apply = async () => {
+    const hasActiveDangerTotp = totpEnabled.value && state.options.reauthForDanger
+    if (!hasActiveDangerTotp) {
+      const verified = await requestSecondaryPassword({
+        title: isEn.value ? 'Verify Admin Password (Tier 2)' : '修改审计保留期（Tier 2 二次验密）',
+        description: isEn.value
+          ? 'Changing audit log retention requires Tier 2 administrator password verification.'
+          : '修改审计日志保留周期属于安全策略变更，请先验证管理员密码。',
+        force: true
+      })
+      if (!verified.verified) return
+      await updateOptions({ auditRetentionDays: days, ...(verified.password ? { admin_password: verified.password } : {}) })
+      return
+    }
+    await updateOptions({ auditRetentionDays: days })
+  }
   if (days === 0) {
-    void updateOptions({ auditRetentionDays: 0 })
+    void apply()
     return
   }
   ask({
     level: 2,
+    undoable: false,
     title: t.settingsPage.retentionTitle(days),
     body: t.settingsPage.retentionBody(days),
     okLabel: t.settingsPage.setDays(days),
-    onConfirm: async () => { await updateOptions({ auditRetentionDays: days }) }
+    onConfirm: apply
   })
 }
 
@@ -223,10 +335,24 @@ async function loadMe() {
 const totpBusy = ref(false)
 const totpSecret = ref('')
 const totpUri = ref('')
+const totpSecretEl = ref<HTMLElement | null>(null)
 const enrollCode = ref('')
 const disablePassword = ref('')
 const disableCode = ref('')
 const showDisable = ref(false)
+
+async function copyTotpSecret() {
+  const ok = await copy(totpSecret.value)
+  if (ok) {
+    toast({ tone: 'success', title: t.common.copied })
+  } else {
+    selectElementText(totpSecretEl.value)
+    toast({
+      tone: 'warning',
+      title: isEn.value ? 'Copy failed — text selected for manual copy' : '复制失败，已自动选中密钥请手动复制'
+    })
+  }
+}
 
 const secretChunks = computed(() =>
   totpSecret.value.replace(/\s+/g, '').match(/.{1,4}/g) ?? []
@@ -562,16 +688,16 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             </div>
 
             <SwitchRow
-              :model-value="state.options.allowTerminate"
+              :model-value="policyDraft.allowTerminate"
               :title="t.settingsPage.allowTerminate"
               :sub="t.settingsPage.allowTerminateSub"
-              @update:model-value="v => updateOptions({ allowTerminate: v })"
+              @update:model-value="v => { policyDraft.allowTerminate = v }"
             />
             <SwitchRow
-              :model-value="state.options.allowBulk"
+              :model-value="policyDraft.allowBulk"
               :title="t.settingsPage.allowBulk"
               :sub="t.settingsPage.allowBulkSub"
-              @update:model-value="v => updateOptions({ allowBulkActions: v })"
+              @update:model-value="v => { policyDraft.allowBulk = v }"
             />
             <div class="swrow-guard" :class="{ 'is-locked': reauthToggleLocked }">
               <LockedControlGuard
@@ -583,19 +709,62 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 :action="goBindTotp"
               >
                 <SwitchRow
-                  :model-value="state.options.reauthForDanger"
+                  :model-value="policyDraft.reauthForDanger"
                   :title="t.settingsPage.reauth"
                   :sub="t.settingsPage.reauthSub"
-                  @update:model-value="v => updateOptions({ requireTotpForDanger: v })"
+                  @update:model-value="v => { policyDraft.reauthForDanger = v }"
                 />
               </LockedControlGuard>
             </div>
             <SwitchRow
-              :model-value="state.options.confirmForceRestart"
+              :model-value="policyDraft.confirmForceRestart"
               :title="t.settingsPage.confirmForce"
               :sub="t.settingsPage.confirmForceSub"
-              @update:model-value="v => updateOptions({ confirmForceRestart: v })"
+              @update:model-value="v => { policyDraft.confirmForceRestart = v }"
             />
+
+            <div
+              v-if="policyDirty"
+              data-policy-save-bar
+              class="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs"
+              :class="policyLoosens ? 'bg-amber-500/10 text-amber-950 dark:text-amber-200' : 'bg-muted/40 text-foreground'"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <Icon
+                  :icon="policyLoosens ? 'tabler:shield-exclamation' : 'tabler:shield-check'"
+                  width="16"
+                  height="16"
+                  class="shrink-0"
+                />
+                <span>
+                  {{ policyLoosens
+                    ? (isEn
+                      ? 'Pending changes relax safety guardrails — saving requires administrator verification.'
+                      : '待保存变更包含放宽安全护栏操作，点击保存后将触发管理员二次验证。')
+                    : (isEn
+                      ? 'Safety policy changes pending — save to apply.'
+                      : '有待保存的安全策略更改，点击右侧按钮确认生效。') }}
+                </span>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <button type="button" class="btn btn--sm" :disabled="savingPolicy" @click="resetPolicyDraft">
+                  {{ isEn ? 'Discard' : '还原' }}
+                </button>
+                <button
+                  type="button"
+                  data-policy-save-btn
+                  class="btn btn--sm"
+                  :class="policyLoosens ? 'btn--warning' : 'btn--primary'"
+                  :disabled="savingPolicy"
+                  @click="savePolicyDraft"
+                >
+                  <span v-if="savingPolicy" class="btn-spin" aria-hidden="true" />
+                  {{ policyLoosens
+                    ? (isEn ? 'Verify & Save Policy' : '验证并保存策略')
+                    : (isEn ? 'Save Policy' : '保存安全策略') }}
+                </button>
+              </div>
+            </div>
           </SectionCard>
 
           <SectionCard :title="t.settingsPage.themeDensity">
@@ -791,10 +960,10 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                   <p class="m-0 text-xs text-muted-foreground">{{ t.settingsPage.enrollHint }}</p>
                   <QrCode v-if="totpUri" :value="totpUri" :label="t.settingsPage.enrollQr" />
                   <div class="secret">
-                    <code class="secret__value mono">
+                    <code ref="totpSecretEl" class="secret__value mono">
                       <span v-for="(chunk, idx) in secretChunks" :key="idx" class="whitespace-nowrap">{{ chunk }}</span>
                     </code>
-                    <button type="button" class="btn btn--sm" @click="copy(totpSecret)">{{ t.common.copy }}</button>
+                    <button type="button" class="btn btn--sm" @click="copyTotpSecret">{{ t.common.copy }}</button>
                   </div>
                   <a class="text-xs text-primary" :href="totpUri">{{ t.settingsPage.openInApp }}</a>
                   <div class="field">
@@ -1016,7 +1185,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             </template>
           </SectionCard>
 
-          <div data-setting-id="section-jobs"><JobsView /></div>
+          <div data-setting-id="section-jobs"><JobsView embedded /></div>
           <CollapsibleSection id="cloud-audit" v-model:open="cloudOpen" :title="isEn ? 'OCI Cloud Audit' : 'OCI 官方云端审计日志'">
             <CloudAuditPanel v-if="cloudOpen" />
           </CollapsibleSection>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** §4.2 总览：KPI count-up · 需要注意的 · 分布矩阵 · 配额 · 最近操作 */
-import { t, fmtDateTime } from '@/i18n'
+import { Icon } from '@iconify/vue'
+import { locale, t, fmtDateTime } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
@@ -15,6 +16,35 @@ import LoadingBar from '@/components/LoadingBar.vue'
 
 const router = useRouter()
 const { state, accountById, openDrawer, allRegions, visibleInstances } = useStore()
+const isEn = computed(() => locale.value === 'en')
+const isZeroAccounts = computed(() => !booting.value && state.accounts.length === 0)
+
+const onboardingSteps = computed(() => [
+  {
+    step: '1',
+    icon: 'tabler:key',
+    title: isEn.value ? 'Connect an OCI Account' : '接入 OCI 账号',
+    desc: isEn.value
+      ? 'Paste ~/.oci/config (multi-profile supported) & PEM private key with automated permission check.'
+      : '整段粘贴 ~/.oci/config（支持多配置段切换）与 API 私钥，自动识别区域并体检权限。'
+  },
+  {
+    step: '2',
+    icon: 'tabler:refresh',
+    title: isEn.value ? 'Auto-Sync Instances & Quotas' : '自动同步实例与配额',
+    desc: isEn.value
+      ? 'Aggregates cross-account instances, Always Free ARM/block quotas, and 10 TB monthly egress.'
+      : '自动拉取跨账号实例状态、永久免费 ARM/块存储配额及 10 TB 出站流量趋势。'
+  },
+  {
+    step: '3',
+    icon: 'tabler:radar-2',
+    title: isEn.value ? 'Configure Hunt, Alerts & MCP' : '配置抢机、通知与 MCP',
+    desc: isEn.value
+      ? 'Enable capacity hunting, IP rotation/DDNS, Telegram Bot alerts, or Claude / Cursor MCP.'
+      : '按需开启容量守候抢机、自动换 IP / DDNS、Telegram 告警或 Claude / Cursor MCP 接入。'
+  }
+])
 
 /**
  * 总览必须跟着顶栏的账号 / 区域筛选器走。
@@ -230,9 +260,13 @@ const timeline = computed(() =>
     <header class="page-head">
       <div>
         <h1 class="page-title">{{ t.overviewHunt.ov.title }}</h1>
-        <p class="page-sub">{{ t.overviewHunt.ov.subtitle(shownAccounts.length, shownRegions.length) }}</p>
+        <p class="page-sub">
+          {{ isZeroAccounts
+            ? (isEn ? 'Connect your first Oracle Cloud account to start managing instances and quotas.' : '接入首个 Oracle Cloud 账号后即可开启多账号实例、配额与自动化运维。')
+            : t.overviewHunt.ov.subtitle(shownAccounts.length, shownRegions.length) }}
+        </p>
       </div>
-      <span class="dim-3 mono t-xs">{{ lastSyncAbsolute }}</span>
+      <span v-if="!isZeroAccounts" class="dim-3 mono t-xs">{{ lastSyncAbsolute }}</span>
     </header>
     <LoadingBar :active="state.loading && !booting" />
 
@@ -261,6 +295,55 @@ const timeline = computed(() =>
         </div>
       </div>
     </template>
+
+    <!-- 0 账号首次上手欢迎卡：单一实心 Primary CTA + 3 步引导清单（320×568 与 844×390 首屏免滚动可见主按钮） -->
+    <section
+      v-else-if="isZeroAccounts"
+      data-zero-account-onboarding
+      class="card onboard reveal"
+      style="--i: 0"
+    >
+      <div class="onboard__hero">
+        <div class="onboard__intro">
+          <span class="onboard__eyebrow">
+            <Icon icon="tabler:sparkles" width="14" height="14" />
+            <span>{{ isEn ? 'Quick Start · 3 Steps' : '首次上手引导 · 3 步开启' }}</span>
+          </span>
+          <h2 class="onboard__title">
+            {{ isEn ? 'Connect your first Oracle Cloud account' : '接入你的首个 Oracle Cloud 账号' }}
+          </h2>
+          <p class="onboard__desc">
+            {{ isEn
+              ? 'No accounts connected yet. Paste your OCI config & API key to unlock instance management, quota tracking, capacity hunting, and MCP.'
+              : '尚未接入 OCI 账号。只需粘贴配置片段与 API 私钥，即可统一管理多账号实例、免费配额、抢机与通知。' }}
+          </p>
+        </div>
+        <div class="onboard__cta">
+          <button
+            type="button"
+            data-onboarding-primary-cta
+            class="btn btn--primary onboard__btn"
+            @click="openDrawer({ kind: 'add-account' })"
+          >
+            <Icon icon="tabler:plus" width="16" height="16" />
+            <span>{{ isEn ? 'Connect First OCI Account' : '接入首个 OCI 账号' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <ol class="onboard__steps">
+        <li v-for="item in onboardingSteps" :key="item.step" class="onboard__step">
+          <span class="onboard__step-num mono">{{ item.step }}</span>
+          <div class="min-w-0 flex-1">
+            <div class="onboard__step-title">
+              <Icon :icon="item.icon" width="15" height="15" class="shrink-0 text-primary" />
+              <span>{{ item.title }}</span>
+            </div>
+            <p class="onboard__step-desc">{{ item.desc }}</p>
+          </div>
+        </li>
+      </ol>
+    </section>
 
     <template v-else>
     <div class="kpis">
@@ -398,6 +481,108 @@ const timeline = computed(() =>
 </template>
 
 <style scoped>
+.onboard {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.onboard__hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+.onboard__intro {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.onboard__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.onboard__title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.onboard__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted-foreground);
+  max-width: 62ch;
+}
+.onboard__cta {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+.onboard__btn {
+  min-height: 40px;
+  padding-inline: 18px;
+  font-weight: 600;
+}
+.onboard__steps {
+  margin: 0;
+  padding: 16px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.onboard__step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+}
+.onboard__step-num {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+  font-size: 12px;
+  font-weight: 700;
+}
+.onboard__step-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.onboard__step-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .kpi__label { margin: 0; font-size: 12px; color: var(--text-secondary); }
 .kpi__value { margin: 4px 0 0; font-size: 40px; line-height: 48px; font-weight: 600; }
@@ -484,6 +669,13 @@ const timeline = computed(() =>
 }
 
 @media (max-width: 767px) {
+  .onboard { padding: 14px 16px; gap: 14px; }
+  .onboard__hero { gap: 12px; }
+  .onboard__title { font-size: 16px; line-height: 22px; }
+  .onboard__desc { font-size: 12px; line-height: 18px; }
+  .onboard__cta { width: 100%; }
+  .onboard__btn { width: 100%; min-height: 44px; justify-content: center; }
+  .onboard__steps { grid-template-columns: 1fr; padding-top: 12px; gap: 8px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .kpi__value { font-size: 28px; line-height: 34px; }
   .kpi__sub { font-size: 11px; }
@@ -503,5 +695,10 @@ const timeline = computed(() =>
   .tl__row { height: auto; min-height: 44px; padding: 10px 14px; flex-wrap: wrap; gap: 4px 10px; }
   .tl__text { flex-basis: 100%; white-space: normal; overflow: visible; text-overflow: clip; line-height: 18px; }
   .tl__at { width: auto; margin-left: auto; }
+}
+@media (max-height: 480px) {
+  .onboard { padding: 12px 16px; gap: 10px; }
+  .onboard__hero { gap: 10px 16px; }
+  .onboard__steps { padding-top: 10px; gap: 8px; }
 }
 </style>

@@ -18,8 +18,7 @@ const tone = computed(() => {
 
 async function onCopy() {
   if (!state.toast?.command) return
-  await copy(state.toast.command)
-  copied.value = true
+  copied.value = await copy(state.toast.command)
 }
 </script>
 

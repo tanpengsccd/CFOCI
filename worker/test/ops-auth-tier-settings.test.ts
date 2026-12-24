@@ -288,6 +288,89 @@ describe('Ops Auth, CSRF, TOTP, Tier 0/1/2, Settings, Audit & Overview', () => {
     expect(await csvResp.text()).toContain('user_update');
   });
 
+  it('requires Tier 2 admin password when loosening confirmForceRestart or guardrails without TOTP (M-P1-01)', async () => {
+    // Fresh login so session is not Tier 2 password-elevated yet
+    const loginResp = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'AdminPassword123!' }),
+      },
+      env,
+    );
+    const cookie = extractCookie(loginResp);
+    const headers = { Cookie: cookie, 'X-OCI-Tools': '1', 'Content-Type': 'application/json' };
+
+    // Tightening allowTerminate=false does NOT require Tier 2 password
+    const tighten = await app.request(
+      '/api/settings',
+      { method: 'PATCH', headers, body: JSON.stringify({ allowTerminate: false }) },
+      env,
+    );
+    expect(tighten.status).toBe(200);
+
+    // Loosening confirmForceRestart=false without TOTP bound MUST fail with 403 admin_password_required
+    const loosenConfirmFail = await app.request(
+      '/api/settings',
+      { method: 'PATCH', headers, body: JSON.stringify({ confirmForceRestart: false }) },
+      env,
+    );
+    expect(loosenConfirmFail.status).toBe(403);
+    expect(((await loosenConfirmFail.json()) as { code: string }).code).toBe('admin_password_required');
+
+    // Loosening allowTerminate=true without TOTP bound MUST fail with 403 admin_password_required
+    const loosenTermFail = await app.request(
+      '/api/settings',
+      { method: 'PATCH', headers, body: JSON.stringify({ allowTerminate: true }) },
+      env,
+    );
+    expect(loosenTermFail.status).toBe(403);
+    expect(((await loosenTermFail.json()) as { code: string }).code).toBe('admin_password_required');
+
+    // Providing wrong inline admin_password fails 403 invalid_admin_password
+    const wrongPwd = await app.request(
+      '/api/settings',
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ confirmForceRestart: false, admin_password: 'WrongPassword!' }),
+      },
+      env,
+    );
+    expect(wrongPwd.status).toBe(403);
+    expect(((await wrongPwd.json()) as { code: string }).code).toBe('invalid_admin_password');
+
+    // Providing valid inline admin_password succeeds and updates confirmForceRestart & allowTerminate
+    const okLoosen = await app.request(
+      '/api/settings',
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          confirmForceRestart: false,
+          allowTerminate: true,
+          admin_password: 'AdminPassword123!',
+        }),
+      },
+      env,
+    );
+    expect(okLoosen.status).toBe(200);
+    const okBody = (await okLoosen.json()) as {
+      settings: { confirmForceRestart: boolean; allowTerminate: boolean };
+    };
+    expect(okBody.settings.confirmForceRestart).toBe(false);
+    expect(okBody.settings.allowTerminate).toBe(true);
+
+    // Restore confirmForceRestart=true (tightening)
+    const restore = await app.request(
+      '/api/settings',
+      { method: 'PATCH', headers, body: JSON.stringify({ confirmForceRestart: true }) },
+      env,
+    );
+    expect(restore.status).toBe(200);
+  });
+
   it('enforces TOTP enrollment, anti-replay, and danger elevation', async () => {
     const loginResp = await app.request(
       '/api/auth/login',
@@ -348,5 +431,38 @@ describe('Ops Auth, CSRF, TOTP, Tier 0/1/2, Settings, Audit & Overview', () => {
     );
     expect(elevResp.status).toBe(200);
     expect(((await elevResp.json()) as { ok: boolean }).ok).toBe(true);
+
+    // Enable requireTotpForDanger and verify loosening confirmForceRestart enforces TOTP when not elevated
+    const headers = { Cookie: cookie, 'X-OCI-Tools': '1', 'Content-Type': 'application/json' };
+    const enableDangerTotp = await app.request(
+      '/api/settings',
+      { method: 'PATCH', headers, body: JSON.stringify({ requireTotpForDanger: true }) },
+      env,
+    );
+    expect(enableDangerTotp.status).toBe(200);
+
+    // Clear the 5-min danger elevation row & replay counter so ensureDangerTotp verifies a valid ±30s TOTP code
+    await db.prepare(`DELETE FROM settings WHERE key LIKE 'security.danger_elev:%'`).run();
+    await db.prepare(`UPDATE users SET totp_last_counter = 0 WHERE username = 'admin'`).run();
+
+    const loosenWithoutTotp = await app.request(
+      '/api/settings',
+      { method: 'PATCH', headers, body: JSON.stringify({ confirmForceRestart: false }) },
+      env,
+    );
+    expect(loosenWithoutTotp.status).toBe(403);
+    expect(((await loosenWithoutTotp.json()) as { code: string }).code).toBe('danger_totp_required');
+
+    const freshTotp = await generateTotpCode(secret);
+    const loosenWithTotp = await app.request(
+      '/api/settings',
+      {
+        method: 'PATCH',
+        headers: { ...headers, 'X-OCI-TOTP-Code': freshTotp },
+        body: JSON.stringify({ confirmForceRestart: false }),
+      },
+      env,
+    );
+    expect(loosenWithTotp.status).toBe(200);
   });
 });

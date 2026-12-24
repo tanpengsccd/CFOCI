@@ -1,4 +1,5 @@
 import './confirmation.test'
+import './p1a.test'
 import { suggestAccountCode, suggestAlias } from '@/lib/accountInput'
 import { readFileSync, readdirSync } from 'node:fs'
 import { FakeElement, FakeKeyboardEvent } from './setup-env'

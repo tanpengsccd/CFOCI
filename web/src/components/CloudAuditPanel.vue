@@ -10,7 +10,7 @@
  * 安全红线：所有来自 OCI 的文本与 JSON 均采用纯文本插值渲染，绝不使用 v-html。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { t, fmtDateTime } from '@/i18n'
+import { locale, t, fmtDateTime } from '@/i18n'
 import { useStore } from '@/store'
 import {
   accounts as accountsApi,
@@ -528,8 +528,11 @@ function detailJson(ev: CloudAuditEventDTO): string {
 
 async function copyCode(val: string) {
   if (!val) return
-  await copy(val)
-  toast({ tone: 'accent', title: t.common.copied })
+  const ok = await copy(val)
+  toast(ok
+    ? { tone: 'accent', title: t.common.copied }
+    : { tone: 'warning', title: locale.value === 'en' ? 'Copy failed — please copy manually' : '复制失败，请手动复制' }
+  )
 }
 
 /* ---------- 监听账号列表变化（首次刷新场景） ---------- */

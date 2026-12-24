@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.1 实例列表：跨账号聚合表格 · 筛选 · 分组 · 密度 · 批量条 */
-import { t, intlLocale } from '@/i18n'
-import { useRoute } from 'vue-router'
+import { locale, t, intlLocale } from '@/i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { defineAsyncComponent, computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useStore, type StateFilter } from '@/store'
 import { acctColor, copy } from '@/lib/format'
+import { pageSegments } from '@/lib/navigation'
 import { maskIP } from '@/lib/mask'
 import { baselineText, instanceUptime } from '@/lib/adapt'
 import { MAX_CONCURRENT_PULSES, isTransitional } from '@/lib/lifecycle'
@@ -18,6 +19,7 @@ import InstanceRowActions from '@/components/InstanceRowActions.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import ColumnPicker from '@/components/ColumnPicker.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import { useColumns, isMobile, type ColumnDef } from '@/lib/columns'
 
 const store = useStore()
@@ -137,9 +139,18 @@ function ipTitle(i: Instance): string {
 }
 
 /** 复制公网 IP。整行是可点的，按钮必须 @click.stop 才不会顺手打开抽屉。 */
-function copyIp(ip: string) {
+async function copyIp(ip: string) {
   const shown = state.privacyMode ? maskIP(ip) : ip
-  void copy(ip).then(() => toast({ tone: 'accent', title: t.instancesPage.ipCopied, body: shown }))
+  const ok = await copy(ip)
+  if (ok) {
+    toast({ tone: 'accent', title: t.instancesPage.ipCopied, body: shown })
+  } else {
+    toast({
+      tone: 'warning',
+      title: locale.value === 'en' ? 'Copy failed — please copy manually' : '复制失败，请手动复制',
+      body: shown
+    })
+  }
 }
 
 const batchMode = ref(false)
@@ -379,12 +390,38 @@ const subtitle = computed(() => {
 const bootTone = (i: Instance) =>
   i.bootGb / i.bootLimitGb >= 0.9 ? 'var(--warning)' : 'var(--text-primary)'
 const route = useRoute()
+const router = useRouter()
 const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
+const activeInstanceTab = computed(() =>
+  route.query.tab === 'console' || route.query.instanceId ? 'console' : 'list'
+)
+const instanceSegmentOptions = computed(() =>
+  (pageSegments['/instances'] || []).map(([value, zh, en]) => ({
+    value,
+    label: locale.value === 'en' ? en : zh
+  }))
+)
+const hasUsableAccount = computed(() => state.accounts.some(a => a.status === 'ok'))
+function selectInstanceTab(val: unknown) {
+  const next = String(val)
+  void router.push({ path: '/instances', query: next === 'console' ? { tab: 'console' } : {} })
+}
 </script>
 
 <template>
-  <TerminalView v-if="route.query.tab === 'console' || route.query.instanceId" />
-  <div v-else class="page">
+  <div class="min-w-0">
+    <div class="page !pb-0">
+      <SegmentedControl
+        class="inst-segments"
+        wrap
+        :model-value="activeInstanceTab"
+        :options="instanceSegmentOptions"
+        :aria-label="locale === 'en' ? 'Instances workspace' : '实例工作区切换'"
+        @update:model-value="selectInstanceTab"
+      />
+    </div>
+    <TerminalView v-if="activeInstanceTab === 'console'" />
+    <div v-else class="page">
     <header class="page-head">
       <div>
         <h1 class="page-title">{{ t.instancesPage.title }}</h1>
@@ -577,7 +614,7 @@ const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
       </template>
 
       <template v-if="!showSkeleton && !filteredInstances.length">
-        <EmptyState v-if="state.accounts.length === 0" icon="⬡"
+        <EmptyState v-if="!hasUsableAccount" icon="⬡"
                     :title="t.instancesPage.emptyNoAccounts" :sub="t.instancesPage.emptyNoAccountsSub"
                     :action-label="t.instancesPage.addAccount" @action="openDrawer({ kind: 'add-account' })" />
         <EmptyState v-else-if="state.instances.length === 0" icon="▣"
@@ -699,7 +736,7 @@ const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
       </template>
 
       <div v-if="!showSkeleton && !filteredInstances.length" class="card">
-        <EmptyState v-if="state.accounts.length === 0" icon="⬡"
+        <EmptyState v-if="!hasUsableAccount" icon="⬡"
                     :title="t.instancesPage.emptyNoAccounts" :sub="t.instancesPage.emptyNoAccountsSub"
                     :action-label="t.instancesPage.addAccount" @action="openDrawer({ kind: 'add-account' })" />
         <EmptyState v-else-if="state.instances.length === 0" icon="▣"
@@ -723,6 +760,7 @@ const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
         <button class="bulk__close" :aria-label="t.instancesPage.exitBatchMode" @click="exitBatchMode()">✕</button>
       </div>
     </Transition>
+    </div>
   </div>
 </template>
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.4 创建实例向导（520）：账号 → 区域·AD → 规格 → 镜像 → 网络 → 初始化 */
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import { useLaunchDraft } from '@/features/launch/useLaunchDraft'
@@ -12,13 +13,24 @@ import StepInitConfirm from '@/features/launch/StepInitConfirm.vue'
 
 const d = useLaunchDraft()
 const { STEPS, step, submitting, mode, optionError, maxPerOcpu, canNext, closeDrawer, next } = d
+const isEn = computed(() => locale.value === 'en')
+const dialogTitle = computed(() =>
+  mode.value === 'hunt'
+    ? (isEn.value ? 'New Hunt Task' : '新建抢机任务')
+    : t.createInst.title
+)
+const submitLabel = computed(() =>
+  mode.value === 'hunt'
+    ? (isEn.value ? 'Create Hunt Task' : '创建抢机任务')
+    : t.createInst.title
+)
 </script>
 
 <template>
-  <ModalDialog size="lg" :title="t.createInst.title" @close="closeDrawer()">
+  <ModalDialog size="lg" :title="dialogTitle" @close="closeDrawer()">
     <template #header><header class="head">
       <div class="head__row">
-        <h2 class="head__title">{{ t.createInst.title }}</h2>
+        <h2 class="head__title">{{ dialogTitle }}</h2>
         <button class="head__close" :aria-label="t.common.close" @click="closeDrawer()">✕</button>
       </div>
       <ol class="steps">
@@ -50,7 +62,7 @@ const { STEPS, step, submitting, mode, optionError, maxPerOcpu, canNext, closeDr
       <AccountGuard>
         <button class="btn btn--primary" :disabled="!canNext || submitting" @click="next()">
         {{ submitting ? t.common.submitting
-          : step === STEPS.length - 1 ? (mode === 'hunt' ? t.createInst.huntTitle : t.createInst.title)
+          : step === STEPS.length - 1 ? submitLabel
           : t.common.next }}
       </button>
         </AccountGuard>

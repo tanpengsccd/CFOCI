@@ -298,18 +298,35 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await ensureSignedIn(page)
 
-    // 5a. 验证 Cloud Shell 与控制台救砖页（0 账号时展示清晰空态引导 + 控制台操作区真实 LockedControlGuard）
+    // 5a. 验证 /#/terminal 重定向保留 tab=console，且 Cloud Shell 救砖页在 0 账号下锁定操作区
     await page.goto('/#/terminal', { waitUntil: 'domcontentloaded' })
-    await expect(page).toHaveURL(/#\/instances$/)
+    await expect(page).toHaveURL(/#\/instances\?tab=console/)
     await expect(page.locator('.side__item:not(.side__collapse-btn):visible')).toHaveCount(7)
-    await page.goto('/#/instances?tab=console')
     await expect(page.locator('h1.page-title')).toContainText(/Cloud Shell/, { timeout: 10_000 })
     const lockedConsole = page.locator('.page [data-locked="true"] fieldset[disabled][inert]').first()
     await expect(lockedConsole).toBeVisible()
 
-    // 5b. 验证 Hunt / CreateInstanceDrawer 安全模板复用顶部提示条、60s Cron 下限与一键「恢复默认空白」
+    // 5b. 验证 0 账号状态下 Hunt 页「新建任务」受 LockedControlGuard 守卫，接入账号后可进入安全模板复用与一键重置
     await page.goto('/#/hunt', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('header.page-head').locator('..')).toContainText(/60/)
+    await expect(page.locator('[data-hunt-new-guard][data-locked="true"] fieldset[disabled][inert]')).toBeVisible()
+
+    await page.route('**/api/accounts', r => r.fulfill({
+      json: {
+        accounts: [{
+          id: 'demo-tpl', alias: 'Demo Tokyo', code: 'TYO', colorIndex: 1, enabled: true, status: 'ok',
+          defaultRegion: 'ap-tokyo-1', subscribedRegions: ['ap-tokyo-1'],
+          tenancyOcid: 'ocid1.tenancy.oc1..demo', fingerprint: 'aa:bb', createdAt: new Date().toISOString()
+        }]
+      }
+    }))
+    await page.route('**/api/launch/**', r => r.fulfill({
+      json: {
+        presets: [], shapes: [], availabilityDomains: [{ id: 'ad-1', name: 'AD-1' }],
+        images: [{ id: 'img-1', displayName: 'Ubuntu', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04' }]
+      }
+    }))
+    await page.route('**/api/quota**', r => r.fulfill({ json: { quotas: [] } }))
 
     await page.evaluate(() => {
       localStorage.setItem('cfoci_tpl_v1:create_instance', JSON.stringify({
@@ -326,6 +343,7 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
         }
       }))
     })
+    await page.reload({ waitUntil: 'domcontentloaded' })
 
     // 打开「新建任务」抽屉，验证顶部安全模板提示条与一键重置
     const newHuntBtn = page.locator('header.page-head button.btn--primary').first()
@@ -340,6 +358,9 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     expect(afterReset).toBeNull()
 
     await page.keyboard.press('Escape')
+    await page.unroute('**/api/accounts')
+    await page.unroute('**/api/launch/**')
+    await page.unroute('**/api/quota**')
     guard.assertClean('cloudshell-and-form-template-reuse')
   })
 
@@ -796,4 +817,194 @@ test.describe('P0 延迟确认与顶栏范围', () => {
       guard.assertClean('contrast')
     })
   }
+})
+
+test.describe('Wave P1-A 安全护栏与新手直觉回归', () => {
+  const mockAccounts = [
+    {
+      id: 'p1a-a', alias: 'Osaka Prod', code: 'OSA', colorIndex: 1, enabled: true, status: 'ok',
+      defaultRegion: 'ap-osaka-1', subscribedRegions: ['ap-osaka-1'],
+      tenancyOcid: 'ocid1.tenancy.oc1..osaka', fingerprint: 'aa:bb', createdAt: new Date().toISOString()
+    },
+    {
+      id: 'p1a-b', alias: 'Tokyo Lab', code: 'TYO', colorIndex: 2, enabled: true, status: 'ok',
+      defaultRegion: 'ap-tokyo-1', subscribedRegions: ['ap-tokyo-1'],
+      tenancyOcid: 'ocid1.tenancy.oc1..tokyo', fingerprint: 'cc:dd', createdAt: new Date().toISOString()
+    }
+  ]
+
+  const mockInstance = {
+    id: 'inst-p1a-1', accountId: 'p1a-b', displayName: 'edge-tokyo', region: 'ap-tokyo-1',
+    availabilityDomain: 'xxxx:AP-TOKYO-1-AD-1', lifecycleState: 'RUNNING',
+    shape: 'VM.Standard.A1.Flex', ocpus: 2, memoryGb: 12, bootVolumeGb: 50,
+    publicIp: '192.0.2.88', privateIp: '10.0.0.8', lastError: '', timeCreated: new Date().toISOString()
+  }
+
+  test('P1A-1: 0 账号首屏单 Primary CTA（320×568 与 844×390 免滚动可见）+ 抢机页锁定守卫', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await ensureSignedIn(page)
+    await page.goto('/#/overview')
+
+    const onboarding = page.locator('[data-zero-account-onboarding]')
+    await expect(onboarding).toBeVisible()
+    await expect(page.locator('.page')).not.toContainText('全部正常')
+    const primaryCta = page.locator('[data-onboarding-primary-cta]')
+    await expect(primaryCta).toBeVisible()
+    await expect(page.locator('.page .btn--primary')).toHaveCount(1)
+
+    for (const vp of [{ width: 320, height: 568 }, { width: 844, height: 390 }]) {
+      await page.setViewportSize(vp)
+      const box = (await primaryCta.boundingBox())!
+      expect(box.y + box.height, `CTA above fold at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(vp.height)
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/#/hunt')
+    await expect(page.locator('[data-hunt-new-guard][data-locked="true"] fieldset[disabled][inert]')).toBeVisible()
+    guard.assertClean('p1a-zero-account-and-hunt-guard')
+  })
+
+  test('P1A-2: 抢机入口默认选中「容量守候」，标题与底栏同步为新建/创建抢机任务', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: mockAccounts } }))
+    await page.route('**/api/launch/**', r => r.fulfill({ json: {
+      presets: [], shapes: [], availabilityDomains: [{ id: 'ad-1', name: 'AD-1' }],
+      images: [{ id: 'img-1', displayName: 'Ubuntu', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04' }]
+    } }))
+    await page.route('**/api/network/**', r => r.fulfill({ json: { subnets: [], vcns: [], securityLists: [], templates: [] } }))
+    await page.route('**/api/quota**', r => r.fulfill({ json: { quotas: [] } }))
+    await page.route('**/api/hunt', r => r.fulfill({ json: { tasks: [], limits: { minIntervalSeconds: 60 } } }))
+
+    await ensureSignedIn(page)
+    await page.goto('/#/hunt')
+    await page.locator('header.page-head .btn--primary').click()
+
+    const panel = page.locator('.modal-panel')
+    await expect(panel.locator('.head__title')).toContainText('新建抢机任务')
+    const nextBtn = panel.locator('.foot .btn--primary')
+    for (let s = 0; s < 3; s++) await nextBtn.click()
+    await expect(panel.locator('.mode').last()).toHaveClass(/is-on/)
+    await expect(nextBtn).toContainText('创建抢机任务')
+    await page.keyboard.press('Escape')
+    guard.assertClean('p1a-hunt-default-mode')
+  })
+
+  test('P1A-4: 安全组目标置顶防 0.0.0.0/0 全端口 + API Token 显式账号范围与快速接入入口', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: mockAccounts } }))
+    await page.route('**/api/network/**', r => r.fulfill({
+      json: {
+        securityLists: [{
+          id: 'sl-1', displayName: 'Default SL', etag: 'e1', rulesVersion: 'v1',
+          ingressSecurityRules: [], egressSecurityRules: [{ protocol: 'all', destination: '0.0.0.0/0' }]
+        }],
+        vcns: [], subnets: [], templates: []
+      }
+    }))
+    await ensureSignedIn(page)
+
+    // 安全组「编辑目标」置顶且默认空端口阻断提交，勾选全部端口后展示高危公网横幅
+    await page.goto('/#/network?tab=rules')
+    const anchor = page.locator('[data-security-target-anchor]')
+    await expect(anchor).toBeVisible()
+    const addBtn = page.getByRole('button', { name: '追加规则' })
+    await expect(addBtn).toBeDisabled()
+    await page.getByLabel(/全部端口/).check()
+    await expect(page.locator('[data-wide-open-banner]')).toBeVisible()
+    await expect(addBtn).toBeEnabled()
+
+    // API Token 显式二选一 + 全部账号+full 高危横幅 + 快速接入入口前移
+    await page.goto('/#/api-mcp')
+    await expect(page.locator('[data-quick-connect-guide]')).toBeVisible()
+    await page.locator('header.page-head .btn--primary').click()
+    await expect(page.locator('[data-account-scope="selected"]')).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('radio', { name: /完整运维/ }).click()
+    await page.locator('[data-account-scope="all"]').click()
+    await expect(page.locator('[data-all-accounts-full-risk]')).toBeVisible()
+    await page.keyboard.press('Escape')
+    guard.assertClean('p1a-security-rules-and-token-scope')
+  })
+
+  test('P1A-3: /terminal 重定向 tab=console + 实例顶部分段器 + 多 profile 切换 + ⌘K 新手词 + 单机关机确认', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: mockAccounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: [mockInstance], sync: {} } }))
+    await page.route('**/api/accounts/parse-config', r => r.fulfill({
+      json: {
+        profiles: [
+          {
+            name: 'DEFAULT', userOcid: 'ocid1.user.oc1..aaa', fingerprint: 'aa:bb:cc:dd',
+            tenancyOcid: 'ocid1.tenancy.oc1..aaa', region: 'ap-tokyo-1', keyFile: '',
+            hasPassPhrase: false, complete: true, missing: null, suggestedCode: 'TYO'
+          },
+          {
+            name: 'osaka', userOcid: 'ocid1.user.oc1..bbb', fingerprint: '11:22:33:44',
+            tenancyOcid: 'ocid1.tenancy.oc1..bbb', region: 'ap-osaka-1', keyFile: '',
+            hasPassPhrase: false, complete: true, missing: null, suggestedCode: 'OSA'
+          }
+        ]
+      }
+    }))
+
+    await ensureSignedIn(page)
+
+    // 1. /terminal -> /instances?tab=console & segmented control switch back to 实例列表
+    await page.goto('/#/terminal')
+    await expect(page).toHaveURL(/#\/instances\?tab=console/)
+    await expect(page.getByRole('radio', { name: /Cloud Shell/ })).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('radio', { name: /实例列表/ }).click()
+    await expect(page).toHaveURL(/#\/instances$/)
+
+    // 2. 单机关机与软重启弹 Tier 1 L2 确认框并明示 [CODE] region · instanceName
+    const row = page.locator('.table-row', { hasText: 'edge-tokyo' })
+    await expect(row).toBeVisible()
+    await row.getByRole('button', { name: '关机' }).click()
+    await expect(page.locator('.modal-pop')).toContainText('[TYO] ap-tokyo-1 · edge-tokyo')
+    await expect(page.locator('.modal-pop')).toContainText('关机 edge-tokyo')
+    await page.keyboard.press('Escape')
+
+    await row.getByRole('button', { name: '软重启' }).click()
+    await expect(page.locator('.modal-pop')).toContainText('[TYO] ap-tokyo-1 · edge-tokyo')
+    await expect(page.locator('.modal-pop')).toContainText('软重启 edge-tokyo')
+    await page.keyboard.press('Escape')
+
+    // 3. ⌘K 检索「放行端口 / 面容 / Claude / 10TB」全部精准命中
+    for (const [term, expectText] of [
+      ['放行端口', /安全组规则/],
+      ['面容', /Passkey/],
+      ['Claude', /API \/ MCP/],
+      ['10TB', /流量与账单/]
+    ] as const) {
+      await page.locator('.top__search').click()
+      const dialog = page.locator('[data-command-palette-dialog]')
+      await dialog.locator('input[type="text"]').fill(term)
+      await expect(dialog.locator('[role="option"]').first()).toContainText(expectText)
+      await page.keyboard.press('Escape')
+    }
+
+    // 4. 多 profile ~/.oci/config 粘贴切换回填
+    await page.goto('/#/accounts')
+    await page.getByRole('button', { name: /添加账号/ }).first().click()
+    const modal = page.locator('.modal-panel')
+    await modal.locator('textarea.paste').fill('[DEFAULT]\nregion=ap-tokyo-1\n[osaka]\nregion=ap-osaka-1')
+    await modal.locator('textarea.paste').locator('..').locator('button').first().click()
+    const switcher = modal.locator('[data-profile-switcher]')
+    await expect(switcher).toBeVisible()
+    await switcher.getByRole('button', { name: /\[osaka\]/ }).click()
+    await expect(modal.locator('input[placeholder="ap-tokyo-1"]')).toHaveValue('ap-osaka-1')
+    await expect(modal.locator('input[placeholder="ocid1.tenancy.oc1.."]')).toHaveValue('ocid1.tenancy.oc1..bbb')
+    await page.keyboard.press('Escape')
+
+    // 5. 标题层级：流量与账单页有且仅有 1 个可见 h1；设置维护页内嵌 JobsView 仅有 1 个 h1
+    await page.goto('/#/accounts?tab=traffic')
+    await expect(page.locator('.page h1')).toHaveCount(1)
+    await page.goto('/#/settings?section=maintenance')
+    await expect(page.locator('.page h1')).toHaveCount(1)
+
+    guard.assertClean('p1a-console-confirm-palette-multiprofile')
+  })
 })

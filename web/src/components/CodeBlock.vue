@@ -1,15 +1,28 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import { copy } from '@/lib/format'
+import { locale, t } from '@/i18n'
+import { copy, selectElementText } from '@/lib/format'
 import { useStore } from '@/store'
 
 const props = defineProps<{ code: string; copyable?: boolean }>()
 const { toast } = useStore()
+
+async function onCopy(e: MouseEvent) {
+  if (!props.copyable) return
+  const ok = await copy(props.code)
+  if (ok) {
+    toast({ tone: 'accent', title: t.ui.copied })
+  } else {
+    selectElementText(e.currentTarget as Element | null)
+    toast({
+      tone: 'warning',
+      title: locale.value === 'en' ? 'Copy failed — text selected for manual copy' : '复制失败，已选中文本请手动复制'
+    })
+  }
+}
 </script>
 
 <template>
-  <pre class="code mono" :class="{ 'is-copyable': copyable }"
-       @click="copyable && copy(props.code).then(() => toast({ tone: 'accent', title: t.ui.copied }))">{{ code }}</pre>
+  <pre class="code mono" :class="{ 'is-copyable': copyable }" @click="onCopy">{{ code }}</pre>
 </template>
 
 <style scoped>

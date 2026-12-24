@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { snapshot, targetLabel } from '@/lib/confirmation'
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
+import AccountChip from '@/components/AccountChip.vue'
 import {
   PROTO_NAME,
   PROTOCOL_GROUPS,
@@ -162,13 +163,32 @@ function restoreEgress() {
   void saveRules(frozen, frozen.ingress, egress, t.networkPage.egressRestored)
 }
 
+const isEn = computed(() => locale.value === 'en')
+
 const manual = reactive({
   direction: 'ingress' as RuleDirection,
   protocol: '6',
   cidr: '0.0.0.0/0',
   ports: '',
+  allowAllPorts: false,
   description: ''
 })
+
+const PORT_PRESETS = [
+  { port: '443', label: '443 · HTTPS' },
+  { port: '80', label: '80 · HTTP' },
+  { port: '22', label: '22 · SSH' },
+  { port: '8080', label: '8080' }
+]
+
+function pickPortPreset(port: string) {
+  manual.allowAllPorts = false
+  manual.ports = port
+}
+
+function onToggleAllPorts() {
+  if (manual.allowAllPorts) manual.ports = ''
+}
 
 const DIRECTION_OPTIONS = computed(() => [
   { value: 'ingress', label: t.networkPage.dir.ingress },
@@ -181,14 +201,32 @@ const manualError = computed(() => {
   const bad = cidrError(manual.cidr)
   if (bad) return bad
   if (!manualHasPorts.value) return ''
+  if (manual.allowAllPorts) return ''
+  if (!manual.ports.trim()) {
+    return isEn.value
+      ? 'Enter a destination port/range (e.g. 443, 80, 22), or check "All ports".'
+      : '请填写目标端口或范围（如 443、80、22），或显式勾选「全部端口」。'
+  }
   const ports = parsePorts(manual.ports)
   return typeof ports === 'string' ? ports : ''
 })
 
+const manualParsedRange = computed(() => {
+  if (!manualHasPorts.value || manual.allowAllPorts) return null
+  const parsed = parsePorts(manual.ports)
+  return typeof parsed === 'string' ? null : parsed
+})
+
+const manualWideOpenRisk = computed(() =>
+  isWideOpenIngress(manual.direction, manual.protocol, manual.cidr.trim(), manualParsedRange.value)
+)
+
 const manualPreview = computed(() => {
   const dir = t.networkPage.dir[manual.direction]
   const proto = PROTO_NAME[manual.protocol] ?? manual.protocol
-  const ports = manualHasPorts.value ? (manual.ports.trim() || t.networkPage.allPorts) : t.networkPage.allPorts
+  const ports = manualHasPorts.value
+    ? (manual.allowAllPorts ? t.networkPage.allPorts : (manual.ports.trim() || '?'))
+    : t.networkPage.allPorts
   const side = manual.direction === 'egress' ? t.networkPage.target : t.networkPage.source
   return `${dir} · ${proto} · ${side} ${manual.cidr.trim() || '?'} · ${ports}`
 })
@@ -205,7 +243,7 @@ function addManualRule() {
   }
 
   const cidr = manual.cidr.trim()
-  const parsed = manualHasPorts.value ? parsePorts(manual.ports) : null
+  const parsed = manualHasPorts.value && !manual.allowAllPorts ? parsePorts(manual.ports) : null
   const range = typeof parsed === 'string' ? null : parsed
   const desc = manual.description.trim()
 
@@ -262,6 +300,21 @@ function removeRule(row: RuleRow) {
 
 <template>
   <div>
+    <!-- 顶部锚定上下文条：先选定目标账号 / 区域 / 安全列表，再操作下方模板与自定义规则 -->
+    <section class="card target-anchor mb-4" data-security-target-anchor>
+      <div class="picker">
+        <span class="t-xs font-semibold text-foreground shrink-0">{{ t.networkPage.editTarget }}</span>
+        <SelectMenu :model-value="ws.selectedListKey.value" :groups="listGroups" :min-width="340"
+                    :aria-label="t.networkPage.editTargetLabel" :placeholder="t.networkPage.noEditable"
+                    @update:model-value="ws.selectedListKey.value = $event" />
+        <div v-if="selectedList" class="target-anchor__meta">
+          <AccountChip :account="accountById(selectedList.accountId)" />
+          <span class="mono t-xs dim">{{ selectedList.region }}</span>
+          <span class="t-xs font-medium text-foreground truncate">{{ selectedList.item.displayName }}</span>
+        </div>
+      </div>
+    </section>
+
     <div v-if="selectedList?.item.noEgress" class="warn-bar">
       <span class="t-xs">
         {{ t.networkPage.noEgressWarn }}
@@ -329,12 +382,47 @@ function removeRule(row: RuleRow) {
                 <FieldHelpTip :text="t.networkPage.portFormat" />
               </div>
               <input id="rule-ports" v-model="manual.ports" class="input mono"
-                     :placeholder="t.networkPage.portsPlaceholder" />
+                     :disabled="manual.allowAllPorts"
+                     :placeholder="manual.allowAllPorts ? t.networkPage.allPorts : (isEn ? 'e.g. 443 or 8000-8080' : '必填，如 443 或 8000-8080')" />
+              <div class="port-presets">
+                <button
+                  v-for="preset in PORT_PRESETS"
+                  :key="preset.port"
+                  type="button"
+                  class="pill port-preset"
+                  :class="{ 'is-active': !manual.allowAllPorts && manual.ports.trim() === preset.port }"
+                  @click="pickPortPreset(preset.port)"
+                >
+                  {{ preset.label }}
+                </button>
+                <label class="all-ports-toggle">
+                  <input
+                    v-model="manual.allowAllPorts"
+                    type="checkbox"
+                    @change="onToggleAllPorts"
+                  >
+                  <span>{{ isEn ? 'All ports (1–65535)' : '全部端口（1–65535）' }}</span>
+                </label>
+              </div>
             </div>
             <div class="field manual-desc">
               <label for="rule-desc">{{ t.networkPage.description }}</label>
               <input id="rule-desc" v-model="manual.description" class="input" :placeholder="t.networkPage.descPlaceholder" />
             </div>
+          </div>
+
+          <div
+            v-if="manualWideOpenRisk"
+            role="alert"
+            data-wide-open-banner
+            class="wide-open-banner"
+          >
+            <strong>{{ isEn ? 'High Risk · Wide-Open Public Ingress:' : '高危风险 · 公网全端口暴露：' }}</strong>
+            <span>
+              {{ isEn
+                ? `Allowing ${manual.cidr.trim()} to access all ports exposes every service on this subnet directly to the public internet.`
+                : `来源 ${manual.cidr.trim()} 叠加全部端口会将该子网下所有实例端口完全暴露至公网，请尽量仅放行明确端口（如 443 / 80 / 22）。` }}
+            </span>
           </div>
 
           <div class="manual-foot">
@@ -351,14 +439,7 @@ function removeRule(row: RuleRow) {
     </SectionCard>
 
     <SectionCard :title="t.networkPage.listTitle" class="mt"
-                 :note="selectedList ? `${accountById(selectedList.accountId).code} · ${selectedList.region}` : ''">
-      <div class="picker">
-        <span class="t-xs dim">{{ t.networkPage.editTarget }}</span>
-        <SelectMenu :model-value="ws.selectedListKey.value" :groups="listGroups" :min-width="360"
-                    :aria-label="t.networkPage.editTargetLabel" :placeholder="t.networkPage.noEditable"
-                    @update:model-value="ws.selectedListKey.value = $event" />
-      </div>
-
+                 :note="selectedList ? `${accountById(selectedList.accountId).code} · ${selectedList.region} · ${selectedList.item.displayName}` : ''">
       <SkeletonRows v-if="ws.loading.value && !ws.hasNet.value" :rows="4" />
       <EmptyState v-else-if="!selectedList" :title="t.networkPage.noLists" />
       <template v-else>
@@ -390,8 +471,49 @@ function removeRule(row: RuleRow) {
 
 <style scoped src="./network.css"></style>
 <style scoped>
+.target-anchor .picker {
+  border-bottom: 0;
+  flex-wrap: wrap;
+}
+.target-anchor__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+}
 .picker { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--border-subtle); }
 .picker .input { max-width: 420px; height: 32px; }
+.port-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.port-preset {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.all-ports-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.wide-open-banner {
+  margin: 0 20px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 18px;
+}
 .manual {
   display: grid; gap: 12px; padding: 16px 20px;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

@@ -34,7 +34,11 @@ export function useLaunchDraft() {
   const router = useRouter()
 
   const STEPS = computed(() => t.createInst.steps)
-  const mode = ref<'now' | 'hunt'>('now')
+  const defaultLaunchMode = (): 'now' | 'hunt' =>
+    state.drawer?.kind === 'create-instance' && (state.drawer.defaultMode === 'hunt' || !!state.drawer.hunt)
+      ? 'hunt'
+      : 'now'
+  const mode = ref<'now' | 'hunt'>(defaultLaunchMode())
   const step = ref(0)
   const submitting = ref(false)
 
@@ -167,7 +171,7 @@ export function useLaunchDraft() {
     huntForm.expiresInHours = 168
     huntForm.maxAttempts = 0
     huntForm.precheckCapacity = true
-    mode.value = 'now'
+    mode.value = defaultLaunchMode()
     lastAutoName = ''
     refreshAutoName()
     void Promise.all([loadRegionOptions(), loadQuota()])
@@ -569,6 +573,7 @@ export function useLaunchDraft() {
 
   onMounted(async () => {
     applySavedLaunchTemplate()
+    mode.value = defaultLaunchMode()
     const probe = state.drawer?.kind === 'create-instance' && state.drawer.hunt
     if (probe && usableAccounts.value.some(a => a.id === probe.accountId) &&
         (!state.accountFilter.size || state.accountFilter.has(probe.accountId)) &&

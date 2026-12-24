@@ -1,5 +1,13 @@
 /** 实例行尾的操作按钮与 ⋯ 菜单（InstanceRowActions）。 */
 const zh = {
+  stopTitle: (name: string) => `关机 ${name}`,
+  stopBody: '将向实例发送 ACPI 软关机信号，运行中的服务与活跃 SSH 会话将中断。',
+  softRebootTitle: (name: string) => `软重启 ${name}`,
+  softRebootBody: '将向实例发送操作系统重启指令，重启期间服务与网络连接将短暂中断。',
+  bulkStopTitle: (count: number) => `批量关机 ${count} 台实例`,
+  bulkStopBody: '将对所选全部实例依次执行 ACPI 软关机，相关在线服务与 SSH 会话将中断。',
+  bulkSoftRebootTitle: (count: number) => `批量软重启 ${count} 台实例`,
+  bulkSoftRebootBody: '将对所选全部实例依次执行软重启，重启期间所有受影响实例的服务将短暂中断。',
   forceRebootTitle: (name: string) => `强制重启 ${name}`,
   forceRebootBody: '相当于直接断电重启，未落盘的数据会丢失，文件系统可能需要自检。',
   forceReboot: '强制重启',

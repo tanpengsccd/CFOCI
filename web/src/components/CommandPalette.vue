@@ -11,12 +11,12 @@ import { useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useOverlayStack } from '@/composables/useOverlayStack'
-import { buildCommandCatalog, type CommandCatalogItem } from '@/lib/navigation'
+import { buildCommandCatalog, searchCommandCatalog, type CommandCatalogItem } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
 import MaskedText from '@/components/MaskedText.vue'
 
 const router = useRouter()
-const { state, accountById, openDrawer } = useStore()
+const { state, accountById, openDrawer, toast } = useStore()
 
 const query = ref('')
 const composing = ref(false)
@@ -45,14 +45,7 @@ watch(() => state.paletteOpen, open => {
 const q = computed(() => query.value.trim().toLowerCase())
 watch(q, () => { activeIndex.value = 0 })
 
-const navHits = computed(() => {
-  if (!q.value) return catalog.slice(0, 8)
-  const terms = q.value.split(/\s+/).filter(Boolean)
-  return catalog.filter((item) => {
-    const hay = `${item.titleZh} ${item.titleEn} ${item.pathZh} ${item.pathEn} ${item.keywords}`.toLowerCase()
-    return terms.every(term => hay.includes(term))
-  }).sort((a, b) => Number(b.id.startsWith('segment:')) - Number(a.id.startsWith('segment:'))).slice(0, 8)
-})
+const navHits = computed(() => searchCommandCatalog(q.value, catalog, 8))
 
 const instanceHits = computed(() => {
   const list = state.instances.filter(i =>
@@ -88,8 +81,23 @@ function scrollActiveIntoView() {
 
 async function goNav(item: CommandCatalogItem) {
   state.paletteOpen = false
-  await router.push(item.to)
-
+  if (item.action === 'add-account') {
+    openDrawer({ kind: 'add-account' })
+    return
+  }
+  if (item.action === 'new-hunt') {
+    if (state.accounts.some(a => a.status === 'ok')) {
+      openDrawer({ kind: 'create-instance', defaultMode: 'hunt' })
+    } else {
+      toast({
+        tone: 'warning',
+        title: isEn.value ? 'Add a verified OCI account first' : '请先接入至少一个可用 OCI 账号'
+      })
+      openDrawer({ kind: 'add-account' })
+    }
+    return
+  }
+  if (item.to) await router.push(item.to)
 }
 
 function goInstance(id: string) {
@@ -200,7 +208,11 @@ function onPaletteKeydown(e: KeyboardEvent) {
                   <div class="truncate text-[11px] text-muted-foreground">{{ isEn ? item.pathEn : item.pathZh }}</div>
                 </div>
                 <span class="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                  {{ item.badgeType === 'setting' ? (isEn ? 'Setting' : '设置') : (isEn ? 'View' : '页面') }}
+                  {{ item.badgeType === 'action'
+                    ? (isEn ? 'Action' : '动作')
+                    : item.badgeType === 'setting'
+                      ? (isEn ? 'Setting' : '设置')
+                      : (isEn ? 'View' : '页面') }}
                 </span>
               </button>
             </template>

@@ -11,6 +11,7 @@ import { Icon } from '@iconify/vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { fmtDateTime, locale, t } from '@/i18n'
 import { copy, formatDisplayVersion } from '@/lib/format'
+import { useSecondTicker } from '@/lib/clock'
 import {
   apiMcp,
   auth,
@@ -65,8 +66,10 @@ const issueDrawerOpen = ref(false)
 const formName = ref('')
 const formScope = ref<ApiTokenScope>('read')
 const formExpiresDays = ref<number>(90)
+const formAccountScopeMode = ref<'selected' | 'all'>('selected')
 const formAccountIds = ref<string[]>([])
 const formError = ref('')
+const secNow = useSecondTicker()
 
 // 单次明文 Token 高亮区（关闭或刷新后永不再显）
 const newlyIssuedToken = ref('')
@@ -196,8 +199,22 @@ function accountScopeSummary(accountIds?: string[]): string {
 }
 
 async function copyValue(value: string, labelZh: string, labelEn: string) {
-  await copy(value)
-  toast({ tone: 'success', title: isEn.value ? labelEn : labelZh })
+  const ok = await copy(value)
+  if (ok) {
+    toast({ tone: 'success', title: isEn.value ? labelEn : labelZh })
+  } else {
+    toast({
+      tone: 'warning',
+      title: isEn.value ? 'Copy failed — please select and copy manually' : '复制失败，请手动选中复制'
+    })
+  }
+}
+
+function goQuickConnectGuide() {
+  activeTab.value = 'guide'
+  void nextTick(() => {
+    document.getElementById('api-mcp-ide-http')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
 }
 
 async function loadAll() {
@@ -224,6 +241,7 @@ const confirmIssue = ref(false)
 const issuePassword = ref('')
 const passwordInput = ref<HTMLInputElement>()
 const verifiedUntil = ref(0)
+const isTier2Valid = computed(() => verifiedUntil.value > secNow.value)
 
 function closeIssueDrawer() {
   issueDrawerOpen.value = false
@@ -243,9 +261,27 @@ function openIssueDrawer() {
   formName.value = ''
   formScope.value = 'read'
   formExpiresDays.value = 90
-  formAccountIds.value = []
+  if (state.accounts.length > 0) {
+    formAccountScopeMode.value = 'selected'
+    const filteredIds = [...state.accountFilter].filter(id => state.accounts.some(a => a.id === id))
+    formAccountIds.value = filteredIds.length > 0 ? filteredIds : [state.accounts[0]!.id]
+  } else {
+    formAccountScopeMode.value = 'all'
+    formAccountIds.value = []
+  }
   formError.value = ''
   issueDrawerOpen.value = true
+}
+
+function selectAccountScopeMode(mode: 'selected' | 'all') {
+  formAccountScopeMode.value = mode
+  formError.value = ''
+  if (mode === 'all') {
+    formAccountIds.value = []
+  } else if (formAccountIds.value.length === 0 && state.accounts.length > 0) {
+    const filteredIds = [...state.accountFilter].filter(id => state.accounts.some(a => a.id === id))
+    formAccountIds.value = filteredIds.length > 0 ? filteredIds : [state.accounts[0]!.id]
+  }
 }
 
 function toggleAccountSelection(accountId: string) {
@@ -258,10 +294,17 @@ function toggleAccountSelection(accountId: string) {
 
 async function submitIssueToken() {
   if (busy.value) return
+  if (state.accounts.length > 0 && formAccountScopeMode.value === 'selected' && formAccountIds.value.length === 0) {
+    formError.value = isEn.value
+      ? 'Select at least one OCI account, or explicitly switch to "All accounts".'
+      : '请至少勾选 1 个 OCI 账号，或显式切换为「全部账号（含未来新增账号）」。'
+    return
+  }
+  const effectiveAccountIds = formAccountScopeMode.value === 'all' ? [] : formAccountIds.value
   const check = validateIssueTokenForm({
     name: formName.value,
     scope: formScope.value,
-    accountIds: formAccountIds.value,
+    accountIds: effectiveAccountIds,
     expiresInDays: formExpiresDays.value
   }, locale.value)
   if (!check.valid || !check.payload) {
@@ -282,7 +325,7 @@ async function submitIssueToken() {
       passwordInput.value?.focus()
       return
     }
-    if (!issuePassword.value && verifiedUntil.value <= Date.now()) {
+    if (!issuePassword.value && !isTier2Valid.value) {
       verifiedUntil.value = 0
       await nextTick()
       passwordInput.value?.focus()
@@ -369,6 +412,10 @@ onMounted(() => {
         </p>
       </div>
       <div class="flex shrink-0 flex-wrap items-center gap-2">
+        <button type="button" class="btn" data-quick-connect-guide @click="goQuickConnectGuide">
+          <Icon icon="tabler:plug-connected" width="15" height="15" />
+          <span>{{ isEn ? 'Connect Claude / Cursor / uTools' : '快速接入 Claude / Cursor / uTools' }}</span>
+        </button>
         <button type="button" class="btn" :disabled="loading" @click="loadAll">
           <Icon icon="tabler:refresh" width="15" height="15" :class="loading ? 'animate-spin' : ''" />
           <span>{{ t.common.refresh }}</span>
@@ -510,14 +557,24 @@ onMounted(() => {
 
       <div class="flex flex-col gap-2 rounded-lg border border-emerald-500/35 bg-card p-3 sm:flex-row sm:items-center">
         <code class="mono min-w-0 flex-1 break-all text-xs font-semibold text-foreground select-all">{{ newlyIssuedToken }}</code>
-        <button
-          type="button"
-          class="btn btn--sm shrink-0 border-emerald-600/40 bg-emerald-500/15 font-semibold text-emerald-900 hover:bg-emerald-500/25 dark:text-emerald-200"
-          @click="copyValue(newlyIssuedToken, '已复制明文令牌', 'Plaintext token copied')"
-        >
-          <Icon icon="tabler:copy" width="14" height="14" />
-          <span>{{ isEn ? 'Copy Token' : '一键复制令牌' }}</span>
-        </button>
+        <div class="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="btn btn--sm border-emerald-600/40 bg-emerald-500/15 font-semibold text-emerald-900 hover:bg-emerald-500/25 dark:text-emerald-200"
+            @click="copyValue(newlyIssuedToken, '已复制明文令牌', 'Plaintext token copied')"
+          >
+            <Icon icon="tabler:copy" width="14" height="14" />
+            <span>{{ isEn ? 'Copy Token' : '一键复制令牌' }}</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn--sm"
+            @click="goQuickConnectGuide"
+          >
+            <Icon icon="tabler:plug-connected" width="14" height="14" />
+            <span>{{ isEn ? 'Connect Claude / Cursor / uTools' : '去接入 Claude / Cursor / uTools' }}</span>
+          </button>
+        </div>
       </div>
     </section>
 
@@ -1114,9 +1171,9 @@ onMounted(() => {
       <form id="modal-submitIssueToken" class="flex min-h-0 flex-1 flex-col" @submit.prevent="submitIssueToken">
         <div v-if="confirmIssue" class="flex-1 space-y-5">
           <h3 id="issue-review" tabindex="-1" class="m-0 break-all text-sm font-semibold">
-            {{ formName }} · {{ formScope }}
+            {{ formName }} · {{ formScope }} · {{ formAccountScopeMode === 'all' ? (isEn ? 'All accounts' : '全部账号') : accountScopeSummary(formAccountIds) }}
           </h3>
-          <p v-if="verifiedUntil" class="text-sm">{{ isEn ? 'Administrator password verified.' : '管理员密码验证仍有效。' }}</p>
+          <p v-if="isTier2Valid" class="text-sm">{{ isEn ? 'Administrator password verified.' : '管理员密码验证仍有效。' }}</p>
           <div v-else class="field">
             <label for="issue-password">{{ isEn ? 'Administrator password' : '管理员登录密码' }}</label>
             <input id="issue-password" ref="passwordInput" v-model="issuePassword" class="input" type="password" autocomplete="current-password" required>
@@ -1203,21 +1260,73 @@ onMounted(() => {
             </p>
           </div>
 
-          <!-- 可选限定账号多选 -->
-          <div class="space-y-2">
+          <!-- 显式账号范围二选一：仅限指定账号（推荐）vs 全部账号（含未来新增账号） -->
+          <div class="space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-medium text-foreground">
-                {{ isEn ? 'Restrict to Specific OCI Accounts (Optional)' : '限定可访问的 OCI 账号（可选）' }}
+                {{ isEn ? 'Accessible OCI Accounts' : '可访问的 OCI 账号范围' }}
               </span>
               <span class="text-[11px] text-muted-foreground">
-                {{ formAccountIds.length === 0
-                  ? (isEn ? 'All accounts' : '未勾选 = 全部账号')
-                  : (isEn ? `${formAccountIds.length} selected` : `已选 ${formAccountIds.length} 个`) }}
+                {{ formAccountScopeMode === 'all'
+                  ? (isEn ? 'All accounts (incl. future)' : '全部账号（含未来新增）')
+                  : (isEn ? `${formAccountIds.length} selected` : `已选 ${formAccountIds.length} 个账号`) }}
               </span>
             </div>
 
             <div
-              v-if="state.accounts.length > 0"
+              class="grid grid-cols-1 gap-2 sm:grid-cols-2"
+              role="radiogroup"
+              :aria-label="isEn ? 'Account scope mode' : '可访问账号范围模式'"
+            >
+              <button
+                type="button"
+                role="radio"
+                data-account-scope="selected"
+                :aria-checked="formAccountScopeMode === 'selected'"
+                :disabled="state.accounts.length === 0"
+                class="cursor-pointer rounded-xl border p-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                :class="formAccountScopeMode === 'selected'
+                  ? 'border-primary bg-accent/60'
+                  : 'border-border bg-card hover:bg-muted/50'"
+                @click="selectAccountScopeMode('selected')"
+              >
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-xs font-semibold text-foreground">
+                    {{ isEn ? 'Specific accounts' : '仅限指定账号' }}
+                  </span>
+                  <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                    {{ isEn ? 'Recommended' : '推荐' }}
+                  </span>
+                </div>
+                <p class="mt-1 mb-0 text-[11px] leading-4 text-muted-foreground">
+                  {{ isEn ? 'Least privilege: restrict token strictly to checked accounts.' : '最小权限原则：仅允许访问下方勾选的 OCI 账号。' }}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                data-account-scope="all"
+                :aria-checked="formAccountScopeMode === 'all'"
+                class="cursor-pointer rounded-xl border p-2.5 text-left transition-colors"
+                :class="formAccountScopeMode === 'all'
+                  ? 'border-amber-500 bg-amber-500/10'
+                  : 'border-border bg-card hover:bg-muted/50'"
+                @click="selectAccountScopeMode('all')"
+              >
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-xs font-semibold text-foreground">
+                    {{ isEn ? 'All accounts (incl. future)' : '全部账号（含未来新增账号）' }}
+                  </span>
+                </div>
+                <p class="mt-1 mb-0 text-[11px] leading-4 text-muted-foreground">
+                  {{ isEn ? 'Applies to every existing and newly added OCI account.' : '自动覆盖当前及以后新增的全部 OCI 账号。' }}
+                </p>
+              </button>
+            </div>
+
+            <div
+              v-if="formAccountScopeMode === 'selected' && state.accounts.length > 0"
               class="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-border bg-muted/25 p-2"
             >
               <label
@@ -1234,8 +1343,20 @@ onMounted(() => {
                 <span class="truncate text-muted-foreground">{{ acc.alias }}</span>
               </label>
             </div>
-            <p v-else class="m-0 text-xs text-muted-foreground">
+            <p v-else-if="state.accounts.length === 0" class="m-0 text-xs text-muted-foreground">
               {{ isEn ? 'No OCI accounts configured yet; token will apply to all future accounts.' : '当前尚未添加 OCI 账号，签发后默认适用于全部账号。' }}
+            </p>
+
+            <p
+              v-if="formAccountScopeMode === 'all' && formScope === 'full'"
+              role="alert"
+              data-all-accounts-full-risk
+              class="m-0 rounded-lg border border-amber-500/45 bg-amber-500/12 px-3 py-2 text-xs leading-5 text-amber-950 dark:text-amber-200"
+            >
+              <strong>{{ isEn ? 'Broad Write Risk:' : '高风险组合提示：' }}</strong>
+              {{ isEn
+                ? 'Granting full write scope across ALL current and future OCI accounts widens blast radius. Prefer restricting to specific accounts or using read scope.'
+                : '将「完整运维（full）」授予「全部账号（含未来新增账号）」会放大误操作或令牌泄露影响面，建议优先改选「仅限指定账号」或降为只读。' }}
             </p>
           </div>
 

@@ -8,7 +8,7 @@
  * 复制永远复制**原文**。打码只是显示层的事；复制出来是星号的话，
  * 这功能就从隐私保护变成了故意添堵。
  */
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { mask, type MaskKind } from '@/lib/mask'
@@ -45,8 +45,15 @@ const maskable = computed(() =>
   !props.plain && !!props.value && mask(props.value, props.kind) !== props.value)
 
 async function onCopy() {
-  await copy(props.value)
-  toast({ tone: 'accent', title: t.common.copied })
+  const ok = await copy(props.value)
+  if (ok) {
+    toast({ tone: 'accent', title: t.common.copied })
+  } else {
+    toast({
+      tone: 'warning',
+      title: locale.value === 'en' ? 'Copy failed — please copy manually' : '复制失败，请手动复制'
+    })
+  }
 }
 </script>
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { acctColor, copy } from '@/lib/format'
 import { groupByAccount } from '@/lib/grouping'
@@ -166,8 +166,11 @@ function toggleSelectIpRow(key: string) {
 async function copySelectedPublicIps() {
   const rows = selectedPublicIps.value
   if (rows.length === 0) return
-  await copy(rows.map(r => r.ipAddress).join('\n'))
-  toast({ tone: 'success', title: t.networkPage.batchCopyDone(rows.length) })
+  const ok = await copy(rows.map(r => r.ipAddress).join('\n'))
+  toast(ok
+    ? { tone: 'success', title: t.networkPage.batchCopyDone(rows.length) }
+    : { tone: 'warning', title: locale.value === 'en' ? 'Copy failed — please copy manually' : '复制失败，请手动复制' }
+  )
 }
 
 function scheduleBatchIpReload() {

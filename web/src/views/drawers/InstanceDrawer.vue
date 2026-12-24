@@ -26,7 +26,7 @@ const router = useRouter()
 const isEn = computed(() => locale.value === 'en')
 const {
   state, closeDrawer, closeDrawerIf, ask,
-  start, stop, restart, requestForceRestart, terminate, dismissInstanceError
+  start, requestStop, requestRestart, requestForceRestart, terminate, dismissInstanceError
 } = useStore()
 
 function goGeneralSafetySettings() {
@@ -80,9 +80,9 @@ function askTerminate() {
         <button v-if="inst.state === 'STOPPED'" class="btn btn--sm"
                 style="border-color: var(--success); color: var(--success)"
                 :disabled="locked" @click="start(inst.id)">{{ t.instDrawer.start }}</button>
-        <button v-else class="btn btn--sm" :disabled="locked" @click="stop(inst.id)">{{ t.instDrawer.stop }}</button>
+        <button v-else class="btn btn--sm" :disabled="locked" @click="requestStop(inst.id)">{{ t.instDrawer.stop }}</button>
         <button class="btn btn--sm" :disabled="locked || inst.state !== 'RUNNING'"
-                @click="restart(inst.id)">{{ t.instDrawer.softReboot }}</button>
+                @click="requestRestart(inst.id)">{{ t.instDrawer.softReboot }}</button>
         <button class="btn btn--sm" :disabled="locked || inst.state !== 'RUNNING'"
                 @click="requestForceRestart(inst.id)">{{ t.rowActions.forceReboot }}</button>
         <LockedControlGuard

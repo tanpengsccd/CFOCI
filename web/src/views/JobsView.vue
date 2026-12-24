@@ -17,6 +17,10 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import AccountChip from '@/components/AccountChip.vue'
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), {
+  embedded: false
+})
+
 const {
   state, accountById, matchesGlobalFilters, openDrawer, cancelJob, removeJob, clearFinishedJobs, loadJobs, activeJobCount, ask
 } = useStore()
@@ -105,10 +109,11 @@ function askClear() {
 </script>
 
 <template>
-  <div class="page">
-    <header class="page-head">
+  <div :class="props.embedded ? 'space-y-3' : 'page'">
+    <header class="page-head" :class="props.embedded ? '!mb-2' : ''">
       <div>
-        <h1 class="page-title">{{ t.jobsPage.title }}</h1>
+        <h2 v-if="props.embedded" class="m-0 text-base font-semibold text-foreground">{{ t.jobsPage.title }}</h2>
+        <h1 v-else class="page-title">{{ t.jobsPage.title }}</h1>
         <p class="page-sub">
           {{ t.jobsPage.subtitle(counts.active, counts.all) }}
         </p>

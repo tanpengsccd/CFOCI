@@ -1,4 +1,57 @@
-export { suggestAlias, suggestAccountCode } from '../../../worker/src/accountIdentity'
+import type { ConfigProfileDTO } from '@/api/types'
+import { suggestAlias, suggestAccountCode } from '../../../worker/src/accountIdentity'
+export { suggestAlias, suggestAccountCode }
+
+export interface AppliedProfileDraft {
+  tenancy: string
+  user: string
+  fingerprint: string
+  region: string
+  profileName: string
+  alias: string
+  suggestedAlias: string
+  code: string
+  foundFields: string[]
+}
+
+/**
+ * 将后端 /api/accounts/parse-config 返回的指定 profile 回填为表单字段，
+ * 保留用户手填别名/短代号，仅在别名未改动（为空或等于上次建议别名）时随 profile 切换更新。
+ */
+export function buildDraftFromConfigProfile(
+  p: ConfigProfileDTO,
+  opts: {
+    locale: 'zh-CN' | 'en'
+    existingCodes: string[]
+    currentAlias?: string
+    lastSuggestedAlias?: string
+    manualCode?: boolean
+    currentCode?: string
+  }
+): AppliedProfileDraft {
+  const nextSuggestedAlias = suggestAlias(p.name, p.region, opts.locale)
+  const curAlias = (opts.currentAlias ?? '').trim()
+  const prevSuggested = (opts.lastSuggestedAlias ?? '').trim()
+  const alias = (!curAlias || (prevSuggested && curAlias === prevSuggested))
+    ? nextSuggestedAlias
+    : curAlias
+  const code = opts.manualCode && opts.currentCode
+    ? opts.currentCode
+    : suggestAccountCode(p.name, p.region, opts.existingCodes)
+  const foundFields = ['user', 'fingerprint', 'tenancy', 'region']
+    .filter(k => !(p.missing ?? []).includes(k))
+  return {
+    tenancy: p.tenancyOcid,
+    user: p.userOcid,
+    fingerprint: p.fingerprint,
+    region: p.region,
+    profileName: p.name,
+    alias,
+    suggestedAlias: nextSuggestedAlias,
+    code,
+    foundFields
+  }
+}
 export function pemIssue(text: string) {
   if (/ENCRYPTED/.test(text)) return 'pemEncrypted'
   if (/PUBLIC KEY/.test(text)) return 'pemIsPublic'

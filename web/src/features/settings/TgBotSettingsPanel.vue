@@ -133,11 +133,11 @@ async function loadData() {
 }
 
 async function copyWebhookUrl() {
-  await copy(autoWebhookUrl.value)
-  toast({
-    tone: 'success',
-    title: isEn.value ? 'Webhook URL copied' : 'Webhook 回调地址已复制'
-  })
+  const ok = await copy(autoWebhookUrl.value)
+  toast(ok
+    ? { tone: 'success', title: isEn.value ? 'Webhook URL copied' : 'Webhook 回调地址已复制' }
+    : { tone: 'warning', title: isEn.value ? 'Copy failed — please copy manually' : '复制失败，请手动复制' }
+  )
 }
 
 function onGenerateWebhookSecret() {

@@ -51,7 +51,8 @@ export interface CommandCatalogItem {
   keywords: string
   icon: string
   badgeType: 'page' | 'setting' | 'action'
-  to: { path: string; query?: Record<string, string> }
+  to?: { path: string; query?: Record<string, string> }
+  action?: 'add-account' | 'new-hunt'
   settingId?: string
 }
 
@@ -74,15 +75,17 @@ export const SETTINGS_SECTIONS: NavLeafItem[] = [
     icon: 'tabler:shield-lock',
     labelZh: '安全与认证',
     labelEn: 'Security & Auth',
-    keywords: 'totp mfa 2fa password passkey webauthn sessions revoke tier0 tier2 密码 两步验证 认证 会话 通行密钥'
+    keywords: 'totp mfa 2fa password passkey webauthn sessions revoke tier0 tier2 密码 改密码 两步验证 认证 会话 通行密钥 面容 指纹'
   },
   {
     id: 'settings-integrations', path: '/settings', query: { section: 'integrations' },
-    routeName: 'settings', icon: 'tabler:plug-connected', labelZh: '外部集成', labelEn: 'Integrations'
+    routeName: 'settings', icon: 'tabler:plug-connected', labelZh: '外部集成', labelEn: 'Integrations',
+    keywords: 'cloudflare notify notification telegram bot webhook daily report 通知 日报 外部集成 推送 告警'
   },
   {
     id: 'settings-maintenance', path: '/settings', query: { section: 'maintenance' },
-    routeName: 'settings', icon: 'tabler:database-export', labelZh: '备份与日志', labelEn: 'Backup & Logs'
+    routeName: 'settings', icon: 'tabler:database-export', labelZh: '备份与日志', labelEn: 'Backup & Logs',
+    keywords: 'backup restore export import audit log jobs 备份 导入 恢复 审计 日志 后台任务'
   }
 ]
 
@@ -92,31 +95,37 @@ function link(id: string, labelZh: string, labelEn: string, icon: string, keywor
 
 export const NAV_TREE: NavNode[] = [
   link('overview', '总览', 'Overview', 'tabler:layout-dashboard', 'dashboard 首页 仪表盘'),
-  link('instances', '实例', 'Instances', 'tabler:server-2', 'compute vm 主机'),
-  link('network', '网络与存储', 'Network & Storage', 'tabler:network'),
-  link('hunt', '抢机与自动化', 'Hunt & Automation', 'tabler:radar-2'),
-  link('accounts', '账号与配额', 'Accounts & Quotas', 'tabler:key'),
-  link('api-mcp', 'API / MCP', 'API / MCP', 'tabler:plug-connected', 'oauth token 令牌'),
+  link('instances', '实例', 'Instances', 'tabler:server-2', 'compute vm 主机 cloud shell ssh 串口 终端 救砖'),
+  link('network', '网络与存储', 'Network & Storage', 'tabler:network', 'firewall port 放行端口 端口 443 80 入站 出站 防火墙'),
+  link('hunt', '抢机与自动化', 'Hunt & Automation', 'tabler:radar-2', 'arm amd capacity ddns ip rotate 抢机 库存 可用区 换ip 换IP'),
+  link('accounts', '账号与配额', 'Accounts & Quotas', 'tabler:key', 'add account import always free 10tb 添加账号 导入 免费额度 免费流量 出站'),
+  link('api-mcp', 'API / MCP', 'API / MCP', 'tabler:plug-connected', 'oauth token claude cursor utools gemini mcp openapi api 令牌 接入'),
   { id: 'settings', kind: 'group', icon: 'tabler:settings', labelZh: '系统设置', labelEn: 'Settings',
     defaultPath: '/settings', defaultQuery: { section: 'general' }, children: SETTINGS_SECTIONS }
 ]
 
 type Segment = [value: string, zh: string, en: string, keywords?: string]
 export const pageSegments: Record<string, Segment[]> = {
+  '/instances': [
+    ['list', '实例列表', 'Instance List', 'compute vm instance 主机 实例'],
+    ['console', 'Cloud Shell / 控制台救砖', 'Cloud Shell & Rescue Console', 'cloud shell serial console ssh vnc terminal rescue 串口 终端 救砖 控制台']
+  ],
   '/network': [
-    ['rules', '安全组规则', 'Security Rules', '防火墙 cidr'],
-    ['ip', '公网与预留 IP', 'Public & Reserved IPs'],
-    ['cloudflareDns', 'Cloudflare DNS', 'Cloudflare DNS', '域名 解析'],
-    ['storage', '块存储与卷', 'Block Storage & Volumes', '引导卷 硬盘']
+    ['rules', '安全组规则', 'Security Rules', 'firewall ingress egress port 放行端口 端口 443 80 22 入站 出站 防火墙 cidr'],
+    ['ip', '公网与预留 IP', 'Public & Reserved IPs', 'public ip reserved ipv4 ipv6 公网 预留'],
+    ['cloudflareDns', 'Cloudflare DNS', 'Cloudflare DNS', 'ddns dns 域名 解析'],
+    ['storage', '块存储与卷', 'Block Storage & Volumes', 'boot volume block 引导卷 硬盘 卷']
   ],
   '/hunt': [
-    ['hunt', '抢机队列', 'Hunt Queue'], ['resize', '升配队列', 'Resize Queue'],
-    ['capacity', '容量雷达', 'Capacity Radar'], ['ip-rotate', '自动换 IP / DDNS', 'IP Rotation / DDNS', '换ip']
+    ['hunt', '抢机队列', 'Hunt Queue', 'arm amd always free capacity availability domain 抢机 刷机 容量守候 库存 可用区'],
+    ['resize', '升配队列', 'Resize Queue', 'reshape arm amd 升配 弹性'],
+    ['capacity', '容量雷达', 'Capacity Radar', 'arm amd availability domain ad stock 库存 可用区 容量'],
+    ['ip-rotate', '自动换 IP / DDNS', 'IP Rotation / DDNS', 'ip rotate ddns cidr 换ip 换IP 自动换ip 轮换']
   ],
   '/accounts': [
-    ['accounts', 'OCI 账号与权限', 'OCI Accounts & IAM'],
-    ['inventory', '配额与闲置清理', 'Quotas & Cleanup', '盘点 孤儿卷 inventory'],
-    ['traffic', '流量与账单', 'Traffic & Billing', 'usage 费用']
+    ['accounts', 'OCI 账号与权限', 'OCI Accounts & IAM', 'add account import config pem 添加账号 导入 配置 密钥 权限'],
+    ['inventory', '配额与闲置清理', 'Quotas & Cleanup', 'always free quota ocpu arm amd 免费额度 配额 盘点 孤儿卷 清理 inventory'],
+    ['traffic', '流量与账单', 'Traffic & Billing', '10tb egress bandwidth free traffic usage cost billing 10TB 免费流量 出站 流量 账单 费用']
   ]
 }
 export const infrastructure: Segment[] = [
@@ -200,8 +209,9 @@ export function resolveBreadcrumbs(
     const label = isEn ? ctx.link.labelEn : ctx.link.labelZh
     const segment = currentSegment(path, query.tab)
     if (path === '/instances' && (query.tab === 'console' || query.instanceId)) {
-      return [root, { label, to: { path } }, { label: 'Cloud Shell', current: true }]
+      return [root, { label, to: { path } }, { label: isEn ? 'Cloud Shell & Rescue Console' : 'Cloud Shell / 控制台救砖', current: true }]
     }
+    if (path === '/instances') return [root, { label, current: true }]
     if (segment) return [root, { label, to: { path } }, { label: segment[isEn ? 2 : 1], current: true }]
     return [root, { label, current: true }]
   }
@@ -301,18 +311,49 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
     }
   }
 
+  // 快捷动作（打开向导，绝不直接触发破坏性写入）
+  items.push(
+    {
+      id: 'action:add-account',
+      titleZh: '添加 OCI 账号',
+      titleEn: 'Add OCI Account',
+      groupZh: '快捷动作',
+      groupEn: 'Quick Actions',
+      pathZh: '打开接入向导 · 粘贴 ~/.oci/config 或私钥导入',
+      pathEn: 'Open onboarding wizard · Paste ~/.oci/config or PEM key',
+      keywords: 'add account import oci config pem key 添加账号 新建账号 接入账号 导入 配置 密钥',
+      icon: 'tabler:key',
+      badgeType: 'action',
+      action: 'add-account'
+    },
+    {
+      id: 'action:new-hunt',
+      titleZh: '新建抢机任务',
+      titleEn: 'New Hunt Task',
+      groupZh: '快捷动作',
+      groupEn: 'Quick Actions',
+      pathZh: '打开创建向导 · 默认容量守候模式',
+      pathEn: 'Open launch wizard · Capacity hunt mode',
+      keywords: 'new hunt task capacity arm amd always free availability domain 新建抢机 抢机任务 容量守候 刷机 库存 可用区',
+      icon: 'tabler:radar-2',
+      badgeType: 'action',
+      action: 'new-hunt'
+    }
+  )
+
   for (const node of NAV_TREE) {
     const path = node.path || '/settings'
     const entries: Segment[] = [...(pageSegments[path] || [])]
     if (path === '/network') entries.push(...infrastructure)
-    if (path === '/instances') entries.push(['console', 'Cloud Shell 与串行控制台', 'Cloud Shell & Console', '救砖 VNC'])
     if (path === '/settings') entries.push(
-      ['cloudflare', 'Cloudflare 凭据', 'Cloudflare Credentials'],
-      ['notify', '通知渠道', 'Notifications', 'telegram webhook'],
-      ['backup', '加密备份与恢复', 'Encrypted Backup & Restore'],
-      ['audit', '面板审计日志', 'Panel Audit Logs'], ['jobs', '后台作业', 'Background Jobs', '任务']
+      ['cloudflare', 'Cloudflare 凭据', 'Cloudflare Credentials', 'cf token dns zone 域名'],
+      ['notify', '通知渠道', 'Notifications', 'telegram webhook email push 通知 告警 推送'],
+      ['backup', '加密备份与恢复', 'Encrypted Backup & Restore', 'backup restore export import 备份 导入 恢复'],
+      ['audit', '面板审计日志', 'Panel Audit Logs', 'audit log export 审计 日志 记录'],
+      ['jobs', '后台作业', 'Background Jobs', 'job queue 任务 作业']
     )
     for (const [tab, titleZh, titleEn, keywords = ''] of entries) {
+      if (path === '/instances' && tab === 'list') continue
       const section = sectionAliases[tab]
       const parent = SETTINGS_SECTIONS.find(s => s.query?.section === section) || node
       items.push({ id: 'segment:' + tab, titleZh, titleEn, groupZh: parent.labelZh, groupEn: parent.labelEn,
@@ -371,7 +412,7 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       groupEn: 'Settings Shortcuts',
       pathZh: '系统设置 / 安全与认证 / 修改口令',
       pathEn: 'Settings / Security & Auth / Password',
-      keywords: 'password change tier2 verify-password 密码 口令 二次验证',
+      keywords: 'password change tier2 verify-password 密码 改密码 修改密码 口令 二次验证',
       icon: 'tabler:lock-password',
       to: { path: '/settings', query: { section: 'auth', focus: 'setting-password' } },
       settingId: 'setting-password'
@@ -384,7 +425,7 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       groupEn: 'Settings Shortcuts',
       pathZh: '系统设置 / 安全与认证 / Passkey',
       pathEn: 'Settings / Security & Auth / Passkeys',
-      keywords: 'passkey webauthn touchid faceid fido2 yubikey 通行密钥 生物识别 免密',
+      keywords: 'passkey webauthn touchid faceid fido2 yubikey 通行密钥 面容 指纹 生物识别 免密',
       icon: 'tabler:fingerprint',
       to: { path: '/settings', query: { section: 'auth', focus: 'setting-passkey' } },
       settingId: 'setting-passkey'
@@ -397,7 +438,7 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       groupEn: 'Settings Shortcuts',
       pathZh: '系统设置 / 外部集成 / Telegram Bot',
       pathEn: 'Settings / Notifications & TG Bot / Telegram Bot',
-      keywords: 'telegram bot webhook secret register chat id daily report tgbot 机器人 日报',
+      keywords: 'telegram bot webhook secret register chat id daily report tgbot 机器人 日报 通知 推送',
       icon: 'tabler:brand-telegram',
       to: { path: '/settings', query: { section: 'integrations', focus: 'setting-tgbot' } },
       settingId: 'setting-tgbot'
@@ -410,7 +451,7 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       groupEn: 'Settings Shortcuts',
       pathZh: '系统设置 / 备份与日志',
       pathEn: 'Settings / Backup & Restore',
-      keywords: 'backup restore export import pbkdf2 aes-256-gcm dry-run passphrase 备份 恢复 加密 口令',
+      keywords: 'backup restore export import pbkdf2 aes-256-gcm dry-run passphrase 备份 导入 恢复 加密 口令',
       icon: 'tabler:database-export',
       to: { path: '/settings', query: { section: 'maintenance', focus: 'setting-backup-export' } },
       settingId: 'setting-backup-export'
@@ -422,6 +463,35 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
   }
 
   return items
+}
+
+/** ⌘K 统一检索函数（支持多词 AND、中英双语同义词，优先快捷动作与精准分段匹配） */
+export function searchCommandCatalog(
+  rawQuery: string,
+  catalog: CommandCatalogItem[] = buildCommandCatalog(),
+  limit = 8
+): CommandCatalogItem[] {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return catalog.slice(0, limit)
+  const terms = q.split(/\s+/).filter(Boolean)
+  return catalog
+    .filter((item) => {
+      const hay = `${item.titleZh} ${item.titleEn} ${item.pathZh} ${item.pathEn} ${item.keywords}`.toLowerCase()
+      return terms.every(term => hay.includes(term))
+    })
+    .sort((a, b) => {
+      const score = (it: CommandCatalogItem) => {
+        const title = `${it.titleZh} ${it.titleEn}`.toLowerCase()
+        let s = 0
+        if (title.includes(q)) s += 4
+        if (it.badgeType === 'action') s += 3
+        if (it.id.startsWith('segment:')) s += 2
+        if (it.id.startsWith('setting:')) s += 1
+        return s
+      }
+      return score(b) - score(a)
+    })
+    .slice(0, limit)
 }
 
 /** 路由挂载后消费 focus 设置定位参数：展开折叠祖先、平滑滚动（遵守 reduced-motion）并高亮。 */

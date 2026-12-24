@@ -25,7 +25,7 @@ const router = createRouter({
     { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
     // Wave 2–4 规划就绪视图（零死链、零白屏）
     { path: '/automation/ip-rotate', redirect: to => ({ path: '/hunt', query: { ...to.query, tab: 'ip-rotate' } }) },
-    { path: '/terminal', redirect: to => ({ path: '/instances', query: { ...to.query } }) },
+    { path: '/terminal', redirect: to => ({ path: '/instances', query: { ...to.query, tab: 'console' } }) },
     { path: '/api-mcp', name: 'api-mcp', component: () => import('@/views/ApiMcpView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/overview' }
   ]

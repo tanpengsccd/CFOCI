@@ -298,18 +298,37 @@ function shareQty(rows: BillingBucketDTO[], v: number): number {
 // 组名带空格必须加引号，否则 Oracle 会报策略语法错误。
 const POLICY = `Allow group 'CFOCI' to read usage-report in tenancy`
 
-const anyNoPermission = computed(() => noPermissionCount.value > 0)
+const filteredNoPermissionCount = computed(() =>
+  rows.value.filter(s => s.status === 'no_permission').length
+)
 
-/**
- * 标题栏只报有金额的币种。
- *
- * 免费账号那一桶币种为空、金额恒为零，跟在真实数字后面变成
- * 「本月至今 4,588.00 JPY · 0.00 · 共 5 个账号」——那个 0.00 不带信息，
- * 只是把真正的数字挤到一边。KPI 卡片里仍然保留它，那里「计入 N 个账号」
- * 说得清它代表什么。
- */
+const anyNoPermission = computed(() => filteredNoPermissionCount.value > 0)
+
+/** 账单汇总 KPI 严格基于顶栏筛选后的 rows 实时聚合，保证与明细表 100% 一致（不混加不同币种）。 */
+const filteredTotals = computed<BillingCurrencyTotalDTO[]>(() => {
+  const map = new Map<string, BillingCurrencyTotalDTO>()
+  for (const s of rows.value) {
+    if (s.status !== 'ok' && s.status !== 'free') continue
+    const currency = s.currency || '—'
+    const cur = map.get(currency)
+    if (cur) {
+      cur.thisMonth += s.thisMonth
+      cur.lastMonth += s.lastMonth
+      cur.accounts += 1
+    } else {
+      map.set(currency, {
+        currency,
+        thisMonth: s.thisMonth,
+        lastMonth: s.lastMonth,
+        accounts: 1
+      })
+    }
+  }
+  return [...map.values()].sort((a, b) => b.thisMonth - a.thisMonth)
+})
+
 const billedTotals = computed(() =>
-  totals.value.filter(t => t.thisMonth > 0 || t.lastMonth > 0))
+  filteredTotals.value.filter(t => t.thisMonth > 0 || t.lastMonth > 0))
 
 /** 币种占位符 '—' 不参与拼接，否则标签会拖一个没有下文的分隔点。 */
 const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
@@ -317,13 +336,23 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 
 <template>
   <div class="page">
+    <header class="page-head">
+      <div>
+        <h1 class="page-title">{{ isEn ? 'Traffic & Billing' : '流量与账单' }}</h1>
+        <p class="page-sub">
+          {{ isEn
+            ? 'Cross-account 10 TB Always Free egress traffic monitor and on-demand Oracle Usage API billing summary.'
+            : '跨账号 10 TB 免费出站流量监控与按需 Oracle Usage API 账单费用汇总。' }}
+        </p>
+      </div>
+    </header>
     <TrafficMonitorPanel class="mb-4" />
     <CollapsibleSection id="oracle-usage" v-model:open="usageOpen"
       :title="isEn ? 'Oracle Usage charges' : 'Oracle Usage 账单费用'"
       :subtitle="isEn ? 'Free accounts usually cost $0 · Expand to query Usage API' : '默认免费账号费用为 $0 · 按需展开查询 Usage API'">
     <header class="page-head">
       <div>
-        <h1 class="page-title">{{ t.billing.title }}</h1>
+        <h2 class="m-0 text-base font-semibold text-foreground">{{ t.billing.title }}</h2>
         <p class="page-sub">
           <template v-if="billedTotals.length">
             {{ t.billing.mtd }}
@@ -331,10 +360,10 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
               <span v-if="i > 0"> · </span>
               <span class="mono">{{ money(tot.thisMonth, tot.currency) }}</span>
             </template>
-            {{ t.billing.accountsTotal(summaries.length) }}
+            {{ t.billing.accountsTotal(rows.length) }}
           </template>
-          <template v-else-if="summaries.length">
-            {{ t.billing.noCost(summaries.length) }}
+          <template v-else-if="rows.length">
+            {{ t.billing.noCost(rows.length) }}
           </template>
           <template v-else>{{ t.billing.intro }}</template>
         </p>
@@ -368,7 +397,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 
     <!-- 缺权限是常态而不是故障，所以给的是可照抄的策略而不是报错 -->
     <SectionCard v-if="anyNoPermission" :title="t.billing.permTitle"
-                 :note="t.billing.permNote(noPermissionCount)">
+                 :note="t.billing.permNote(filteredNoPermissionCount)">
       <div class="perm">
         <p class="t-xs perm__body">
           {{ t.billing.permBody }}
@@ -384,8 +413,8 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 
 
     <!-- 按币种分开的合计。绝不把不同币种加成一个数 -->
-    <div v-if="totals.length" class="kpis">
-      <div v-for="tot in totals" :key="tot.currency" class="kpi card">
+    <div v-if="filteredTotals.length" class="kpis">
+      <div v-for="tot in filteredTotals" :key="tot.currency" class="kpi card">
         <span class="t-2xs dim-3">{{ t.billing.mtd }}{{ currencyLabel(tot.currency) }}</span>
         <span class="kpi__v mono">{{ money(tot.thisMonth, '') }}</span>
         <span class="kpi__meta t-2xs">

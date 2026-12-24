@@ -272,8 +272,15 @@ function askDeleteConsoleConnection(item: InstanceConsoleConnectionItemDTO) {
 
 async function copyCommand(text: string, label: string) {
   if (!text) return
-  await copy(text)
-  toast({ tone: 'success', title: label })
+  const ok = await copy(text)
+  if (ok) {
+    toast({ tone: 'success', title: label })
+  } else {
+    toast({
+      tone: 'warning',
+      title: isEn.value ? 'Copy failed — please select and copy manually' : '复制失败，请手动选中复制'
+    })
+  }
 }
 
 onBeforeUnmount(() => {

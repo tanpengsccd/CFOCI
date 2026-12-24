@@ -161,7 +161,7 @@ export type DrawerRequest =
   | { kind: 'instance'; id: string; tab?: string }
   | { kind: 'account'; id: string; tab?: string }
   | { kind: 'add-account' }
-  | { kind: 'create-instance'; hunt?: {
+  | { kind: 'create-instance'; defaultMode?: 'now' | 'hunt'; hunt?: {
       accountId: string; region: string; ad: string; shape: string; ocpus?: number; memoryGb?: number
     } }
 

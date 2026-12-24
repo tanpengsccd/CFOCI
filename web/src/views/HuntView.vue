@@ -30,6 +30,8 @@ const ResizeQueuePanel = defineAsyncComponent(() => import('@/features/automatio
 
 const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
 const isEn = computed(() => locale.value === 'en')
+const validAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
+const hasValidAccounts = computed(() => validAccounts.value.length > 0)
 const secNow = useSecondTicker()
 
 const route = useRoute()
@@ -191,10 +193,10 @@ function openInstance(id: string) {
         </button>
         <template v-if="activeQueue === 'hunt'">
           <LockedControlGuard
-            :locked="!state.accounts.some(a => a.status === 'ok')"
+            :locked="!hasValidAccounts"
             :block="false"
             :visible-reason="false"
-            :reason="isEn ? 'Add at least one OCI account first to create batch hunt tasks.' : '请先接入至少一个 OCI 账号后再创建批量抢机任务。'"
+            :reason="isEn ? 'Add at least one verified OCI account first to create batch hunt tasks.' : '请先接入至少一个可用 OCI 账号后再创建批量抢机任务。'"
             :action-label="isEn ? 'Add OCI Account' : '添加 OCI 账号'"
             :action="() => openDrawer({ kind: 'add-account' })"
           >
@@ -203,13 +205,23 @@ function openInstance(id: string) {
               <span>{{ isEn ? 'Batch Hunt' : '批量跨账号抢机' }}</span>
             </button>
           </LockedControlGuard>
-          <button class="btn btn--primary" @click="openDrawer({ kind: 'create-instance' })">
-            {{ t.overviewHunt.hunt.newTask }}
-          </button>
+          <LockedControlGuard
+            data-hunt-new-guard
+            :locked="!hasValidAccounts"
+            :block="false"
+            :visible-reason="false"
+            :reason="isEn ? 'Add at least one verified OCI account first to create a hunt task.' : '请先接入至少一个可用 OCI 账号后再新建抢机任务。'"
+            :action-label="isEn ? 'Add OCI Account' : '添加 OCI 账号'"
+            :action="() => openDrawer({ kind: 'add-account' })"
+          >
+            <button class="btn btn--primary" @click="openDrawer({ kind: 'create-instance', defaultMode: 'hunt' })">
+              {{ t.overviewHunt.hunt.newTask }}
+            </button>
+          </LockedControlGuard>
         </template>
         <LockedControlGuard
           v-else
-          :locked="!state.accounts.some(a => a.status === 'ok')"
+          :locked="!hasValidAccounts"
           :block="false"
           :visible-reason="false"
           :reason="isEn ? 'Add at least one OCI account first to schedule resize tasks.' : '请先接入至少一个 OCI 账号后再新建定时升配任务。'"
@@ -258,10 +270,16 @@ function openInstance(id: string) {
     <SectionCard :title="t.overviewHunt.hunt.tasks" :note="t.overviewHunt.hunt.autoRefresh" class="stale-able" :class="{ 'is-stale': refreshing && tasks.length > 0 }">
       <SkeletonRows v-if="loading && tasks.length === 0" :rows="3" />
 
+      <EmptyState v-else-if="visibleTasks.length === 0 && !hasValidAccounts"
+                  :title="isEn ? 'Add an OCI account before creating hunt tasks' : '请先接入 OCI 账号后再创建抢机任务'"
+                  :sub="isEn ? 'Capacity hunt requires at least one verified OCI account to poll availability domains.' : '容量守候需要至少一个已通过认证的 OCI 账号，接入后即可一键新建抢机任务。'"
+                  :action-label="isEn ? 'Add OCI Account' : '添加 OCI 账号'"
+                  @action="openDrawer({ kind: 'add-account' })" />
+
       <EmptyState v-else-if="visibleTasks.length === 0" :title="t.overviewHunt.hunt.emptyTitle"
                   :sub="t.overviewHunt.hunt.emptyBody"
                   :action-label="t.overviewHunt.hunt.newTask"
-                  @action="openDrawer({ kind: 'create-instance' })" />
+                  @action="openDrawer({ kind: 'create-instance', defaultMode: 'hunt' })" />
 
       <div v-for="(tk, n) in visibleTasks" v-else :key="tk.id" class="task reveal" :style="{ '--i': Math.min(n, 8) }">
         <span class="task__bar" :style="{ background: acctColor(accountById(tk.accountId).colorIndex) }" />

@@ -1,6 +1,14 @@
 import type { TopicMessages } from '../rowActions'
 
 export const en: TopicMessages = {
+  stopTitle: (name: string) => `Stop ${name}`,
+  stopBody: 'Sends an ACPI soft-shutdown signal. Running services and active SSH sessions will disconnect.',
+  softRebootTitle: (name: string) => `Soft reboot ${name}`,
+  softRebootBody: 'Sends an OS reboot command. Services and network connections will be briefly interrupted.',
+  bulkStopTitle: (count: number) => `Stop ${count} instances`,
+  bulkStopBody: 'Sends ACPI soft-shutdown to all selected instances. Active services and SSH sessions will disconnect.',
+  bulkSoftRebootTitle: (count: number) => `Soft reboot ${count} instances`,
+  bulkSoftRebootBody: 'Sends an OS reboot command to all selected instances. Services will be briefly interrupted.',
   forceRebootTitle: (name: string) => `Force reboot ${name}`,
   forceRebootBody: 'Like pulling the power and restarting: unsaved data is lost and the file system may need a check.',
   forceReboot: 'Force reboot',

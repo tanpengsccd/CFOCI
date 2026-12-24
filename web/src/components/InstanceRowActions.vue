@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { buildCloudShellUrl } from '@/lib/wave3'
 /** §4.4.2 行内操作安全分级：L1 直接 / L2 确认 / L3 输名确认（藏在 ⋯ 底部） */
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { isTransitional } from '@/lib/lifecycle'
 import type { Instance } from '@/types'
 import { copy } from '@/lib/format'
+import { targetLabel } from '@/lib/confirmation'
 import { mask } from '@/lib/mask'
 import ActionIcon from '@/components/ActionIcon.vue'
 
 const props = defineProps<{ instance: Instance }>()
 const {
-  state, ask, toast, toastError, openDrawer, trackJob,
-  start, stop, restart, requestForceRestart, terminate
+  state, accountById, ask, toast, toastError, openDrawer, trackJob,
+  start, requestStop, requestRestart, requestForceRestart, terminate
 } = useStore()
 
 const menuOpen = ref(false)
@@ -104,17 +105,27 @@ const hasPublicIp = computed(() => !!props.instance.publicIp && props.instance.p
 
 const shownIp = (ip: string) => (ip && ip !== '—' && state.privacyMode ? mask(ip, 'ip') : ip)
 
-function copySsh() {
+async function copySsh() {
   const cmd = `ssh ${props.instance.sshUser}@${props.instance.publicIp}`
   const shown = `ssh ${props.instance.sshUser}@${shownIp(props.instance.publicIp)}`
-  copy(cmd).then(() => toast({ tone: 'accent', title: t.rowActions.sshCopied, body: shown }))
+  const ok = await copy(cmd)
+  if (ok) {
+    toast({ tone: 'accent', title: t.rowActions.sshCopied, body: shown })
+  } else {
+    toast({
+      tone: 'warning',
+      title: locale.value === 'en' ? 'Copy failed — please copy manually' : '复制失败，请手动复制',
+      body: shown
+    })
+  }
 }
 
 function changeIp() {
   const i = props.instance
   const { id, name } = i
+  const target = targetLabel(accountById(i.accountId).code, i.region, name)
   ask({
-    level: 2, title: t.rowActions.changeIpTitle(name),
+    level: 2, target, title: t.rowActions.changeIpTitle(name),
     body: t.rowActions.changeIpBody(shownIp(i.publicIp)),
     okLabel: t.rowActions.changeIp,
     onConfirm: async () => {
@@ -143,8 +154,9 @@ function detachBoot() {
 function askTerminate() {
   const i = props.instance
   const { id, name } = i
+  const target = targetLabel(accountById(i.accountId).code, i.region, name)
   ask({
-    level: 3, title: t.rowActions.terminateTitle(i.name),
+    level: 3, target, title: t.rowActions.terminateTitle(i.name),
     body: t.rowActions.terminateBody,
     noun: i.name, nounLabel: t.rowActions.instanceName,
     losses: [
@@ -166,11 +178,11 @@ function askTerminate() {
             :title="t.rowActions.start" :aria-label="t.rowActions.start" style="color: var(--success)" @click="start(instance.id)">
       <span :class="{ 'is-spinning': busy }"><ActionIcon name="power" /></span>
     </button>
-    <button v-else class="icon-btn" :disabled="locked" :title="t.rowActions.stop" :aria-label="t.rowActions.stop" @click="stop(instance.id)">
+    <button v-else class="icon-btn" :disabled="locked" :title="t.rowActions.stop" :aria-label="t.rowActions.stop" @click="requestStop(instance.id)">
       <span :class="{ 'is-spinning': busy }"><ActionIcon name="power" /></span>
     </button>
     <button class="icon-btn" :disabled="locked || instance.state !== 'RUNNING'"
-            :title="t.rowActions.softReboot" :aria-label="t.rowActions.softReboot" @click="restart(instance.id)">
+            :title="t.rowActions.softReboot" :aria-label="t.rowActions.softReboot" @click="requestRestart(instance.id)">
       <ActionIcon name="restart" />
     </button>
     <button class="icon-btn" :disabled="!hasPublicIp"

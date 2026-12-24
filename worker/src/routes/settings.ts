@@ -206,20 +206,19 @@ export function registerSettingsAndOverviewRoutes(app: Hono<OpsAppEnv>): void {
       await requireTier2AdminPassword(c, inlinePwd);
     }
 
-    // 放宽安全策略时强制过 TOTP 危险复核
+    // 放宽安全策略时：已启用危险操作 TOTP 复核走 ensureDangerTotp；未绑定 TOTP（或未启用 TOTP 危险复核）强制走 Tier 2 管理员密码二次验证
     const loosens =
       (current.requireTotpForDanger && body.requireTotpForDanger === false) ||
       (!current.allowTerminate && body.allowTerminate === true) ||
       (!current.allowBulkActions && body.allowBulkActions === true) ||
+      (current.confirmForceRestart && body.confirmForceRestart === false) ||
       (body.auditRetentionDays !== undefined && body.auditRetentionDays !== current.auditRetentionDays);
     if (loosens) {
-      const turningOffOnly =
-        body.requireTotpForDanger === false &&
-        body.allowTerminate === undefined &&
-        body.allowBulkActions === undefined &&
-        body.auditRetentionDays === undefined;
-      if (!(turningOffOnly && user.totp_enabled !== 1)) {
+      const hasActiveDangerTotp = user.totp_enabled === 1 && current.requireTotpForDanger;
+      if (hasActiveDangerTotp) {
         await ensureDangerTotp(c);
+      } else {
+        await requireTier2AdminPassword(c, inlinePwd);
       }
     }
 

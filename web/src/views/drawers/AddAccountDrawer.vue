@@ -5,10 +5,10 @@ import { locale, t } from '@/i18n'
 import { computed, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
-import { accounts as accountsApi, errorText, type CheckStepDTO, type PermReportDTO } from '@/api'
+import { accounts as accountsApi, errorText, type CheckStepDTO, type ConfigProfileDTO, type PermReportDTO } from '@/api'
 import type { AccountColorIndex, CheckItem } from '@/types'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
-import { suggestAlias, suggestAccountCode, formatCheckError, isOciConfig, pemIssue } from '@/lib/accountInput'
+import { buildDraftFromConfigProfile, suggestAccountCode, formatCheckError, isOciConfig, pemIssue } from '@/lib/accountInput'
 import SectionCard from '@/components/SectionCard.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import CheckList from '@/components/CheckList.vue'
@@ -102,6 +102,51 @@ function pasteConfig(event: ClipboardEvent) {
   form.paste = text
   void parseConfig()
 }
+const parsedProfiles = ref<ConfigProfileDTO[]>([])
+const selectedProfileIndex = ref(0)
+const lastSuggestedAlias = ref('')
+
+function applyParsedProfile(idx: number, announce = true) {
+  const p = parsedProfiles.value[idx]
+  if (!p) return
+  selectedProfileIndex.value = idx
+  const applied = buildDraftFromConfigProfile(p, {
+    locale: locale.value,
+    existingCodes: state.accounts.map(a => a.code),
+    currentAlias: form.alias,
+    lastSuggestedAlias: lastSuggestedAlias.value,
+    manualCode: manual.value,
+    currentCode: form.code
+  })
+  form.tenancy = applied.tenancy
+  form.user = applied.user
+  form.fingerprint = applied.fingerprint
+  form.region = applied.region
+  form.parsed = true
+  profile.value = applied.profileName
+  form.alias = applied.alias
+  lastSuggestedAlias.value = applied.suggestedAlias
+  if (!manual.value) form.code = applied.code
+
+  if (!announce) return
+  if (p.hasPassPhrase) {
+    toast({
+      tone: 'warning',
+      title: t.addAcctProxy.add.passphraseTitle,
+      body: t.addAcctProxy.add.passphraseBody
+    }, 12000)
+    return
+  }
+
+  toast({
+    tone: p.complete ? 'success' : 'warning',
+    title: t.addAcctProxy.add.parsed(applied.foundFields.length),
+    body: p.complete
+      ? applied.foundFields.join(' · ')
+      : t.addAcctProxy.add.stillMissing((p.missing ?? []).join(t.addAcctProxy.add.listSep))
+  })
+}
+
 let parseVersion = 0
 async function parseConfig() {
   const version = ++parseVersion
@@ -109,34 +154,10 @@ async function parseConfig() {
   try {
     const { profiles } = await accountsApi.parseConfig(source)
     if (version !== parseVersion || source !== form.paste) return
-    const p = profiles[0]
-    if (!p) return
-
-    form.tenancy = p.tenancyOcid
-    form.user = p.userOcid
-    form.fingerprint = p.fingerprint
-    form.region = p.region
-    form.parsed = true
-    profile.value = p.name
-    if (!form.alias.trim()) form.alias = suggestAlias(p.name, p.region, locale.value)
-
-    const found = ['user', 'fingerprint', 'tenancy', 'region']
-      .filter(k => !(p.missing ?? []).includes(k))
-
-    if (p.hasPassPhrase) {
-      toast({
-        tone: 'warning',
-        title: t.addAcctProxy.add.passphraseTitle,
-        body: t.addAcctProxy.add.passphraseBody
-      }, 12000)
-      return
-    }
-
-    toast({
-      tone: p.complete ? 'success' : 'warning',
-      title: t.addAcctProxy.add.parsed(found.length),
-      body: p.complete ? found.join(' · ') : t.addAcctProxy.add.stillMissing((p.missing ?? []).join(t.addAcctProxy.add.listSep))
-    })
+    parsedProfiles.value = profiles
+    selectedProfileIndex.value = 0
+    if (!profiles[0]) return
+    applyParsedProfile(0, true)
   } catch (err) {
     toastError(t.addAcctProxy.add.parseFailed, err)
   }
@@ -268,6 +289,27 @@ async function save() {
             <button v-if="form.paste.trim()" class="btn btn--sm" style="border-color: var(--accent); color: var(--accent)"
                     @click="parseConfig()">{{ t.addAcctProxy.add.parseFill }}</button>
           </div>
+          <div v-if="parsedProfiles.length > 1" class="profile-switcher" data-profile-switcher>
+            <p class="profile-switcher__hint">
+              {{ locale === 'en'
+                ? `Detected ${parsedProfiles.length} profiles — click to switch and autofill:`
+                : `检测到 ${parsedProfiles.length} 个配置段，可一键切换回填：` }}
+            </p>
+            <div class="profile-switcher__pills" role="group" :aria-label="locale === 'en' ? 'Detected OCI config profiles' : '识别到的 OCI 配置段'">
+              <button
+                v-for="(p, idx) in parsedProfiles"
+                :key="`${p.name}-${idx}`"
+                type="button"
+                class="pill profile-pill"
+                :class="{ 'is-active': selectedProfileIndex === idx }"
+                :aria-pressed="selectedProfileIndex === idx"
+                @click="applyParsedProfile(idx, true)"
+              >
+                <span class="mono font-semibold">[{{ p.name }}]</span>
+                <span>· {{ p.region || '—' }}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </SectionCard>
 
@@ -377,6 +419,28 @@ async function save() {
 .pad { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .paste { min-height: 132px; height: 132px; }
 .row { display: flex; gap: 8px; }
+.profile-switcher {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-inset);
+}
+.profile-switcher__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.profile-switcher__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.profile-pill {
+  gap: 4px;
+}
 .ok-tag { margin-left: 6px; font-size: 11px; color: var(--success); }
 .input.is-ok { border-color: var(--success); background: var(--success-soft); }
 

@@ -185,6 +185,13 @@ async function saveIamSettings() {
     savingSettings.value = false
   }
 }
+async function copyResetTempPassword(pw: string) {
+  const ok = await copy(pw)
+  toast(ok
+    ? { tone: 'success', title: t.common.copied }
+    : { tone: 'warning', title: isEn.value ? 'Copy failed — please copy manually' : '复制失败，请手动复制' }
+  )
+}
 </script>
 
 <template>
@@ -250,7 +257,7 @@ async function saveIamSettings() {
           <code class="mono break-all text-foreground">{{ resetResult.tempPassword }}</code>
         </div>
         <div class="flex items-center gap-1.5">
-          <button type="button" class="btn btn--xs" @click="copy(resetResult.tempPassword)">
+          <button type="button" class="btn btn--xs" @click="copyResetTempPassword(resetResult.tempPassword)">
             {{ t.common.copy }}
           </button>
           <button type="button" class="btn btn--xs" @click="resetResult = null">{{ t.common.close }}</button>

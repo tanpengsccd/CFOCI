@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import { copy } from '@/lib/format'
+import { locale, t } from '@/i18n'
+import { copy, selectElementText } from '@/lib/format'
 import { useStore } from '@/store'
 import type { KvItem } from '@/types'
 import MaskedText from '@/components/MaskedText.vue'
@@ -14,10 +14,18 @@ const { toast } = useStore()
  * 详情抽屉里的 OCID、IP 复制出来就是要拿去用的。给一串星号等于把
  * 隐私功能变成了故意添堵。
  */
-async function onCopy(item: KvItem) {
+async function onCopy(item: KvItem, event?: Event) {
   if (!item.copyable) return
-  await copy(item.v)
-  toast({ tone: 'accent', title: t.common.copied })
+  const ok = await copy(item.v)
+  if (ok) {
+    toast({ tone: 'accent', title: t.common.copied })
+  } else {
+    selectElementText((event?.currentTarget as Element | null) ?? null)
+    toast({
+      tone: 'warning',
+      title: locale.value === 'en' ? 'Copy failed — text selected for manual copy' : '复制失败，已选中文本请手动复制'
+    })
+  }
 }
 </script>
 
@@ -40,9 +48,9 @@ async function onCopy(item: KvItem) {
           :style="{ color: item.tone ?? 'var(--text-primary)' }"
           :role="item.copyable ? 'button' : undefined"
           :tabindex="item.copyable ? 0 : undefined"
-          @click="onCopy(item)"
-          @keydown.enter.prevent="onCopy(item)"
-          @keydown.space.prevent="onCopy(item)">{{ item.v }}</dd>
+          @click="onCopy(item, $event)"
+          @keydown.enter.prevent="onCopy(item, $event)"
+          @keydown.space.prevent="onCopy(item, $event)">{{ item.v }}</dd>
     </template>
   </dl>
 </template>

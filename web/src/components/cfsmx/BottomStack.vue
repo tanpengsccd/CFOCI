@@ -43,12 +43,7 @@ const toastDotClass = computed(() => {
 
 async function onCopyCmd() {
   if (!state.toast?.command) return
-  try {
-    await copy(state.toast.command)
-    copied.value = true
-  } catch {
-    copied.value = false
-  }
+  copied.value = await copy(state.toast.command)
 }
 
 const primaryTask = computed(() => tasks.value[0] ?? null)

@@ -17,16 +17,49 @@ export const acctColor = (colorIndex: number) => `var(--acct-${colorIndex})`
 export const shortRegion = (region: string) =>
   region.replace(/^(ap|us|eu|sa|ca)-/, '').replace(/-1$/, '')
 
-export async function copy(text: string): Promise<void> {
+export async function copy(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Fallback to execCommand below
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) return false
+  const el = document.createElement('textarea')
+  el.value = text
+  el.setAttribute('readonly', '')
+  el.style.position = 'fixed'
+  el.style.opacity = '0'
+  el.style.pointerEvents = 'none'
+  document.body.appendChild(el)
+  el.focus()
+  el.select()
+  el.setSelectionRange(0, text.length)
+  let ok = false
   try {
-    await navigator.clipboard.writeText(text)
+    ok = typeof document.execCommand === 'function' && document.execCommand('copy') === true
   } catch {
-    const el = document.createElement('textarea')
-    el.value = text
-    document.body.appendChild(el)
-    el.select()
-    document.execCommand('copy')
+    ok = false
+  } finally {
     el.remove()
+  }
+  return ok
+}
+
+/** 复制失败时辅助选中页面上展示的元素文本，方便用户直接 ⌘C / Ctrl+C 手动复制 */
+export function selectElementText(el: Element | null | undefined): void {
+  if (!el || typeof window === 'undefined' || typeof document === 'undefined') return
+  try {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const sel = window.getSelection()
+    if (!sel) return
+    sel.removeAllRanges()
+    sel.addRange(range)
+  } catch {
+    // ignore selection failure
   }
 }
 

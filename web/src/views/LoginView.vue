@@ -13,7 +13,7 @@ import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
 import { auth, passkeys, ApiError, errorText } from '@/api'
-import { copy, formatDisplayVersion } from '@/lib/format'
+import { copy, formatDisplayVersion, selectElementText } from '@/lib/format'
 import { defaultEnrollMethod, passkeyLoginState, isPasskeySupported, mapPasskeyError, unwrapWebAuthnOptions } from '@/lib/wave4'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
@@ -76,6 +76,20 @@ const activeSlot = computed(() => Math.min(totpCode.value.length, 5))
 /** 绑定验证器时后端下发的密钥与 otpauth URI */
 const totpSecret = ref('')
 const totpUri = ref('')
+const totpSecretEl = ref<HTMLElement | null>(null)
+
+async function copyTotpSecret() {
+  const ok = await copy(totpSecret.value)
+  if (ok) {
+    toast({ tone: 'success', title: t.common.copied })
+  } else {
+    selectElementText(totpSecretEl.value)
+    toast({
+      tone: 'warning',
+      title: locale.value === 'en' ? 'Copy failed — secret selected for manual copy' : '复制失败，已自动选中密钥请手动复制'
+    })
+  }
+}
 
 /** 密钥按 4 位分组渲染为不可断行的独立块，避免 4 字符组中段折行 */
 const secretChunks = computed(() =>
@@ -335,7 +349,7 @@ function onTotpPaste(e: ClipboardEvent) {
 
       <!-- 首次设置 -->
       <form v-if="mode === 'setup'" class="login__form" :inert="busy" @submit.prevent="doSetup">
-        <p class="login__step-title">{{ t.loginPage.setupTitle }}</p>
+        <h1 class="login__step-title">{{ t.loginPage.setupTitle }}</h1>
         <p class="login__step-sub">{{ t.loginPage.setupSub }}</p>
         <div v-if="state.setupTokenRequired" class="field">
           <label for="setup-token">{{ t.loginPage.setupToken }}</label>
@@ -363,6 +377,7 @@ function onTotpPaste(e: ClipboardEvent) {
 
       <!-- 登录 -->
       <form v-else-if="mode === 'login'" class="login__form" @submit.prevent="doLogin">
+        <h1 class="login__step-title">{{ locale === 'en' ? 'Sign in to CFOCI' : '登录 CFOCI 控制台' }}</h1>
         <div class="field">
           <label for="u2">{{ t.loginPage.username }}</label>
           <input id="u2" v-model="username" class="input mono" autocomplete="username" />
@@ -402,7 +417,7 @@ function onTotpPaste(e: ClipboardEvent) {
       </form>
 
       <div v-else-if="mode === 'enroll'" class="login__form">
-        <p class="login__step-title">{{ t.loginPage.enrollTitle }}</p>
+        <h1 class="login__step-title">{{ t.loginPage.enrollTitle }}</h1>
         <p v-if="passkeySupport.supported && !registeredName" class="login__step-sub">{{ t.loginPage.enrollSub }}</p>
         <SegmentedControl v-model="method" block class="login__methods" :disabled="busy || passkeyBusy"
           :aria-label="t.loginPage.enrollTitle" :options="[
@@ -441,10 +456,10 @@ function onTotpPaste(e: ClipboardEvent) {
             <QrCode class="login__qr" :value="totpUri" :label="t.loginPage.enrollQr" />
 
             <div class="login__secret">
-              <code class="login__secret-value mono">
+              <code ref="totpSecretEl" class="login__secret-value mono">
                 <span v-for="(chunk, idx) in secretChunks" :key="idx" class="whitespace-nowrap">{{ chunk }}</span>
               </code>
-              <button class="btn login__copy" type="button" @click="copy(totpSecret)">{{ t.common.copy }}</button>
+              <button class="btn login__copy" type="button" @click="copyTotpSecret">{{ t.common.copy }}</button>
             </div>
             <a class="login__uri mono" :href="totpUri">{{ t.loginPage.openInApp }}</a>
 
@@ -476,7 +491,7 @@ function onTotpPaste(e: ClipboardEvent) {
 
       <!-- 两步验证 -->
       <form v-else class="login__form" @submit.prevent="submitCode">
-        <p class="login__step-title">{{ t.loginPage.totpTitle }}</p>
+        <h1 class="login__step-title">{{ t.loginPage.totpTitle }}</h1>
         <p class="login__step-sub">{{ t.loginPage.totpSub }}</p>
         <label class="sr-only" for="totp-code">{{ t.loginPage.totpTitle }}</label>
         <div class="login__totp">
@@ -577,7 +592,7 @@ function onTotpPaste(e: ClipboardEvent) {
   font-size: 12px; line-height: 18px;
 }
 .login__skip { margin-top: 2px; height: 34px; font-size: 12px; }
-.login__step-title { margin: 0; font-size: 14px; font-weight: 500; }
+.login__step-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--text-primary); }
 .login__step-sub { margin: -8px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 18px; }
 .login__hint { display: block; margin-top: 4px; font-size: 11px; color: var(--text-tertiary); line-height: 16px; }
 .login__secret {
