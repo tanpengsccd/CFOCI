@@ -1035,6 +1035,10 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
     await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: mockAccounts } }))
+    await page.route('**/api/network/vcns*', r => r.fulfill({ json: { vcns: [] } }))
+    await page.route('**/api/network/subnets*', r => r.fulfill({ json: { subnets: [] } }))
+    await page.route('**/api/network/security-lists*', r => r.fulfill({ json: { securityLists: [] } }))
+    await page.route('**/api/network/rule-templates*', r => r.fulfill({ json: { templates: [] } }))
     await page.route('**/api/audit?*', r => r.fulfill({
       json: {
         entries: [{
@@ -1249,10 +1253,24 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
         expect(b.h, `top button ${b.cls} height at ${vp.width}`).toBeGreaterThanOrEqual(44)
       }
 
-      // 打开移动侧栏 → 焦点入抽屉 → Escape 关闭并归位至 .top__menu
+      // 打开移动侧栏 → 焦点入抽屉 → Shift+Tab/Tab 始终留在侧栏内不逃逸至 BODY → Escape 关闭并归位至 .top__menu
       await page.locator('.top__menu').click()
       await expect(page.locator('aside.side')).toHaveClass(/is-mobile-open/)
       await expect(page.locator('aside.side')).not.toHaveAttribute('inert', '')
+      await page.locator('aside.side .side__close').focus()
+      for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab']) {
+        await page.keyboard.press(key)
+        const trap = await page.evaluate(() => {
+          const side = document.querySelector('aside.side')
+          const active = document.activeElement
+          return {
+            tag: active?.tagName ?? '',
+            inside: !!(side && active && side.contains(active))
+          }
+        })
+        expect(trap.tag, `focus escaped on ${key} at ${vp.width}`).not.toBe('BODY')
+        expect(trap.inside, `focus must stay inside mobile sidebar on ${key} at ${vp.width}`).toBe(true)
+      }
       await page.keyboard.press('Escape')
       await expect(page.locator('aside.side')).not.toHaveClass(/is-mobile-open/)
       await expect(page.locator('.top__menu')).toBeFocused()
@@ -1334,5 +1352,166 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
 
     await page.setViewportSize({ width: 1440, height: 900 })
     guard.assertClean('p1b-landscape-modal-and-focus-restore')
+  })
+
+  test('P1R2-1: Round 2 缺陷回归（安全组空端口不误报 + API/MCP 快速接入展开 + 账单区域筛选清明细 + 异步 copy 选中与底部 Toast + 0 账号令牌提醒）', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    let activeMockAccounts = [...mockAccounts]
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: activeMockAccounts } }))
+    await page.route('**/api/network/vcns*', r => r.fulfill({ json: { vcns: [] } }))
+    await page.route('**/api/network/subnets*', r => r.fulfill({ json: { subnets: [] } }))
+    await page.route('**/api/network/rule-templates*', r => r.fulfill({ json: { templates: [] } }))
+    await page.route('**/api/network/security-lists*', r => r.fulfill({
+      json: {
+        securityLists: [{
+          id: 'sl-r2', displayName: 'Default SL', etag: 'e1', rulesVersion: 'v1',
+          ingressSecurityRules: [],
+          egressSecurityRules: [{ protocol: 'all', destination: '0.0.0.0/0' }]
+        }]
+      }
+    }))
+    await page.route('**/api/traffic/summary*', r => r.fulfill({
+      json: {
+        range: '24h', from: new Date(Date.now() - 86400_000).toISOString(), to: new Date().toISOString(),
+        totalTxBytes: 0, totalRxBytes: 0, peakTxBps: 0, peakRxBps: 0,
+        freeQuotaBytes: 10 * 1024 ** 4, accounts: [], topInstances: []
+      }
+    }))
+    await page.route('**/api/traffic/series*', r => r.fulfill({
+      json: { range: '24h', granularity: '1h', points: [] }
+    }))
+    await page.route(/\/api\/billing(\?.*)?$/, r => r.fulfill({
+      json: {
+        summaries: [
+          {
+            accountId: 'p1b-a', status: 'ok', currency: 'USD',
+            thisMonth: 12, lastMonth: 10, region: 'ap-osaka-1', fetchedAt: new Date().toISOString()
+          },
+          {
+            accountId: 'p1b-b', status: 'ok', currency: 'USD',
+            thisMonth: 7, lastMonth: 6, region: 'ap-tokyo-1', fetchedAt: new Date().toISOString()
+          }
+        ],
+        totals: [{ currency: 'USD', thisMonth: 19, lastMonth: 16, accounts: 2 }],
+        countedAccounts: 2,
+        noPermissionCount: 0,
+        notice: ''
+      }
+    }))
+    await page.route(/\/api\/billing\/p1b-a(\?.*)?$/, r => r.fulfill({
+      json: {
+        accountId: 'p1b-a', status: 'no_permission', currency: 'USD', days: 30,
+        start: '2026-11-24T00:00:00Z', end: '2026-12-24T00:00:00Z', region: 'ap-osaka-1',
+        total: 12, series: [], services: [], regions: [], usage: [], skus: [],
+        fetchedAt: new Date().toISOString()
+      }
+    }))
+    await page.route(/\/api\/billing\/p1b-a\/egress(\?.*)?$/, r => r.fulfill({
+      json: {
+        accountId: 'p1b-a', status: 'ok', month: '2026-12',
+        usedGb: 1.2, freeGb: 10240, amount: 0, currency: 'USD', unit: 'GB',
+        series: [], fetchedAt: new Date().toISOString()
+      }
+    }))
+    await page.route('**/api/api-mcp/tokens', r => r.fulfill({ json: { items: [] } }))
+    await page.route('**/api/api-mcp/info', r => r.fulfill({
+      json: {
+        version: '2.0.1', mcpEndpoint: '/mcp', openapiUrl: '/api/v1/openapi.json',
+        oauthProtectedResourceUrl: '/.well-known/oauth-protected-resource',
+        oauthAuthServerUrl: '/.well-known/oauth-authorization-server',
+        toolCount: 24, resourceCount: 5, promptCount: 3, tools: [], resources: [], prompts: []
+      }
+    }))
+    await ensureSignedIn(page)
+
+    // 1. P1-04: 安全组初始空端口与非法端口态不亮红框，仅显式勾选「全部端口」才亮
+    await page.goto('/#/network?tab=rules')
+    await expect(page.locator('#rule-ports')).toBeVisible()
+    await expect(page.locator('[data-wide-open-banner]')).toHaveCount(0)
+    await page.locator('#rule-ports').fill('invalid-port')
+    await expect(page.locator('[data-wide-open-banner]')).toHaveCount(0)
+    await page.locator('.all-ports-toggle').click()
+    await expect(page.locator('[data-wide-open-banner]')).toBeVisible()
+    await page.locator('.port-preset', { hasText: '443' }).click()
+    await expect(page.locator('[data-wide-open-banner]')).toHaveCount(0)
+
+    // 2. P1-05: API/MCP 顶栏「快速接入」切到 Tab 3 并展开 api-mcp-ide-http 折叠区
+    await page.goto('/#/api-mcp')
+    const quickBtn = page.locator('[data-quick-connect-guide]')
+    await expect(quickBtn).toBeVisible()
+    await quickBtn.click()
+    const ideSection = page.locator('[data-setting-id="api-mcp-ide-http"]')
+    await expect(ideSection).toBeVisible()
+    await expect(ideSection.locator('button[aria-expanded="true"]')).toBeVisible()
+    await expect(ideSection.locator('pre')).toBeVisible()
+
+    // 3. P1-03 + P2-01 + P2-02: 账单页区域筛选生效、取消账号同步清空明细、异步 copy 失败选中原文且 Toast 锚定底部不压顶栏
+    await page.goto('/#/accounts?tab=traffic')
+    const usageToggle = page.locator('[data-setting-id="oracle-usage"] button[aria-expanded]').first()
+    await usageToggle.click()
+    const osakaRow = page.locator('.acct', { hasText: 'Osaka Prod' }).first()
+    await expect(osakaRow).toBeVisible()
+    await osakaRow.click()
+    const detailHeading = page.getByRole('heading', { name: /明细 · Osaka Prod|Details · Osaka Prod/ })
+    await expect(detailHeading).toBeVisible()
+
+    // P2-01: 强制让 clipboard 与 execCommand 均失败，点击 CodeBlock 验证真实选中文本且 Toast 定位在底部安全区
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new Error('denied')) }
+      })
+      document.execCommand = () => false
+      window.getSelection()?.removeAllRanges()
+    })
+    const policyBlock = page.locator('pre.code.is-copyable').first()
+    await expect(policyBlock).toBeVisible()
+    await policyBlock.click()
+    const toastStack = page.locator('[data-toast-stack]')
+    await expect(toastStack).toContainText(/复制失败，已选中文本请手动复制|Copy failed — text selected/)
+    const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+    expect(selectedText).toContain("Allow group 'CFOCI' to read usage-report in tenancy")
+    const toastBox = (await toastStack.locator('[role="status"]').boundingBox())!
+    expect(toastBox.y).toBeGreaterThan(450)
+
+    // P1-03a: 顶栏取消勾选 Osaka Prod，底部明细卡片必须立刻清空
+    const accountFilterBtn = page.locator('header.top .top__desktop-filter button').first()
+    await accountFilterBtn.click()
+    await page.locator('.top__pop [role="option"]', { hasText: 'Osaka Prod' }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.acct')).toHaveCount(1)
+    await expect(detailHeading).toHaveCount(0)
+
+    // P1-03b: 恢复全选账号，切顶栏区域筛选 ap-tokyo-1，账单表同步仅剩 Tokyo Lab
+    await accountFilterBtn.click()
+    await page.locator('.top__pop .top__pop-all').click()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.acct')).toHaveCount(2)
+
+    const regionFilterBtn = page.locator('header.top .top__desktop-filter button').nth(1)
+    await regionFilterBtn.click()
+    await page.locator('.top__pop [role="option"]', { hasText: 'ap-tokyo-1' }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.acct')).toHaveCount(1)
+    await expect(page.locator('.acct', { hasText: 'Tokyo Lab' })).toBeVisible()
+    await expect(page.locator('.acct', { hasText: 'Osaka Prod' })).toHaveCount(0)
+
+    // 清理区域筛选
+    await regionFilterBtn.click()
+    await page.locator('.top__pop .top__pop-all').click()
+    await page.keyboard.press('Escape')
+
+    // 4. P3-02: 0 账号态签发只读 API 令牌显示范围提醒
+    activeMockAccounts = []
+    await page.goto('/#/accounts')
+    await page.reload()
+    await page.goto('/#/api-mcp')
+    await page.locator('header.page-head button.btn--primary').click()
+    await expect(page.locator('[data-zero-account-scope-notice]')).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    guard.assertClean('p1r2-regression-fixes')
   })
 })

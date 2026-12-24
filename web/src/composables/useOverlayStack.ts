@@ -147,28 +147,25 @@ function handleGlobalKeydown(e: KeyboardEvent): void {
 
       const nodes = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
         .filter(isFocusableVisible)
-      if (nodes.length === 0) {
-        e.preventDefault()
-        return
-      }
+      e.preventDefault()
+      if (nodes.length === 0) return
 
-      const first = nodes[0]
-      const last = nodes[nodes.length - 1]
-      if (!first || !last) {
-        e.preventDefault()
-        return
-      }
       const active = document.activeElement as HTMLElement | null
+      const idx = active ? nodes.indexOf(active) : -1
+      const step = e.shiftKey ? -1 : 1
+      let cursor = idx === -1
+        ? (e.shiftKey ? nodes.length - 1 : 0)
+        : (idx + step + nodes.length) % nodes.length
 
-      if (!active || active === container || !container.contains(active)) {
-        e.preventDefault()
-        ;(e.shiftKey ? last : first).focus()
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault()
-        first.focus()
-      } else if (e.shiftKey && active === first) {
-        e.preventDefault()
-        last.focus()
+      // 始终接管 Tab/Shift+Tab 按可见可聚焦节点列表循环聚焦，
+      // 彻底防止 WebKit 默认跳过 <a href> 导致 Shift+Tab 穿透逃逸至 BODY。
+      for (let tries = 0; tries < nodes.length; tries++) {
+        const target = nodes[cursor]
+        if (target) {
+          target.focus()
+          if (document.activeElement === target) return
+        }
+        cursor = (cursor + step + nodes.length) % nodes.length
       }
       return
     }

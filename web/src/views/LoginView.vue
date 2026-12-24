@@ -325,7 +325,6 @@ function onTotpPaste(e: ClipboardEvent) {
 <template>
   <div class="login">
     <div class="login__bg" aria-hidden="true">
-      <div class="login__grid" />
       <div class="login__glow login__glow--a" />
       <div class="login__glow login__glow--b" />
     </div>
@@ -534,13 +533,6 @@ function onTotpPaste(e: ClipboardEvent) {
   background: var(--background);
 }
 .login__bg { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
-.login__grid {
-  position: absolute; inset: 0; opacity: 0.55;
-  background-image:
-    linear-gradient(var(--border-subtle) 1px, transparent 1px),
-    linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
-  background-size: 48px 48px;
-}
 .login__glow { position: absolute; border-radius: var(--radius-full); filter: blur(30px); }
 .login__glow--a {
   top: -140px; left: 14%; width: 600px; height: 600px; opacity: 0.13;

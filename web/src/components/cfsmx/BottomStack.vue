@@ -5,17 +5,47 @@
  * 2. 协调 Toast 展示位置，保证 Toast 绝不遮挡撤回按钮，并叠加 env(safe-area-inset-bottom) 适配窄屏。
  */
 import { Icon } from '@iconify/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
-import { TOAST_STACK_TOP_OFFSET, useBottomStack } from '@/store/bottomStack'
+import { useBottomStack } from '@/store/bottomStack'
 import { overlayLockCount } from '@/composables/useOverlayStack'
 import { copy } from '@/lib/format'
 
 const { state, dismissToast } = useStore()
 const { undoState, tasks, cancelUndoAction, executeUndoNow } = useBottomStack()
+
+const undoBarEl = ref<HTMLElement | null>(null)
+const undoBarHeight = ref(0)
+let undoResizeObserver: ResizeObserver | null = null
+
+function syncUndoBarHeight() {
+  undoBarHeight.value = tasks.value.length > 0 && undoBarEl.value
+    ? Math.ceil(undoBarEl.value.getBoundingClientRect().height)
+    : 0
+}
+
+watch(undoBarEl, (el) => {
+  undoResizeObserver?.disconnect()
+  undoResizeObserver = null
+  if (el && typeof ResizeObserver !== 'undefined') {
+    undoResizeObserver = new ResizeObserver(syncUndoBarHeight)
+    undoResizeObserver.observe(el)
+  }
+  syncUndoBarHeight()
+})
+
+watch([() => tasks.value.length, () => undoState.expanded], () => {
+  void nextTick(syncUndoBarHeight)
+})
+
+onBeforeUnmount(() => {
+  undoResizeObserver?.disconnect()
+  undoResizeObserver = null
+})
+
 const toastStackStyle = computed(() => ({
-  top: overlayLockCount.value ? 'max(8px, env(safe-area-inset-top))' : TOAST_STACK_TOP_OFFSET
+  '--toast-bottom-offset': undoBarHeight.value > 0 ? `${undoBarHeight.value + 10}px` : '0px'
 }))
 
 const copied = ref(false)
@@ -54,7 +84,9 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   <Teleport to="body">
     <div
       data-toast-stack
-      class="pointer-events-none fixed inset-x-3 z-[85] isolate flex flex-col items-center gap-2.5 sm:inset-x-auto sm:right-5 sm:w-[340px] sm:max-w-[340px] sm:items-end"
+      data-toast-anchor="bottom"
+      class="toast-stack isolate"
+      :class="{ 'has-modal': overlayLockCount > 0, 'has-undo': tasks.length > 0 }"
       :style="toastStackStyle"
     >
       <Transition name="toast">
@@ -110,6 +142,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
       <!-- 全局唯一跨页浮动延迟撤回条（最高优先级锚定最底端） -->
       <div
         v-if="tasks.length > 0"
+        ref="undoBarEl"
         data-undo-bar
         role="region"
         :aria-label="locale === 'en' ? 'Pending destructive actions' : '待执行高危操作撤回条'"
@@ -172,6 +205,47 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
 </template>
 
 <style scoped>
+/* Toast 锚定底部安全区（宽屏与横屏锚定底部左侧，窄屏底部居中并在 UndoBar 上方错开），
+   外层保持 pointer-events: none，绝不遮挡 Modal 顶栏操作栏或页面右上角主按钮。 */
+.toast-stack {
+  position: fixed;
+  z-index: 85;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
+}
+
+@media (min-width: 640px) {
+  .toast-stack {
+    left: max(16px, env(safe-area-inset-left, 0px));
+    right: auto;
+    width: min(340px, calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    align-items: flex-start;
+    bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  }
+  .toast-stack.has-undo {
+    max-width: min(340px, calc(50vw - 24px));
+  }
+}
+
+@media (max-height: 500px) {
+  .toast-stack {
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: auto;
+    width: min(320px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    align-items: flex-start;
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  .toast-stack.has-undo {
+    max-width: min(320px, calc(50vw - 20px));
+  }
+}
+
 .toast-enter-active {
   transition: opacity var(--dur-normal) var(--ease-out),
               transform var(--dur-normal) var(--ease-out);
@@ -183,6 +257,12 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
 .toast-enter-from,
 .toast-leave-to {
   opacity: 0;
-  transform: translateY(-8px);
+  transform: translateY(8px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter-from,
+  .toast-leave-to {
+    transform: none;
+  }
 }
 </style>

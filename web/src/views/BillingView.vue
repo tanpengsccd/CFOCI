@@ -85,14 +85,19 @@ const STATUS_RANK: Record<BillingStatusDTO, number> = {
 
 const rows = computed(() =>
   summaries.value
-    .filter(s => matchesGlobalFilters(s.accountId))
+    .filter(s => {
+      const regionTarget = (s.region && s.region !== '—')
+        ? s.region
+        : accountById(s.accountId).regions
+      return matchesGlobalFilters(s.accountId, regionTarget)
+    })
     .sort((a, b) => {
-    const ra = STATUS_RANK[a.status] ?? 9
-    const rb = STATUS_RANK[b.status] ?? 9
-    if (ra !== rb) return ra - rb
-    if (a.thisMonth !== b.thisMonth) return b.thisMonth - a.thisMonth
-    return accountById(a.accountId).code.localeCompare(accountById(b.accountId).code)
-  })
+      const ra = STATUS_RANK[a.status] ?? 9
+      const rb = STATUS_RANK[b.status] ?? 9
+      if (ra !== rb) return ra - rb
+      if (a.thisMonth !== b.thisMonth) return b.thisMonth - a.thisMonth
+      return accountById(a.accountId).code.localeCompare(accountById(b.accountId).code)
+    })
 )
 
 
@@ -220,22 +225,35 @@ function refreshDetail() {
   void loadEgress(true)
 }
 
-function select(accountId: string) {
-  // 再点一次收起。展开态没有独立入口，这是唯一的关闭方式。
-  selected.value = selected.value === accountId ? '' : accountId
+function clearSelectedDetail() {
+  selected.value = ''
   detail.value = null
+  detailError.value = ''
   egress.value = null
   egressError.value = ''
-  // 收起时也要让在途的请求作废，否则它回来会把明细写进一个已经关掉的面板。
+  // 收起或被顶栏筛选排除时立即让在途请求作废，防止旧响应回写已关闭/已排除的面板。
   detailSeq++
   egressSeq++
   detailLoading.value = false
   egressLoading.value = false
+}
+
+function select(accountId: string) {
+  // 再点一次收起。展开态没有独立入口，这是唯一的关闭方式。
+  const next = selected.value === accountId ? '' : accountId
+  clearSelectedDetail()
+  selected.value = next
   if (selected.value) {
     void loadDetail()
     void loadEgress()
   }
 }
+
+watch(rows, (nextRows) => {
+  if (selected.value && !nextRows.some(r => r.accountId === selected.value)) {
+    clearSelectedDetail()
+  }
+})
 
 watch(days, () => {
   if (selected.value) void loadDetail()

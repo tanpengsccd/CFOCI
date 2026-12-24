@@ -55,6 +55,7 @@ const { state, toast, toastError } = useStore()
 const isEn = computed(() => locale.value === 'en')
 
 const activeTab = ref<ConsoleTab>('tokens')
+const ideHttpGuideOpen = ref(false)
 const loading = ref(false)
 const busy = ref(false)
 const tokens = ref<ApiTokenDTO[]>([])
@@ -212,8 +213,15 @@ async function copyValue(value: string, labelZh: string, labelEn: string) {
 
 function goQuickConnectGuide() {
   activeTab.value = 'guide'
+  ideHttpGuideOpen.value = true
   void nextTick(() => {
-    document.getElementById('api-mcp-ide-http')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const section = document.querySelector<HTMLElement>('[data-setting-id="api-mcp-ide-http"]')
+    if (!section) return
+    const prefersReduced = typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    section.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' })
+    section.querySelector<HTMLElement>('button[aria-expanded]')?.focus({ preventScroll: true })
   })
 }
 
@@ -925,11 +933,11 @@ onMounted(() => {
       <div class="space-y-3">
         <CollapsibleSection
           id="api-mcp-ide-http"
+          v-model:open="ideHttpGuideOpen"
           :title="isEn ? 'IDE / CLI Streamable HTTP MCP JSON' : 'IDE / CLI Streamable HTTP MCP 接入配置'"
           :subtitle="isEn ? 'Claude Desktop, Claude Code, Cursor, Gemini CLI (sanitized example)' : '适用于 Claude Desktop / Claude Code / Cursor / Gemini CLI（脱敏示例，按需展开）'"
           icon="tabler:code"
           badge="Streamable HTTP"
-          :default-open="false"
         >
           <div class="space-y-3">
             <pre class="m-0 overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-xs leading-5 text-foreground">{{ mcpHttpSnippet }}</pre>
@@ -1346,9 +1354,20 @@ onMounted(() => {
                 </Checkbox>
               </div>
             </div>
-            <p v-else-if="state.accounts.length === 0" class="m-0 text-xs text-muted-foreground">
-              {{ isEn ? 'No OCI accounts configured yet; token will apply to all future accounts.' : '当前尚未添加 OCI 账号，签发后默认适用于全部账号。' }}
-            </p>
+            <div
+              v-else-if="state.accounts.length === 0"
+              role="status"
+              data-zero-account-scope-notice
+              class="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs leading-5 text-foreground"
+            >
+              <Icon icon="tabler:info-circle" width="15" height="15" class="mt-0.5 shrink-0 text-primary" />
+              <p class="m-0">
+                <strong class="font-semibold">{{ isEn ? 'Future Accounts Included:' : '范围提醒：' }}</strong>
+                {{ isEn
+                  ? 'No OCI accounts are configured yet. This token defaults to "All accounts", so any OCI accounts added later will automatically be included in its access scope.'
+                  : '当前尚未接入 OCI 账号，本令牌将默认授予「全部账号」范围；后续新接入的 OCI 账号会被自动纳入该令牌的访问范围。' }}
+              </p>
+            </div>
 
             <p
               v-if="formAccountScopeMode === 'all' && formScope === 'full'"

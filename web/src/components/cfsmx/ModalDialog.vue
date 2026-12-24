@@ -73,4 +73,8 @@ onMounted(() => root.value?.focus())
   .modal-panel :deep(.dh button),
   .modal-panel :deep(.tabs button) { min-width: 0; min-height: 0; }
 }
+@media (max-height: 500px) and (pointer: coarse) {
+  .modal-panel :deep(.dh button) { min-width: 36px; min-height: 36px; }
+  .modal-panel :deep(.tabs button) { min-width: 44px; min-height: 36px; }
+}
 </style>

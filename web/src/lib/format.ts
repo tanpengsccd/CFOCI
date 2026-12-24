@@ -48,18 +48,21 @@ export async function copy(text: string): Promise<boolean> {
   return ok
 }
 
-/** 复制失败时辅助选中页面上展示的元素文本，方便用户直接 ⌘C / Ctrl+C 手动复制 */
-export function selectElementText(el: Element | null | undefined): void {
-  if (!el || typeof window === 'undefined' || typeof document === 'undefined') return
+/** 复制失败时辅助选中页面上展示的元素文本，方便用户直接 ⌘C / Ctrl+C 手动复制；真正选中非空文本时返回 true */
+export function selectElementText(el: Element | null | undefined): boolean {
+  if (!el || typeof window === 'undefined' || typeof document === 'undefined') return false
+  if ('isConnected' in el && !el.isConnected) return false
+  if (!el.textContent?.trim()) return false
   try {
     const range = document.createRange()
     range.selectNodeContents(el)
     const sel = window.getSelection()
-    if (!sel) return
+    if (!sel) return false
     sel.removeAllRanges()
     sel.addRange(range)
+    return sel.toString().trim().length > 0
   } catch {
-    // ignore selection failure
+    return false
   }
 }
 

@@ -2,8 +2,11 @@ import './setup-env'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildCommandCatalog, searchCommandCatalog } from '../src/lib/navigation'
-import { copy } from '../src/lib/format'
+import { copy, selectElementText } from '../src/lib/format'
 import { buildDraftFromConfigProfile } from '../src/lib/accountInput'
+import { useOverlayStack } from '../src/composables/useOverlayStack'
+import { FakeElement, FakeKeyboardEvent } from './setup-env'
+import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 import { state } from '../src/store/state'
 import { bulk, requestRestart, requestStop } from '../src/store/actions'
 import type { ConfigProfileDTO } from '../src/api/types'
@@ -237,6 +240,93 @@ describe('Wave P1-A: 单机与批量关机/软重启接入 Tier 1 L2 确认与�
       state.instances = prevInstances
       state.confirm = prevConfirm
       state.selection.clear()
+    }
+  })
+})
+
+describe('Round 2 缺陷修复单测（P1-02 焦点循环 + P2-01 selectElementText 返回值）', () => {
+  it('useOverlayStack 对 Tab / Shift+Tab 从中间节点始终 preventDefault 并按可见节点循环聚焦', async () => {
+    const open = ref(true)
+    const container = new FakeElement('ASIDE')
+    const link = container.appendChild(new FakeElement('A'))
+    link.setAttribute('href', '#/overview')
+    const closeBtn = container.appendChild(new FakeElement('BUTTON'))
+    const navBtn = container.appendChild(new FakeElement('BUTTON'))
+
+    const Harness = defineComponent({
+      setup() {
+        useOverlayStack({
+          active: open,
+          onEscape: () => { open.value = false },
+          getContainer: () => container as unknown as HTMLElement
+        })
+        return () => h('div')
+      }
+    })
+    const host = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.mount(host as unknown as Element)
+    await nextTick()
+
+    // 焦点位于第 2 个节点（closeBtn）时按 Shift+Tab，必须主动 preventDefault 并精准移至第 1 个节点（link）
+    closeBtn.focus()
+    const shiftEvt = new FakeKeyboardEvent('keydown', { key: 'Tab', shiftKey: true })
+    window.dispatchEvent(shiftEvt as unknown as Event)
+    assert.equal(shiftEvt.defaultPrevented, true)
+    assert.equal(document.activeElement, link)
+
+    // 再按 Shift+Tab 循环至末尾节点（navBtn）
+    const shiftWrap = new FakeKeyboardEvent('keydown', { key: 'Tab', shiftKey: true })
+    window.dispatchEvent(shiftWrap as unknown as Event)
+    assert.equal(shiftWrap.defaultPrevented, true)
+    assert.equal(document.activeElement, navBtn)
+
+    // 正向 Tab 循环回首节点（link）
+    const fwdWrap = new FakeKeyboardEvent('keydown', { key: 'Tab' })
+    window.dispatchEvent(fwdWrap as unknown as Event)
+    assert.equal(fwdWrap.defaultPrevented, true)
+    assert.equal(document.activeElement, link)
+
+    app.unmount()
+  })
+
+  it('selectElementText 在无元素或无选区时返回 false，选中非空文本时返回 true', () => {
+    assert.equal(selectElementText(null), false)
+    assert.equal(selectElementText(undefined), false)
+
+    const emptyEl = new FakeElement('PRE')
+    emptyEl.textContent = '   '
+    assert.equal(selectElementText(emptyEl as unknown as Element), false)
+
+    const origCreateRange = (document as unknown as Record<string, unknown>).createRange
+    const origGetSelection = (window as unknown as Record<string, unknown>).getSelection
+    try {
+      let selected = ''
+      ;(document as unknown as Record<string, unknown>).createRange = () => ({
+        selectNodeContents(node: { textContent?: string }) {
+          selected = node.textContent ?? ''
+        }
+      })
+      ;(window as unknown as Record<string, unknown>).getSelection = () => ({
+        removeAllRanges() { /* noop */ },
+        addRange() { /* noop */ },
+        toString() { return selected }
+      })
+      const disconnectedEl = new FakeElement('PRE')
+      const disconnectedTxt = new FakeElement('#TEXT')
+      disconnectedTxt.textContent = 'Allow group CFOCI to read usage-report'
+      disconnectedEl.appendChild(disconnectedTxt)
+      disconnectedEl.isConnected = false
+      assert.equal(selectElementText(disconnectedEl as unknown as Element), false)
+
+      const codeEl = new FakeElement('PRE')
+      const codeTxt = new FakeElement('#TEXT')
+      codeTxt.textContent = 'Allow group CFOCI to read usage-report'
+      codeEl.appendChild(codeTxt)
+      assert.equal(selectElementText(codeEl as unknown as Element), true)
+    } finally {
+      ;(document as unknown as Record<string, unknown>).createRange = origCreateRange
+      ;(window as unknown as Record<string, unknown>).getSelection = origGetSelection
     }
   })
 })

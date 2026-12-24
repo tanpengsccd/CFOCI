@@ -218,9 +218,12 @@ const manualParsedRange = computed(() => {
   return typeof parsed === 'string' ? null : parsed
 })
 
-const manualWideOpenRisk = computed(() =>
-  isWideOpenIngress(manual.direction, manual.protocol, manual.cidr.trim(), manualParsedRange.value)
-)
+const manualWideOpenRisk = computed(() => {
+  if (manualHasPorts.value && !manual.allowAllPorts && manualParsedRange.value === null) {
+    return false
+  }
+  return isWideOpenIngress(manual.direction, manual.protocol, manual.cidr.trim(), manualParsedRange.value)
+})
 
 const manualPreview = computed(() => {
   const dir = t.networkPage.dir[manual.direction]

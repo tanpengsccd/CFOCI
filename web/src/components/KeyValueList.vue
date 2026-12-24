@@ -16,14 +16,17 @@ const { toast } = useStore()
  */
 async function onCopy(item: KvItem, event?: Event) {
   if (!item.copyable) return
+  const targetEl = (event?.currentTarget as Element | null) ?? null
   const ok = await copy(item.v)
   if (ok) {
     toast({ tone: 'accent', title: t.common.copied })
   } else {
-    selectElementText((event?.currentTarget as Element | null) ?? null)
+    const selected = selectElementText(targetEl)
     toast({
       tone: 'warning',
-      title: locale.value === 'en' ? 'Copy failed — text selected for manual copy' : '复制失败，已选中文本请手动复制'
+      title: selected
+        ? (locale.value === 'en' ? 'Copy failed — text selected for manual copy' : '复制失败，已选中文本请手动复制')
+        : (locale.value === 'en' ? 'Copy failed — please select and copy manually' : '复制失败，请手动选中复制')
     })
   }
 }

@@ -81,4 +81,38 @@ const emit = defineEmits<{ close: [] }>()
     border-radius: var(--radius-sm);
   }
 }
+
+@media (max-height: 500px) and (pointer: coarse) {
+  .dh__body {
+    padding: 4px 12px;
+  }
+  .dh__actions {
+    gap: 6px;
+  }
+  .dh__actions :deep(.btn) {
+    position: relative;
+    height: 36px;
+    min-height: 36px;
+    min-width: 36px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .dh__actions :deep(.btn)::after {
+    content: '';
+    position: absolute;
+    inset: -4px -2px;
+  }
+  .dh__close {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+  }
+  .dh__close::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+  }
+}
 </style>

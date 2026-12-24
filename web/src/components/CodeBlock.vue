@@ -8,14 +8,17 @@ const { toast } = useStore()
 
 async function onCopy(e: MouseEvent) {
   if (!props.copyable) return
+  const targetEl = e.currentTarget as Element | null
   const ok = await copy(props.code)
   if (ok) {
     toast({ tone: 'accent', title: t.ui.copied })
   } else {
-    selectElementText(e.currentTarget as Element | null)
+    const selected = selectElementText(targetEl)
     toast({
       tone: 'warning',
-      title: locale.value === 'en' ? 'Copy failed — text selected for manual copy' : '复制失败，已选中文本请手动复制'
+      title: selected
+        ? (locale.value === 'en' ? 'Copy failed — text selected for manual copy' : '复制失败，已选中文本请手动复制')
+        : (locale.value === 'en' ? 'Copy failed — please select and copy manually' : '复制失败，请手动选中复制')
     })
   }
 }

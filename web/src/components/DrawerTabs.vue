@@ -34,4 +34,8 @@ const emit = defineEmits<{ 'update:active': [string] }>()
   .tabs { padding: 0 12px; }
   .tabs__tab { height: 32px; min-height: 32px; padding: 0 10px; font-size: 12px; }
 }
+
+@media (max-height: 500px) and (pointer: coarse) {
+  .tabs__tab { height: 36px; min-height: 36px; min-width: 44px; padding: 0 12px; font-size: 12px; }
+}
 </style>
