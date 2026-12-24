@@ -71,28 +71,31 @@ function notifyLocked() {
       </span>
       <a
         v-if="href && actionLabel"
-        class="inline-flex min-h-8 items-center rounded-md font-semibold text-primary hover:underline"
+        class="inline-flex min-h-8 items-center gap-1 rounded-md font-semibold text-primary hover:underline"
         :href="href"
         target="_blank"
         rel="noopener noreferrer"
       >
-        {{ actionLabel }} ↗
+        <span>{{ actionLabel }}</span>
+        <Icon icon="tabler:arrow-up-right" width="14" height="14" />
       </a>
       <button
         v-else-if="action && actionLabel"
         type="button"
-        class="inline-flex min-h-8 cursor-pointer items-center rounded-md border-0 bg-transparent p-0 font-semibold text-primary hover:underline"
+        class="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent p-0 font-semibold text-primary hover:underline"
         @click.stop="action()"
       >
-        {{ actionLabel }} ↗
+        <span>{{ actionLabel }}</span>
+        <Icon icon="tabler:arrow-up-right" width="14" height="14" />
       </button>
       <button
         v-if="secondaryAction && secondaryLabel"
         type="button"
-        class="inline-flex min-h-8 cursor-pointer items-center rounded-md border-0 bg-transparent p-0 font-semibold text-primary hover:underline"
+        class="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent p-0 font-semibold text-primary hover:underline"
         @click.stop="secondaryAction()"
       >
-        {{ secondaryLabel }} ↗
+        <span>{{ secondaryLabel }}</span>
+        <Icon icon="tabler:arrow-up-right" width="14" height="14" />
       </button>
     </div>
   </div>

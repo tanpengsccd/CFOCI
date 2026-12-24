@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
 import { t } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import { useStore } from '@/store'
@@ -28,7 +29,9 @@ async function onCopy() {
       <div class="toast__head">
         <span class="toast__dot" />
         <strong class="toast__title">{{ state.toast.title }}</strong>
-        <button class="toast__close" :aria-label="t.common.close" @click="dismissToast()">✕</button>
+        <button class="toast__close" :aria-label="t.common.close" @click="dismissToast()">
+          <Icon icon="tabler:x" width="14" height="14" />
+        </button>
       </div>
       <p v-if="state.toast.body" class="toast__body">{{ state.toast.body }}</p>
       <button v-if="state.toast.command" class="toast__cmd" @click="onCopy">

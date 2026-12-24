@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
 import { onMounted, ref } from 'vue'
 import { t } from '@/i18n'
 import { useOverlayStack } from '@/composables/useOverlayStack'
@@ -30,7 +31,9 @@ onMounted(() => root.value?.focus())
           <slot name="header"><header class="flex shrink-0 items-center gap-3 border-b border-border bg-gradient-to-b from-primary/10 px-4 py-2">
             <h2 class="m-0 min-w-0 flex-1 text-base font-semibold">{{ title }}</h2>
             <slot name="header-extra" />
-            <button type="button" class="size-11 rounded-md hover:bg-muted" :aria-label="t.common.close" @click="close">✕</button>
+            <button type="button" class="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" :aria-label="t.common.close" @click="close">
+              <Icon icon="tabler:x" width="16" height="16" />
+            </button>
           </header></slot>
           <slot name="tabs" />
           <DrawerBody><slot /></DrawerBody>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
 import { computed, reactive, ref } from 'vue'
 import { snapshot, targetLabel } from '@/lib/confirmation'
 import { locale, t } from '@/i18n'
@@ -7,7 +8,6 @@ import { acctColor } from '@/lib/format'
 import AccountChip from '@/components/AccountChip.vue'
 import {
   PROTO_NAME,
-  PROTOCOL_GROUPS,
   buildEgress,
   buildIngress,
   cidrError,
@@ -196,6 +196,13 @@ const DIRECTION_OPTIONS = computed(() => [
   { value: 'egress', label: t.networkPage.dir.egress }
 ])
 
+const PROTOCOL_RADIO_OPTIONS = computed(() => [
+  { value: '6', label: 'TCP' },
+  { value: '17', label: 'UDP' },
+  { value: '1', label: 'ICMP' },
+  { value: 'all', label: isEn.value ? 'All' : '全部' }
+])
+
 const manualHasPorts = computed(() => manual.protocol === '6' || manual.protocol === '17')
 
 const manualError = computed(() => {
@@ -337,8 +344,9 @@ function removeRule(row: RuleRow) {
         <div v-if="!isMobile" class="table-scroll sec-desktop"><div class="table-scroll__inner" style="min-width: 680px">
           <div v-for="tpl in ws.templates.value" :key="tpl.key" class="row cols-tpl">
             <span class="acct-bar" :style="{ background: tpl.dangerous ? 'var(--destructive)' : 'var(--success)' }" />
-            <span class="t-xs" :style="{ color: tpl.dangerous ? 'var(--destructive)' : 'var(--success)', fontWeight: 600 }">
-              {{ tpl.dangerous ? '⚠ ' : '' }}{{ tpl.label }}
+            <span class="t-xs inline-flex items-center gap-1" :style="{ color: tpl.dangerous ? 'var(--destructive)' : 'var(--success)', fontWeight: 600 }">
+              <Icon v-if="tpl.dangerous" icon="tabler:alert-triangle" width="13" height="13" />
+              <span>{{ tpl.label }}</span>
             </span>
             <span class="t-xs dim">{{ tpl.description }}</span>
             <span class="mono t-xs dim">
@@ -353,8 +361,9 @@ function removeRule(row: RuleRow) {
           <article v-for="tpl in ws.templates.value" :key="tpl.key" class="sec-card">
             <span class="acct-bar" :style="{ background: tpl.dangerous ? 'var(--destructive)' : 'var(--success)' }" />
             <div class="sec-card__top">
-              <span class="t-sm font-semibold" :style="{ color: tpl.dangerous ? 'var(--destructive)' : 'var(--success)' }">
-                {{ tpl.dangerous ? '⚠ ' : '' }}{{ tpl.label }}
+              <span class="t-sm font-semibold inline-flex items-center gap-1" :style="{ color: tpl.dangerous ? 'var(--destructive)' : 'var(--success)' }">
+                <Icon v-if="tpl.dangerous" icon="tabler:alert-triangle" width="13" height="13" />
+                <span>{{ tpl.label }}</span>
               </span>
               <span class="mono t-xs dim">
                 {{ t.networkPage.dir[tpl.direction === 'egress' ? 'egress' : 'ingress'] }}
@@ -389,8 +398,13 @@ function removeRule(row: RuleRow) {
             </div>
             <div class="field">
               <span class="lbl">{{ t.networkPage.protocol }}</span>
-              <SelectMenu v-model="manual.protocol" :groups="PROTOCOL_GROUPS" :min-width="120"
-                          :aria-label="t.networkPage.ruleProtocol" />
+              <SegmentedControl
+                :model-value="manual.protocol"
+                :options="PROTOCOL_RADIO_OPTIONS"
+                wrap
+                :aria-label="t.networkPage.ruleProtocol"
+                @update:model-value="manual.protocol = String($event)"
+              />
             </div>
             <div class="field">
               <label for="rule-cidr">{{ manual.direction === 'egress' ? t.networkPage.targetCidr : t.networkPage.sourceCidr }}</label>

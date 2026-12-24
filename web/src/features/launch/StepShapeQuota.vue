@@ -70,7 +70,7 @@ defineProps<{ d: LaunchDraft }>()
 
         <div v-if="d.canBurst.value" class="burst">
           <span class="burst__label">{{ t.createInst.cpuBaseline }}</span>
-          <SelectMenu v-model="d.form.baseline" :groups="d.burstOptions.value" :min-width="240"
+          <SelectMenu v-model="d.form.baseline" :groups="[{ label: '', options: d.burstOptions.value }]" :min-width="240"
                       :aria-label="t.createInst.cpuBaseline" />
           <span class="hint">{{ t.createInst.burstHint }}</span>
         </div>

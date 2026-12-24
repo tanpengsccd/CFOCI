@@ -9,6 +9,7 @@
  *
  * 安全红线：所有来自 OCI 的文本与 JSON 均采用纯文本插值渲染，绝不使用 v-html。
  */
+import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { locale, t, fmtDateTime } from '@/i18n'
 import { useStore } from '@/store'
@@ -576,7 +577,7 @@ onMounted(() => {
       </div>
 
       <div v-if="accountId && !isHomeRegionSelected && homeRegion" class="ca-banner ca-banner--warn">
-        <span class="ca-banner__icon" aria-hidden="true">⚠</span>
+        <span class="ca-banner__icon" aria-hidden="true"><Icon icon="tabler:alert-triangle" width="15" height="15" /></span>
         <span class="ca-banner__text">{{ t.cloudAudit.notHomeRegionTip(homeRegion) }}</span>
         <button class="btn btn--sm btn--warning" :disabled="loading" @click="switchToHomeRegion()">
           {{ t.cloudAudit.switchToHome }}
@@ -701,7 +702,7 @@ onMounted(() => {
       <!-- 缺权限专属提示 -->
       <div v-else-if="isPermissionError" class="ca-error ca-error--perm">
         <div class="ca-error__head">
-          <span class="ca-error__icon" aria-hidden="true">⚠</span>
+          <span class="ca-error__icon" aria-hidden="true"><Icon icon="tabler:alert-triangle" width="15" height="15" /></span>
           <strong>{{ t.cloudAudit.noPermTitle }}</strong>
           <button v-if="errorOciCode" type="button" class="ca-code mono" @click="copyCode(errorOciCode)">
             {{ errorOciCode }}
@@ -719,7 +720,7 @@ onMounted(() => {
       <!-- 一般错误态（保留原始错误码 + 重试按钮） -->
       <div v-else-if="loadError" class="ca-error">
         <div class="ca-error__head">
-          <span class="ca-error__icon" aria-hidden="true">✕</span>
+          <span class="ca-error__icon" aria-hidden="true"><Icon icon="tabler:circle-x" width="15" height="15" /></span>
           <strong>{{ t.cloudAudit.errTitle }}</strong>
           <button v-if="errorOciCode" type="button" class="ca-code mono" @click="copyCode(errorOciCode)">
             {{ errorOciCode }}

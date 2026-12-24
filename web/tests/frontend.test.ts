@@ -1,5 +1,6 @@
 import './confirmation.test'
 import './p1a.test'
+import './v3.test'
 import { suggestAccountCode, suggestAlias } from '@/lib/accountInput'
 import { readFileSync, readdirSync } from 'node:fs'
 import { FakeElement, FakeKeyboardEvent } from './setup-env'
@@ -417,8 +418,8 @@ describe('Theme & Dark Reader official <meta> lock protocol (useTheme)', () => {
 })
 
 describe('Single-source navigation registry & full-path breadcrumbs', () => {
-  it('7 个入口与 4 个设置子域', () => {
-    assert.deepEqual(NAV_TREE.map(n => n.id), ['overview', 'instances', 'network', 'hunt', 'accounts', 'api-mcp', 'settings'])
+  it('v3 极简 5 项左侧导航与 4 个设置子域', () => {
+    assert.deepEqual(NAV_TREE.map(n => n.id), ['workspace', 'tasks', 'api-mcp', 'notifications', 'settings'])
     assert.deepEqual(SETTINGS_SECTIONS.map(n => n.query?.section), ['general', 'auth', 'integrations', 'maintenance'])
     assert.equal(normalizeSettingsSection('cloudflare'), 'integrations')
     assert.equal(normalizeSettingsSection('security'), 'auth')
@@ -426,11 +427,13 @@ describe('Single-source navigation registry & full-path breadcrumbs', () => {
     assert.equal(normalizeSettingsSection('unknown-x'), 'general')
   })
 
-  it('resolves clickable breadcrumbs for overview, network?tab=, settings?section=, and /notifications alias', () => {
+  it('resolves clickable breadcrumbs for workbench, legacy /overview, network?tab=, settings?section=, and /notifications', () => {
+    const home = resolveBreadcrumbs('/', {}, 'zh-CN')
+    assert.deepEqual(home.map(s => s.label), ['CFOCI', '账号与机器'])
+    assert.equal(home[1]?.current, true)
+
     const ov = resolveBreadcrumbs('/overview', {}, 'zh-CN')
-    assert.equal(ov.length, 1)
-    assert.equal(ov[0]?.label, '总览')
-    assert.equal(ov[0]?.current, true)
+    assert.deepEqual(ov.map(s => s.label), ['CFOCI', '账号与机器'])
 
     const netRules = resolveBreadcrumbs('/network', { tab: 'rules' }, 'zh-CN')
     assert.deepEqual(netRules.map(s => s.label), ['CFOCI', '网络与存储', '安全组规则'])
@@ -443,8 +446,7 @@ describe('Single-source navigation registry & full-path breadcrumbs', () => {
     assert.equal(cfSettings[2]?.current, true)
 
     const notifyCtx = findActiveNavContext('/notifications', {})
-    assert.equal(notifyCtx.group?.id, 'settings')
-    assert.equal(notifyCtx.leaf?.id, 'settings-integrations')
+    assert.equal(notifyCtx.link?.id, 'notifications')
   })
 })
 

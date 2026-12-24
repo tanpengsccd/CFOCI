@@ -351,12 +351,20 @@ export interface LaunchInput {
   baselineOcpuUtilization?: string
   imageId: string
   bootVolumeGb?: number
+  vpu?: number
   subnetId?: string
   autoCreateNetwork?: boolean
   assignPublicIp?: boolean
   enableIpv6?: boolean
   sshPublicKey?: string
   cloudInit?: string
+}
+
+export const workspace = {
+  summary: (refresh = false) =>
+    http.get<D.WorkspaceSummaryDTO>('/api/workspace/summary', {
+      query: { refresh: refresh ? 'true' : undefined }
+    })
 }
 
 export const launch = {
@@ -413,6 +421,47 @@ export const network = {
   }, {
     query: { accountId, region, confirm: confirm ? 'true' : undefined }
   }),
+
+  /** 追加单条安全规则或全通预设（支持 dry_run=true 零副作用预检与 expectedEtag 并发保护） */
+  addSecurityRuleDryRun: (accountId: string, listId: string, body: D.AddSecurityRuleInput) =>
+    http.post<D.SecurityRuleDryRunDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/security-lists/${encodeURIComponent(listId)}/rules`,
+      body,
+      { query: { dry_run: 'true' } }
+    ),
+
+  addSecurityRule: (accountId: string, listId: string, body: D.AddSecurityRuleInput) =>
+    http.post<D.SecurityRuleMutationDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/security-lists/${encodeURIComponent(listId)}/rules`,
+      body
+    ),
+
+  deleteSecurityRuleDryRun: (accountId: string, listId: string, body: D.DeleteSecurityRuleInput) =>
+    http.del<D.SecurityRuleDryRunDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/security-lists/${encodeURIComponent(listId)}/rules`,
+      {
+        query: {
+          dry_run: 'true',
+          region: body.region,
+          direction: body.direction,
+          index: body.index
+        }
+      }
+    ),
+
+  deleteSecurityRule: (accountId: string, listId: string, body: D.DeleteSecurityRuleInput) =>
+    http.del<D.SecurityListDTO>(
+      `/api/accounts/${encodeURIComponent(accountId)}/security-lists/${encodeURIComponent(listId)}/rules`,
+      {
+        query: {
+          region: body.region,
+          direction: body.direction,
+          index: body.index,
+          confirm: body.confirm ? 'true' : undefined
+        },
+        headers: body.expectedEtag ? { 'If-Match': body.expectedEtag } : undefined
+      }
+    ),
 
   ruleTemplates: () => http.get<{ templates: D.RuleTemplateDTO[] }>('/api/network/rule-templates'),
 
@@ -535,6 +584,12 @@ export const hunt = {
 
   batchCreate: (items: D.CreateHuntInput[]) =>
     http.post<D.BatchHuntResultDTO>('/api/hunt/batch', { items }),
+
+  clone: (id: string, input: D.CloneHuntInput = {}) =>
+    http.post<{ task: D.HuntTaskDTO }>(`/api/hunt/${encodeURIComponent(id)}/clone`, input),
+
+  runNow: (id: string) =>
+    http.post<{ task: D.HuntTaskDTO }>(`/api/hunt/${encodeURIComponent(id)}/run`),
 
   pause: (id: string) => http.post<{ task: D.HuntTaskDTO }>(`/api/hunt/${id}/pause`),
   resume: (id: string) => http.post<{ task: D.HuntTaskDTO }>(`/api/hunt/${id}/resume`),

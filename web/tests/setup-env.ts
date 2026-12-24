@@ -48,7 +48,10 @@ class FakeElement {
   children: FakeElement[] = []
   parentElement: FakeElement | null = null
   attrs = new Map<string, string>()
-  style: Record<string, string> = {}
+  style: Record<string, any> = {
+    setProperty(k: string, v: string) { this[k] = v },
+    removeProperty(k: string) { delete this[k] }
+  }
   classList = new FakeClassList()
   dataset: Record<string, string> = {}
   private _text = ''
@@ -80,7 +83,7 @@ class FakeElement {
 
   get textContent(): string {
     if (this.tagName === '#TEXT') return this._text
-    return this.children.map(c => c.textContent).join('')
+    return this.children.length ? this.children.map(c => c.textContent).join('') : this._text
   }
 
   set textContent(v: string) {
@@ -113,6 +116,7 @@ class FakeElement {
   }
 
   insertBefore(child: FakeElement, anchor: FakeElement | null): FakeElement {
+    if (!child) return child
     if (child.parentElement) child.parentElement.removeChild(child)
     child.parentElement = this
     child.isConnected = this.isConnected
@@ -138,8 +142,13 @@ class FakeElement {
     if (this.parentElement) this.parentElement.removeChild(this)
   }
 
-  set innerHTML(_val: string) {
+  set innerHTML(val: string) {
     this.children = []
+    if (val) {
+      const span = new FakeElement('SPAN')
+      span.textContent = String(val)
+      this.appendChild(span)
+    }
   }
 
   get innerHTML(): string {
@@ -190,6 +199,10 @@ class FakeElement {
 
   focus(): void {
     ;(globalThis as any).document.activeElement = this
+  }
+
+  getRootNode() {
+    return (globalThis as any).document
   }
 
   getClientRects(): { width: number; height: number }[] {
@@ -332,6 +345,7 @@ const documentShim = {
   querySelector: <T = FakeElement>(selector: string): T | null => documentElement.querySelector<T>(selector),
   querySelectorAll: <T = FakeElement>(selector?: string): T[] => documentElement.querySelectorAll<T>(selector),
   createElement: (tag: string) => new FakeElement(tag),
+  createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
   createTextNode: (text = '') => {
     const el = new FakeElement('#TEXT')
     el.textContent = text
@@ -346,10 +360,14 @@ const documentShim = {
 
 class FakeSVGElement extends FakeElement {}
 class FakeMathMLElement extends FakeElement {}
+class FakeDocument {}
+class FakeShadowRoot {}
 
 Object.assign(globalThis, {
   window: windowShim,
   document: documentShim,
+  Document: FakeDocument,
+  ShadowRoot: FakeShadowRoot,
   localStorage: localStorageShim,
   Node: FakeElement,
   Element: FakeElement,

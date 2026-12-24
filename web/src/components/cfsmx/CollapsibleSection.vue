@@ -109,7 +109,8 @@ defineExpose({ expand: () => setOpen(true), collapse: () => setOpen(false) })
           class="btn btn--sm btn--primary"
           @click="onLockAction?.()"
         >
-          {{ lockActionLabel }} ↗
+          <span>{{ lockActionLabel }}</span>
+          <Icon icon="tabler:arrow-up-right" width="14" height="14" />
         </button>
         <slot name="unlock" />
       </div>

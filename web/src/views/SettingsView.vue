@@ -221,18 +221,60 @@ function onThemeSelect(val: string | number | boolean) {
   state.theme = String(val) as 'system' | 'light' | 'dark'
 }
 
-const languageGroups = [{ label: '', options: LOCALES.map(l => ({ value: l.value, label: l.label })) }]
+const sectionOptions = computed(() => [
+  { value: 'general', label: isEn.value ? 'General & Policy' : '常规与策略' },
+  { value: 'auth', label: isEn.value ? 'Security & Auth' : '安全与认证' },
+  { value: 'integrations', label: isEn.value ? 'Integrations' : '外部集成' },
+  { value: 'maintenance', label: isEn.value ? 'Backup & Audit' : '备份与审计' }
+])
 
-const retentionGroups = computed(() => [{
-  label: '',
-  options: [
-    { value: '0', label: t.settingsPage.keepForever },
-    { value: '30', label: t.settingsPage.nDays(30) },
-    { value: '90', label: t.settingsPage.nDays(90) },
-    { value: '180', label: t.settingsPage.nDays(180) },
-    { value: '365', label: t.settingsPage.oneYear }
-  ]
-}])
+function switchSection(next: string | number | boolean) {
+  const sec = normalizeSettingsSection(String(next))
+  const nextQuery = { ...route.query }
+  if (sec === 'general') delete nextQuery.section
+  else nextQuery.section = sec
+  void router.replace({ path: '/settings', query: nextQuery })
+}
+
+const advancedToolLinks = computed(() => [
+  { to: '/accounts', icon: 'tabler:id-badge-2', label: isEn.value ? 'Accounts & 23-Perm Audit' : 'OCI 账号与 23 项权限体检' },
+  { to: '/quotas', icon: 'tabler:gauge', label: isEn.value ? 'Quotas & Idle Cleanup' : '配额与闲置清理' },
+  { to: '/billing', icon: 'tabler:receipt-2', label: isEn.value ? 'Billing & Egress' : '流量与账单' },
+  { to: '/network', icon: 'tabler:network', label: isEn.value ? 'Network & Firewall' : '网络与安全列表' },
+  { to: '/storage', icon: 'tabler:database', label: isEn.value ? 'Block Storage' : '块存储卷' },
+  { to: '/terminal', icon: 'tabler:terminal-2', label: isEn.value ? 'Cloud Shell & Rescue' : 'Cloud Shell / 串口救砖' },
+  { to: '/iam', icon: 'tabler:users-group', label: isEn.value ? 'IAM Identity Domain' : 'IAM 身份域' }
+])
+
+const languageRadioOptions = LOCALES.map(l => ({ value: l.value, label: l.label }))
+
+const retentionRadioOptions = computed(() => [
+  { value: '0', label: t.settingsPage.keepForever },
+  { value: '30', label: t.settingsPage.nDays(30) },
+  { value: '90', label: t.settingsPage.nDays(90) },
+  { value: '180', label: t.settingsPage.nDays(180) },
+  { value: '365', label: t.settingsPage.oneYear }
+])
+
+const checkIntervalRadioOptions = computed(() => [
+  { value: '0', label: t.settingsPage.off },
+  { value: '1', label: t.settingsPage.hourly },
+  { value: '6', label: t.settingsPage.everyNHours(6) },
+  { value: '12', label: t.settingsPage.everyNHours(12) },
+  { value: '24', label: t.settingsPage.daily },
+  { value: '72', label: t.settingsPage.every3Days },
+  { value: '168', label: t.settingsPage.weekly }
+])
+
+const syncIntervalRadioOptions = computed(() => [
+  { value: '2', label: t.settingsPage.everyNMin(2) },
+  { value: '5', label: t.settingsPage.everyNMin(5) },
+  { value: '10', label: t.settingsPage.everyNMin(10) },
+  { value: '30', label: t.settingsPage.everyNMin(30) },
+  { value: '60', label: t.settingsPage.hourly },
+  { value: '360', label: t.settingsPage.everyNHours(6) },
+  { value: '1440', label: t.settingsPage.daily }
+])
 
 function confirmRetention(days: number) {
   if (days === state.options.auditRetentionDays) return
@@ -265,32 +307,6 @@ function confirmRetention(days: number) {
     onConfirm: apply
   })
 }
-
-const checkIntervalGroups = computed(() => [{
-  label: '',
-  options: [
-    { value: '0', label: t.settingsPage.off },
-    { value: '1', label: t.settingsPage.hourly },
-    { value: '6', label: t.settingsPage.everyNHours(6) },
-    { value: '12', label: t.settingsPage.everyNHours(12) },
-    { value: '24', label: t.settingsPage.daily },
-    { value: '72', label: t.settingsPage.every3Days },
-    { value: '168', label: t.settingsPage.weekly }
-  ]
-}])
-
-const syncIntervalGroups = computed(() => [{
-  label: '',
-  options: [
-    { value: '2', label: t.settingsPage.everyNMin(2) },
-    { value: '5', label: t.settingsPage.everyNMin(5) },
-    { value: '10', label: t.settingsPage.everyNMin(10) },
-    { value: '30', label: t.settingsPage.everyNMin(30) },
-    { value: '60', label: t.settingsPage.hourly },
-    { value: '360', label: t.settingsPage.everyNHours(6) },
-    { value: '1440', label: t.settingsPage.daily }
-  ]
-}])
 
 const displayVersion = computed(() => formatDisplayVersion(state.version))
 
@@ -625,6 +641,14 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
         <h1 class="page-title m-0">{{ sectionMeta.title }}</h1>
         <p class="page-sub">{{ sectionMeta.sub }}</p>
       </div>
+      <SegmentedControl
+        :model-value="section"
+        :options="sectionOptions"
+        wrap
+        :aria-label="isEn ? 'Settings section' : '设置分类'"
+        data-settings-section-switcher
+        @update:model-value="switchSection"
+      />
     </header>
 
     <Transition name="swap" mode="out-in">
@@ -802,11 +826,9 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 <div class="chk__title">{{ t.settingsPage.uiLanguage }}</div>
                 <div class="chk__sub">{{ t.settingsPage.uiLanguageSub }}</div>
               </div>
-              <SelectMenu
-                class="chk__select"
+              <SegmentedControl
                 :model-value="locale"
-                :groups="languageGroups"
-                :min-width="128"
+                :options="languageRadioOptions"
                 :aria-label="t.settingsPage.uiLanguage"
                 @update:model-value="v => setLocale(v as Locale)"
               />
@@ -816,11 +838,9 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 <div class="chk__title">{{ t.settingsPage.notifyLanguage }}</div>
                 <div class="chk__sub">{{ t.settingsPage.notifyLanguageSub }}</div>
               </div>
-              <SelectMenu
-                class="chk__select"
+              <SegmentedControl
                 :model-value="state.options.notifyLanguage"
-                :groups="languageGroups"
-                :min-width="128"
+                :options="languageRadioOptions"
                 :aria-label="t.settingsPage.notifyLanguage"
                 @update:model-value="v => updateOptions({ language: String(v) })"
               />
@@ -833,11 +853,11 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 <div class="chk__title">{{ t.settingsPage.syncInterval }}</div>
                 <div class="chk__sub">{{ t.settingsPage.syncIntervalSub }}</div>
               </div>
-              <SelectMenu
-                class="chk__select"
+              <SegmentedControl
                 :model-value="String(state.options.syncIntervalMinutes)"
-                :groups="syncIntervalGroups"
-                :min-width="128"
+                :options="syncIntervalRadioOptions"
+                size="sm"
+                wrap
                 :aria-label="t.settingsPage.syncIntervalLabel"
                 @update:model-value="v => updateOptions({ syncIntervalMinutes: Number(v) })"
               />
@@ -847,11 +867,11 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 <div class="chk__title">{{ t.settingsPage.checkInterval }}</div>
                 <div class="chk__sub">{{ t.settingsPage.checkIntervalSub }}</div>
               </div>
-              <SelectMenu
-                class="chk__select"
+              <SegmentedControl
                 :model-value="String(state.options.checkIntervalHours)"
-                :groups="checkIntervalGroups"
-                :min-width="128"
+                :options="checkIntervalRadioOptions"
+                size="sm"
+                wrap
                 :aria-label="t.settingsPage.checkIntervalLabel"
                 @update:model-value="v => updateOptions({ checkIntervalHours: Number(v) })"
               />
@@ -861,14 +881,33 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 <div class="chk__title">{{ t.settingsPage.retentionPeriod }}</div>
                 <div class="chk__sub">{{ t.settingsPage.retentionSub }}</div>
               </div>
-              <SelectMenu
-                class="chk__select"
+              <SegmentedControl
                 :model-value="String(state.options.auditRetentionDays)"
-                :groups="retentionGroups"
-                :min-width="128"
+                :options="retentionRadioOptions"
+                size="sm"
+                wrap
                 :aria-label="t.settingsPage.retentionLabel"
                 @update:model-value="v => confirmRetention(Number(v))"
               />
+            </div>
+          </SectionCard>
+
+          <!-- 高级工具与 v2 全量页面直达入口 -->
+          <SectionCard
+            :title="isEn ? 'Advanced Tools & Classic Views' : '高级运维工具与全量页面直达'"
+            :note="isEn ? 'All v2 panels remain 100% accessible via direct links or Cmd+K' : '所有高阶能力均保留直达入口与 ⌘K 快捷搜索'"
+          >
+            <div class="adv-links" data-settings-advanced-links>
+              <RouterLink
+                v-for="item in advancedToolLinks"
+                :key="item.to"
+                :to="item.to"
+                class="adv-link"
+              >
+                <Icon :icon="item.icon" width="16" height="16" class="text-primary shrink-0" />
+                <span class="t-xs font-medium">{{ item.label }}</span>
+                <Icon icon="tabler:chevron-right" width="14" height="14" class="dim ml-auto shrink-0" />
+              </RouterLink>
             </div>
           </SectionCard>
 
@@ -1260,6 +1299,28 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
 .audit-filters {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 10px 16px; border-bottom: 1px solid var(--border-subtle);
+}
+.adv-links {
+  display: grid;
+  gap: 8px;
+  padding: 14px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+}
+.adv-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  color: var(--foreground);
+  text-decoration: none;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.adv-link:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
 }
 
 @media (max-width: 767px) {

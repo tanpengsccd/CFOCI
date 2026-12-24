@@ -15,8 +15,15 @@ const router = useRouter()
 const {
   activeJobCount, state, transitioning, allRegions,
   toggleAccountFilter, selectAllAccounts,
-  toggleRegionFilter, clearRegionFilter, logout
+  toggleRegionFilter, clearRegionFilter, logout, openDrawer
 } = useStore()
+
+const isWorkbenchRoute = computed(() => route.path === '/' || route.path === '/overview')
+const showTopAddAccount = computed(() => isWorkbenchRoute.value && state.accounts.length > 0)
+const privacyLabel = computed(() => {
+  if (locale.value === 'en') return state.privacyMode ? 'Privacy Mask: On (click to reveal)' : 'Privacy Mask: Off (click to mask)'
+  return state.privacyMode ? '隐私脱敏已开启（点击显示明文）' : '隐私脱敏已关闭（点击开启防窥）'
+})
 
 const jobsOpen = ref(false)
 const recentJobs = computed(() => [
@@ -176,8 +183,13 @@ async function doLogout() {
     <ModalDialog v-if="jobsOpen" size="sm" :title="jobsLabel" @close="jobsOpen = false">
       <p v-if="!recentJobs.length">{{ locale === 'en' ? 'No recent jobs' : '暂无近期作业' }}</p>
       <div v-for="job in recentJobs" :key="job.id" class="grid gap-1 text-sm">
-        <span>{{ job.title }} · {{ job.status }} · {{ job.progress }}%</span>
-        <progress class="w-full accent-primary" :value="job.progress" max="100" />
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span class="min-w-0 flex-1 truncate font-medium">{{ job.title }}</span>
+          <span class="mono shrink-0 text-muted-foreground tabular-nums">{{ job.status }} · {{ job.progress }}%</span>
+        </div>
+        <div class="h-1.5 w-full overflow-hidden rounded-full bg-muted" role="progressbar" :aria-valuenow="job.progress" aria-valuemin="0" aria-valuemax="100">
+          <div class="h-full rounded-full bg-primary transition-[width] duration-200" :style="{ width: `${Math.max(0, Math.min(100, job.progress))}%` }" />
+        </div>
       </div>
       <template #footer>
         <RouterLink class="btn m-3" to="/settings?section=maintenance&focus=section-jobs" @click="jobsOpen = false">
@@ -264,6 +276,20 @@ async function doLogout() {
 
     <span class="top__sep" />
 
+    <!-- 隐私脱敏一键开关（防窥打码） -->
+    <button
+      type="button"
+      class="top__icon-btn"
+      data-privacy-toggle
+      :class="{ 'is-active': state.privacyMode }"
+      :title="privacyLabel"
+      :aria-label="privacyLabel"
+      :aria-pressed="state.privacyMode"
+      @click="state.privacyMode = !state.privacyMode"
+    >
+      <Icon :icon="state.privacyMode ? 'tabler:eye-off' : 'tabler:eye'" width="16" height="16" />
+    </button>
+
     <!-- 三态主题切换（system / light / dark） -->
     <button
       type="button"
@@ -285,6 +311,18 @@ async function doLogout() {
       @click="setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN')"
     >
       {{ locale === 'zh-CN' ? 'EN' : '中' }}
+    </button>
+
+    <!-- 顶栏唯一实心翡翠主 CTA（工作台已有账号态展示，确保单屏至多 1 个 Primary） -->
+    <button
+      v-if="showTopAddAccount"
+      type="button"
+      data-top-add-account
+      class="btn btn--primary btn--sm top__add-btn hidden sm:inline-flex"
+      @click="openDrawer({ kind: 'add-account' })"
+    >
+      <Icon icon="tabler:plus" width="15" height="15" />
+      <span>{{ locale === 'en' ? 'Add OCI Account' : '添加 OCI 账号' }}</span>
     </button>
 
     <!-- 用户菜单 -->
@@ -548,6 +586,12 @@ async function doLogout() {
   padding: 0;
 }
 .top__icon-btn:hover { color: var(--foreground); border-color: var(--border-control); background: var(--bg-hover); }
+.top__icon-btn.is-active {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+}
+.top__add-btn { height: 34px; padding: 0 12px; white-space: nowrap; }
 .top__lang-btn { font-size: 12px; font-weight: 600; }
 .top__mobile-filter { display: none; }
 .top__filter-btn { position: relative; }
@@ -728,7 +772,7 @@ async function doLogout() {
 
 @media (max-width: 639px) {
   .top { padding: 0 6px; gap: 2px; }
-  .top__desktop-filter, .top__lang-btn { display: none; }
+  .top__desktop-filter, .top__lang-btn, [data-privacy-toggle] { display: none; }
   .top__mobile-filter { display: block; flex: 0 0 auto; }
   .top__pop-lang-row { display: flex; }
   .top__menu, .top__search, .top__icon-btn, .top__avatar { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }

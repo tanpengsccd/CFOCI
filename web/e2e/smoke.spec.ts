@@ -72,10 +72,15 @@ async function setTheme(page: Page, target: 'light' | 'dark') {
   expect(finalDark).toBe(target === 'dark')
 }
 
+async function waitForAppShell(page: Page) {
+  await expect(page.locator('[data-app-shell]')).toBeVisible({ timeout: 10_000 })
+  await expect(page.locator('[data-theme-toggle]')).toBeVisible({ timeout: 10_000 })
+}
+
 async function ensureSignedIn(page: Page) {
   await page.goto('/#/login', { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(300)
-  if (page.url().includes('/overview')) return
+  if (!page.url().includes('/login')) return
 
   const setupConfirm = page.locator('#p2')
   if (await setupConfirm.isVisible().catch(() => false)) {
@@ -84,11 +89,11 @@ async function ensureSignedIn(page: Page) {
     await setupConfirm.fill(ADMIN_PASS)
     await page.locator('button[type="submit"]').click()
 
-    // 首次设置后可能进入 TOTP 绑定引导，点击跳过进入总览
+    // 首次设置后可能进入 TOTP 绑定引导，点击跳过进入工作台
     const skipBtn = page.locator('.login__skip')
     await expect(skipBtn).toBeVisible({ timeout: 10_000 })
     await skipBtn.click()
-    await page.waitForURL('**/overview', { timeout: 10_000 })
+    await waitForAppShell(page)
     return
   }
 
@@ -97,7 +102,7 @@ async function ensureSignedIn(page: Page) {
     await loginUser.fill(ADMIN_USER)
     await page.locator('#p3').fill(ADMIN_PASS)
     await page.locator('button[type="submit"]').click()
-    await page.waitForURL('**/overview', { timeout: 10_000 })
+    await waitForAppShell(page)
   }
 }
 
@@ -125,15 +130,15 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await totp.click()
     await expect(page.locator('#totp-code')).toBeVisible()
 
-    // 跳过绑定进入控制台
+    // 跳过绑定进入控制台（v3 默认落地账号优先工作台 /）
     const skipBtn = page.locator('.login__skip')
     await expect(skipBtn).toBeVisible({ timeout: 10_000 })
     await skipBtn.click()
-    await page.waitForURL('**/overview', { timeout: 10_000 })
+    await waitForAppShell(page)
 
     // 刷新持久化校验
     await page.reload({ waitUntil: 'networkidle' })
-    await expect(page).toHaveURL(/\/overview/)
+    await expect(page).toHaveURL(/#\/($|overview)/)
     await expect(page.locator('[data-theme-toggle]')).toBeVisible()
 
     // 退出登录
@@ -149,7 +154,7 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await page.locator('#u2').fill(ADMIN_USER)
     await page.locator('#p3').fill(ADMIN_PASS)
     await page.locator('button[type="submit"]').click()
-    await page.waitForURL('**/overview', { timeout: 10_000 })
+    await waitForAppShell(page)
     await expect(page.locator('.top__avatar')).toBeVisible()
 
     guard.assertClean('setup-persist-relogin')
@@ -298,10 +303,10 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await ensureSignedIn(page)
 
-    // 5a. 验证 /#/terminal 重定向保留 tab=console，且 Cloud Shell 救砖页在 0 账号下锁定操作区
+    // 5a. 验证 /#/terminal 重定向保留 tab=console，且 v3 精简左侧 5 项单轴导航
     await page.goto('/#/terminal', { waitUntil: 'domcontentloaded' })
     await expect(page).toHaveURL(/#\/instances\?tab=console/)
-    await expect(page.locator('.side__item:not(.side__collapse-btn):visible')).toHaveCount(7)
+    await expect(page.locator('.side__item:not(.side__collapse-btn):visible')).toHaveCount(5)
     await expect(page.locator('h1.page-title')).toContainText(/Cloud Shell/, { timeout: 10_000 })
     const lockedConsole = page.locator('.page [data-locked="true"] fieldset[disabled][inert]').first()
     await expect(lockedConsole).toBeVisible()
@@ -325,6 +330,9 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
         presets: [], shapes: [], availabilityDomains: [{ id: 'ad-1', name: 'AD-1' }],
         images: [{ id: 'img-1', displayName: 'Ubuntu', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04' }]
       }
+    }))
+    await page.route('**/api/network/**', r => r.fulfill({
+      json: { subnets: [], vcns: [], securityLists: [], templates: [] }
     }))
     await page.route('**/api/quota**', r => r.fulfill({ json: { quotas: [] } }))
 
@@ -360,6 +368,7 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await page.keyboard.press('Escape')
     await page.unroute('**/api/accounts')
     await page.unroute('**/api/launch/**')
+    await page.unroute('**/api/network/**')
     await page.unroute('**/api/quota**')
     guard.assertClean('cloudshell-and-form-template-reuse')
   })
@@ -369,7 +378,7 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     for (const [from, dest] of Object.entries({
       storage: 'network?tab=storage', resources: 'accounts?tab=inventory', billing: 'accounts?tab=traffic',
       capacity: 'hunt?tab=capacity', 'automation/ip-rotate': 'hunt?tab=ip-rotate',
-      notifications: 'settings?section=integrations', jobs: 'settings?section=maintenance'
+      notifications: 'notifications', jobs: 'settings?section=maintenance'
     })) {
       await page.goto('/#/' + from)
       await expect.poll(() => page.url().split('#/')[1]?.split('&')[0]).toBe(dest)
@@ -755,28 +764,28 @@ test.describe('P0 延迟确认与顶栏范围', () => {
     const open = page.locator('.head-actions .btn--primary')
     await open.click()
     const panel = page.locator('.modal-panel')
-    await expect(panel.locator('.opt.is-picked').first()).toContainText('Demo B')
-    const next = panel.locator('.foot .btn--primary')
-    for (let step = 0; step < 3; step++) await next.click()
+    await expect(panel.locator('[data-launch-account-picker] [aria-checked="true"]').first()).toContainText('Demo B')
     await panel.locator('#iname').fill('original')
+    // 展开高级启动脚本填写 cloud-init
+    await panel.locator('[data-setting-id="launch-advanced-init"] h2 button').click()
     await panel.locator('#ci').fill('# 初始化系统 🚀')
-    await panel.locator('.mode').last().click()
-    await panel.locator('#hi').fill('120')
-    await next.click()
+    await panel.locator('[data-launch-mode="hunt"]').click()
+    await panel.locator('[data-hunt-interval-radio]').getByRole('radio', { name: /120/ }).click()
+    await panel.locator('[data-launch-submit]').click()
     await expect(page.locator('.modal-pop')).toContainText('[TYO] ap-tokyo-1 · original')
     const post = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/hunt'))
     await page.locator('.modal-pop .btn--warning').click()
     await panel.locator('#iname').fill('edited')
     await panel.locator('#ci').fill('edited')
-    await panel.locator('#hi').fill('300')
-    await panel.locator('.head__close').click()
+    await panel.locator('[data-hunt-interval-radio]').getByRole('radio', { name: /300/ }).click()
+    await panel.locator('.ci-close').click()
     await expect(panel).toBeHidden()
     await open.click()
-    await expect(panel.locator('.opt.is-picked').first()).toContainText('Demo B')
+    await expect(panel.locator('[data-launch-account-picker] [aria-checked="true"]').first()).toContainText('Demo B')
     const request = await post
     expect(request.postDataJSON()).toMatchObject({
       accountId: 'demo-b', region: 'ap-tokyo-1', displayName: 'original',
-      cloudInit: '# 初始化系统 🚀', intervalSeconds: 120, availabilityDomains: ['AD-1']
+      cloudInit: '# 初始化系统 🚀', intervalSeconds: 120, availabilityDomains: ['AD-1'], targetCount: 1
     })
     await expect(page.locator('[data-toast-stack]')).toContainText('demo submitted')
     await expect(panel).toBeVisible()
@@ -882,11 +891,9 @@ test.describe('Wave P1-A 安全护栏与新手直觉回归', () => {
     await page.locator('header.page-head .btn--primary').click()
 
     const panel = page.locator('.modal-panel')
-    await expect(panel.locator('.head__title')).toContainText('新建抢机任务')
-    const nextBtn = panel.locator('.foot .btn--primary')
-    for (let s = 0; s < 3; s++) await nextBtn.click()
-    await expect(panel.locator('.mode').last()).toHaveClass(/is-on/)
-    await expect(nextBtn).toContainText('创建抢机任务')
+    await expect(panel.locator('.ci-head__title')).toContainText(/后台循环抢机|Background Hunt/)
+    await expect(panel.locator('[data-launch-mode="hunt"]')).toHaveAttribute('aria-checked', 'true')
+    await expect(panel.locator('[data-launch-submit]')).toContainText(/启动后台抢机|Start Background Hunt/)
     await page.keyboard.press('Escape')
     guard.assertClean('p1a-hunt-default-mode')
   })
@@ -1513,5 +1520,446 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
     await page.keyboard.press('Escape')
 
     guard.assertClean('p1r2-regression-fixes')
+  })
+})
+
+test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
+  const nowIso = new Date().toISOString()
+
+  function buildWorkspaceSummary() {
+    const accounts = [
+      {
+        id: 'v3-tyo', name: 'Tokyo Prod', alias: 'Tokyo Prod', code: 'TYO', color: 1, colorIndex: 1,
+        enabled: true, status: 'ok', statusMessage: '', lastError: '', homeRegion: 'ap-tokyo-1',
+        defaultRegion: 'ap-tokyo-1', regions: ['ap-tokyo-1'], subscribedRegions: ['ap-tokyo-1'],
+        tenancyOcid: 'ocid1.tenancy.oc1..tyo', fingerprint: 'aa:bb', createdAt: nowIso,
+        activeHuntCount: 1, permScore: 100, permissions: { ok: 23, missing: 0, unknown: 0, checkedAt: nowIso },
+        remainingArmOcpu: 2, remainingArmMemGb: 12, remainingAmdMicro: 2, remainingFreeDiskGb: 100,
+        idleVolumeGb: 0, idleVolumeCount: 0, monthlyEgressGb: 640, monthlyEgressLimitGb: 10240,
+        creatableSummary: '可建 ARM 2核/12GB · AMD 2台', resourcesAt: nowIso
+      },
+      {
+        id: 'v3-osa', name: 'Osaka Lab', alias: 'Osaka Lab', code: 'OSA', color: 2, colorIndex: 2,
+        enabled: true, status: 'ok', statusMessage: '', lastError: '', homeRegion: 'ap-osaka-1',
+        defaultRegion: 'ap-osaka-1', regions: ['ap-osaka-1'], subscribedRegions: ['ap-osaka-1'],
+        tenancyOcid: 'ocid1.tenancy.oc1..osa', fingerprint: 'cc:dd', createdAt: nowIso,
+        activeHuntCount: 0, permScore: 95, permissions: { ok: 22, missing: 1, unknown: 0, checkedAt: nowIso },
+        remainingArmOcpu: 4, remainingArmMemGb: 24, remainingAmdMicro: 1, remainingFreeDiskGb: 150,
+        idleVolumeGb: 50, idleVolumeCount: 1, monthlyEgressGb: 120, monthlyEgressLimitGb: 10240,
+        creatableSummary: '可建 ARM 4核/24GB · AMD 1台', resourcesAt: nowIso
+      },
+      {
+        id: 'v3-bad', name: 'Expired EU', alias: 'Expired EU', code: 'FRA', color: 3, colorIndex: 3,
+        enabled: true, status: 'error', statusMessage: '401 NotAuthenticated', lastError: '401 NotAuthenticated',
+        accountMayBeInvalid: true, homeRegion: 'eu-frankfurt-1', defaultRegion: 'eu-frankfurt-1',
+        regions: ['eu-frankfurt-1'], subscribedRegions: ['eu-frankfurt-1'],
+        tenancyOcid: 'ocid1.tenancy.oc1..fra', fingerprint: 'ee:ff', createdAt: nowIso,
+        activeHuntCount: 0, permScore: null, permissions: null,
+        remainingArmOcpu: null, remainingArmMemGb: null, remainingAmdMicro: null, remainingFreeDiskGb: null,
+        idleVolumeGb: null, idleVolumeCount: null, monthlyEgressGb: null, monthlyEgressLimitGb: 10240,
+        creatableSummary: '', resourcesAt: null
+      }
+    ]
+
+    const instances = [
+      {
+        id: 'v3-inst-1', accountId: 'v3-tyo', accountName: 'Tokyo Prod', accountColor: 1,
+        displayName: 'tyo-arm-gateway', region: 'ap-tokyo-1', availabilityDomain: 'xxxx:AP-TOKYO-1-AD-1',
+        lifecycleState: 'RUNNING', shape: 'VM.Standard.A1.Flex', ocpus: 2, memoryGb: 12, memoryInGBs: 12,
+        bootVolumeGb: 100, vpu: 10, publicIp: '203.0.113.21', privateIp: '10.0.0.21', ipv6: '',
+        monthlyEgressGb: 640, openPorts: ['22', '443', '8000-8080'], openPortsKnown: true,
+        securityListId: 'sl-tyo-1', securityListName: 'Default SL TYO', securityListIds: ['sl-tyo-1'],
+        sharedSubnetInstanceCount: 2, lastError: '', timeCreated: nowIso, createdAt: nowIso
+      },
+      {
+        id: 'v3-inst-2', accountId: 'v3-osa', accountName: 'Osaka Lab', accountColor: 2,
+        displayName: 'osa-amd-proxy', region: 'ap-osaka-1', availabilityDomain: 'xxxx:AP-OSAKA-1-AD-1',
+        lifecycleState: 'STOPPED', shape: 'VM.Standard.E2.1.Micro', ocpus: 1, memoryGb: 1, memoryInGBs: 1,
+        bootVolumeGb: 50, vpu: 10, publicIp: '198.51.100.42', privateIp: '10.0.1.42', ipv6: '',
+        monthlyEgressGb: 120, openPorts: ['22', '80'], openPortsKnown: true,
+        securityListId: 'sl-osa-1', securityListName: 'Default SL OSA', securityListIds: ['sl-osa-1'],
+        sharedSubnetInstanceCount: 1, lastError: '', timeCreated: nowIso, createdAt: nowIso
+      },
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        id: `v3-inst-extra-${idx + 1}`, accountId: 'v3-tyo', accountName: 'Tokyo Prod', accountColor: 1,
+        displayName: `tyo-worker-${String(idx + 1).padStart(2, '0')}`, region: 'ap-tokyo-1',
+        availabilityDomain: 'xxxx:AP-TOKYO-1-AD-1', lifecycleState: 'RUNNING',
+        shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryGb: 6, memoryInGBs: 6,
+        bootVolumeGb: 50, vpu: 10, publicIp: `203.0.113.${50 + idx}`, privateIp: `10.0.0.${50 + idx}`, ipv6: '',
+        monthlyEgressGb: 10 + idx * 5, openPorts: ['443'], openPortsKnown: true,
+        securityListId: 'sl-tyo-1', securityListName: 'Default SL TYO', securityListIds: ['sl-tyo-1'],
+        sharedSubnetInstanceCount: 2, lastError: '', timeCreated: nowIso, createdAt: nowIso
+      }))
+    ]
+    return { accounts, instances }
+  }
+
+  test('V3-1: 账号优先工作台折叠、单行零按钮折行跳位、端口检索、多维排序与失效账号隔离', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    const summary = buildWorkspaceSummary()
+    await page.route('**/api/workspace/summary*', r => r.fulfill({ json: summary }))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: summary.accounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: summary.instances, sync: {} } }))
+
+    await ensureSignedIn(page)
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+
+    // 单屏至多 1 个实心翡翠绿 Primary CTA（顶栏 + 添加 OCI 账号）
+    await expect(page.locator('.btn--primary:visible')).toHaveCount(1)
+
+    // 1. 可折叠全局配额与资源总览（平滑折叠 + 折叠态常驻摘要）
+    const ovToggle = page.locator('[data-overview-toggle]')
+    await expect(ovToggle).toHaveAttribute('aria-expanded', 'true')
+    await ovToggle.click()
+    await expect(ovToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('[data-overview-collapsed-summary]')).toBeVisible()
+    await ovToggle.click()
+    await expect(ovToggle).toHaveAttribute('aria-expanded', 'true')
+
+    // 2. 账号卡片单行 flex-nowrap 标题栏：右侧操作按钮严禁折行，且失效账号提示不拖垮其他账号
+    await expect(page.locator('[data-account-card][data-account-id="v3-bad"]')).toContainText(/失效|NotAuthenticated/)
+    const headerCheck = await page.locator('[data-account-card][data-account-id="v3-tyo"] header').evaluate((head) => {
+      const buttons = Array.from(head.querySelectorAll<HTMLElement>('[data-account-header-actions] button'))
+      const tops = buttons.map(b => Math.round(b.getBoundingClientRect().top))
+      const wraps = buttons.some(b => b.getBoundingClientRect().height > 36)
+      return {
+        btnCount: buttons.length,
+        sameRow: tops.every(t => Math.abs(t - tops[0]!) <= 2),
+        wraps,
+        overflow: head.scrollWidth > head.clientWidth + 1
+      }
+    })
+    expect(headerCheck.btnCount).toBe(3)
+    expect(headerCheck.sameRow, 'Account header action buttons must stay on one line').toBe(true)
+    expect(headerCheck.wraps, 'Account header action buttons must not wrap text').toBe(false)
+
+    // 折叠与展开账号卡片，折叠态常驻剩余额度摘要
+    const acctToggle = page.locator('[data-account-card][data-account-id="v3-tyo"] [data-account-collapse-btn]')
+    await acctToggle.click()
+    await expect(acctToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('[data-account-card][data-account-id="v3-tyo"] [data-collapsed-quota]')).toBeVisible()
+    await acctToggle.click()
+    await expect(acctToggle).toHaveAttribute('aria-expanded', 'true')
+
+    // 3. 端口区间检索（搜 8040 精准命中开放 8000-8080 的 tyo-arm-gateway）
+    await page.locator('[data-workspace-search]').fill('8040')
+    await expect(page.locator('[data-instance-row][data-instance-id="v3-inst-1"]')).toBeVisible()
+    await expect(page.locator('[data-instance-row][data-instance-id="v3-inst-2"]')).toHaveCount(0)
+    await page.locator('[data-workspace-search]').fill('')
+
+    // 4. 多维排序切换（剩余可用核心 → Osaka 4C 排在 Tokyo 2C 前面）
+    await page.locator('[data-sort-key="remainingCores"]').click()
+    const firstCardId = await page.locator('[data-account-card]').first().getAttribute('data-account-id')
+    expect(firstCardId).toBe('v3-osa')
+
+    // 5. 状态行内 Radio 过滤（已停止仅留 osa-amd-proxy）
+    await page.locator('[data-status-filter]').getByRole('radio', { name: /已停止/ }).click()
+    await expect(page.locator('[data-instance-row][data-instance-id="v3-inst-2"]')).toBeVisible()
+    await expect(page.locator('[data-instance-row][data-instance-id="v3-inst-1"]')).toHaveCount(0)
+
+    guard.assertClean('v3-account-workbench')
+  })
+
+  test('V3-2: 实例平铺表锁表头、列宽拖拽与双击复位持久化、顶/底毛玻璃翻页与 10/20/50 Radio', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    const summary = buildWorkspaceSummary()
+    await page.route('**/api/workspace/summary*', r => r.fulfill({ json: summary }))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: summary.accounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: summary.instances, sync: {} } }))
+
+    await ensureSignedIn(page)
+    await page.goto('/#/?view=flat', { waitUntil: 'domcontentloaded' })
+
+    // 顶/底独立毛玻璃翻页停靠条均可见，且零原生 <select>
+    const topDock = page.locator('[data-pagination-dock="top"]')
+    const bottomDock = page.locator('[data-pagination-dock="bottom"]')
+    await expect(topDock).toBeVisible()
+    await expect(bottomDock).toBeVisible()
+    await expect(page.locator('.page select')).toHaveCount(0)
+
+    // 切换每页 10 条（行内 Radio）→ 总 14 台分 2 页，下一页联动顶底同步
+    await topDock.getByRole('radio', { name: /10/ }).click()
+    await expect(topDock).toContainText('1 / 2')
+    await expect(page.locator('[data-flat-row]')).toHaveCount(10)
+    await bottomDock.getByRole('button', { name: /下一页/ }).click()
+    await expect(topDock).toContainText('2 / 2')
+    await expect(page.locator('[data-flat-row]')).toHaveCount(4)
+
+    // 锁表头 whitespace-nowrap 零竖排叠字 + 拖拽列宽手柄并持久化 + 双击复位
+    const handle = page.locator('[data-flat-table] [data-resize-handle="ip"]')
+    await expect(handle).toBeVisible()
+    const beforeBox = (await handle.boundingBox())!
+    await page.mouse.move(beforeBox.x + beforeBox.width / 2, beforeBox.y + beforeBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(beforeBox.x + 56, beforeBox.y + beforeBox.height / 2, { steps: 4 })
+    await page.mouse.up()
+
+    const savedAfterDrag = await page.evaluate(() => localStorage.getItem('cfoci-cols.v3.flat-table') || '')
+    expect(savedAfterDrag).toContain('"ip"')
+
+    await handle.dblclick()
+    const savedAfterReset = await page.evaluate(() => localStorage.getItem('cfoci-cols.v3.flat-table') || '')
+    expect(savedAfterReset).not.toContain('"ip"')
+
+    // 窄屏 390×844 / 320×568 自动转摘要卡且零横向溢出
+    for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(vp)
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+      expect(overflow, `flat mobile overflow at ${vp.width}`).toBeLessThanOrEqual(0)
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    guard.assertClean('v3-flat-table-pagination-resize')
+  })
+
+  test('V3-3: 防火墙居中 Modal 顶部一键放行全部（dry-run + 二次确认 + 10s 撤回 + 409 冲突）与 Radio 协议', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    const summary = buildWorkspaceSummary()
+    await page.route('**/api/workspace/summary*', r => r.fulfill({ json: summary }))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: summary.accounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: summary.instances, sync: {} } }))
+
+    const slBase = {
+      id: 'sl-tyo-1', displayName: 'Default SL TYO', vcnId: 'vcn-1', etag: 'etag-fw-1', rulesVersion: 'rv-1',
+      noEgress: false, allowAllRules: [] as number[],
+      ingressSecurityRules: [
+        { protocol: '6', source: '0.0.0.0/0', tcpOptions: { destinationPortRange: { min: 22, max: 22 } }, description: 'SSH' }
+      ],
+      egressSecurityRules: [{ protocol: 'all', destination: '0.0.0.0/0', description: 'Egress' }]
+    }
+    let trigger409 = true
+
+    await page.route('**/api/network/security-lists*', r => r.fulfill({ json: { securityLists: [slBase] } }))
+    await page.route('**/api/accounts/v3-tyo/security-lists/sl-tyo-1/rules*', async (r) => {
+      const url = new URL(r.request().url())
+      const body = r.request().postDataJSON() || {}
+      if (url.searchParams.get('dry_run') === 'true') {
+        return r.fulfill({
+          json: {
+            dryRun: true, expectedEtag: 'etag-fw-1', valid: true, action: 'add', unchanged: false,
+            direction: 'ingress',
+            warnings: [{ code: 'allow_all_ingress', severity: 'high', message: '将向 0.0.0.0/0 放行全部入站端口' }],
+            summary: 'Allow all ingress', ingressCount: 2, egressCount: 1
+          }
+        })
+      }
+      if (trigger409) {
+        trigger409 = false
+        return r.fulfill({
+          status: 409,
+          json: { error: { code: 'version_conflict', message: '安全列表 ETag 已变化，请先刷新' } }
+        })
+      }
+      expect(body.preset).toBe('allow_all_in')
+      expect(body.confirm).toBe(true)
+      expect(body.expectedEtag).toBe('etag-fw-1')
+      return r.fulfill({
+        json: {
+          ...slBase,
+          etag: 'etag-fw-2',
+          ingressSecurityRules: [
+            ...slBase.ingressSecurityRules,
+            { protocol: 'all', source: '0.0.0.0/0', description: 'Allow all ingress' }
+          ],
+          allowAllRules: [1]
+        }
+      })
+    })
+
+    await ensureSignedIn(page)
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-instance-row][data-instance-id="v3-inst-1"] [data-btn-firewall]').click()
+
+    const fwModal = page.locator('[data-firewall-modal]')
+    await expect(fwModal).toBeVisible()
+    await expect(fwModal.locator('[data-firewall-shared-banner]')).toBeVisible()
+    await expect(fwModal.locator('[data-firewall-allow-all-card]')).toBeVisible()
+
+    // 1. 底部可折叠「添加自定义规则」使用行内 Radio（零 <select>、零 ? 图标）
+    await fwModal.locator('[data-setting-id="firewall-custom-rule"] h2 button').click()
+    await expect(fwModal.locator('[data-firewall-protocol-radio] [role="radio"]')).toHaveCount(4)
+    await expect(fwModal.locator('select')).toHaveCount(0)
+    await expect(fwModal.locator('svg[data-icon="tabler:help-circle"]')).toHaveCount(0)
+
+    // 2. 点击顶部「一键放行全部」→ dry-run → 二次确认 → 10s 撤回条 → 立即执行遇到 409 展示冲突横幅
+    await fwModal.locator('[data-firewall-allow-all]').click()
+    await expect(page.locator('.modal-pop')).toContainText(/一键放行全部|Allow All/)
+    await page.locator('.modal-pop .btn--warning').click()
+    await expect(page.locator('[data-undo-bar]')).toBeVisible()
+    await page.locator('[data-undo-now]').click()
+    await expect(fwModal.locator('[data-firewall-conflict-banner]')).toBeVisible()
+
+    // 3. 再次执行提交成功，按钮切换为「已放行全部」
+    await fwModal.locator('[data-firewall-allow-all]').click()
+    await page.locator('.modal-pop .btn--warning').click()
+    await page.locator('[data-undo-now]').click()
+    await expect(fwModal.locator('[data-firewall-conflict-banner]')).toHaveCount(0)
+    await expect(fwModal.locator('[data-firewall-allow-all]')).toBeDisabled()
+
+    await page.keyboard.press('Escape')
+    // 过滤本次用例刻意模拟的 HTTP 409 ETag 并发冲突日志，断言无任何其他错误
+    const unexpected = guard.consoleErrors.filter(e => !e.includes('409 (Conflict)'))
+    guard.consoleErrors.splice(0, guard.consoleErrors.length, ...unexpected)
+    guard.assertClean('v3-firewall-allow-all-and-409')
+  })
+
+  test('V3-4: 账号锁定同配置多次抢机（targetCount=3）与任务队列一键「再抢一台同配置」克隆', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    const summary = buildWorkspaceSummary()
+    await page.route('**/api/workspace/summary*', r => r.fulfill({ json: summary }))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: summary.accounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: summary.instances, sync: {} } }))
+    await page.route('**/api/launch/**', r => r.fulfill({
+      json: {
+        presets: [],
+        availabilityDomains: [{ id: 'ad-1', name: 'xxxx:AP-TOKYO-1-AD-1' }, { id: 'ad-2', name: 'xxxx:AP-TOKYO-1-AD-2' }],
+        shapes: [{ shape: 'VM.Standard.A1.Flex', isFlexible: true, ocpus: 4, memoryInGBs: 24, ocpuOptions: { min: 1, max: 4 }, memoryOptions: { minInGBs: 1, maxInGBs: 24, maxPerOcpuInGBs: 6 } }],
+        images: [{ id: 'img-ub-24', displayName: 'Canonical-Ubuntu-24.04-aarch64', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04', timeCreated: nowIso }]
+      }
+    }))
+    await page.route('**/api/network/subnets*', r => r.fulfill({ json: { subnets: [] } }))
+    await page.route('**/api/quota**', r => r.fulfill({ json: { quotas: [] } }))
+
+    const huntList = [
+      {
+        id: 'hunt-v3-1', accountId: 'v3-tyo', region: 'ap-tokyo-1', name: 'tyo-arm-multi', displayName: 'tyo-arm-multi',
+        state: 'running', targetCount: 3, succeededCount: 1,
+        createdInstanceIds: [{ id: 'v3-inst-1', displayName: 'tyo-arm-multi-1' }],
+        attempts: 8, intervalSeconds: 60, precheckCapacity: true, lastClass: '', lastError: '',
+        lastAd: 'AD-1', lastTryAt: nowIso, nextAt: new Date(Date.now() + 45_000).toISOString(),
+        instanceId: 'v3-inst-1', maxAttempts: 0, expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        createdAt: nowIso, updatedAt: nowIso, shape: 'VM.Standard.A1.Flex', ocpus: 2, memoryGb: 12, ads: ['AD-1']
+      }
+    ]
+    let createdPayload: Record<string, unknown> | null = null
+    let cloneCalled = false
+
+    await page.route('**/api/hunt', async (r) => {
+      if (r.request().method() === 'POST') {
+        createdPayload = r.request().postDataJSON()
+        const task = {
+          ...huntList[0]!,
+          id: 'hunt-v3-new',
+          name: String(createdPayload?.displayName || 'tyo-new'),
+          targetCount: Number(createdPayload?.targetCount || 1),
+          succeededCount: 0,
+          createdInstanceIds: []
+        }
+        huntList.unshift(task)
+        return r.fulfill({ status: 201, json: { task, notice: 'Multi-target hunt created' } })
+      }
+      return r.fulfill({
+        json: {
+          tasks: huntList,
+          limits: { minIntervalSeconds: 60, defaultIntervalSeconds: 60, warnIntervalSeconds: 60, maxTargetCount: 20 }
+        }
+      })
+    })
+    await page.route('**/api/hunt/*/clone', async (r) => {
+      cloneCalled = true
+      const cloned = {
+        ...huntList[0]!,
+        id: 'hunt-v3-cloned',
+        name: 'tyo-arm-multi-clone',
+        targetCount: 1,
+        succeededCount: 0,
+        createdInstanceIds: []
+      }
+      huntList.unshift(cloned)
+      return r.fulfill({ status: 201, json: { task: cloned } })
+    })
+
+    await ensureSignedIn(page)
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+
+    // 从 Tokyo Prod 账号卡点击「循环抢机」→ 顶部锁定 [TYO] Tokyo Prod · ap-tokyo-1
+    await page.locator('[data-account-card][data-account-id="v3-tyo"]').getByRole('button', { name: /循环抢机/ }).click()
+    const modal = page.locator('[data-create-instance-modal]')
+    await expect(modal).toBeVisible()
+    await expect(page.locator('[data-locked-account-badge]')).toContainText('[TYO]')
+    await expect(modal.locator('select')).toHaveCount(0)
+
+    // 选择目标抢机台数「3 台」、磁盘性能 VPU Radio、可用区 Radio 并提交
+    await modal.locator('[data-hunt-target-radio]').getByRole('radio', { name: /3 台/ }).click()
+    await modal.locator('[data-launch-vpu-radio]').getByRole('radio', { name: /20/ }).click()
+    await page.locator('[data-launch-submit]').click()
+    await page.locator('.modal-pop .btn--warning').click()
+    await page.locator('[data-undo-now]').click()
+
+    await page.waitForURL('**/tasks', { timeout: 10_000 })
+    expect(createdPayload).toMatchObject({ accountId: 'v3-tyo', targetCount: 3, vpu: 20 })
+
+    // 任务队列页核验「已成功 1 / 3 台」进度芯片 + 一键「再抢一台同配置」克隆
+    const existingCard = page.locator('[data-hunt-task-id="hunt-v3-1"]')
+    await expect(existingCard.locator('[data-hunt-progress]')).toContainText('1 / 3')
+    await expect(existingCard.locator('[data-hunt-created-list]')).toContainText('tyo-arm-multi-1')
+    await existingCard.locator('[data-hunt-clone]').click()
+    await expect.poll(() => cloneCalled).toBe(true)
+    await expect(page.locator('[data-hunt-task-id="hunt-v3-cloned"]')).toBeVisible()
+
+    guard.assertClean('v3-multi-target-hunt-and-clone')
+  })
+
+  test('V3-5: 全部 v2 旧路由零 404 兼容 + 844×390 横屏防火墙弹窗视口占比 >= 65%', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    const summary = buildWorkspaceSummary()
+    await page.route('**/api/workspace/summary*', r => r.fulfill({ json: summary }))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: summary.accounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: summary.instances, sync: {} } }))
+    await page.route('**/api/network/**', r => r.fulfill({ json: { securityLists: [{ id: 'sl-tyo-1', displayName: 'Default SL', etag: 'e1', rulesVersion: 'rv1', ingressSecurityRules: [], egressSecurityRules: [{ protocol: 'all', destination: '0.0.0.0/0' }] }], vcns: [], subnets: [], templates: [], publicIps: [] } }))
+    await page.route('**/api/storage/**', r => r.fulfill({ json: { bootVolumes: [], volumes: [] } }))
+    await page.route('**/api/accounts/*/resources**', r => r.fulfill({ json: { accountId: 'v3-tyo', instances: [], publicIps: [], consoleConnections: [], vcns: [], volumes: [], usage: { armOcpus: 0, armMemoryGb: 0, microInstances: 0, storageGb: 0 }, freeTier: { tier: 'free', armOcpus: 4, armMemoryGb: 24, microInstances: 2, storageGb: 200 }, quota: { region: 'ap-tokyo-1', items: [] }, fetchedAt: nowIso } }))
+    await page.route('**/api/billing**', r => r.fulfill({ json: { summaries: [], totals: [], countedAccounts: 0, noPermissionCount: 0, notice: '' } }))
+    await page.route('**/api/traffic/**', r => r.fulfill({ json: { range: '24h', from: nowIso, to: nowIso, totalTxBytes: 0, totalRxBytes: 0, peakTxBps: 0, peakRxBps: 0, freeQuotaBytes: 10 * 1024 ** 4, accounts: [], topInstances: [], granularity: '1h', points: [] } }))
+    await page.route('**/api/hunt**', r => r.fulfill({ json: { tasks: [], limits: { minIntervalSeconds: 60 } } }))
+    await page.route('**/api/capacity**', r => r.fulfill({ json: { watches: [], probeIntervalSeconds: 300 } }))
+    await page.route('**/api/automation/tasks**', r => r.fulfill({ json: { items: [] } }))
+    await page.route('**/api/audit**', r => r.fulfill({ json: { entries: [], hasMore: false } }))
+    await page.route('**/api/jobs**', r => r.fulfill({ json: { jobs: [] } }))
+    await page.route('**/api/notifications/**', r => r.fulfill({ json: { channels: [], kinds: [], events: [] } }))
+    await page.route('**/api/cloudflare/status', r => r.fulfill({ json: { configured: false } }))
+    await page.route('**/api/tgbot/config', r => r.fulfill({ json: { enabled: false, hasBotToken: false, hasWebhookSecret: false, chatIds: [], dailyReportEnabled: false, dailyReportHour: 9, dailyReportTimezone: 'Asia/Shanghai' } }))
+    await page.route('**/api/accounts/*/password-policy*', r => r.fulfill({ json: { supported: false, reason: 'mock' } }))
+    await page.route('**/api/accounts/*/iam/**', r => r.fulfill({ json: { supported: false, users: [], groups: [], policies: [] } }))
+    await page.route('**/api/accounts/*/permissions*', r => r.fulfill({ json: { report: null } }))
+    await page.route('**/api/accounts/*/regions*', r => r.fulfill({ json: { regions: [{ regionName: 'ap-tokyo-1', isHomeRegion: true }] } }))
+
+    await ensureSignedIn(page)
+
+    const legacyRoutes = [
+      '/accounts', '/instances', '/network', '/storage', '/quotas',
+      '/hunt', '/capacity', '/ip-rotate', '/rescue', '/billing',
+      '/audit', '/terminal', '/iam', '/notifications', '/api-mcp', '/settings'
+    ]
+    for (const r of legacyRoutes) {
+      await page.goto('/#' + r, { waitUntil: 'domcontentloaded' })
+      await expect(page.locator('[data-app-shell]')).toBeVisible()
+      await expect(page.locator('body')).not.toContainText(/404|Not Found/i)
+    }
+
+    // 844×390 横屏打开防火墙居中弹窗，正文高度 >= 65% 视口
+    await page.setViewportSize({ width: 844, height: 390 })
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-instance-row][data-instance-id="v3-inst-1"] [data-btn-firewall]').click()
+    await expect(page.locator('[data-firewall-modal]')).toBeVisible()
+    const bodyRatio = await page.evaluate(() => {
+      const body = document.querySelector<HTMLElement>('.modal-panel .db')!.getBoundingClientRect()
+      return body.height / window.innerHeight
+    })
+    expect(bodyRatio).toBeGreaterThanOrEqual(0.65)
+    await page.keyboard.press('Escape')
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    guard.assertClean('v3-legacy-routes-and-landscape')
   })
 })

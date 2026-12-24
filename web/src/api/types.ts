@@ -613,6 +613,93 @@ export interface SecurityListDTO {
   noEgress?: boolean
 }
 
+export interface SecurityRuleDryRunWarningDTO {
+  code: string
+  severity: 'high' | 'medium'
+  message: string
+}
+
+export interface SecurityRuleDryRunDTO {
+  dryRun: true
+  expectedEtag?: string
+  valid: boolean
+  action: 'add' | 'delete'
+  unchanged?: boolean
+  direction: RuleDirection
+  warnings: SecurityRuleDryRunWarningDTO[]
+  summary: string
+  ingressCount: number
+  egressCount: number
+}
+
+export interface AddSecurityRuleInput {
+  region: string
+  direction?: RuleDirection
+  preset?: 'allow_all_in' | 'allow_all_ingress'
+  ingressRule?: IngressRuleDTO
+  egressRule?: EgressRuleDTO
+  confirm?: boolean
+  dryRun?: boolean
+  dry_run?: boolean
+  expectedEtag?: string
+  expectedRulesVersion?: string
+}
+
+export interface DeleteSecurityRuleInput {
+  region: string
+  direction: RuleDirection
+  index: number
+  confirm?: boolean
+  dryRun?: boolean
+  dry_run?: boolean
+  expectedEtag?: string
+  expectedRulesVersion?: string
+}
+
+export interface SecurityRuleMutationDTO extends SecurityListDTO {
+  unchanged?: boolean
+}
+
+export interface WorkspaceAccountSummaryDTO extends AccountDTO {
+  name: string
+  color: number
+  regions: string[]
+  activeHuntCount: number
+  lastError: string
+  permScore: number | null
+  remainingArmOcpu: number | null
+  remainingArmMemGb: number | null
+  remainingAmdMicro: number | null
+  remainingFreeDiskGb: number | null
+  idleVolumeGb: number | null
+  idleVolumeCount: number | null
+  monthlyEgressGb: number | null
+  monthlyEgressLimitGb: number
+  creatableSummary: string
+  quotaEstimated?: boolean
+  resourcesAt: string | null
+}
+
+export interface WorkspaceInstanceSummaryDTO extends InstanceDTO {
+  accountName: string
+  accountColor: number
+  memoryInGBs: number
+  vpu: number
+  createdAt: string
+  monthlyEgressGb: number | null
+  openPorts: string[]
+  openPortsKnown: boolean
+  securityListId: string | null
+  securityListName: string | null
+  securityListIds: string[]
+  sharedSubnetInstanceCount: number | null
+}
+
+export interface WorkspaceSummaryDTO {
+  accounts: WorkspaceAccountSummaryDTO[]
+  instances: WorkspaceInstanceSummaryDTO[]
+}
+
 export type RuleDirection = 'ingress' | 'egress'
 
 export interface RuleTemplateDTO {
@@ -722,13 +809,22 @@ export interface ConsoleConnectionDTO {
 
 /* ---------- 容量守候（抢机） ---------- */
 
+export interface HuntCreatedInstanceDTO {
+  id: string
+  displayName: string
+}
+
 export interface HuntTaskDTO {
   id: string
   accountId: string
   region: string
   name: string
-  /** running / paused / succeeded / failed */
+  /** running / paused / succeeded / failed / expired */
   state: string
+  status?: string
+  targetCount?: number
+  succeededCount?: number
+  createdInstanceIds?: HuntCreatedInstanceDTO[]
   attempts: number
   intervalSeconds: number
   /** 每轮先查容量报告，说没货就跳过、不发创建请求 */
@@ -747,11 +843,14 @@ export interface HuntTaskDTO {
   shape: string
   ocpus: number
   memoryGb: number
+  bootVolumeGb?: number
+  vpu?: number
   displayName: string
   ads: string[] | null
 }
 
 export interface HuntLimitsDTO {
+  maxTargetCount?: number
   /** 允许配置的最小间隔，硬下限 */
   minIntervalSeconds: number
   defaultIntervalSeconds: number
@@ -763,6 +862,7 @@ export interface CreateHuntInput {
   accountId: string
   region?: string
   name?: string
+  targetCount?: number
   availabilityDomains?: string[]
   intervalSeconds: number
   precheckCapacity?: boolean
@@ -776,12 +876,19 @@ export interface CreateHuntInput {
   baselineOcpuUtilization?: string
   imageId: string
   bootVolumeGb?: number
+  vpu?: number
   subnetId?: string
   autoCreateNetwork?: boolean
   assignPublicIp?: boolean
   enableIpv6?: boolean
   sshPublicKey?: string
   cloudInit?: string
+}
+
+export interface CloneHuntInput {
+  targetCount?: number
+  displayName?: string
+  startImmediately?: boolean
 }
 
 /* ---------- 容量监控 ---------- */

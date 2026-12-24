@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
 import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.1 实例列表：跨账号聚合表格 · 筛选 · 分组 · 密度 · 批量条 */
 import { locale, t, intlLocale } from '@/i18n'
@@ -490,7 +491,10 @@ function selectInstanceTab(val: unknown) {
           <template v-else-if="!SORTABLE.has(c.key)">{{ c.label }}</template>
           <button v-else class="th-sort" :class="{ 'is-on': sort?.key === c.key }"
                   :title="t.instancesPage.sortBy(c.label)" @click="toggleSort(c.key as SortKey)">
-            {{ c.label }}<span class="th-sort__dir">{{ sort?.key === c.key ? (sort.dir === 1 ? '↑' : '↓') : '↕' }}</span>
+            <span>{{ c.label }}</span>
+            <span class="th-sort__dir">
+              <Icon :icon="sort?.key === c.key ? (sort.dir === 1 ? 'tabler:arrow-up' : 'tabler:arrow-down') : 'tabler:arrows-sort'" width="12" height="12" />
+            </span>
           </button>
           <span v-if="cols.resizable(c.key)" class="th__resize" :class="{ 'is-active': resizing === c.key }"
                 role="separator" aria-orientation="vertical" :aria-label="t.instancesPage.resizeCol(c.label)"
@@ -504,7 +508,9 @@ function selectInstanceTab(val: unknown) {
       <template v-for="(g, gi) in groups" :key="g.account?.id ?? gi">
         <button v-if="g.account" class="group" @click="toggleGroup(g.account.id)">
           <span class="group__bar" :style="{ background: acctColor(g.account.colorIndex) }" />
-          <span class="group__caret">{{ g.open ? '▼' : '▶' }}</span>
+          <span class="group__caret">
+            <Icon :icon="g.open ? 'tabler:chevron-down' : 'tabler:chevron-right'" width="14" height="14" />
+          </span>
           <span class="mono group__code" :style="{ color: acctColor(g.account.colorIndex) }">{{ g.account.code }}</span>
           <span class="t-xs">{{ g.account.alias }}</span>
           <span class="group__spacer" />
@@ -544,7 +550,9 @@ function selectInstanceTab(val: unknown) {
                         @click="openDrawer({ kind: 'instance', id: i.id, tab: 'overview' })">{{ i.name }}</button>
                 <button v-if="canRename(i)" class="name__edit"
                         :title="t.instancesPage.renameTitle" :aria-label="t.instancesPage.rename"
-                        @click.stop="startRename(i)">✎</button>
+                        @click.stop="startRename(i)">
+                  <Icon icon="tabler:pencil" width="13" height="13" />
+                </button>
               </span>
               <span class="mono t-2xs dim-3">ocid1…{{ i.ocidTail }}</span>
             </span>
@@ -570,7 +578,9 @@ function selectInstanceTab(val: unknown) {
                 </span>
               </span>
               <button v-if="i.publicIp && i.publicIp !== '—'" class="ip__copy" :title="t.instancesPage.copyIp"
-                      @click.stop="copyIp(i.publicIp)">⧉</button>
+                      @click.stop="copyIp(i.publicIp)">
+                <Icon icon="tabler:copy" width="13" height="13" />
+              </button>
             </span>
 
             <span v-if="cols.has('boot')" class="cell cell--boot num-col" :style="{ order: displayPos('boot') }">
@@ -611,7 +621,9 @@ function selectInstanceTab(val: unknown) {
           <div v-if="i.lastError" class="row-err" role="alert">
             <span class="row-err__text">{{ i.lastError }}</span>
             <button type="button" class="row-err__close" :aria-label="t.instancesPage.dismissError"
-                    @click.stop="dismissInstanceError(i.id)">✕</button>
+                    @click.stop="dismissInstanceError(i.id)">
+              <Icon icon="tabler:x" width="14" height="14" />
+            </button>
           </div>
           </div>
         </TransitionGroup>
@@ -636,7 +648,9 @@ function selectInstanceTab(val: unknown) {
       <template v-else v-for="(g, gi) in groups" :key="g.account?.id ?? gi">
         <button v-if="g.account" class="card group m-group" @click="toggleGroup(g.account.id)">
           <span class="group__bar" :style="{ background: acctColor(g.account.colorIndex) }" />
-          <span class="group__caret">{{ g.open ? '▼' : '▶' }}</span>
+          <span class="group__caret">
+            <Icon :icon="g.open ? 'tabler:chevron-down' : 'tabler:chevron-right'" width="14" height="14" />
+          </span>
           <span class="mono group__code" :style="{ color: acctColor(g.account.colorIndex) }">{{ g.account.code }}</span>
           <span class="t-xs m-group__alias">{{ g.account.alias }}</span>
           <span class="group__spacer" />
@@ -670,7 +684,9 @@ function selectInstanceTab(val: unknown) {
                           @click="openDrawer({ kind: 'instance', id: i.id, tab: 'overview' })">{{ i.name }}</button>
                   <button v-if="canRename(i)" class="m-card__edit"
                           :title="t.instancesPage.renameTitle" :aria-label="t.instancesPage.rename"
-                          @click.stop="startRename(i)">✎</button>
+                          @click.stop="startRename(i)">
+                    <Icon icon="tabler:pencil" width="13" height="13" />
+                  </button>
                 </div>
                 <div class="m-card__sub">
                   <AccountChip :account="accountById(i.accountId)" />
@@ -695,7 +711,9 @@ function selectInstanceTab(val: unknown) {
               </div>
               <button v-if="i.publicIp && i.publicIp !== '—'" class="icon-btn m-card__copy"
                       :title="t.instancesPage.copyIp" :aria-label="t.instancesPage.copyIp"
-                      @click.stop="copyIp(i.publicIp)">⧉</button>
+                      @click.stop="copyIp(i.publicIp)">
+                <Icon icon="tabler:copy" width="14" height="14" />
+              </button>
             </div>
 
             <div class="m-card__specs mono t-2xs dim">
@@ -723,7 +741,9 @@ function selectInstanceTab(val: unknown) {
             <div v-if="i.lastError" class="m-card__err" role="alert">
               <span class="row-err__text">{{ i.lastError }}</span>
               <button type="button" class="row-err__close" :aria-label="t.instancesPage.dismissError"
-                      @click.stop="dismissInstanceError(i.id)">✕</button>
+                      @click.stop="dismissInstanceError(i.id)">
+                <Icon icon="tabler:x" width="14" height="14" />
+              </button>
             </div>
 
             <footer class="m-card__foot">
@@ -762,7 +782,9 @@ function selectInstanceTab(val: unknown) {
         <button class="btn btn--sm" @click="bulk('restart')">{{ t.instancesPage.bulkRestart }}</button>
         <button class="btn btn--sm" @click="bulk('force-restart')">{{ t.instancesPage.bulkForceRestart }}</button>
         <span class="t-2xs dim-3">{{ t.instancesPage.noBulkTerminate }}</span>
-        <button class="bulk__close" :aria-label="t.instancesPage.exitBatchMode" @click="exitBatchMode()">✕</button>
+        <button class="bulk__close" :aria-label="t.instancesPage.exitBatchMode" @click="exitBatchMode()">
+          <Icon icon="tabler:x" width="14" height="14" />
+        </button>
       </div>
     </Transition>
     </div>

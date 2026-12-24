@@ -5,6 +5,7 @@
  * 和 SelectMenu 一样 Teleport 到 body：所在的 toolbar 有 overflow 裁剪，
  * 面板留在原地会被切掉一半。定位用 fixed + 手算坐标，滚动和缩放时重算。
  */
+import { Icon } from '@iconify/vue'
 import { locale, t } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useOverlayStack } from '@/composables/useOverlayStack'
@@ -106,9 +107,13 @@ useOverlayStack({
             <span class="t-xs">{{ c.label }}</span>
           </Checkbox>
           <button class="cp__step" :disabled="i === 0" :aria-label="t.ui.moveUp(c.label)"
-                  @click="step(c.key, -1)">↑</button>
+                  @click="step(c.key, -1)">
+            <Icon icon="tabler:arrow-up" width="13" height="13" />
+          </button>
           <button class="cp__step" :disabled="i === columns.ordered.value.length - 1"
-                  :aria-label="t.ui.moveDown(c.label)" @click="step(c.key, 1)">↓</button>
+                  :aria-label="t.ui.moveDown(c.label)" @click="step(c.key, 1)">
+            <Icon icon="tabler:arrow-down" width="13" height="13" />
+          </button>
         </div>
 
         <!-- 勾了却没出现的列必须解释，否则看起来就是开关失灵 -->

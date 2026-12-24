@@ -81,6 +81,16 @@ function scrollActiveIntoView() {
 
 async function goNav(item: CommandCatalogItem) {
   state.paletteOpen = false
+  if (item.action === 'toggle-privacy') {
+    state.privacyMode = !state.privacyMode
+    toast({
+      tone: 'info',
+      title: state.privacyMode
+        ? (isEn.value ? 'Privacy mask enabled' : '已开启隐私脱敏模式')
+        : (isEn.value ? 'Privacy mask disabled' : '已关闭隐私脱敏模式')
+    })
+    return
+  }
   if (item.action === 'add-account') {
     openDrawer({ kind: 'add-account' })
     return

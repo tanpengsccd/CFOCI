@@ -10,6 +10,7 @@
  * overflow: hidden，绝对定位会被整齐地裁掉，而且裁得看不出痕迹
  * （这个坑本项目已经踩过一次，见 InstanceRowActions）。
  */
+import { Icon } from '@iconify/vue'
 import { t } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useOverlayStack } from '@/composables/useOverlayStack'
@@ -146,7 +147,7 @@ onBeforeUnmount(() => {
     <span class="sm__label" :class="{ 'is-placeholder': !selected }">
       {{ selected?.label ?? (placeholder || t.ui.selectPlaceholder) }}
     </span>
-    <span class="sm__caret" aria-hidden="true">▾</span>
+    <Icon icon="tabler:chevron-down" width="14" height="14" class="sm__caret" aria-hidden="true" />
   </button>
 
   <Teleport to="body">

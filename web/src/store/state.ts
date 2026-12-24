@@ -68,6 +68,8 @@ export const state = reactive({
   jobs: [] as JobDTO[],
   /** 任务列表是否拉到过一次。任务页据此区分「还在读」与「真的没有任务」 */
   jobsLoaded: false,
+  /** 运行中的抢机任务数（由工作台汇总与抢机页同步更新，驱动侧栏徽标） */
+  activeHuntCount: 0,
 
   drawer: null as DrawerRequest | null,
   confirm: null as ConfirmRequest | null,
@@ -214,9 +216,22 @@ watch(() => state.density, d => localStorage.setItem('cfoci-density', d))
 watch(() => state.groupByAccount, g => localStorage.setItem('cfoci-groupByAccount', g ? '1' : ''))
 
 watch(() => state.privacyMode, v => {
-  localStorage.setItem('cfoci-privacy', v ? 'on' : 'off')
+  try {
+    localStorage.setItem('cfoci-privacy', v ? 'on' : 'off')
+  } catch {
+    // ignore
+  }
   if (v) state.revealEpoch++
 })
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'cfoci-privacy') {
+      const next = e.newValue !== 'off'
+      if (state.privacyMode !== next) state.privacyMode = next
+    }
+  })
+}
 
 watch(() => state.options.reduceMotion, r => {
   document.documentElement.dataset.motion = r ? 'reduced' : ''

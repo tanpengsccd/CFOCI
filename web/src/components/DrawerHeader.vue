@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
 import { t } from '@/i18n'
 defineProps<{ color: string; code: string; title: string; sub: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -12,7 +13,9 @@ const emit = defineEmits<{ close: [] }>()
         <span class="dh__code mono" :style="{ color }">{{ code }}</span>
         <h2 class="dh__title">{{ title }}</h2>
         <slot name="badge" />
-        <button type="button" class="dh__close" :aria-label="t.common.close" @click="emit('close')">✕</button>
+        <button type="button" class="dh__close" :aria-label="t.common.close" @click="emit('close')">
+          <Icon icon="tabler:x" width="16" height="16" />
+        </button>
       </div>
       <p class="dh__sub mono">{{ sub }}</p>
       <div class="dh__actions"><slot name="actions" /></div>

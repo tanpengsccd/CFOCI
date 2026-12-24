@@ -1,5 +1,5 @@
 /**
- * 单源导航与路由元数据注册表（CFSMX 单轴三级左侧导航 + 全路径可点击面包屑 + ⌘K 命令面板共享）。
+ * 单源导航与路由元数据注册表（CFOCI v3 极简 5 项单轴左侧导航 + 全路径可点击面包屑 + ⌘K 命令面板 + 100% v2 路由兼容）。
  */
 
 export type SettingsSectionId = 'general' | 'auth' | 'integrations' | 'maintenance'
@@ -13,7 +13,7 @@ export interface NavLeafItem {
   labelZh: string
   labelEn: string
   keywords?: string
-  badgeKey?: 'accounts' | 'instances' | 'jobs'
+  badgeKey?: 'accounts' | 'instances' | 'jobs' | 'tasks'
   waveTag?: 'W2' | 'W3' | 'W4'
 }
 
@@ -27,6 +27,7 @@ export interface NavNode {
   path?: string
   routeName?: string
   keywords?: string
+  badgeKey?: 'accounts' | 'instances' | 'jobs' | 'tasks'
   waveTag?: 'W2' | 'W3' | 'W4'
   /** 仅 kind === 'group' 拥有 */
   defaultPath?: string
@@ -52,7 +53,7 @@ export interface CommandCatalogItem {
   icon: string
   badgeType: 'page' | 'setting' | 'action'
   to?: { path: string; query?: Record<string, string> }
-  action?: 'add-account' | 'new-hunt'
+  action?: 'add-account' | 'new-hunt' | 'toggle-privacy'
   settingId?: string
 }
 
@@ -78,30 +79,81 @@ export const SETTINGS_SECTIONS: NavLeafItem[] = [
     keywords: 'totp mfa 2fa password passkey webauthn sessions revoke tier0 tier2 密码 改密码 两步验证 认证 会话 通行密钥 面容 指纹'
   },
   {
-    id: 'settings-integrations', path: '/settings', query: { section: 'integrations' },
-    routeName: 'settings', icon: 'tabler:plug-connected', labelZh: '外部集成', labelEn: 'Integrations',
+    id: 'settings-integrations',
+    path: '/settings',
+    query: { section: 'integrations' },
+    routeName: 'settings',
+    icon: 'tabler:plug-connected',
+    labelZh: '外部集成',
+    labelEn: 'Integrations',
     keywords: 'cloudflare notify notification telegram bot webhook daily report 通知 日报 外部集成 推送 告警'
   },
   {
-    id: 'settings-maintenance', path: '/settings', query: { section: 'maintenance' },
-    routeName: 'settings', icon: 'tabler:database-export', labelZh: '备份与日志', labelEn: 'Backup & Logs',
+    id: 'settings-maintenance',
+    path: '/settings',
+    query: { section: 'maintenance' },
+    routeName: 'settings',
+    icon: 'tabler:database-export',
+    labelZh: '备份与日志',
+    labelEn: 'Backup & Logs',
     keywords: 'backup restore export import audit log jobs 备份 导入 恢复 审计 日志 后台任务'
   }
 ]
 
-function link(id: string, labelZh: string, labelEn: string, icon: string, keywords = ''): NavNode {
-  return { kind: 'link', id, path: '/' + id, routeName: id, icon, labelZh, labelEn, keywords }
-}
-
+/** CFOCI v3 极简 5 项单轴左侧导航（对齐 R2 Stitch 视觉稿） */
 export const NAV_TREE: NavNode[] = [
-  link('overview', '总览', 'Overview', 'tabler:layout-dashboard', 'dashboard 首页 仪表盘'),
-  link('instances', '实例', 'Instances', 'tabler:server-2', 'compute vm 主机 cloud shell ssh 串口 终端 救砖'),
-  link('network', '网络与存储', 'Network & Storage', 'tabler:network', 'firewall port 放行端口 端口 443 80 入站 出站 防火墙'),
-  link('hunt', '抢机与自动化', 'Hunt & Automation', 'tabler:radar-2', 'arm amd capacity ddns ip rotate 抢机 库存 可用区 换ip 换IP'),
-  link('accounts', '账号与配额', 'Accounts & Quotas', 'tabler:key', 'add account import always free 10tb 添加账号 导入 免费额度 免费流量 出站'),
-  link('api-mcp', 'API / MCP', 'API / MCP', 'tabler:plug-connected', 'oauth token claude cursor utools gemini mcp openapi api 令牌 接入'),
-  { id: 'settings', kind: 'group', icon: 'tabler:settings', labelZh: '系统设置', labelEn: 'Settings',
-    defaultPath: '/settings', defaultQuery: { section: 'general' }, children: SETTINGS_SECTIONS }
+  {
+    kind: 'link',
+    id: 'workspace',
+    path: '/',
+    routeName: 'workspace',
+    icon: 'tabler:server-2',
+    labelZh: '账号与机器',
+    labelEn: 'Accounts & Fleet',
+    keywords: 'dashboard overview accounts instances fleet workbench 首页 工作台 账号 机器 实例 总览',
+    badgeKey: 'instances'
+  },
+  {
+    kind: 'link',
+    id: 'tasks',
+    path: '/tasks',
+    routeName: 'tasks',
+    icon: 'tabler:list-check',
+    labelZh: '任务队列',
+    labelEn: 'Task Queue',
+    keywords: 'hunt tasks queue batch clone ip rotate resize rescue jobs capacity 抢机 批量抢机 任务队列 自动换ip 换IP 改配 升配 救砖',
+    badgeKey: 'tasks'
+  },
+  {
+    kind: 'link',
+    id: 'api-mcp',
+    path: '/api-mcp',
+    routeName: 'api-mcp',
+    icon: 'tabler:plug-connected',
+    labelZh: 'API / MCP',
+    labelEn: 'API / MCP',
+    keywords: 'oauth token claude cursor utools gemini mcp openapi api 令牌 接入'
+  },
+  {
+    kind: 'link',
+    id: 'notifications',
+    path: '/notifications',
+    routeName: 'notifications',
+    icon: 'tabler:bell',
+    labelZh: '通知',
+    labelEn: 'Notifications',
+    keywords: 'notify notification telegram bot webhook cloudflare dns alert daily report 通知 渠道 机器人 告警 日报'
+  },
+  {
+    kind: 'link',
+    id: 'settings',
+    path: '/settings',
+    routeName: 'settings',
+    icon: 'tabler:settings',
+    labelZh: '系统设置',
+    labelEn: 'Settings',
+    keywords: 'settings policy auth passkey totp password backup audit billing iam cloud shell 设置 策略 密码 备份 审计'
+  }
 ]
 
 type Segment = [value: string, zh: string, en: string, keywords?: string]
@@ -116,14 +168,22 @@ export const pageSegments: Record<string, Segment[]> = {
     ['cloudflareDns', 'Cloudflare DNS', 'Cloudflare DNS', 'ddns dns 域名 解析'],
     ['storage', '块存储与卷', 'Block Storage & Volumes', 'boot volume block 引导卷 硬盘 卷']
   ],
+  '/tasks': [
+    ['hunt', '抢机队列', 'Hunt Queue', 'arm amd always free capacity availability domain 抢机 刷机 容量守候 库存 可用区'],
+    ['ip-rotate', '自动换 IP / DDNS', 'IP Rotation / DDNS', 'ip rotate ddns cidr 换ip 换IP 自动换ip 轮换'],
+    ['resize', '定时升配', 'Resize Queue', 'reshape arm amd 升配 弹性'],
+    ['capacity', '容量雷达', 'Capacity Radar', 'arm amd availability domain ad stock 库存 可用区 容量'],
+    ['jobs', '后台作业与救砖', 'Background Jobs', 'job queue rescue launch 任务 作业 救砖']
+  ],
   '/hunt': [
     ['hunt', '抢机队列', 'Hunt Queue', 'arm amd always free capacity availability domain 抢机 刷机 容量守候 库存 可用区'],
-    ['resize', '升配队列', 'Resize Queue', 'reshape arm amd 升配 弹性'],
+    ['ip-rotate', '自动换 IP / DDNS', 'IP Rotation / DDNS', 'ip rotate ddns cidr 换ip 换IP 自动换ip 轮换'],
+    ['resize', '定时升配', 'Resize Queue', 'reshape arm amd 升配 弹性'],
     ['capacity', '容量雷达', 'Capacity Radar', 'arm amd availability domain ad stock 库存 可用区 容量'],
-    ['ip-rotate', '自动换 IP / DDNS', 'IP Rotation / DDNS', 'ip rotate ddns cidr 换ip 换IP 自动换ip 轮换']
+    ['jobs', '后台作业与救砖', 'Background Jobs', 'job queue rescue launch 任务 作业 救砖']
   ],
   '/accounts': [
-    ['accounts', 'OCI 账号与权限', 'OCI Accounts & IAM', 'add account import config pem 添加账号 导入 配置 密钥 权限'],
+    ['accounts', 'OCI 账号与权限', 'OCI Accounts & IAM', 'add account import config pem 添加账号 导入 配置 密钥 权限 iam'],
     ['inventory', '配额与闲置清理', 'Quotas & Cleanup', 'always free quota ocpu arm amd 免费额度 配额 盘点 孤儿卷 清理 inventory'],
     ['traffic', '流量与账单', 'Traffic & Billing', '10tb egress bandwidth free traffic usage cost billing 10TB 免费流量 出站 流量 账单 费用']
   ]
@@ -145,7 +205,6 @@ const VALID_SETTINGS_SECTIONS = new Set<string>(SETTINGS_SECTIONS.map(s => s.que
 
 export function normalizeSettingsSection(raw: unknown): SettingsSectionId {
   const s = String(raw ?? '').trim().toLowerCase()
-  // 兼容旧版标签页名
   if (s === 'policy' || s === 'appearance' || s === 'about') return 'general'
   if (s === 'security') return 'auth'
   if (Object.hasOwn(sectionAliases, s)) return sectionAliases[s] as SettingsSectionId
@@ -159,31 +218,48 @@ export function isLeafActive(
   query: Record<string, unknown> = {}
 ): boolean {
   if (leaf.path === '/settings') {
-    if (path !== '/settings' && path !== '/notifications') return false
-    const sec = path === '/notifications' ? 'integrations' : normalizeSettingsSection(query.section)
+    if (path !== '/settings') return false
+    const sec = normalizeSettingsSection(query.section)
     return leaf.query?.section === sec
   }
   return path === leaf.path || path.startsWith(`${leaf.path}/`)
+}
+
+export function isNavNodeActive(node: NavNode, path: string): boolean {
+  if (node.id === 'workspace') {
+    return path === '/' || path === '/overview' || path === '/accounts' || path === '/instances' || path === '/network'
+  }
+  if (node.id === 'tasks') {
+    return path === '/tasks' || path === '/hunt'
+  }
+  if (node.path) {
+    return path === node.path || path.startsWith(`${node.path}/`)
+  }
+  return false
 }
 
 export function findActiveNavContext(
   path: string,
   query: Record<string, unknown> = {}
 ): { group: NavNode | null; leaf: NavLeafItem | null; link: NavNode | null } {
+  if (path === '/settings') {
+    const settingsNode = NAV_TREE.find(n => n.id === 'settings') ?? null
+    const sec = normalizeSettingsSection(query.section)
+    const leaf = SETTINGS_SECTIONS.find(s => s.query?.section === sec) ?? SETTINGS_SECTIONS[0] ?? null
+    return { group: settingsNode, leaf, link: settingsNode }
+  }
   for (const node of NAV_TREE) {
-    if (node.kind === 'link' && node.path) {
-      if (path === node.path || path.startsWith(`${node.path}/`)) {
-        return { group: null, leaf: null, link: node }
-      }
-    } else if (node.kind === 'group' && node.children) {
-      for (const child of node.children) {
-        if (isLeafActive(child, path, query)) {
-          return { group: node, leaf: child, link: null }
-        }
-      }
+    if (isNavNodeActive(node, path)) {
+      return { group: null, leaf: null, link: node }
     }
   }
   return { group: null, leaf: null, link: null }
+}
+
+const LEGACY_TOP_LABELS: Record<string, [zh: string, en: string]> = {
+  '/accounts': ['账号与配额', 'Accounts & Quotas'],
+  '/instances': ['实例', 'Instances'],
+  '/network': ['网络与存储', 'Network & Storage']
 }
 
 export function resolveBreadcrumbs(
@@ -194,19 +270,47 @@ export function resolveBreadcrumbs(
   const isEn = lang === 'en'
   const root: BreadcrumbSegment = {
     label: 'CFOCI',
-    to: { path: '/overview' }
+    to: { path: '/' }
   }
 
   if (path === '/login') {
     return [{ label: isEn ? 'Sign in' : '登录', current: true }]
   }
 
-  const ctx = findActiveNavContext(path, query)
-  if (ctx.link) {
-    if (ctx.link.path === '/overview') {
-      return [{ label: isEn ? ctx.link.labelEn : ctx.link.labelZh, current: true }]
+  if (path === '/' || path === '/overview') {
+    return [root, { label: isEn ? 'Accounts & Fleet' : '账号与机器', current: true }]
+  }
+
+  if (path === '/settings') {
+    const sec = normalizeSettingsSection(query.section)
+    const leaf = SETTINGS_SECTIONS.find(s => s.query?.section === sec) ?? SETTINGS_SECTIONS[0]!
+    return [
+      root,
+      { label: isEn ? 'Settings' : '系统设置', to: { path: '/settings', query: { section: 'general' } } },
+      { label: isEn ? leaf.labelEn : leaf.labelZh, current: true }
+    ]
+  }
+
+  if (path === '/notifications') {
+    return [root, { label: isEn ? 'Notifications' : '通知', current: true }]
+  }
+
+  if (path === '/api-mcp') {
+    return [root, { label: 'API / MCP', current: true }]
+  }
+
+  if (path === '/tasks' || path === '/hunt') {
+    const label = isEn ? 'Task Queue' : '任务队列'
+    const segment = currentSegment(path, query.tab)
+    if (segment) {
+      return [root, { label, to: { path: '/tasks' } }, { label: segment[isEn ? 2 : 1], current: true }]
     }
-    const label = isEn ? ctx.link.labelEn : ctx.link.labelZh
+    return [root, { label, current: true }]
+  }
+
+  const legacy = LEGACY_TOP_LABELS[path]
+  if (legacy) {
+    const label = isEn ? legacy[1] : legacy[0]
     const segment = currentSegment(path, query.tab)
     if (path === '/instances' && (query.tab === 'console' || query.instanceId)) {
       return [root, { label, to: { path } }, { label: isEn ? 'Cloud Shell & Rescue Console' : 'Cloud Shell / 控制台救砖', current: true }]
@@ -215,27 +319,18 @@ export function resolveBreadcrumbs(
     if (segment) return [root, { label, to: { path } }, { label: segment[isEn ? 2 : 1], current: true }]
     return [root, { label, current: true }]
   }
-  if (ctx.group && ctx.leaf) {
-    return [root, { label: isEn ? ctx.group.labelEn : ctx.group.labelZh,
-      to: { path: '/settings', query: ctx.group.defaultQuery } },
-      { label: isEn ? ctx.leaf.labelEn : ctx.leaf.labelZh, current: true }]
-  }
 
   return [root, { label: path, current: true }]
 }
 
 /**
  * 窄屏面包屑可见性分级（保证隐藏父节点时同步隐藏其紧随的 `/` 分隔符，绝不出现孤立前导 `/`）：
- * - 'leaf': 末级当前页，始终可见
- * - 'root': 根级（idx === 0），<1024px 隐藏（连同紧随的 `/`）
- * - 'mid': 中间父级（0 < idx < length - 1），<1024px 隐藏（连同紧随的 `/`）
  */
 export function breadcrumbTier(idx: number, total: number): 'root' | 'mid' | 'leaf' {
   if (idx >= total - 1) return 'leaf'
   return idx === 0 ? 'root' : 'mid'
 }
 
-/** 根据窄屏模式解析实际可见的面包屑序列及分隔符列表，便于单测验证零前导 `/` */
 export function resolveVisibleBreadcrumbTokens(
   segments: BreadcrumbSegment[],
   compact: boolean
@@ -251,7 +346,6 @@ export function resolveVisibleBreadcrumbTokens(
   return tokens
 }
 
-/** 根据当前路由与初始化状态解析浏览器标签页标题，登录/首次设置页绝不暴露原始 `/login` */
 export function resolveDocumentTitle(opts: {
   name: unknown
   path: string
@@ -273,12 +367,12 @@ export function resolveDocumentTitle(opts: {
   return leaf ? `${leaf} · CFOCI` : 'CFOCI'
 }
 
-/** ⌘K 全局命令面板静态页面与设置项索引（与 NAV_TREE 同源） */
+/** ⌘K 全局命令面板静态页面与设置项索引（与 NAV_TREE 及全部 v2 兼容路由同源） */
 export function buildCommandCatalog(): CommandCatalogItem[] {
   const items: CommandCatalogItem[] = []
 
   for (const node of NAV_TREE) {
-    if (node.kind === 'link' && node.path) {
+    if (node.path) {
       items.push({
         id: `nav:${node.id}`,
         titleZh: node.labelZh,
@@ -292,26 +386,26 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
         badgeType: 'page',
         to: { path: node.path }
       })
-    } else if (node.kind === 'group' && node.children) {
-      for (const child of node.children) {
-        items.push({
-          id: `nav:${child.id}`,
-          titleZh: child.labelZh,
-          titleEn: child.labelEn,
-          groupZh: node.labelZh,
-          groupEn: node.labelEn,
-          pathZh: `${node.labelZh} / ${child.labelZh}`,
-          pathEn: `${node.labelEn} / ${child.labelEn}`,
-          keywords: child.keywords || '',
-          icon: child.icon,
-          badgeType: node.id === 'settings' ? 'setting' : 'page',
-          to: { path: child.path, query: child.query }
-        })
-      }
     }
   }
 
-  // 快捷动作（打开向导，绝不直接触发破坏性写入）
+  for (const child of SETTINGS_SECTIONS) {
+    items.push({
+      id: `nav:${child.id}`,
+      titleZh: child.labelZh,
+      titleEn: child.labelEn,
+      groupZh: '系统设置',
+      groupEn: 'Settings',
+      pathZh: `系统设置 / ${child.labelZh}`,
+      pathEn: `Settings / ${child.labelEn}`,
+      keywords: child.keywords || '',
+      icon: child.icon,
+      badgeType: 'setting',
+      to: { path: child.path, query: child.query }
+    })
+  }
+
+  // 快捷动作（绝不直接触发破坏性写入）
   items.push(
     {
       id: 'action:add-account',
@@ -332,38 +426,80 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       titleEn: 'New Hunt Task',
       groupZh: '快捷动作',
       groupEn: 'Quick Actions',
-      pathZh: '打开创建向导 · 默认容量守候模式',
-      pathEn: 'Open launch wizard · Capacity hunt mode',
+      pathZh: '打开创建与循环抢机弹窗 · 支持同配置连抢多台',
+      pathEn: 'Open launch & repeatable hunt modal · Target 1–20 instances',
       keywords: 'new hunt task capacity arm amd always free availability domain 新建抢机 抢机任务 容量守候 刷机 库存 可用区',
       icon: 'tabler:radar-2',
       badgeType: 'action',
       action: 'new-hunt'
+    },
+    {
+      id: 'action:toggle-privacy',
+      titleZh: '切换隐私脱敏模式（防窥打码）',
+      titleEn: 'Toggle Privacy Mask Mode',
+      groupZh: '快捷动作',
+      groupEn: 'Quick Actions',
+      pathZh: '一键显隐全站公网 IP、邮箱与 OCID',
+      pathEn: 'Mask or reveal public IPs, emails and OCIDs across the console',
+      keywords: 'privacy mask hide ip conceal 防窥 隐私 脱敏 打码 隐藏ip 显示ip',
+      icon: 'tabler:eye-off',
+      badgeType: 'action',
+      action: 'toggle-privacy'
     }
   )
 
-  for (const node of NAV_TREE) {
-    const path = node.path || '/settings'
-    const entries: Segment[] = [...(pageSegments[path] || [])]
-    if (path === '/network') entries.push(...infrastructure)
-    if (path === '/settings') entries.push(
-      ['cloudflare', 'Cloudflare 凭据', 'Cloudflare Credentials', 'cf token dns zone 域名'],
-      ['notify', '通知渠道', 'Notifications', 'telegram webhook email push 通知 告警 推送'],
-      ['backup', '加密备份与恢复', 'Encrypted Backup & Restore', 'backup restore export import 备份 导入 恢复'],
-      ['audit', '面板审计日志', 'Panel Audit Logs', 'audit log export 审计 日志 记录'],
-      ['jobs', '后台作业', 'Background Jobs', 'job queue 任务 作业']
-    )
-    for (const [tab, titleZh, titleEn, keywords = ''] of entries) {
-      if (path === '/instances' && tab === 'list') continue
-      const section = sectionAliases[tab]
-      const parent = SETTINGS_SECTIONS.find(s => s.query?.section === section) || node
-      items.push({ id: 'segment:' + tab, titleZh, titleEn, groupZh: parent.labelZh, groupEn: parent.labelEn,
-        pathZh: parent.labelZh + ' / ' + titleZh, pathEn: parent.labelEn + ' / ' + titleEn,
-        keywords, icon: node.icon, badgeType: section ? 'setting' : 'page',
-        to: { path, query: section ? { section, focus: 'section-' + tab } : { tab } } })
+  // 全部 v2 兼容分段入口（保证 36 个新手词与所有高级工具 100% 召回）
+  const segmentGroups: Array<{ path: string; icon: string; zh: string; en: string; entries: Segment[] }> = [
+    { path: '/instances', icon: 'tabler:server-2', zh: '实例', en: 'Instances', entries: pageSegments['/instances'] || [] },
+    { path: '/network', icon: 'tabler:network', zh: '网络与存储', en: 'Network & Storage', entries: [...(pageSegments['/network'] || []), ...infrastructure] },
+    { path: '/tasks', icon: 'tabler:list-check', zh: '任务队列', en: 'Task Queue', entries: pageSegments['/tasks'] || [] },
+    { path: '/accounts', icon: 'tabler:key', zh: '账号与配额', en: 'Accounts & Quotas', entries: pageSegments['/accounts'] || [] }
+  ]
+
+  for (const grp of segmentGroups) {
+    for (const [tab, titleZh, titleEn, keywords = ''] of grp.entries) {
+      if (grp.path === '/instances' && tab === 'list') continue
+      items.push({
+        id: 'segment:' + tab,
+        titleZh,
+        titleEn,
+        groupZh: grp.zh,
+        groupEn: grp.en,
+        pathZh: `${grp.zh} / ${titleZh}`,
+        pathEn: `${grp.en} / ${titleEn}`,
+        keywords,
+        icon: grp.icon,
+        badgeType: 'page',
+        to: { path: grp.path, query: { tab } }
+      })
     }
   }
 
-  // 高频设置项深链（支持定位展开父折叠组并高亮字段）
+  const settingsSubEntries: Segment[] = [
+    ['cloudflare', 'Cloudflare 凭据', 'Cloudflare Credentials', 'cf token dns zone 域名'],
+    ['notify', '通知渠道', 'Notifications', 'telegram webhook email push 通知 告警 推送'],
+    ['backup', '加密备份与恢复', 'Encrypted Backup & Restore', 'backup restore export import 备份 导入 恢复'],
+    ['audit', '面板审计日志', 'Panel Audit Logs', 'audit log export 审计 日志 记录']
+  ]
+  for (const [tab, titleZh, titleEn, keywords = ''] of settingsSubEntries) {
+    const section = sectionAliases[tab]
+    if (!section) continue
+    const parent = SETTINGS_SECTIONS.find(s => s.query?.section === section)!
+    items.push({
+      id: 'segment:' + tab,
+      titleZh,
+      titleEn,
+      groupZh: parent.labelZh,
+      groupEn: parent.labelEn,
+      pathZh: `${parent.labelZh} / ${titleZh}`,
+      pathEn: `${parent.labelEn} / ${titleEn}`,
+      keywords,
+      icon: parent.icon,
+      badgeType: 'setting',
+      to: { path: '/settings', query: { section, focus: 'section-' + tab } }
+    })
+  }
+
   const settingShortcuts: Omit<CommandCatalogItem, 'badgeType'>[] = [
     {
       id: 'setting:delay-undo',
@@ -436,11 +572,11 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
       titleEn: 'Telegram Bot Webhook Commands & Daily Report',
       groupZh: '设置项快捷定位',
       groupEn: 'Settings Shortcuts',
-      pathZh: '系统设置 / 外部集成 / Telegram Bot',
-      pathEn: 'Settings / Notifications & TG Bot / Telegram Bot',
+      pathZh: '通知 / Telegram Bot 双向指令',
+      pathEn: 'Notifications / Telegram Bot',
       keywords: 'telegram bot webhook secret register chat id daily report tgbot 机器人 日报 通知 推送',
       icon: 'tabler:brand-telegram',
-      to: { path: '/settings', query: { section: 'integrations', focus: 'setting-tgbot' } },
+      to: { path: '/notifications', query: { focus: 'setting-tgbot' } },
       settingId: 'setting-tgbot'
     },
     {
@@ -465,7 +601,6 @@ export function buildCommandCatalog(): CommandCatalogItem[] {
   return items
 }
 
-/** ⌘K 统一检索函数（支持多词 AND、中英双语同义词，优先快捷动作与精准分段匹配） */
 export function searchCommandCatalog(
   rawQuery: string,
   catalog: CommandCatalogItem[] = buildCommandCatalog(),
@@ -494,7 +629,6 @@ export function searchCommandCatalog(
     .slice(0, limit)
 }
 
-/** 路由挂载后消费 focus 设置定位参数：展开折叠祖先、平滑滚动（遵守 reduced-motion）并高亮。 */
 export function focusSettingTarget(settingId: string): void {
   if (typeof document === 'undefined' || !settingId) return
   if (!/^[a-z0-9-]+$/i.test(settingId)) return

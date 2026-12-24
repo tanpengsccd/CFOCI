@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { snapshot, targetLabel } from '@/lib/confirmation'
 /** §6.8 ShapeConfigurator + 引导卷扩容/VPU：滑块联动 + 配额校验 + 前置提示 */
-import { t, fmtNumber } from '@/i18n'
+import { locale, t, fmtNumber } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import type { Account, Instance } from '@/types'
 import { useStore } from '@/store'
@@ -11,7 +11,7 @@ import CheckList from '@/components/CheckList.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import { ALWAYS_FREE } from '@/lib/freetier'
 import { baselineOptions, growfsHint } from '@/lib/adapt'
-import SelectMenu from '@/components/SelectMenu.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 
 const props = defineProps<{
@@ -78,8 +78,13 @@ const isArm = computed(() => props.instance.shape.includes('A1.Flex'))
 
 /** 突发档位。规格不支持时只有「不突发」一项，界面不显示这个选项。 */
 const baseline = ref(props.instance.baseline)
-const burstOptions = computed(() => [{ label: '', options: baselineOptions(shapeMeta.value?.baselineOcpuUtilizations) }])
-const canBurst = computed(() => (burstOptions.value[0]?.options.length ?? 0) > 1)
+const burstRadioOptions = computed(() => baselineOptions(shapeMeta.value?.baselineOcpuUtilizations))
+const canBurst = computed(() => burstRadioOptions.value.length > 1)
+const vpuPresetOptions = computed(() => [
+  { value: 0, label: locale.value === 'en' ? '0 Low Cost' : '0 低成本' },
+  { value: 10, label: locale.value === 'en' ? '10 Balanced' : '10 平衡' },
+  { value: 20, label: locale.value === 'en' ? '20 High Perf' : '20 高性能' }
+])
 
 const maxOcpu = computed(() => {
   const shapeMax = shapeMeta.value?.ocpuOptions?.max ?? 4
@@ -320,6 +325,14 @@ function applyShape() {
       </label>
       <label class="slider">
         <span class="slider__head"><span>VPU</span><span class="mono">{{ vpu }}</span></span>
+        <SegmentedControl
+          :model-value="vpu"
+          :options="vpuPresetOptions"
+          size="sm"
+          wrap
+          aria-label="VPU"
+          @update:model-value="vpu = Number($event)"
+        />
         <input type="range" min="0" max="120" step="10" v-model.number="vpu" />
         <span class="slider__hint mono">{{ t.bootVol.estimate(iops, throughput) }}</span>
       </label>
@@ -364,7 +377,14 @@ function applyShape() {
           </label>
           <div v-if="canBurst" class="burst">
             <span class="burst__label">{{ t.bootVol.cpuBaseline }}</span>
-            <SelectMenu v-model="baseline" :groups="burstOptions" :min-width="240" :aria-label="t.bootVol.cpuBaseline" />
+            <SegmentedControl
+              :model-value="baseline"
+              :options="burstRadioOptions"
+              size="sm"
+              wrap
+              :aria-label="t.bootVol.cpuBaseline"
+              @update:model-value="baseline = String($event)"
+            />
           </div>
           <CheckList :items="[
             running

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** §4.4.3 实例详情抽屉（720）：概览 / 网络 / 存储 / 监控 / 控制台 / 操作记录 */
+import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
@@ -115,7 +116,9 @@ function askTerminate() {
       <div v-if="inst.lastError" class="err err--dismissible" role="alert">
         <span class="err__text">{{ inst.lastError }}</span>
         <button type="button" class="err__close" :aria-label="t.common.close"
-                @click="dismissInstanceError(inst.id)">✕</button>
+                @click="dismissInstanceError(inst.id)">
+          <Icon icon="tabler:x" width="14" height="14" />
+        </button>
       </div>
       <p v-if="detailError" class="err">{{ detailError }}</p>
       <p v-for="w in detail?.warnings ?? []" :key="w" class="warn">{{ w }}</p>

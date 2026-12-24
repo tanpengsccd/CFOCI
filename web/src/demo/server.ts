@@ -1648,6 +1648,158 @@ on('GET', '/api/billing/{id}/egress', p => {
     fetchedAt: iso(Date.now()) }
 })
 
+/* v3 工作台汇总、抢机克隆与防火墙单规则接口 */
+on('GET', '/api/workspace/summary', () => {
+  const accList = accounts.map(a => {
+    const q = quotaFor(a)
+    const find = (k: string) => q.items?.find(x => x.key === k)
+    const rem = (k: string, cap: number) => {
+      const it = find(k)
+      if (!it || !it.known) return null
+      return Math.max(0, Math.min(cap, it.limit) - it.used)
+    }
+    const ocpu = rem('ocpu', 2)
+    const mem = rem('memory', 12)
+    const micro = rem('micro', 2)
+    const disk = rem('block', 200)
+    const idleVols = looseVolumes.filter(v => v.accountId === a.id)
+    const accInsts = liveInstances().filter(i => i.dto.accountId === a.id)
+    const egress = accInsts.reduce((s, _, idx) => s + (idx + 1) * 145, 0)
+    const perm = a.permissions
+    const checked = perm ? perm.ok + perm.missing + perm.unknown : 0
+    return {
+      ...a,
+      name: a.alias,
+      color: a.colorIndex,
+      regions: a.subscribedRegions ?? [a.homeRegion],
+      activeHuntCount: huntTasks.filter(t => t.accountId === a.id && t.state === 'running').length,
+      lastError: a.status === 'error' ? a.statusMessage : '',
+      permScore: perm && checked ? Math.round((100 * perm.ok) / checked) : null,
+      remainingArmOcpu: ocpu,
+      remainingArmMemGb: mem,
+      remainingAmdMicro: micro,
+      remainingFreeDiskGb: disk,
+      idleVolumeGb: idleVols.reduce((s, v) => s + v.vol.sizeInGbs, 0),
+      idleVolumeCount: idleVols.length,
+      monthlyEgressGb: a.status === 'error' ? null : egress,
+      monthlyEgressLimitGb: 10240,
+      creatableSummary: `ARM ${ocpu ?? '—'} 核 / ${mem ?? '—'} GB · AMD Micro ${micro ?? '—'} 台 · 磁盘 ${disk ?? '—'} GB`,
+      quotaEstimated: a.status === 'error',
+      resourcesAt: iso(Date.now())
+    }
+  })
+  const instList = liveInstances().map((inst, idx) => {
+    const net = netFor(inst.dto.accountId, inst.dto.region)
+    const sl = net.securityList
+    const ports = new Set<string>()
+    for (const r of sl.ingressSecurityRules ?? []) {
+      if (r.protocol === 'all') ports.add('all')
+      else if (r.tcpOptions?.destinationPortRange) {
+        const pr = r.tcpOptions.destinationPortRange
+        ports.add(pr.min === pr.max ? String(pr.min) : `${pr.min}-${pr.max}`)
+      }
+    }
+    const shared = liveInstances().filter(x => x.dto.accountId === inst.dto.accountId && x.dto.subnetId === inst.dto.subnetId).length
+    return {
+      ...inst.dto,
+      accountName: inst.dto.accountAlias,
+      accountColor: inst.dto.accountColorIndex,
+      memoryInGBs: inst.dto.memoryGb,
+      vpu: inst.dto.bootVolumeVpus,
+      createdAt: inst.dto.timeCreated,
+      monthlyEgressGb: (idx + 1) * 145,
+      openPorts: [...ports],
+      openPortsKnown: true,
+      securityListId: sl.id,
+      securityListName: sl.displayName,
+      securityListIds: [sl.id],
+      sharedSubnetInstanceCount: shared
+    }
+  })
+  return { accounts: accList, instances: instList }
+})
+
+on('POST', '/api/hunt/{id}/clone', (p, _, b) => {
+  const src = huntTasks.find(t => t.id === p.id) ?? fail(404, 'not_found', L('抢机任务不存在', 'Hunt task not found'))
+  const targetCount = Math.max(1, Math.min(20, Math.trunc(Number(b?.targetCount ?? b?.target_count ?? 1) || 1)))
+  const next: D.HuntTaskDTO = {
+    ...structuredClone(src),
+    id: uid('hunt-'),
+    name: typeof b?.displayName === 'string' && b.displayName.trim() ? b.displayName.trim() : src.name,
+    displayName: typeof b?.displayName === 'string' && b.displayName.trim() ? b.displayName.trim() : src.displayName,
+    state: b?.startImmediately === false ? 'paused' : 'running',
+    status: b?.startImmediately === false ? 'paused' : 'running',
+    targetCount,
+    succeededCount: 0,
+    createdInstanceIds: [],
+    attempts: 0,
+    lastError: '',
+    lastClass: '',
+    instanceId: '',
+    createdAt: iso(Date.now()),
+    updatedAt: iso(Date.now()),
+    nextAt: iso(Date.now() + 60_000)
+  }
+  huntTasks.unshift(next)
+  return { task: next }
+})
+
+on('POST', '/api/accounts/{id}/security-lists/{listId}/rules', (p, q, b) => {
+  const net = nets.find(n => n.accountId === p.id && n.securityList.id === p.listId)
+    ?? fail(404, 'not_found', L('安全列表不存在', 'Security list not found'))
+  const sl = net.securityList
+  const dryRun = q.dry_run === 'true' || q.dryRun === 'true' || Boolean(b?.dryRun || b?.dry_run)
+  const dir = (b?.direction || (b?.egressRule ? 'egress' : 'ingress')) as D.RuleDirection
+  const rule = b?.preset === 'allow_all_in'
+    ? { source: '0.0.0.0/0', sourceType: 'CIDR_BLOCK', protocol: 'all', isStateless: false }
+    : (dir === 'ingress' ? b?.ingressRule : b?.egressRule)
+  if (!rule) fail(422, 'missing_rule', 'missing rule')
+  const etag = sl.etag || 'demo-etag-1'
+  sl.etag = etag
+  const curIn = sl.ingressSecurityRules ?? []
+  const curOut = sl.egressSecurityRules ?? []
+  const unchanged = b?.preset === 'allow_all_in' && curIn.some(r => r.protocol === 'all' && r.source === '0.0.0.0/0')
+  if (dryRun) {
+    return {
+      dryRun: true, expectedEtag: etag, valid: true, action: 'add', unchanged, direction: dir,
+      warnings: b?.preset === 'allow_all_in' ? [{ code: 'public_allow_all', severity: 'high', message: '全网放行全部端口高危提醒' }] : [],
+      summary: '预检通过', ingressCount: curIn.length + (dir === 'ingress' && !unchanged ? 1 : 0),
+      egressCount: curOut.length + (dir === 'egress' ? 1 : 0)
+    }
+  }
+  if (!unchanged) {
+    if (dir === 'ingress') sl.ingressSecurityRules = [...curIn, rule]
+    else sl.egressSecurityRules = [...curOut, rule]
+    sl.etag = `demo-etag-${Date.now()}`
+  }
+  return { ...sl, unchanged }
+})
+
+on('DELETE', '/api/accounts/{id}/security-lists/{listId}/rules', (p, q) => {
+  const net = nets.find(n => n.accountId === p.id && n.securityList.id === p.listId)
+    ?? fail(404, 'not_found', L('安全列表不存在', 'Security list not found'))
+  const sl = net.securityList
+  const dir = (q.direction || 'ingress') as D.RuleDirection
+  const index = Number(q.index)
+  const etag = sl.etag || 'demo-etag-1'
+  sl.etag = etag
+  const curIn = [...(sl.ingressSecurityRules ?? [])]
+  const curOut = [...(sl.egressSecurityRules ?? [])]
+  if (q.dry_run === 'true' || q.dryRun === 'true') {
+    return {
+      dryRun: true, expectedEtag: etag, valid: true, action: 'delete', direction: dir, warnings: [],
+      summary: '预检通过', ingressCount: Math.max(0, curIn.length - (dir === 'ingress' ? 1 : 0)),
+      egressCount: Math.max(0, curOut.length - (dir === 'egress' ? 1 : 0))
+    }
+  }
+  if (dir === 'ingress') curIn.splice(index, 1)
+  else curOut.splice(index, 1)
+  sl.ingressSecurityRules = curIn
+  sl.egressSecurityRules = curOut
+  sl.etag = `demo-etag-${Date.now()}`
+  return sl
+})
+
 /* 总览（前端目前不调用，保留以免 404） */
 on('GET', '/api/overview', () => unsupported(L('这个接口', 'this endpoint')))
 

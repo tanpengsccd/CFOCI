@@ -14,14 +14,18 @@ const views = {
   'ip-rotate': defineAsyncComponent(() => import('./IpRotateView.vue')),
   accounts: defineAsyncComponent(() => import('./AccountsView.vue')),
   inventory: defineAsyncComponent(() => import('./ResourcesView.vue')),
-  traffic: defineAsyncComponent(() => import('./BillingView.vue'))
+  traffic: defineAsyncComponent(() => import('./BillingView.vue')),
+  jobs: defineAsyncComponent(() => import('./JobsView.vue'))
 }
 const NetworkView = defineAsyncComponent(() => import('./NetworkView.vue'))
 const HuntView = defineAsyncComponent(() => import('./HuntView.vue'))
+
+const isTaskRoute = computed(() => route.path === '/tasks' || route.path === '/hunt')
 const tab = computed(() => currentSegment(route.path, route.query.tab)?.[0] || '')
 const secondary = computed(() => infrastructure.some(([key]) => key === tab.value))
-const content = computed(() => views[tab.value as keyof typeof views] ||
-  (route.path === '/hunt' ? HuntView : NetworkView))
+const content = computed(() =>
+  views[tab.value as keyof typeof views] || (isTaskRoute.value ? HuntView : NetworkView)
+)
 function options(rows: typeof infrastructure) {
   return rows.map(([value, zh, en]) => ({ value, label: locale.value === 'en' ? en : zh }))
 }

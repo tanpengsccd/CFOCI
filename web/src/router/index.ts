@@ -8,26 +8,34 @@ import { sectionAliases, resolveBreadcrumbs, resolveDocumentTitle } from '@/lib/
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', redirect: '/overview' },
+    // v3 默认首页：账号优先工作台 ↔ 跨账号实例平铺表（同步保留 /overview 兼容别名）
+    { path: '/', name: 'workspace', alias: '/overview', component: () => import('@/views/AccountWorkbenchView.vue') },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { bare: true } },
-    { path: '/overview', name: 'overview', component: () => import('@/views/OverviewView.vue') },
+
+    // v3 主导航 5 项其余 4 项
+    { path: '/tasks', name: 'tasks', component: () => import('@/views/WorkspaceView.vue') },
+    { path: '/api-mcp', name: 'api-mcp', component: () => import('@/views/ApiMcpView.vue') },
+    { path: '/notifications', name: 'notifications', component: () => import('@/views/NotificationsHubView.vue') },
+    { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
+
+    // v2 全量路由 100% 兼容无 404
     { path: '/accounts', name: 'accounts', component: () => import('@/views/WorkspaceView.vue') },
     { path: '/instances', name: 'instances', component: () => import('@/views/InstancesView.vue') },
     { path: '/network', name: 'network', component: () => import('@/views/WorkspaceView.vue') },
-    { path: '/jobs', redirect: to => ({ path: '/settings', query: { ...to.query, section: 'jobs' } }) },
     { path: '/hunt', name: 'hunt', component: () => import('@/views/WorkspaceView.vue') },
+    { path: '/jobs', redirect: to => ({ path: '/settings', query: { ...to.query, section: 'maintenance', focus: 'section-jobs' } }) },
+    { path: '/audit', redirect: to => ({ path: '/settings', query: { ...to.query, section: 'maintenance', focus: 'section-audit' } }) },
     { path: '/capacity', redirect: to => ({ path: '/hunt', query: { ...to.query, tab: 'capacity' } }) },
     { path: '/storage', redirect: to => ({ path: '/network', query: { ...to.query, tab: 'storage' } }) },
+    { path: '/quotas', redirect: to => ({ path: '/accounts', query: { ...to.query, tab: 'inventory' } }) },
     { path: '/resources', redirect: to => ({ path: '/accounts', query: { ...to.query, tab: 'inventory' } }) },
     { path: '/billing', redirect: to => ({ path: '/accounts', query: { ...to.query, tab: 'traffic' } }) },
-    // 保留 /notifications 兼容深链，统一重定向至三级设置子域 /settings?section=notify
-    { path: '/notifications', redirect: to => ({ path: '/settings', query: { ...to.query, section: 'notify' } }) },
-    { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
-    // Wave 2–4 规划就绪视图（零死链、零白屏）
+    { path: '/ip-rotate', redirect: to => ({ path: '/hunt', query: { ...to.query, tab: 'ip-rotate' } }) },
     { path: '/automation/ip-rotate', redirect: to => ({ path: '/hunt', query: { ...to.query, tab: 'ip-rotate' } }) },
+    { path: '/rescue', redirect: to => ({ path: '/instances', query: { ...to.query, tab: 'console' } }) },
     { path: '/terminal', redirect: to => ({ path: '/instances', query: { ...to.query, tab: 'console' } }) },
-    { path: '/api-mcp', name: 'api-mcp', component: () => import('@/views/ApiMcpView.vue') },
-    { path: '/:pathMatch(.*)*', redirect: '/overview' }
+    { path: '/iam', redirect: to => ({ path: '/accounts', query: { ...to.query, tab: 'accounts' } }) },
+    { path: '/:pathMatch(.*)*', redirect: '/' }
   ]
 })
 
@@ -63,7 +71,7 @@ router.beforeEach(async (to) => {
   }
 
   if (to.name === 'login') {
-    return store.state.authed ? { name: 'overview' } : true
+    return store.state.authed ? { path: '/' } : true
   }
   if (store.state.authed) return true
 

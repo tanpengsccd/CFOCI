@@ -286,7 +286,7 @@ async function submitCode() {
 async function enter() {
   setupPassword.value = ''
   await afterLogin()
-  router.push('/overview')
+  router.push('/')
 }
 
 /** 跳过绑定。允许但要说清后果——面板持有全部租户的控制权。 */

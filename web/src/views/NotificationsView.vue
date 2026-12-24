@@ -11,6 +11,7 @@ import { locale, t } from '@/i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useStore } from '@/store'
 import SelectMenu from '@/components/SelectMenu.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import {
   notifications as notifyApi,
   type ChannelDTO, type ChannelKindDTO, type NotifyEventDTO
@@ -28,10 +29,11 @@ const { toast, toastError, ask } = useStore()
 const channels = ref<ChannelDTO[]>([])
 const kinds = ref<ChannelKindDTO[]>([])
 
-/** 渠道类型下拉。只有一档，label 留空则不渲染分组标题。 */
+/** 渠道类型选项（<=6 项用行内 Radio，超过退回下拉） */
+const kindOptions = computed(() => kinds.value.map(k => ({ value: k.kind, label: k.label })))
 const kindGroups = computed(() => [{
   label: '',
-  options: kinds.value.map(k => ({ value: k.kind, label: k.label }))
+  options: kindOptions.value
 }])
 const events = ref<NotifyEventDTO[]>([])
 const loading = ref(true)
@@ -284,8 +286,22 @@ onMounted(load)
       <div class="form">
         <div v-if="!editingId" class="field">
           <span class="t-xs dim">{{ t.capNotify.ntf.type }}</span>
-          <SelectMenu :model-value="form.kind" @update:model-value="v => { form.kind = v; form.config = {} }" :groups="kindGroups" :min-width="200"
-                      :aria-label="t.capNotify.ntf.channelType" />
+          <SegmentedControl
+            v-if="kindOptions.length > 0 && kindOptions.length <= 6"
+            :model-value="form.kind"
+            :options="kindOptions"
+            wrap
+            :aria-label="t.capNotify.ntf.channelType"
+            @update:model-value="v => { form.kind = String(v); form.config = {} }"
+          />
+          <SelectMenu
+            v-else
+            :model-value="form.kind"
+            :groups="kindGroups"
+            :min-width="200"
+            :aria-label="t.capNotify.ntf.channelType"
+            @update:model-value="v => { form.kind = v; form.config = {} }"
+          />
         </div>
 
         <div class="field">
@@ -297,9 +313,21 @@ onMounted(load)
           <label :for="`cfg-${f.key}`">
             {{ f.label }}<span v-if="f.required" class="req">*</span>
           </label>
-          <SelectMenu v-if="f.options?.length" :model-value="form.config[f.key] ?? ''"
-                      :groups="[{ label: '', options: f.options }]" :aria-label="f.label"
-                      @update:model-value="v => (form.config[f.key] = v)" />
+          <SegmentedControl
+            v-if="f.options?.length && f.options.length <= 6"
+            :model-value="form.config[f.key] ?? ''"
+            :options="f.options"
+            wrap
+            :aria-label="f.label"
+            @update:model-value="v => (form.config[f.key] = String(v))"
+          />
+          <SelectMenu
+            v-else-if="f.options?.length"
+            :model-value="form.config[f.key] ?? ''"
+            :groups="[{ label: '', options: f.options }]"
+            :aria-label="f.label"
+            @update:model-value="v => (form.config[f.key] = v)"
+          />
           <input v-else :id="`cfg-${f.key}`" v-model="form.config[f.key]" class="input mono" autocomplete="off"
                  :type="f.secret ? 'password' : 'text'" :placeholder="f.hint" />
           <p v-if="f.hint" class="hint">{{ f.hint }}</p>
@@ -361,7 +389,9 @@ onMounted(load)
               <button class="check" :class="{ 'is-on': subscribed(c, e.key) }"
                       role="checkbox" :aria-checked="subscribed(c, e.key)"
                       :aria-label="`${e.label} → ${c.name}`"
-                      @click="toggleSubscription(c, e.key)">✓</button>
+                      @click="toggleSubscription(c, e.key)">
+                <Icon v-if="subscribed(c, e.key)" icon="tabler:check" width="12" height="12" />
+              </button>
             </span>
           </template>
         </div>

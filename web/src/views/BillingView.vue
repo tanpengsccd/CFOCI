@@ -12,6 +12,7 @@
  * 单独建的 IAM 用户只授了 compute / network / volume。那种情况下给的是
  * 一段可以直接照抄的策略，不是一句「查询失败」。
  */
+import { Icon } from '@iconify/vue'
 import { t, intlLocale, locale } from '@/i18n'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useStore } from '@/store'
@@ -481,7 +482,9 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
           <span v-if="s.error" class="mono t-2xs acct__err" :title="s.error">{{ s.error }}</span>
 
           <span class="mono t-2xs dim-3 acct__region">{{ s.region }}</span>
-          <span class="acct__caret">{{ selected === s.accountId ? '▾' : '▸' }}</span>
+          <span class="acct__caret">
+            <Icon :icon="selected === s.accountId ? 'tabler:chevron-down' : 'tabler:chevron-right'" width="14" height="14" />
+          </span>
         </div>
       </template>
     </SectionCard>

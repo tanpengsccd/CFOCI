@@ -109,6 +109,59 @@
 }
 
 /* 保留既有排版辅助类，关键业务文字最小 12px 保障可读性 */
+.cf-chevron {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.cf-chevron.is-open {
+  transform: rotate(90deg);
+}
+.cf-chevron.is-up {
+  transform: rotate(180deg);
+}
+
+/* 独立毛玻璃浮层停靠条（顶部/底部翻页与吸顶操作条） */
+.cf-dock {
+  background: var(--dock-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid var(--dock-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--dock-shadow);
+}
+
+/* 表头列宽拖拽手柄（对齐 CFSMX NodeList） */
+.cf-resize-handle {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 15;
+  width: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 1px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.cf-resize-handle::after {
+  content: '';
+  width: 2px;
+  height: 14px;
+  border-radius: 9999px;
+  background: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out), height var(--dur-fast) var(--ease-out);
+}
+.cf-resize-handle:hover::after,
+.cf-resize-handle.is-active::after {
+  height: 100%;
+  background: var(--primary);
+}
+body.is-col-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 .t-2xs { font-size: 12px; line-height: 17px; }
 .t-xs { font-size: 12px; line-height: 18px; }
 .t-sm { font-size: 13px; line-height: 20px; }

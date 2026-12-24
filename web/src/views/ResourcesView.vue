@@ -10,6 +10,7 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
  * 闲置资源的判定：卷未挂载、保留 IP 未绑定、控制台连接仍存在、VCN 没有可用的
  * 互联网网关、用量超出永久免费参考额度。前三类可以直接在这里清理。
  */
+import { Icon } from '@iconify/vue'
 import { t } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { getDefaultScopedRegion, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
@@ -463,7 +464,10 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
           <div v-if="pending.length === 0" class="ok-line t-xs">{{ t.resources.allClean }}</div>
           <TransitionGroup name="pend" tag="div">
             <div v-for="p in pending" :key="p.key" class="pend" :class="`pend--${p.tone}`">
-              <span class="pend__mark">{{ p.tone === 'warn' ? '⚠' : '·' }}</span>
+              <span class="pend__mark">
+                <Icon v-if="p.tone === 'warn'" icon="tabler:alert-triangle" width="14" height="14" />
+                <Icon v-else icon="tabler:point-filled" width="12" height="12" />
+              </span>
               <span class="pend__text">
                 <span class="t-xs">{{ p.title }}</span>
                 <span class="t-2xs dim">{{ p.detail }}</span>

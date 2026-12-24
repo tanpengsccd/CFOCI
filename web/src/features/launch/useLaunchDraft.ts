@@ -1,10 +1,10 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { t } from '@/i18n'
+import { locale, t } from '@/i18n'
 import { getDefaultScopedRegion, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
 import { snapshot, targetLabel } from '@/lib/confirmation'
 import { useStore } from '@/store'
-import { baselineOptions } from '@/lib/adapt'
+import { baselineOptions, shortAd } from '@/lib/adapt'
 import { ALWAYS_FREE } from '@/lib/freetier'
 import {
   applySafeFormTemplate,
@@ -13,12 +13,14 @@ import {
   saveFormTemplate
 } from '@/lib/formTemplate'
 import {
+  capacity as capacityApi,
   errorText,
   hunt as huntApi,
   insights,
   launch as launchApi,
   network,
   type AvailabilityDomainDTO,
+  type CapacityProbeResult,
   type ImageDTO,
   type LaunchPresetDTO,
   type ShapeDTO,
@@ -32,17 +34,25 @@ const FREE_SHAPES = new Set(['VM.Standard.A1.Flex', 'VM.Standard.E2.1.Micro'])
 export function useLaunchDraft() {
   const { state, accountById, closeDrawer, closeDrawerIf, launchInstance, ask, toast, toastError } = useStore()
   const router = useRouter()
+  const isEn = computed(() => locale.value === 'en')
 
-  const STEPS = computed(() => t.createInst.steps)
+  const drawerCtx = computed(() => (state.drawer?.kind === 'create-instance' ? state.drawer : null))
+  const isAccountLocked = computed(() =>
+    Boolean(drawerCtx.value?.lockedAccount && drawerCtx.value?.accountId)
+  )
+
   const defaultLaunchMode = (): 'now' | 'hunt' =>
-    state.drawer?.kind === 'create-instance' && (state.drawer.defaultMode === 'hunt' || !!state.drawer.hunt)
+    drawerCtx.value && (drawerCtx.value.defaultMode === 'hunt' || !!drawerCtx.value.hunt)
       ? 'hunt'
       : 'now'
+
   const mode = ref<'now' | 'hunt'>(defaultLaunchMode())
-  const step = ref(0)
   const submitting = ref(false)
 
+  /* ---------- 抢机配置（支持同配置多次抢机 targetCount 1-20） ---------- */
+
   const huntForm = reactive({
+    targetCount: 1,
     intervalSeconds: 60,
     expiresInHours: 168,
     maxAttempts: 0,
@@ -50,15 +60,14 @@ export function useLaunchDraft() {
   })
 
   const minInterval = ref(60)
+  const maxTargetCount = ref(20)
   const intervalTooFast = computed(() => huntForm.intervalSeconds < WARN_INTERVAL)
 
   const DURATION_PRESETS = computed(() => [
     { hours: 24, label: t.createInst.dur1d },
     { hours: 72, label: t.createInst.dur3d },
     { hours: 168, label: t.createInst.dur1w },
-    { hours: 336, label: t.createInst.dur2w },
-    { hours: 720, label: t.createInst.dur1m },
-    { hours: 2160, label: t.createInst.dur3m }
+    { hours: 720, label: t.createInst.dur1m }
   ])
 
   const customDuration = ref(false)
@@ -86,13 +95,29 @@ export function useLaunchDraft() {
     return t.createInst.conservative
   })
 
+  /* ---------- 表单主体 ---------- */
+
   const usableAccounts = computed(() =>
     state.accounts.filter(a => a.status === 'ok')
   )
 
   function buildDefaultForm() {
+    const baseScope = resolveDefaultAccountScope(usableAccounts.value, state)
+    const lockedId = drawerCtx.value?.accountId
+    const lockedRegion = drawerCtx.value?.region
+    const pickedAccountId = lockedId && state.accounts.some(a => a.id === lockedId)
+      ? lockedId
+      : baseScope.accountId
+    const pickedRegion = lockedRegion || (
+      pickedAccountId === baseScope.accountId
+        ? baseScope.region
+        : getDefaultScopedRegion(accountById(pickedAccountId).regions, state)
+    )
     return {
-      ...resolveDefaultAccountScope(usableAccounts.value, state),
+      accountId: pickedAccountId,
+      region: pickedRegion,
+      /** 'all' 表示全部可用区自动轮询（抢机轮询全部 AD，立即创建自动取首个可用区） */
+      adStrategy: 'all',
       ad: '',
       shape: 'VM.Standard.A1.Flex',
       ocpu: ALWAYS_FREE.armOcpus as number,
@@ -100,6 +125,7 @@ export function useLaunchDraft() {
       baseline: '',
       imageId: '',
       bootGb: 50,
+      vpu: 10,
       autoVcn: true,
       subnetId: '',
       publicIp: true,
@@ -128,23 +154,37 @@ export function useLaunchDraft() {
         publicIp: true
       },
       adaptContext: (merged) => {
+        if (isAccountLocked.value && drawerCtx.value?.accountId) {
+          return {
+            accountId: drawerCtx.value.accountId,
+            region: drawerCtx.value.region || getDefaultScopedRegion(accountById(drawerCtx.value.accountId).regions, state),
+            ad: '',
+            adStrategy: 'all',
+            imageId: '',
+            subnetId: ''
+          }
+        }
         return {
           ...resolveDefaultAccountScope(usableAccounts.value, state, merged),
           ad: '',
+          adStrategy: 'all',
           imageId: '',
           subnetId: ''
         }
       }
     })
     Object.assign(form, values)
+    const savedVpu = Number(stored?.data?.vpu)
+    form.vpu = [0, 10, 20].includes(savedVpu) ? savedVpu : 10
     const savedInterval = Number(stored?.data?.huntIntervalSeconds)
     const savedExpires = Number(stored?.data?.huntExpiresInHours)
     const savedMaxAttempts = Number(stored?.data?.huntMaxAttempts)
     huntForm.intervalSeconds = Number.isFinite(savedInterval) ? Math.max(WARN_INTERVAL, Math.round(savedInterval)) : 60
     huntForm.expiresInHours = Number.isFinite(savedExpires) && savedExpires > 0 ? Math.round(savedExpires) : 168
     huntForm.maxAttempts = Number.isFinite(savedMaxAttempts) && savedMaxAttempts >= 0 ? Math.round(savedMaxAttempts) : 0
-    // 边界 ⑤：抢机容量预检强制复位为安全默认值 true
+    // 安全默认值复位：预检必须开启、默认抢 1 台防止误连抢多台
     huntForm.precheckCapacity = true
+    huntForm.targetCount = 1
     templateApplied.value = applied
   }
 
@@ -157,6 +197,7 @@ export function useLaunchDraft() {
       memGb: form.memGb,
       baseline: form.baseline,
       bootGb: form.bootGb,
+      vpu: form.vpu,
       huntIntervalSeconds: Math.max(WARN_INTERVAL, Math.round(huntForm.intervalSeconds)),
       huntExpiresInHours: huntForm.expiresInHours,
       huntMaxAttempts: huntForm.maxAttempts
@@ -167,6 +208,7 @@ export function useLaunchDraft() {
     clearFormTemplate('create_instance')
     templateApplied.value = false
     Object.assign(form, buildDefaultForm())
+    huntForm.targetCount = 1
     huntForm.intervalSeconds = 60
     huntForm.expiresInHours = 168
     huntForm.maxAttempts = 0
@@ -174,27 +216,41 @@ export function useLaunchDraft() {
     mode.value = defaultLaunchMode()
     lastAutoName = ''
     refreshAutoName()
-    void Promise.all([loadRegionOptions(), loadQuota()])
+    void reloadRegionData()
   }
+
+  /* ---------- 区域选项 / 配额 / 实时库存探测 ---------- */
 
   const presets = ref<LaunchPresetDTO[]>([])
   const ads = ref<AvailabilityDomainDTO[]>([])
   const shapes = ref<ShapeDTO[]>([])
   const images = ref<ImageDTO[]>([])
   const subnets = ref<SubnetDTO[]>([])
+  const loadingAds = ref(false)
+  const loadingImages = ref(false)
   const loadingSubnets = ref(false)
+  const optionError = ref('')
+
   const quota = reactive({
     ocpuUsed: 0, ocpuLimit: 0,
     memUsed: 0, memLimit: 0,
-    blockUsed: 0, blockLimit: 0
+    blockUsed: 0, blockLimit: 0,
+    microUsed: 0, microLimit: 2
   })
 
-  const loadingAds = ref(false)
-  const loadingImages = ref(false)
-  const optionError = ref('')
+  const probing = ref(false)
+  const probeResult = ref<CapacityProbeResult | null>(null)
+  const probeError = ref('')
 
   const account = computed(() => accountById(form.accountId))
   const region = computed(() => form.region || getDefaultScopedRegion(account.value.regions, state))
+  const effectiveAd = computed(() => {
+    if (form.adStrategy !== 'all' && ads.value.some(a => a.name === form.adStrategy)) {
+      return form.adStrategy
+    }
+    return form.ad || ads.value[0]?.name || ''
+  })
+
   const selectedShape = computed(() => shapes.value.find(s => s.shape === form.shape))
   const availableShapes = computed(() => new Set(shapes.value.map(s => s.shape)))
 
@@ -226,11 +282,8 @@ export function useLaunchDraft() {
     return [...groups].map(([label, options]) => ({ label, options }))
   })
 
-  const burstOptions = computed(() => [{
-    label: '',
-    options: baselineOptions(selectedShape.value?.baselineOcpuUtilizations)
-  }])
-  const canBurst = computed(() => (burstOptions.value[0]?.options.length ?? 0) > 1)
+  const burstOptions = computed(() => baselineOptions(selectedShape.value?.baselineOcpuUtilizations))
+  const canBurst = computed(() => burstOptions.value.length > 1)
 
   const maxPerOcpu = computed(() => selectedShape.value?.memoryOptions?.maxPerOcpuInGBs ?? 6)
   const maxOcpu = computed(() => selectedShape.value?.ocpuOptions?.max ?? (isFlexible.value ? 4 : 1))
@@ -245,6 +298,10 @@ export function useLaunchDraft() {
 
   const remainingOcpu = computed(() => Math.max(0, quota.ocpuLimit - quota.ocpuUsed))
   const remainingMem = computed(() => Math.max(0, quota.memLimit - quota.memUsed))
+  const remainingBlock = computed(() =>
+    quota.blockLimit > 0 ? Math.max(0, quota.blockLimit - quota.blockUsed) : null
+  )
+  const remainingMicro = computed(() => Math.max(0, quota.microLimit - quota.microUsed))
 
   const maxBootGb = computed(() => {
     if (!quota.blockLimit) return SLIDER_MAX_BOOT_GB
@@ -264,12 +321,28 @@ export function useLaunchDraft() {
     return t.createInst.subnetConflict(sn.displayName)
   })
 
-  const canNext = computed(() => {
-    if (!usableAccounts.value.some(a => a.id === form.accountId)) return false
-    if (step.value === 0) return !!region.value && !!form.ad && !loadingAds.value
-    if (step.value === 1) return !overQuota.value && !shapeUnavailable.value
-    if (step.value === 2) return !loadingImages.value && !loadingSubnets.value && !!form.imageId && !subnetConflict.value
-    if (step.value === 3) return form.name.trim().length > 0
+  const targetCountError = computed(() => {
+    if (mode.value !== 'hunt') return ''
+    const n = Number(huntForm.targetCount)
+    if (!Number.isInteger(n) || n < 1 || n > maxTargetCount.value) {
+      return isEn.value
+        ? `Target count must be an integer between 1 and ${maxTargetCount.value}.`
+        : `目标抢机台数须为 1–${maxTargetCount.value} 之间的整数。`
+    }
+    return ''
+  })
+
+  const canSubmit = computed(() => {
+    if (!form.accountId || !usableAccounts.value.some(a => a.id === form.accountId)) return false
+    if (!region.value || !effectiveAd.value || loadingAds.value) return false
+    if (shapeUnavailable.value || loadingImages.value || loadingSubnets.value) return false
+    if (!form.imageId || !!subnetConflict.value) return false
+    if (!form.name.trim()) return false
+    if (mode.value === 'now' && overQuota.value) return false
+    if (mode.value === 'hunt') {
+      if (huntForm.intervalSeconds < minInterval.value) return false
+      if (targetCountError.value) return false
+    }
     return true
   })
 
@@ -277,8 +350,9 @@ export function useLaunchDraft() {
     try {
       const { limits } = await huntApi.list()
       if (limits?.minIntervalSeconds > 0) minInterval.value = Math.max(60, limits.minIntervalSeconds)
+      if (limits?.maxTargetCount && limits.maxTargetCount > 0) maxTargetCount.value = limits.maxTargetCount
     } catch {
-      // keep fallback 60s (Cloudflare Workers Cron floor)
+      // keep safe defaults
     }
   }
 
@@ -301,12 +375,15 @@ export function useLaunchDraft() {
       const cores = find('ocpu')
       const mem = find('memory')
       const block = find('block')
+      const micro = find('micro')
       quota.ocpuUsed = cores?.used ?? 0
       quota.ocpuLimit = cores?.unlimited ? 0 : (cores?.limit ?? 0)
       quota.memUsed = mem?.used ?? 0
       quota.memLimit = mem?.unlimited ? 0 : (mem?.limit ?? 0)
       quota.blockUsed = block?.used ?? 0
       quota.blockLimit = block?.unlimited ? 0 : (block?.limit ?? 0)
+      quota.microUsed = micro?.used ?? account.value.quota.microUsed ?? 0
+      quota.microLimit = micro?.unlimited ? 2 : (micro?.limit ?? account.value.quota.microLimit ?? 2)
     } catch {
       if (form.accountId !== accountId) return
       quota.ocpuLimit = 0
@@ -320,15 +397,12 @@ export function useLaunchDraft() {
 
   async function loadShapes() {
     if (!form.accountId || !region.value) return
-    const key = `${form.accountId}|${region.value}|${form.ad}`
+    const adParam = effectiveAd.value
+    const key = `${form.accountId}|${region.value}|${adParam}`
     if (key === shapesKey) return
     shapesKey = key
-    if (form.ad && !ads.value.some(a => a.name === form.ad)) {
-      shapesKey = ''
-      return
-    }
     try {
-      const { shapes: list } = await launchApi.shapes(form.accountId, region.value, form.ad || undefined)
+      const { shapes: list } = await launchApi.shapes(form.accountId, region.value, adParam || undefined)
       if (key !== shapesKey) return
       shapes.value = list
     } catch (err) {
@@ -336,32 +410,6 @@ export function useLaunchDraft() {
       optionError.value = t.createInst.shapesFailed(errorText(err))
       shapes.value = []
       shapesKey = ''
-    }
-  }
-
-  async function loadRegionOptions() {
-    if (!form.accountId || !region.value) return
-    const seq = ++optionSeq
-    const accountId = form.accountId
-    const regionName = region.value
-    loadingAds.value = true
-    optionError.value = ''
-    try {
-      const adResult = await launchApi.availabilityDomains(accountId, regionName)
-      if (seq !== optionSeq) return
-      ads.value = adResult.availabilityDomains
-      if (!ads.value.some(a => a.name === form.ad)) {
-        form.ad = ads.value[0]?.name ?? ''
-      }
-      await loadShapes()
-    } catch (err) {
-      if (seq !== optionSeq) return
-      optionError.value = t.createInst.adsFailed(errorText(err))
-      ads.value = []
-      shapes.value = []
-      shapesKey = ''
-    } finally {
-      if (seq === optionSeq) loadingAds.value = false
     }
   }
 
@@ -405,6 +453,60 @@ export function useLaunchDraft() {
     }
   }
 
+  async function loadRegionOptions() {
+    if (!form.accountId || !region.value) return
+    const seq = ++optionSeq
+    const accountId = form.accountId
+    const regionName = region.value
+    loadingAds.value = true
+    optionError.value = ''
+    try {
+      const adResult = await launchApi.availabilityDomains(accountId, regionName)
+      if (seq !== optionSeq) return
+      ads.value = adResult.availabilityDomains
+      if (!ads.value.some(a => a.name === form.ad)) {
+        form.ad = ads.value[0]?.name ?? ''
+      }
+      if (form.adStrategy !== 'all' && !ads.value.some(a => a.name === form.adStrategy)) {
+        form.adStrategy = 'all'
+      }
+      await Promise.all([loadShapes(), loadImages(), loadSubnets()])
+    } catch (err) {
+      if (seq !== optionSeq) return
+      optionError.value = t.createInst.adsFailed(errorText(err))
+      ads.value = []
+      shapes.value = []
+      shapesKey = ''
+    } finally {
+      if (seq === optionSeq) loadingAds.value = false
+    }
+  }
+
+  async function reloadRegionData() {
+    await Promise.all([loadRegionOptions(), loadQuota()])
+  }
+
+  async function probeLiveCapacity() {
+    if (!form.accountId || !region.value || !form.shape || probing.value) return
+    probing.value = true
+    probeError.value = ''
+    probeResult.value = null
+    try {
+      probeResult.value = await capacityApi.probe({
+        accountId: form.accountId,
+        region: region.value,
+        shape: form.shape,
+        ocpus: isFlexible.value ? form.ocpu : undefined,
+        memoryGb: isFlexible.value ? form.memGb : undefined
+      })
+    } catch (err) {
+      probeError.value = errorText(err)
+      toastError(isEn.value ? 'Capacity probe failed' : '探测实时库存失败', err)
+    } finally {
+      probing.value = false
+    }
+  }
+
   function pickSubnet(id: string) {
     form.subnetId = id
     form.autoVcn = id === ''
@@ -433,12 +535,12 @@ export function useLaunchDraft() {
     if (form.memGb < minMem.value) form.memGb = minMem.value
   }
 
-  function pickPreset(p: LaunchPresetDTO) {
+  function pickPreset(p: { shape: string; ocpus: number; memoryInGbs: number; bootGb?: number }) {
     form.shape = p.shape
     form.baseline = ''
     form.ocpu = p.ocpus
     form.memGb = p.memoryInGbs
-    form.bootGb = p.bootGb
+    if (p.bootGb) form.bootGb = p.bootGb
     void loadImages()
   }
 
@@ -446,6 +548,7 @@ export function useLaunchDraft() {
     im.displayName || `${im.operatingSystem} ${im.operatingSystemVersion}`
 
   const osFilter = ref('')
+  const imageSearch = ref('')
   const latestOnly = ref(true)
 
   function imageFamily(im: ImageDTO): string {
@@ -459,14 +562,21 @@ export function useLaunchDraft() {
   )
 
   const visibleImages = computed(() => {
-    if (!latestOnly.value) return osFiltered.value
-    const newest = new Map<string, ImageDTO>()
-    for (const im of osFiltered.value) {
-      const key = imageFamily(im)
-      const prev = newest.get(key)
-      if (!prev || new Date(im.timeCreated) > new Date(prev.timeCreated)) newest.set(key, im)
+    let base = osFiltered.value
+    if (latestOnly.value) {
+      const newest = new Map<string, ImageDTO>()
+      for (const im of base) {
+        const key = imageFamily(im)
+        const prev = newest.get(key)
+        if (!prev || new Date(im.timeCreated) > new Date(prev.timeCreated)) newest.set(key, im)
+      }
+      base = [...newest.values()]
     }
-    return [...newest.values()]
+    const q = imageSearch.value.trim().toLowerCase()
+    if (!q) return base
+    return base.filter(im =>
+      `${im.displayName} ${im.operatingSystem} ${im.operatingSystemVersion}`.toLowerCase().includes(q)
+    )
   })
 
   const hiddenBuilds = computed(() => osFiltered.value.length - visibleImages.value.length)
@@ -483,17 +593,16 @@ export function useLaunchDraft() {
 
   const selectedImage = computed(() => images.value.find(i => i.id === form.imageId))
 
-  async function next() {
-    if (!canNext.value || submitting.value) return
-    if (step.value < STEPS.value.length - 1) {
-      step.value++
-      if (step.value === 2) await Promise.all([loadImages(), loadSubnets()])
-      return
-    }
-
+  async function submit() {
+    if (!canSubmit.value || submitting.value) return
     const drawer = state.drawer
     const template = templateSnapshot()
-    const hunt = mode.value === 'hunt'
+    const isHunt = mode.value === 'hunt'
+    const adList = form.adStrategy === 'all'
+      ? (ads.value.length ? ads.value.map(a => a.name) : undefined)
+      : [form.adStrategy]
+    const targetCount = Math.max(1, Math.min(maxTargetCount.value, Math.round(Number(huntForm.targetCount) || 1)))
+
     const common = {
       accountId: form.accountId,
       region: region.value,
@@ -504,6 +613,7 @@ export function useLaunchDraft() {
       baselineOcpuUtilization: canBurst.value && form.baseline ? form.baseline : undefined,
       imageId: form.imageId,
       bootVolumeGb: form.bootGb,
+      vpu: form.vpu,
       subnetId: form.subnetId || undefined,
       autoCreateNetwork: form.autoVcn,
       assignPublicIp: form.publicIp,
@@ -511,12 +621,14 @@ export function useLaunchDraft() {
       sshPublicKey: form.sshKey.trim() || undefined,
       cloudInit: form.cloudInit.trim() || undefined
     }
-    const request = snapshot(hunt ? {
+
+    const request = snapshot(isHunt ? {
       mode: 'hunt' as const,
       body: {
         ...common,
         name: common.displayName,
-        availabilityDomains: form.ad ? [form.ad] : undefined,
+        targetCount,
+        availabilityDomains: adList,
         intervalSeconds: huntForm.intervalSeconds,
         precheckCapacity: huntForm.precheckCapacity,
         maxAttempts: huntForm.maxAttempts || undefined,
@@ -524,32 +636,46 @@ export function useLaunchDraft() {
       }
     } : {
       mode: 'now' as const,
-      body: { ...common, availabilityDomain: form.ad }
+      body: {
+        ...common,
+        availabilityDomain: effectiveAd.value
+      }
     })
+
     const risk = intervalTooFast.value
       ? t.createInst.riskBody(huntForm.intervalSeconds, WARN_INTERVAL)
       : ''
+    const adNote = form.adStrategy === 'all'
+      ? (isEn.value ? 'All ADs round-robin' : '全部可用区轮询')
+      : shortAd(effectiveAd.value)
+    const countNote = isHunt && targetCount > 1
+      ? (isEn.value ? ` · Target ${targetCount} instances` : ` · 目标连抢 ${targetCount} 台`)
+      : ''
+
     ask({
       level: 2,
       target: targetLabel(account.value.code, common.region, common.displayName),
-      title: hunt ? t.createInst.huntTitle : t.createInst.title,
-      body: hunt
-        ? t.createInst.huntBody(huntForm.intervalSeconds, common.shape, durationText(huntForm.expiresInHours), risk)
-        : `${common.shape} · ${common.ocpus} OCPU / ${common.memoryInGbs} GB · ${common.bootVolumeGb} GB · ${t.createInst.nowSub}`,
-      okLabel: hunt ? (risk ? t.createInst.huntRiskOk : t.createInst.huntCreate) : t.createInst.title,
+      title: isHunt ? t.createInst.huntTitle : t.createInst.title,
+      body: isHunt
+        ? `${t.createInst.huntBody(huntForm.intervalSeconds, common.shape, durationText(huntForm.expiresInHours), risk)} · ${adNote}${countNote}`
+        : `${common.shape} · ${common.ocpus} OCPU / ${common.memoryInGbs} GB · ${common.bootVolumeGb} GB (${common.vpu} VPU) · ${adNote}`,
+      okLabel: isHunt ? (risk ? t.createInst.huntRiskOk : t.createInst.huntCreate) : t.createInst.title,
       onConfirm: async () => {
         submitting.value = true
         try {
           if (request.mode === 'hunt') {
             const res = await huntApi.create(request.body)
             toast({ tone: 'accent', title: t.createInst.huntStarted, body: res.notice }, 9000)
-          } else if (!await launchInstance(request.body)) return
+          } else if (!await launchInstance(request.body)) {
+            return
+          }
           saveFormTemplate('create_instance', template)
+          window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty'))
           if (drawer?.kind !== 'create-instance' || form.accountId !== common.accountId ||
               region.value !== common.region || form.name.trim() !== common.displayName) return
-          if (closeDrawerIf(drawer) && hunt) void router.push('/hunt')
+          if (closeDrawerIf(drawer) && isHunt) void router.push('/tasks')
         } catch (err) {
-          toastError(hunt ? t.createInst.huntFailed : t.store.launchFailed, err)
+          toastError(isHunt ? t.createInst.huntFailed : t.store.launchFailed, err)
         } finally {
           submitting.value = false
         }
@@ -574,61 +700,76 @@ export function useLaunchDraft() {
   onMounted(async () => {
     applySavedLaunchTemplate()
     mode.value = defaultLaunchMode()
-    const probe = state.drawer?.kind === 'create-instance' && state.drawer.hunt
-    if (probe && usableAccounts.value.some(a => a.id === probe.accountId) &&
-        (!state.accountFilter.size || state.accountFilter.has(probe.accountId)) &&
-        (!state.regionFilter.size || state.regionFilter.has(probe.region))) {
+    const probe = drawerCtx.value?.hunt
+    if (probe && usableAccounts.value.some(a => a.id === probe.accountId)) {
       Object.assign(form, {
-        accountId: probe.accountId, region: probe.region, ad: probe.ad, shape: probe.shape,
-        ocpu: probe.ocpus ?? 1, memGb: probe.memoryGb ?? 1
+        accountId: probe.accountId,
+        region: probe.region,
+        adStrategy: probe.ad || 'all',
+        ad: probe.ad,
+        shape: probe.shape,
+        ocpu: probe.ocpus ?? 1,
+        memGb: probe.memoryGb ?? 1
       })
       mode.value = 'hunt'
     }
     await Promise.all([loadPresets(), loadHuntLimits()])
     if (!form.region) form.region = getDefaultScopedRegion(account.value.regions, state)
-    await Promise.all([loadRegionOptions(), loadQuota()])
+    await reloadRegionData()
     if (!form.name) refreshAutoName()
   })
 
   watch(() => scopeKey(usableAccounts.value, state), () => {
+    if (isAccountLocked.value) return
     Object.assign(form, resolveDefaultAccountScope(usableAccounts.value, state, form))
   })
   watch(() => form.accountId, () => {
-    form.region = getDefaultScopedRegion(accountById(form.accountId).regions, state, form.region)
+    if (isAccountLocked.value && drawerCtx.value?.region) {
+      form.region = drawerCtx.value.region
+    } else {
+      form.region = getDefaultScopedRegion(accountById(form.accountId).regions, state, form.region)
+    }
     void loadQuota()
   })
   watch([() => form.accountId, () => form.region], () => {
     optionSeq++
-    step.value = 0
     ads.value = []
     images.value = []
     subnets.value = []
+    probeResult.value = null
+    probeError.value = ''
     form.imageId = ''
     form.subnetId = ''
     form.autoVcn = true
     void loadRegionOptions()
   })
   watch(region, refreshAutoName)
-  watch(() => form.ad, () => void loadShapes())
+  watch(() => form.adStrategy, () => {
+    if (form.adStrategy !== 'all') form.ad = form.adStrategy
+    void loadShapes()
+  })
   watch(() => form.shape, () => {
-    if (step.value >= 2) void loadImages()
+    probeResult.value = null
+    void loadImages()
   })
 
   return {
     state,
     closeDrawer,
-    STEPS,
-    step,
+    isAccountLocked,
     submitting,
     mode,
     huntForm,
     minInterval,
+    maxTargetCount,
     intervalTooFast,
+    targetCountError,
     DURATION_PRESETS,
     customDuration,
     durationText,
     pickDuration,
     intervalHint,
+    usableAccounts,
     form,
     presets,
     ads,
@@ -642,6 +783,7 @@ export function useLaunchDraft() {
     optionError,
     account,
     region,
+    effectiveAd,
     presetUnavailable,
     shapeUnavailable,
     isFlexible,
@@ -658,15 +800,22 @@ export function useLaunchDraft() {
     minMem,
     remainingOcpu,
     remainingMem,
+    remainingBlock,
+    remainingMicro,
     maxBootGb,
     overQuota,
     subnetConflict,
-    canNext,
+    canSubmit,
+    probing,
+    probeResult,
+    probeError,
+    probeLiveCapacity,
     pickSubnet,
     onOcpu,
     pickPreset,
     imageLabel,
     osFilter,
+    imageSearch,
     latestOnly,
     visibleImages,
     hiddenBuilds,
@@ -674,7 +823,7 @@ export function useLaunchDraft() {
     selectedImage,
     templateApplied,
     resetTemplate,
-    next
+    submit
   }
 }
 
