@@ -107,7 +107,7 @@ defineExpose({
         <button
           v-if="!disabled"
           type="button"
-          class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-muted-foreground hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-300"
+          class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
           :aria-label="`移除 ${item}`"
           @click.stop="removeToken(item)"
         >
@@ -135,7 +135,7 @@ defineExpose({
     <div
       v-if="invalidHint"
       role="alert"
-      class="flex items-center gap-1.5 text-xs font-medium break-words text-rose-700 dark:text-rose-300"
+      class="flex items-center gap-1.5 text-xs font-medium break-words text-destructive"
     >
       <Icon icon="tabler:alert-circle" width="14" height="14" class="shrink-0" />
       <span>{{ invalidHint }}</span>

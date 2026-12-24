@@ -27,7 +27,7 @@ defineProps<{ d: LaunchDraft }>()
         <span v-if="d.presetUnavailable(p)" class="opt__tag" style="color: var(--warning)">
           {{ t.createInst.adNotOffered }}
         </span>
-        <span v-else-if="p.freeTier" class="opt__tag" style="color: var(--accent)">{{ t.createInst.free }}</span>
+        <span v-else-if="p.freeTier" class="opt__tag" style="color: var(--primary)">{{ t.createInst.free }}</span>
       </button>
 
       <p v-if="d.shapeUnavailable.value" class="shape-warn t-xs">
@@ -103,11 +103,11 @@ defineProps<{ d: LaunchDraft }>()
   color: var(--warning); border-top: 1px solid var(--border-subtle);
 }
 .slider { display: flex; flex-direction: column; gap: 8px; }
-.slider__head { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
-.slider__head .mono { color: var(--text-primary); }
-input[type='range'] { width: 100%; accent-color: var(--accent); }
+.slider__head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted-foreground); }
+.slider__head .mono { color: var(--foreground); }
+input[type='range'] { width: 100%; accent-color: var(--primary); }
 .quota-box { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: var(--radius-md); background: var(--bg-inset); }
-.over { margin: 0; font-size: 12px; color: var(--danger); }
+.over { margin: 0; font-size: 12px; color: var(--destructive); }
 .burst { display: flex; flex-direction: column; gap: 6px; }
-.burst__label { font-size: 12px; color: var(--text-secondary); }
+.burst__label { font-size: 12px; color: var(--muted-foreground); }
 </style>

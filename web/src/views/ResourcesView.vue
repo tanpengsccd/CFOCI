@@ -30,6 +30,7 @@ import MaskedText from '@/components/MaskedText.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
+import { isMobile } from '@/lib/columns'
 
 const { state, accountById, openDrawer, ask, toast, toastError } = useStore()
 
@@ -486,101 +487,201 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
             <div :key="active">
               <template v-if="active === 'compute'">
                 <EmptyState v-if="data.instances.length === 0" :title="t.resources.noInstances" />
-                <div v-else class="table-scroll"><div class="table-scroll__inner" style="min-width: 820px">
-                  <div class="head cols-inst"><span>{{ t.resources.colName }}</span><span>{{ t.resources.colRegion }}</span><span>{{ t.resources.colShape }}</span><span>{{ t.resources.colConfig }}</span><span>{{ t.resources.colBoot }}</span><span>{{ t.resources.colState }}</span></div>
-                  <div v-for="i in data.instances" :key="i.id" class="row cols-inst">
-                    <button class="link t-xs" @click="openDrawer({ kind: 'instance', id: i.id, tab: 'overview' })">{{ i.name }}</button>
-                    <span class="mono t-xs dim">{{ i.region }}</span>
-                    <span class="mono t-xs">{{ i.shape }}</span>
-                    <span class="mono t-xs dim">{{ i.ocpus }} OCPU · {{ i.memoryGb }} GB</span>
-                    <span class="mono t-xs dim">{{ i.bootVolumeGb }} GB</span>
-                    <span class="t-xs">{{ stateText(i.lifecycleState) }}</span>
+                <template v-else>
+                  <div v-if="!isMobile" class="table-scroll res-desktop"><div class="table-scroll__inner" style="min-width: 820px">
+                    <div class="head cols-inst"><span>{{ t.resources.colName }}</span><span>{{ t.resources.colRegion }}</span><span>{{ t.resources.colShape }}</span><span>{{ t.resources.colConfig }}</span><span>{{ t.resources.colBoot }}</span><span>{{ t.resources.colState }}</span></div>
+                    <div v-for="i in data.instances" :key="i.id" class="row cols-inst">
+                      <button class="link t-xs" @click="openDrawer({ kind: 'instance', id: i.id, tab: 'overview' })">{{ i.name }}</button>
+                      <span class="mono t-xs dim">{{ i.region }}</span>
+                      <span class="mono t-xs">{{ i.shape }}</span>
+                      <span class="mono t-xs dim">{{ i.ocpus }} OCPU · {{ i.memoryGb }} GB</span>
+                      <span class="mono t-xs dim">{{ i.bootVolumeGb }} GB</span>
+                      <span class="t-xs">{{ stateText(i.lifecycleState) }}</span>
+                    </div>
+                  </div></div>
+                  <div v-else class="res-cards">
+                    <article v-for="i in data.instances" :key="i.id" class="res-card">
+                      <div class="res-card__top">
+                        <button type="button" class="link t-sm res-card__title" @click="openDrawer({ kind: 'instance', id: i.id, tab: 'overview' })">{{ i.name }}</button>
+                        <span class="res-card__badge t-xs">{{ stateText(i.lifecycleState) }}</span>
+                      </div>
+                      <div class="res-card__meta mono t-xs dim">
+                        <span>{{ i.region }}</span>
+                        <span>{{ i.shape }}</span>
+                        <span>{{ i.ocpus }} OCPU · {{ i.memoryGb }} GB · {{ i.bootVolumeGb }} GB</span>
+                      </div>
+                    </article>
                   </div>
-                </div></div>
+                </template>
               </template>
 
               <template v-else-if="active === 'storage'">
                 <EmptyState v-if="data.volumes.length === 0" :title="t.resources.noVolumes" />
-                <div v-else class="table-scroll"><div class="table-scroll__inner" style="min-width: 860px">
-                  <div class="head cols-vol"><span>{{ t.resources.colName }}</span><span>{{ t.resources.colType }}</span><span>{{ t.resources.colRegionAd }}</span><span>{{ t.resources.colSize }}</span><span>VPU</span><span>{{ t.resources.colAttached }}</span><span>{{ t.resources.colCreated }}</span><span /></div>
-                  <div v-for="v in data.volumes" :key="v.id" class="row cols-vol">
-                    <span class="mono t-xs">{{ v.displayName || t.common.unnamed }}</span>
-                    <span class="t-xs dim">{{ volumeKind(v) }}</span>
-                    <span class="mono t-xs dim">{{ v.region }} · {{ shortAd(v.availabilityDomain) }}</span>
-                    <span class="mono t-xs">{{ v.sizeInGbs }} GB</span>
-                    <span class="mono t-xs dim">{{ v.vpusPerGb }}</span>
-                    <span v-if="v.attachedTo.length" class="t-xs">{{ attachedText(v) }}</span>
-                    <span v-else class="t-xs tone-warn">{{ t.resources.unattached }}</span>
-                    <span class="mono t-xs dim">{{ dateText(v.timeCreated) }}</span>
-                    <span class="row__act">
-                      <button v-if="!v.attachedTo.length && v.lifecycleState === 'AVAILABLE'" class="btn btn--xs btn--warning"
-                              :disabled="acting.has(v.id)" @click="deleteVolume(v)">
-                        <span v-if="acting.has(v.id)" class="btn-spin" aria-hidden="true" />{{ t.common.delete }}
-                      </button>
-                    </span>
+                <template v-else>
+                  <div v-if="!isMobile" class="table-scroll res-desktop"><div class="table-scroll__inner" style="min-width: 860px">
+                    <div class="head cols-vol"><span>{{ t.resources.colName }}</span><span>{{ t.resources.colType }}</span><span>{{ t.resources.colRegionAd }}</span><span>{{ t.resources.colSize }}</span><span>VPU</span><span>{{ t.resources.colAttached }}</span><span>{{ t.resources.colCreated }}</span><span /></div>
+                    <div v-for="v in data.volumes" :key="v.id" class="row cols-vol">
+                      <span class="mono t-xs">{{ v.displayName || t.common.unnamed }}</span>
+                      <span class="t-xs dim">{{ volumeKind(v) }}</span>
+                      <span class="mono t-xs dim">{{ v.region }} · {{ shortAd(v.availabilityDomain) }}</span>
+                      <span class="mono t-xs">{{ v.sizeInGbs }} GB</span>
+                      <span class="mono t-xs dim">{{ v.vpusPerGb }}</span>
+                      <span v-if="v.attachedTo.length" class="t-xs">{{ attachedText(v) }}</span>
+                      <span v-else class="t-xs tone-warn">{{ t.resources.unattached }}</span>
+                      <span class="mono t-xs dim">{{ dateText(v.timeCreated) }}</span>
+                      <span class="row__act">
+                        <button v-if="!v.attachedTo.length && v.lifecycleState === 'AVAILABLE'" class="btn btn--xs btn--warning"
+                                :disabled="acting.has(v.id)" @click="deleteVolume(v)">
+                          <span v-if="acting.has(v.id)" class="btn-spin" aria-hidden="true" />{{ t.common.delete }}
+                        </button>
+                      </span>
+                    </div>
+                  </div></div>
+                  <div v-else class="res-cards">
+                    <article v-for="v in data.volumes" :key="v.id" class="res-card">
+                      <div class="res-card__top">
+                        <span class="mono t-sm res-card__title">{{ v.displayName || t.common.unnamed }}</span>
+                        <span class="mono t-xs res-card__badge">{{ v.sizeInGbs }} GB · VPU {{ v.vpusPerGb }}</span>
+                      </div>
+                      <div class="res-card__meta t-xs dim">
+                        <span>{{ volumeKind(v) }}</span>
+                        <span class="mono">{{ v.region }} · {{ shortAd(v.availabilityDomain) }}</span>
+                        <span class="mono">{{ dateText(v.timeCreated) }}</span>
+                      </div>
+                      <div class="res-card__foot">
+                        <span v-if="v.attachedTo.length" class="t-xs">{{ attachedText(v) }}</span>
+                        <span v-else class="t-xs tone-warn">{{ t.resources.unattached }}</span>
+                        <button v-if="!v.attachedTo.length && v.lifecycleState === 'AVAILABLE'" type="button" class="btn btn--sm btn--warning"
+                                :disabled="acting.has(v.id)" @click="deleteVolume(v)">
+                          <span v-if="acting.has(v.id)" class="btn-spin" aria-hidden="true" />{{ t.common.delete }}
+                        </button>
+                      </div>
+                    </article>
                   </div>
-                </div></div>
+                </template>
               </template>
 
               <template v-else-if="active === 'publicIp'">
                 <EmptyState v-if="data.publicIps.length === 0" :title="t.resources.noIps" />
-                <div v-else class="table-scroll"><div class="table-scroll__inner" style="min-width: 720px">
-                  <div class="head cols-ip"><span>{{ t.resources.colAddress }}</span><span>{{ t.resources.colType }}</span><span>{{ t.resources.colRegion }}</span><span>{{ t.resources.colBoundTo }}</span><span>{{ t.resources.colState }}</span><span /></div>
-                  <div v-for="ip in data.publicIps" :key="ip.id" class="row cols-ip">
-                    <span class="mono t-xs"><MaskedText :value="ip.ipAddress" kind="ip" copyable /></span>
-                    <span class="t-xs" :class="{ dim: ip.lifetime !== 'RESERVED' }">{{ ip.lifetime === 'RESERVED' ? t.resources.reserved : t.resources.ephemeral }}</span>
-                    <span class="mono t-xs dim">{{ ip.region }}</span>
-                    <span v-if="ip.instance" class="t-xs">{{ ip.instance.name }}</span>
-                    <span v-else-if="ip.assigned" class="t-xs dim">{{ t.resources.boundOther }}</span>
-                    <span v-else class="t-xs tone-warn">{{ t.resources.unbound }}</span>
-                    <span class="mono t-xs dim">{{ ip.lifecycleState }}</span>
-                    <span class="row__act">
-                      <button v-if="ip.lifetime === 'RESERVED' && !ip.assigned" class="btn btn--xs btn--warning"
-                              :disabled="acting.has(ip.id)" @click="releaseIp(ip)">
-                        <span v-if="acting.has(ip.id)" class="btn-spin" aria-hidden="true" />{{ t.resources.release }}
-                      </button>
-                    </span>
+                <template v-else>
+                  <div v-if="!isMobile" class="table-scroll res-desktop"><div class="table-scroll__inner" style="min-width: 720px">
+                    <div class="head cols-ip"><span>{{ t.resources.colAddress }}</span><span>{{ t.resources.colType }}</span><span>{{ t.resources.colRegion }}</span><span>{{ t.resources.colBoundTo }}</span><span>{{ t.resources.colState }}</span><span /></div>
+                    <div v-for="ip in data.publicIps" :key="ip.id" class="row cols-ip">
+                      <span class="mono t-xs"><MaskedText :value="ip.ipAddress" kind="ip" copyable /></span>
+                      <span class="t-xs" :class="{ dim: ip.lifetime !== 'RESERVED' }">{{ ip.lifetime === 'RESERVED' ? t.resources.reserved : t.resources.ephemeral }}</span>
+                      <span class="mono t-xs dim">{{ ip.region }}</span>
+                      <span v-if="ip.instance" class="t-xs">{{ ip.instance.name }}</span>
+                      <span v-else-if="ip.assigned" class="t-xs dim">{{ t.resources.boundOther }}</span>
+                      <span v-else class="t-xs tone-warn">{{ t.resources.unbound }}</span>
+                      <span class="mono t-xs dim">{{ ip.lifecycleState }}</span>
+                      <span class="row__act">
+                        <button v-if="ip.lifetime === 'RESERVED' && !ip.assigned" class="btn btn--xs btn--warning"
+                                :disabled="acting.has(ip.id)" @click="releaseIp(ip)">
+                          <span v-if="acting.has(ip.id)" class="btn-spin" aria-hidden="true" />{{ t.resources.release }}
+                        </button>
+                      </span>
+                    </div>
+                  </div></div>
+                  <div v-else class="res-cards">
+                    <article v-for="ip in data.publicIps" :key="ip.id" class="res-card">
+                      <div class="res-card__top">
+                        <span class="mono t-sm res-card__title"><MaskedText :value="ip.ipAddress" kind="ip" copyable /></span>
+                        <span class="res-card__badge t-xs">{{ ip.lifetime === 'RESERVED' ? t.resources.reserved : t.resources.ephemeral }}</span>
+                      </div>
+                      <div class="res-card__meta mono t-xs dim">
+                        <span>{{ ip.region }}</span>
+                        <span>{{ ip.lifecycleState }}</span>
+                      </div>
+                      <div class="res-card__foot">
+                        <span v-if="ip.instance" class="t-xs">{{ ip.instance.name }}</span>
+                        <span v-else-if="ip.assigned" class="t-xs dim">{{ t.resources.boundOther }}</span>
+                        <span v-else class="t-xs tone-warn">{{ t.resources.unbound }}</span>
+                        <button v-if="ip.lifetime === 'RESERVED' && !ip.assigned" type="button" class="btn btn--sm btn--warning"
+                                :disabled="acting.has(ip.id)" @click="releaseIp(ip)">
+                          <span v-if="acting.has(ip.id)" class="btn-spin" aria-hidden="true" />{{ t.resources.release }}
+                        </button>
+                      </div>
+                    </article>
                   </div>
-                </div></div>
+                </template>
               </template>
 
               <template v-else-if="active === 'network'">
                 <EmptyState v-if="data.vcns.length === 0" :title="t.resources.noVcns" :sub="t.resources.noVcnsBody" />
-                <div v-else class="table-scroll"><div class="table-scroll__inner" style="min-width: 740px">
-                  <div class="head cols-vcn"><span>VCN</span><span>{{ t.resources.colRegion }}</span><span>IPv4</span><span>IPv6</span><span>{{ t.resources.colSubnets }}</span><span>{{ t.resources.colIgw }}</span></div>
-                  <div v-for="v in data.vcns" :key="v.id" class="row cols-vcn">
-                    <span class="mono t-xs">{{ v.displayName }}</span>
-                    <span class="mono t-xs dim">{{ v.region }}</span>
-                    <span class="mono t-xs dim">{{ v.cidrBlocks.join(', ') || '—' }}</span>
-                    <span class="mono t-xs dim">{{ v.ipv6CidrBlocks.join(', ') || t.resources.notEnabled }}</span>
-                    <span class="mono t-xs dim">{{ v.subnets }}</span>
-                    <span v-if="v.internetGateway?.isEnabled" class="t-xs">{{ t.resources.enabled }}</span>
-                    <span v-else class="t-xs tone-warn">{{ v.internetGateway ? t.resources.gwDisabled : t.resources.gwNone }}</span>
+                <template v-else>
+                  <div v-if="!isMobile" class="table-scroll res-desktop"><div class="table-scroll__inner" style="min-width: 740px">
+                    <div class="head cols-vcn"><span>VCN</span><span>{{ t.resources.colRegion }}</span><span>IPv4</span><span>IPv6</span><span>{{ t.resources.colSubnets }}</span><span>{{ t.resources.colIgw }}</span></div>
+                    <div v-for="v in data.vcns" :key="v.id" class="row cols-vcn">
+                      <span class="mono t-xs">{{ v.displayName }}</span>
+                      <span class="mono t-xs dim">{{ v.region }}</span>
+                      <span class="mono t-xs dim">{{ v.cidrBlocks.join(', ') || '—' }}</span>
+                      <span class="mono t-xs dim">{{ v.ipv6CidrBlocks.join(', ') || t.resources.notEnabled }}</span>
+                      <span class="mono t-xs dim">{{ v.subnets }}</span>
+                      <span v-if="v.internetGateway?.isEnabled" class="t-xs">{{ t.resources.enabled }}</span>
+                      <span v-else class="t-xs tone-warn">{{ v.internetGateway ? t.resources.gwDisabled : t.resources.gwNone }}</span>
+                    </div>
+                  </div></div>
+                  <div v-else class="res-cards">
+                    <article v-for="v in data.vcns" :key="v.id" class="res-card">
+                      <div class="res-card__top">
+                        <span class="mono t-sm res-card__title">{{ v.displayName }}</span>
+                        <span v-if="v.internetGateway?.isEnabled" class="res-card__badge t-xs">{{ t.resources.enabled }}</span>
+                        <span v-else class="res-card__badge t-xs tone-warn">{{ v.internetGateway ? t.resources.gwDisabled : t.resources.gwNone }}</span>
+                      </div>
+                      <div class="res-card__meta mono t-xs dim">
+                        <span>{{ v.region }}</span>
+                        <span>IPv4: {{ v.cidrBlocks.join(', ') || '—' }}</span>
+                        <span>IPv6: {{ v.ipv6CidrBlocks.join(', ') || t.resources.notEnabled }}</span>
+                        <span>{{ t.resources.colSubnets }}: {{ v.subnets }}</span>
+                      </div>
+                    </article>
                   </div>
-                </div></div>
+                </template>
               </template>
 
               <template v-else>
                 <EmptyState v-if="data.consoleConnections.length === 0" :title="t.resources.noConsoles" />
-                <div v-else class="table-scroll"><div class="table-scroll__inner" style="min-width: 680px">
-                  <div class="head cols-cc"><span>{{ t.resources.colInstance }}</span><span>{{ t.resources.colRegion }}</span><span>{{ t.resources.colState }}</span><span>{{ t.resources.colFingerprint }}</span><span /></div>
-                  <div v-for="c in data.consoleConnections" :key="c.id" class="row cols-cc">
-                    <button class="link t-xs" @click="openDrawer({ kind: 'instance', id: c.instance.instanceId, tab: 'console' })">
-                      {{ c.instance.name || t.resources.unknownInstance }}
-                    </button>
-                    <span class="mono t-xs dim">{{ c.region }}</span>
-                    <span class="mono t-xs">{{ c.lifecycleState }}</span>
-                    <span class="mono t-xs dim">
-                      <MaskedText v-if="c.fingerprint" :value="c.fingerprint" kind="fingerprint" />
-                      <template v-else>—</template>
-                    </span>
-                    <span class="row__act">
-                      <button class="btn btn--xs" :disabled="acting.has(c.id)" @click="deleteConsole(c)">
-                        <span v-if="acting.has(c.id)" class="btn-spin" aria-hidden="true" />{{ t.common.delete }}
+                <template v-else>
+                  <div v-if="!isMobile" class="table-scroll res-desktop"><div class="table-scroll__inner" style="min-width: 680px">
+                    <div class="head cols-cc"><span>{{ t.resources.colInstance }}</span><span>{{ t.resources.colRegion }}</span><span>{{ t.resources.colState }}</span><span>{{ t.resources.colFingerprint }}</span><span /></div>
+                    <div v-for="c in data.consoleConnections" :key="c.id" class="row cols-cc">
+                      <button class="link t-xs" @click="openDrawer({ kind: 'instance', id: c.instance.instanceId, tab: 'console' })">
+                        {{ c.instance.name || t.resources.unknownInstance }}
                       </button>
-                    </span>
+                      <span class="mono t-xs dim">{{ c.region }}</span>
+                      <span class="mono t-xs">{{ c.lifecycleState }}</span>
+                      <span class="mono t-xs dim">
+                        <MaskedText v-if="c.fingerprint" :value="c.fingerprint" kind="fingerprint" />
+                        <template v-else>—</template>
+                      </span>
+                      <span class="row__act">
+                        <button class="btn btn--xs" :disabled="acting.has(c.id)" @click="deleteConsole(c)">
+                          <span v-if="acting.has(c.id)" class="btn-spin" aria-hidden="true" />{{ t.common.delete }}
+                        </button>
+                      </span>
+                    </div>
+                  </div></div>
+                  <div v-else class="res-cards">
+                    <article v-for="c in data.consoleConnections" :key="c.id" class="res-card">
+                      <div class="res-card__top">
+                        <button type="button" class="link t-sm res-card__title" @click="openDrawer({ kind: 'instance', id: c.instance.instanceId, tab: 'console' })">
+                          {{ c.instance.name || t.resources.unknownInstance }}
+                        </button>
+                        <span class="mono res-card__badge t-xs">{{ c.lifecycleState }}</span>
+                      </div>
+                      <div class="res-card__meta mono t-xs dim">
+                        <span>{{ c.region }}</span>
+                        <span v-if="c.fingerprint"><MaskedText :value="c.fingerprint" kind="fingerprint" /></span>
+                      </div>
+                      <div class="res-card__foot">
+                        <span />
+                        <button type="button" class="btn btn--sm" :disabled="acting.has(c.id)" @click="deleteConsole(c)">
+                          <span v-if="acting.has(c.id)" class="btn-spin" aria-hidden="true" />{{ t.common.delete }}
+                        </button>
+                      </div>
+                    </article>
                   </div>
-                </div></div>
+                </template>
               </template>
             </div>
           </Transition>
@@ -636,18 +737,65 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
 .tone-warn { color: var(--warning); }
 
 .head, .row { display: grid; align-items: center; gap: 12px; padding: 0 16px; }
-.head { height: 34px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-tertiary); }
+.head { height: 34px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-tertiary); }
 .row { min-height: 42px; border-bottom: 1px solid var(--border-subtle); }
 .row:hover { background: var(--bg-hover); }
 .row > *, .head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row__act { justify-self: end; }
-.link { border: 0; background: none; padding: 0; color: var(--text-primary); cursor: pointer; text-align: left; font-weight: 500; }
-.link:hover { color: var(--accent); }
+.link { border: 0; background: none; padding: 0; color: var(--foreground); cursor: pointer; text-align: left; font-weight: 500; }
+.link:hover { color: var(--primary); }
 .cols-inst { grid-template-columns: minmax(150px, 1.3fr) 130px minmax(160px, 1.2fr) 140px 80px 80px; }
 .cols-vol { grid-template-columns: minmax(150px, 1.3fr) 64px 160px 76px 48px minmax(110px, 1fr) 96px 64px; }
 .cols-ip { grid-template-columns: 170px 56px 130px minmax(140px, 1fr) 96px 64px; }
 .cols-vcn { grid-template-columns: minmax(140px, 1fr) 130px 150px minmax(120px, 1fr) 48px 90px; }
 .cols-cc { grid-template-columns: minmax(150px, 1fr) 130px 90px minmax(160px, 1.4fr) 64px; }
+
+.res-cards { display: flex; flex-direction: column; }
+.res-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.res-card:last-child { border-bottom: 0; }
+.res-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.res-card__title {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.res-card__badge {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-inset);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.res-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.res-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
 
 @media (max-width: 767px) {
   .head-actions :deep(.sm__trigger) { flex: 1 1 180px; }

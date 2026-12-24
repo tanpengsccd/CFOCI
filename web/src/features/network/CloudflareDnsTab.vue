@@ -19,7 +19,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
@@ -377,7 +377,7 @@ onMounted(() => { void loadAll() })
 
       <DependencyChips :items="guard.chips" />
 
-      <p v-if="statusError" role="alert" class="m-0 text-xs text-rose-700 dark:text-rose-300">
+      <p v-if="statusError" role="alert" class="m-0 text-xs text-destructive">
         {{ statusError }}
       </p>
     </section>
@@ -418,9 +418,9 @@ onMounted(() => { void loadAll() })
       <div v-if="readLocked" class="p-5 sm:p-6">
         <div
           data-cf-dns-gate
-          class="flex flex-col items-center justify-center gap-3 rounded-xl border border-amber-500/35 bg-amber-500/8 px-5 py-7 text-center"
+          class="flex flex-col items-center justify-center gap-3 rounded-xl border border-warning/35 bg-warning/8 px-5 py-7 text-center"
         >
-          <span class="inline-flex size-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300">
+          <span class="inline-flex size-10 items-center justify-center rounded-xl bg-warning/15 text-warning">
             <Icon icon="tabler:lock" width="20" height="20" />
           </span>
           <div class="max-w-lg space-y-1">
@@ -473,7 +473,7 @@ onMounted(() => { void loadAll() })
           </div>
         </div>
 
-        <p v-if="recordsError" role="alert" class="m-4 rounded-lg border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+        <p v-if="recordsError" role="alert" class="m-4 rounded-lg border border-destructive/35 bg-destructive/10 p-3 text-xs text-destructive">
           {{ recordsError }}
         </p>
 
@@ -509,9 +509,9 @@ onMounted(() => { void loadAll() })
                   </span>
                   <span class="text-xs">
                     <span
-                      class="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                      class="rounded px-1.5 py-0.5 text-xs font-medium"
                       :class="rec.proxied
-                        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        ? 'bg-warning/15 text-warning'
                         : 'bg-muted text-muted-foreground'"
                     >
                       {{ rec.proxied ? (isEn ? 'Proxied' : '已代理') : 'DNS Only' }}
@@ -631,19 +631,15 @@ onMounted(() => { void loadAll() })
               >
             </div>
 
-            <div v-if="supportsProxy" class="flex items-center justify-between rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">
-              <div class="space-y-0.5">
-                <div class="text-xs font-semibold">{{ isEn ? 'Cloudflare Proxy (Orange Cloud)' : '开启 Cloudflare 代理（橙云）' }}</div>
-                <div class="text-xs text-muted-foreground">{{ isEn ? 'Proxied records lock TTL to Auto.' : '开启代理后 TTL 自动锁定为 Auto。' }}</div>
-              </div>
-              <input v-model="recordForm.proxied" type="checkbox" class="size-4 accent-[var(--primary)]">
+            <div v-if="supportsProxy" class="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">
+              <Checkbox v-model="recordForm.proxied" align="start" class="w-full">
+                <span class="block text-xs font-semibold">{{ isEn ? 'Cloudflare Proxy (Orange Cloud)' : '开启 Cloudflare 代理（橙云）' }}</span>
+                <span class="block text-xs text-muted-foreground">{{ isEn ? 'Proxied records lock TTL to Auto.' : '开启代理后 TTL 自动锁定为 Auto。' }}</span>
+              </Checkbox>
             </div>
 
             <div class="field">
-              <div class="flex items-center gap-1.5">
-                <label for="cf-rec-ttl">TTL</label>
-                <FieldHelpTip :text="isEn ? '1 means Auto TTL. Non-proxied records accept 60–86400s.' : '1 代表 Auto 自动 TTL；非代理记录可填 60–86400 秒。'" />
-              </div>
+              <label for="cf-rec-ttl">TTL</label>
               <LockedControlGuard
                 :locked="recordForm.proxied"
                 :reason="isEn ? 'TTL is forced to Auto while Cloudflare Proxy is enabled.' : '开启 Cloudflare 代理时 TTL 强制锁定为 Auto。'"
@@ -657,6 +653,9 @@ onMounted(() => { void loadAll() })
                   class="input mono w-full tabular-nums"
                 >
               </LockedControlGuard>
+              <p class="field-help">
+                {{ isEn ? '1 means Auto TTL. Non-proxied records accept 60–86400s.' : '1 代表 Auto 自动 TTL；非代理记录可填 60–86400 秒。' }}
+              </p>
             </div>
           </div>
       </form>
@@ -729,9 +728,10 @@ onMounted(() => { void loadAll() })
               <SelectMenu v-model="syncForm.zoneId" :groups="zoneGroups" :min-width="260" :aria-label="isEn ? 'Zone' : '区域'" />
             </div>
 
-            <div class="flex items-center justify-between rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">
-              <span class="text-xs font-medium">{{ isEn ? 'Enable Cloudflare Proxy' : '开启 Cloudflare 代理（橙云）' }}</span>
-              <input v-model="syncForm.proxied" type="checkbox" class="size-4 accent-[var(--primary)]">
+            <div class="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">
+              <Checkbox v-model="syncForm.proxied" class="w-full">
+                <span class="text-xs font-medium">{{ isEn ? 'Enable Cloudflare Proxy' : '开启 Cloudflare 代理（橙云）' }}</span>
+              </Checkbox>
             </div>
           </div>
       </form>

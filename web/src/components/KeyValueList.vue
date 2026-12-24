@@ -36,7 +36,7 @@ async function onCopy(item: KvItem, event?: Event) {
       <!-- 带 secret 的走 MaskedText：它自己管打码与展开，
            复制也由它处理，所以这里不再挂 click -->
       <dd v-if="item.secret" :class="{ mono: item.mono, 'has-action': item.action }" :title="item.title"
-          :style="{ color: item.tone ?? 'var(--text-primary)' }">
+          :style="{ color: item.tone ?? 'var(--foreground)' }">
         <MaskedText :value="item.v" :kind="item.secret" :copyable="item.copyable" />
         <button v-if="item.action" class="kv__act" :class="{ 'is-warning': item.action.tone === 'warning' }"
                 :disabled="item.action.disabled" @click.stop="item.action.onClick()">{{ item.action.label }}</button>
@@ -45,7 +45,7 @@ async function onCopy(item: KvItem, event?: Event) {
         <a :href="item.href" target="_blank" rel="noopener noreferrer">{{ item.v }}</a>
       </dd>
       <dd v-else :class="{ mono: item.mono, 'is-copyable': item.copyable }"
-          :style="{ color: item.tone ?? 'var(--text-primary)' }"
+          :style="{ color: item.tone ?? 'var(--foreground)' }"
           :role="item.copyable ? 'button' : undefined"
           :tabindex="item.copyable ? 0 : undefined"
           @click="onCopy(item, $event)"
@@ -61,20 +61,21 @@ dt, dd {
   margin: 0; padding: 7px 0; border-bottom: 1px solid var(--border-subtle);
   font-size: 12px; align-self: baseline; word-break: break-all;
 }
-dt { color: var(--text-secondary); }
+dt { color: var(--muted-foreground); }
 dt.has-title { cursor: help; }
-dd.is-copyable { cursor: copy; }
-dd.is-copyable:hover, dd.is-copyable:focus-visible { color: var(--accent); outline: none; }
-dd a { color: var(--accent); text-decoration: none; }
+dd.is-copyable { cursor: copy; border-radius: var(--radius-sm); }
+dd.is-copyable:hover { color: var(--primary); }
+dd.is-copyable:focus-visible { color: var(--primary); outline: 2px solid var(--ring); outline-offset: 2px; }
+dd a { color: var(--primary); text-decoration: none; }
 dd a:hover { text-decoration: underline; }
 /* 行内操作（比如 IPv6 地址旁的「移除」）：值与按钮各占一端 */
 dd.has-action { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kv__act {
-  flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default); background: transparent;
-  color: var(--text-secondary); font-size: 11px; font-family: inherit; cursor: pointer;
+  flex: 0 0 auto; height: 24px; padding: 0 8px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control); background: transparent;
+  color: var(--muted-foreground); font-size: 12px; font-family: inherit; cursor: pointer;
 }
-.kv__act:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
+.kv__act:hover:not(:disabled) { color: var(--foreground); background: var(--bg-hover); }
 .kv__act.is-warning { border-color: var(--warning); color: var(--warning); }
 .kv__act:disabled { opacity: 0.45; cursor: not-allowed; }
 

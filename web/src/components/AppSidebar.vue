@@ -14,6 +14,7 @@ import {
 } from '@/lib/navigation'
 import BrandMark from '@/components/BrandMark.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import { useOverlayStack } from '@/composables/useOverlayStack'
 
 const route = useRoute()
 const router = useRouter()
@@ -74,6 +75,41 @@ function navigateLink(node: NavNode) {
   if (node.path) void router.push({ path: node.path })
 }
 
+/* ---------- 移动端抽屉无障碍（inert + 焦点陷阱 + Esc 归位） ---------- */
+
+const MOBILE_NAV_QUERY = '(max-width: 1023px)'
+const isMobileNavViewport = ref(
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(MOBILE_NAV_QUERY).matches
+    : false
+)
+let mobileMql: MediaQueryList | null = null
+let onMobileMqlChange: ((e: MediaQueryListEvent) => void) | null = null
+
+const isMobileHidden = computed(() => isMobileNavViewport.value && !state.mobileNavOpen)
+const isMobileDrawerOpen = computed(() => isMobileNavViewport.value && state.mobileNavOpen)
+
+function closeMobileNav(restoreToMenu = false) {
+  state.mobileNavOpen = false
+  if (restoreToMenu && typeof document !== 'undefined') {
+    void nextTick(() => {
+      const active = document.activeElement
+      if (!active || active === document.body || sidebarRef.value?.contains(active)) {
+        document.querySelector<HTMLElement>('.top__menu')?.focus()
+      }
+    })
+  }
+}
+
+function syncMobileMainInert(locked: boolean) {
+  if (typeof document === 'undefined') return
+  const mainEl = document.querySelector<HTMLElement>('.shell__main')
+  if (mainEl) {
+    if (locked) mainEl.setAttribute('inert', '')
+    else mainEl.removeAttribute('inert')
+  }
+}
+
 /* ---------- 折叠窄栏（64px）悬浮 + 键盘弹层 ---------- */
 
 const sidebarRef = ref<HTMLElement | null>(null)
@@ -83,6 +119,27 @@ const flyoutRef = ref<HTMLElement | null>(null)
 let flyoutTimer: ReturnType<typeof setTimeout> | undefined
 
 const isDesktopCollapsed = computed(() => state.sidebarCollapsed && !state.mobileNavOpen)
+
+useOverlayStack({
+  active: isMobileDrawerOpen,
+  getContainer: () => sidebarRef.value,
+  onEscape: () => closeMobileNav(true),
+  trapFocus: true,
+  restoreFocus: true,
+  lockBackground: false
+})
+
+watch(isMobileDrawerOpen, (open) => {
+  syncMobileMainInert(open)
+  if (open) {
+    void nextTick(() => {
+      const target =
+        sidebarRef.value?.querySelector<HTMLElement>('.side__close, a[href], button:not([disabled])') ??
+        sidebarRef.value
+      target?.focus()
+    })
+  }
+})
 
 function hideFlyout() {
   if (flyoutTimer !== undefined) clearTimeout(flyoutTimer)
@@ -123,10 +180,6 @@ function onGroupClick(node: NavNode, event: MouseEvent) {
 }
 
 function onFlyoutKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && state.mobileNavOpen) {
-    state.mobileNavOpen = false
-    return
-  }
   if (!flyoutGroup.value || !flyoutRef.value) return
   if (e.key === 'Escape') {
     const id = flyoutGroup.value.id
@@ -153,12 +206,25 @@ function onOutsidePointer(e: Event) {
 }
 
 onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    mobileMql = window.matchMedia(MOBILE_NAV_QUERY)
+    isMobileNavViewport.value = mobileMql.matches
+    onMobileMqlChange = (e: MediaQueryListEvent) => {
+      isMobileNavViewport.value = e.matches
+      if (!e.matches && state.mobileNavOpen) state.mobileNavOpen = false
+    }
+    mobileMql.addEventListener('change', onMobileMqlChange)
+  }
   window.addEventListener('keydown', onFlyoutKeydown)
   document.addEventListener('pointerdown', onOutsidePointer)
 })
 
 onBeforeUnmount(() => {
   hideFlyout()
+  syncMobileMainInert(false)
+  if (mobileMql && onMobileMqlChange) {
+    mobileMql.removeEventListener('change', onMobileMqlChange)
+  }
   window.removeEventListener('keydown', onFlyoutKeydown)
   document.removeEventListener('pointerdown', onOutsidePointer)
 })
@@ -170,7 +236,7 @@ onBeforeUnmount(() => {
       v-if="state.mobileNavOpen"
       class="side__scrim"
       aria-hidden="true"
-      @click="state.mobileNavOpen = false"
+      @click="closeMobileNav(true)"
     />
   </Transition>
 
@@ -178,7 +244,12 @@ onBeforeUnmount(() => {
     ref="sidebarRef"
     class="side"
     :class="{ 'is-collapsed': state.sidebarCollapsed, 'is-mobile-open': state.mobileNavOpen }"
+    :inert="isMobileHidden"
+    :aria-hidden="isMobileHidden ? 'true' : undefined"
+    :role="isMobileDrawerOpen ? 'dialog' : undefined"
+    :aria-modal="isMobileDrawerOpen ? 'true' : undefined"
     :aria-label="t.nav.mainNav"
+    tabindex="-1"
   >
     <!-- 品牌栏 -->
     <div class="side__brand">
@@ -195,7 +266,7 @@ onBeforeUnmount(() => {
         type="button"
         class="side__close"
         :aria-label="t.nav.closeMenu"
-        @click="state.mobileNavOpen = false"
+        @click="closeMobileNav(true)"
       >
         <Icon icon="tabler:x" width="18" height="18" />
       </button>
@@ -398,7 +469,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .side__ver {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -546,7 +617,7 @@ onBeforeUnmount(() => {
   background: var(--muted);
   border: 1px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 .side__badge.is-live {
@@ -555,7 +626,7 @@ onBeforeUnmount(() => {
   color: var(--accent-foreground);
 }
 .side__wave {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   padding: 1px 5px;
   border-radius: 5px;
@@ -588,7 +659,7 @@ onBeforeUnmount(() => {
 }
 .side-flyout__head {
   padding: 6px 10px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted-foreground);
   border-bottom: 1px solid var(--border-subtle);

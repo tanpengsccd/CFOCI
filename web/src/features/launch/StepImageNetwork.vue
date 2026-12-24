@@ -2,6 +2,7 @@
 import { t } from '@/i18n'
 import { shortAd } from '@/lib/adapt'
 import SectionCard from '@/components/SectionCard.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import SwitchRow from '@/components/SwitchRow.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
@@ -27,13 +28,14 @@ defineProps<{ d: LaunchDraft }>()
             {{ f.os }} <span class="chip__n">{{ f.n }}</span>
           </button>
         </div>
-        <label class="imgbar__latest">
-          <input type="checkbox" v-model="d.latestOnly.value" />
-          {{ t.createInst.latestOnly }}
-          <span v-if="d.latestOnly.value && d.hiddenBuilds.value > 0" class="dim-3">
-            {{ t.createInst.folded(d.hiddenBuilds.value) }}
+        <Checkbox v-model="d.latestOnly.value" class="imgbar__latest">
+          <span>
+            {{ t.createInst.latestOnly }}
+            <span v-if="d.latestOnly.value && d.hiddenBuilds.value > 0" class="dim-3">
+              {{ t.createInst.folded(d.hiddenBuilds.value) }}
+            </span>
           </span>
-        </label>
+        </Checkbox>
       </div>
       <EmptyState v-if="d.visibleImages.value.length === 0" :title="t.createInst.noFamilyImages"
                   :sub="t.createInst.noFamilyImagesBody" />
@@ -96,6 +98,6 @@ defineProps<{ d: LaunchDraft }>()
 .imgbar__chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .imgbar__latest {
   display: flex; align-items: center; gap: 8px;
-  font-size: 11px; color: var(--text-secondary); cursor: pointer;
+  font-size: 12px; color: var(--muted-foreground); cursor: pointer;
 }
 </style>

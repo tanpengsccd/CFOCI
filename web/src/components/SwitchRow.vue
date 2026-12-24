@@ -24,26 +24,30 @@ const emit = defineEmits<{ 'update:modelValue': [boolean] }>()
    只是布局塌了。共享组件的根类名不能用 row / item / card 这类通用词。 */
 .swrow {
   display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 20px;
-  border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent;
+  border: 0; border-bottom: 1px solid var(--border); background: transparent;
   color: inherit; text-align: left; cursor: pointer;
 }
 .swrow:hover { background: var(--bg-hover); }
-.swrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.swrow:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .swrow__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-.swrow__title { font-size: 13px; font-weight: 500; }
-.swrow__sub { font-size: 12px; color: var(--text-tertiary); }
-.swrow__value { font-size: 12px; color: var(--text-secondary); }
+.swrow__title { font-size: 13px; font-weight: 500; color: var(--foreground); }
+.swrow__sub { font-size: 12px; color: var(--muted-foreground); }
+.swrow__value { font-size: 12px; color: var(--muted-foreground); }
 .track {
-  width: 36px; height: 20px; flex: 0 0 auto; border-radius: var(--radius-full);
-  background: var(--border-strong); position: relative; transition: background var(--dur-fast);
+  width: 38px; height: 22px; flex: 0 0 auto; border-radius: var(--radius-full);
+  background: var(--switch-off-track); position: relative;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
-.track.is-on { background: var(--accent); }
+.track.is-on { background: var(--switch-on-track); }
 .knob {
-  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-  border-radius: var(--radius-full); background: #fff;
-  transition: transform var(--dur-fast) var(--ease-standard);
+  position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+  border-radius: var(--radius-full); background: var(--switch-off-knob);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
-.track.is-on .knob { transform: translateX(16px); }
+.track.is-on .knob {
+  transform: translateX(16px);
+  background: var(--switch-on-knob);
+}
 
 @media (max-width: 767px) {
   .swrow { padding: 14px; gap: 12px; }

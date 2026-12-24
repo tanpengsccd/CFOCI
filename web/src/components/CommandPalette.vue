@@ -178,7 +178,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
             >
               <Icon icon="tabler:x" width="14" height="14" />
             </button>
-            <kbd class="hidden rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-block">
+            <kbd class="hidden rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline-block">
               Esc
             </kbd>
           </div>
@@ -186,7 +186,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
           <div ref="bodyRef" role="listbox" class="max-h-[56dvh] overflow-y-auto p-2">
             <!-- 页面与设置 -->
             <template v-if="navHits.length">
-              <div class="px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
+              <div class="px-2.5 py-1.5 text-xs font-semibold text-muted-foreground">
                 {{ isEn ? 'Navigation & Settings' : '页面与设置定位' }}
               </div>
               <button
@@ -205,9 +205,9 @@ function onPaletteKeydown(e: KeyboardEvent) {
                 </span>
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-xs font-semibold">{{ isEn ? item.titleEn : item.titleZh }}</div>
-                  <div class="truncate text-[11px] text-muted-foreground">{{ isEn ? item.pathEn : item.pathZh }}</div>
+                  <div class="truncate text-xs text-muted-foreground">{{ isEn ? item.pathEn : item.pathZh }}</div>
                 </div>
-                <span class="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                <span class="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                   {{ item.badgeType === 'action'
                     ? (isEn ? 'Action' : '动作')
                     : item.badgeType === 'setting'
@@ -219,7 +219,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
 
             <!-- 实例 -->
             <template v-if="instanceHits.length">
-              <div class="mt-1 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
+              <div class="mt-1 px-2.5 py-1.5 text-xs font-semibold text-muted-foreground">
                 {{ t.ui.paletteInstances }}
               </div>
               <button
@@ -235,10 +235,10 @@ function onPaletteKeydown(e: KeyboardEvent) {
               >
                 <span class="h-5 w-1 shrink-0 rounded-full" :style="{ background: acctColor(accountById(inst.accountId).colorIndex) }" />
                 <span class="min-w-0 truncate text-xs font-semibold">{{ inst.name }}</span>
-                <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                <span class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
                   <MaskedText :value="inst.publicIp" kind="ip" />
                 </span>
-                <span class="shrink-0 font-mono text-[11px] font-semibold" :style="{ color: acctColor(accountById(inst.accountId).colorIndex) }">
+                <span class="shrink-0 font-mono text-xs font-semibold" :style="{ color: acctColor(accountById(inst.accountId).colorIndex) }">
                   {{ accountById(inst.accountId).code }}
                 </span>
               </button>
@@ -246,7 +246,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
 
             <!-- 账号 -->
             <template v-if="accountHits.length">
-              <div class="mt-1 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
+              <div class="mt-1 px-2.5 py-1.5 text-xs font-semibold text-muted-foreground">
                 {{ t.ui.paletteAccounts }}
               </div>
               <button
@@ -262,10 +262,10 @@ function onPaletteKeydown(e: KeyboardEvent) {
               >
                 <span class="h-5 w-1 shrink-0 rounded-full" :style="{ background: acctColor(acc.colorIndex) }" />
                 <span class="min-w-0 truncate text-xs font-semibold">{{ acc.alias }}</span>
-                <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                <span class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
                   <MaskedText :value="acc.tenancyOcid || `ocid1…${acc.tenancyTail}`" kind="ocid" />
                 </span>
-                <span class="shrink-0 font-mono text-[11px] font-semibold" :style="{ color: acctColor(acc.colorIndex) }">
+                <span class="shrink-0 font-mono text-xs font-semibold" :style="{ color: acctColor(acc.colorIndex) }">
                   {{ acc.code }}
                 </span>
               </button>

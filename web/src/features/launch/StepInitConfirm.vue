@@ -6,7 +6,6 @@ import SectionCard from '@/components/SectionCard.vue'
 import SwitchRow from '@/components/SwitchRow.vue'
 import CheckList from '@/components/CheckList.vue'
 import KeyValueList from '@/components/KeyValueList.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import type { LaunchDraft } from './useLaunchDraft'
 
 defineProps<{ d: LaunchDraft }>()
@@ -52,12 +51,12 @@ defineProps<{ d: LaunchDraft }>()
     <SectionCard v-if="d.mode.value === 'hunt'" :title="t.createInst.huntParams" :note="t.createInst.huntParamsNote">
       <div class="pad">
         <div class="field">
-          <div class="flex items-center gap-1.5">
-            <label for="hi">{{ t.createInst.interval }}</label>
-            <FieldHelpTip :text="locale === 'en' ? 'Cloudflare Workers Cron minimum schedule granularity is 60 seconds.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。'" />
-          </div>
+          <label for="hi">{{ t.createInst.interval }}</label>
           <input id="hi" v-model.number="d.huntForm.intervalSeconds" class="input mono"
                  type="number" :min="d.minInterval.value" max="3600" step="10" />
+          <p class="field-help">
+            {{ locale === 'en' ? 'Cloudflare Workers Cron minimum schedule granularity is 60 seconds.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。' }}
+          </p>
           <p class="hint" :style="{ color: d.intervalTooFast.value ? 'var(--warning)' : undefined }">
             {{ d.intervalHint.value }}
           </p>
@@ -136,14 +135,14 @@ defineProps<{ d: LaunchDraft }>()
 .mode {
   flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 4px;
   align-items: flex-start; text-align: left; padding: 11px 13px;
-  border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--bg-inset); cursor: pointer;
   transition: border-color var(--dur-fast), background var(--dur-fast);
 }
-.mode:hover { border-color: var(--border-strong); }
-.mode.is-on { border-color: var(--accent); background: var(--bg-elevated); }
+.mode:hover { border-color: var(--border-control); }
+.mode.is-on { border-color: var(--primary); background: var(--popover); }
 .mode__t { font-size: 13px; font-weight: 600; }
-.mode__s { font-size: 11px; color: var(--text-tertiary); line-height: 1.6; }
+.mode__s { font-size: 12px; color: var(--text-tertiary); line-height: 1.6; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips .chip { padding: 5px 11px; background: var(--bg-inset); }
 .chips__custom { margin-top: 8px; }

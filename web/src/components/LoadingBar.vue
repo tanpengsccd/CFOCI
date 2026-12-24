@@ -17,6 +17,6 @@ defineProps<{ active: boolean }>()
   opacity: 0; transition: opacity var(--dur-normal) var(--ease-standard);
 }
 .lbar.is-on { opacity: 1; }
-.lbar > span { display: block; height: 2px; width: 40%; background: var(--accent); transform: translateX(-100%); }
+.lbar > span { display: block; height: 2px; width: 40%; background: var(--primary); transform: translateX(-100%); }
 .lbar.is-on > span { animation: indeterminate 1.4s var(--ease-standard) infinite; }
 </style>

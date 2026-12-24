@@ -23,9 +23,9 @@ watch(() => state.toast, () => { copied.value = false })
 
 const toastToneClass = computed(() => {
   switch (state.toast?.tone) {
-    case 'success': return 'border-emerald-500/45'
-    case 'warning': return 'border-amber-500/50'
-    case 'danger': return 'border-rose-500/55'
+    case 'success': return 'border-primary/45'
+    case 'warning': return 'border-warning/50'
+    case 'danger': return 'border-destructive/55'
     case 'info': return 'border-sky-500/45'
     default: return 'border-primary/50'
   }
@@ -33,9 +33,9 @@ const toastToneClass = computed(() => {
 
 const toastDotClass = computed(() => {
   switch (state.toast?.tone) {
-    case 'success': return 'bg-emerald-500'
-    case 'warning': return 'bg-amber-500'
-    case 'danger': return 'bg-rose-500'
+    case 'success': return 'bg-success'
+    case 'warning': return 'bg-warning'
+    case 'danger': return 'bg-destructive'
     case 'info': return 'bg-sky-500'
     default: return 'bg-primary'
   }
@@ -113,10 +113,10 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
         data-undo-bar
         role="region"
         :aria-label="locale === 'en' ? 'Pending destructive actions' : '待执行高危操作撤回条'"
-        class="pointer-events-auto w-full space-y-2 rounded-2xl border border-amber-500/45 bg-popover p-3.5 text-popover-foreground shadow-2xl"
+        class="pointer-events-auto w-full space-y-2 rounded-2xl border border-warning/45 bg-popover p-3.5 text-popover-foreground shadow-2xl"
       >
         <div v-if="extraCount > 0 && !undoState.expanded" class="flex items-center justify-between gap-2 border-b border-border pb-2 text-xs">
-          <span class="font-medium text-amber-800 dark:text-amber-300 tabular-nums">
+          <span class="font-medium text-warning tabular-nums">
             {{ locale === 'en' ? `${tasks.length} pending actions` : `当前有 ${tasks.length} 项待执行高危操作` }}
           </span>
           <button
@@ -138,7 +138,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
               <div class="text-xs leading-5 font-semibold text-foreground break-words">{{ task.title }}</div>
               <div v-if="task.target" class="mt-0.5 break-all font-mono text-xs text-muted-foreground">{{ task.target }}</div>
             </div>
-            <span class="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-900 tabular-nums dark:text-amber-200">
+            <span class="inline-flex shrink-0 items-center gap-1 rounded-md bg-warning/15 px-2 py-0.5 font-mono text-xs font-semibold text-warning tabular-nums">
               <Icon icon="tabler:clock" width="12" height="12" />
               {{ task.remainingSecs }}s
             </span>

@@ -372,7 +372,7 @@ const availableCount = computed(() =>
 .probe { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .probe__num { display: flex; flex-direction: column; gap: 5px; }
 .probe__num .input { width: 92px; }
-.probe__err { color: var(--danger); margin-top: 12px; line-height: 1.7; }
+.probe__err { color: var(--destructive); margin-top: 12px; line-height: 1.7; }
 
 /* 结果区和上面的表单之间要有明确的分隔，否则查询条件和查询结果糊成一片 */
 .results { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--border-subtle); }
@@ -388,7 +388,7 @@ const availableCount = computed(() =>
 .result__st { font-weight: 600; }
 /* 错误原文可能很长，截断而不是撑破整行 */
 .result__err {
-  color: var(--danger); min-width: 0;
+  color: var(--destructive); min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -404,11 +404,11 @@ const availableCount = computed(() =>
 
 .watch__bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 .watch__dot { width: 7px; height: 7px; border-radius: var(--radius-full); flex: 0 0 auto; }
-.watch__status { font-size: 11px; font-weight: 600; width: 104px; flex: 0 0 auto; }
+.watch__status { font-size: 12px; font-weight: 600; width: 104px; flex: 0 0 auto; }
 .watch__shape { font-weight: 600; }
 .watch__spacer { flex: 1 1 auto; min-width: 8px; }
 .watch__err {
-  color: var(--danger); max-width: 260px;
+  color: var(--destructive); max-width: 260px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 

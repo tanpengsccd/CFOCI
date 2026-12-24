@@ -243,7 +243,7 @@ watch([active, () => props.id], ([tab]) => {
 }, { immediate: true })
 
 const account = computed(() => state.accounts.find(a => a.id === props.id))
-const color = computed(() => (account.value ? acctColor(account.value.colorIndex) : 'var(--border-default)'))
+const color = computed(() => (account.value ? acctColor(account.value.colorIndex) : 'var(--border)'))
 const instances = computed(() => state.instances.filter(i => i.accountId === props.id && i.state !== 'TERMINATED'))
 
 /**
@@ -295,13 +295,13 @@ const tierTone = computed(() => {
   if (a?.tier !== 'trial') return undefined
   const d = trialDaysLeft(a)
   if (d === null) return undefined
-  if (d <= 0) return 'var(--danger)'
+  if (d <= 0) return 'var(--destructive)'
   if (d <= 7) return 'var(--warning)'
   return undefined
 })
 
 const statusTone = {
-  ok: 'var(--success)', checking: 'var(--info)', error: 'var(--danger)', disabled: 'var(--neutral)'
+  ok: 'var(--success)', checking: 'var(--info)', error: 'var(--destructive)', disabled: 'var(--neutral)'
 }
 
 /** 已订阅但没查配额的区域。 */
@@ -547,7 +547,7 @@ function askDelete() {
           </div>
         </SectionCard>
         <SectionCard v-if="otherRegions.length" :title="t.acctDrawer.otherRegions" :note="t.acctDrawer.otherRegionsNote">
-          <div class="pad t-xs" style="color: var(--text-secondary); line-height: 1.7">
+          <div class="pad t-xs" style="color: var(--muted-foreground); line-height: 1.7">
             {{ otherRegions.join(t.acctDrawer.listSep) }}
             <br />
             {{ t.acctDrawer.otherRegionsBody }}
@@ -602,7 +602,7 @@ Allow group 'CFOCI' to read all-resources in tenancy`" />
             { k: t.acctDrawer.kFingerprint, v: account.fingerprint, mono: true, copyable: true, secret: 'fingerprint' },
             { k: t.acctDrawer.kAlgo, v: 'RSA 2048', mono: true },
             { k: t.acctDrawer.kStorage, v: t.acctDrawer.vStorage },
-            { k: t.acctDrawer.kPrivate, v: t.acctDrawer.vPrivate, tone: 'var(--text-secondary)' }
+            { k: t.acctDrawer.kPrivate, v: t.acctDrawer.vPrivate, tone: 'var(--muted-foreground)' }
           ]" />
         </SectionCard>
         <SectionCard :title="t.acctDrawer.rotateCard">
@@ -632,7 +632,7 @@ Allow group 'CFOCI' to read all-resources in tenancy`" />
             </button>
           </div>
           <div class="rule">
-            <span class="rule__bar" style="background: var(--danger)" />
+            <span class="rule__bar" style="background: var(--destructive)" />
             <span class="t-xs">{{ t.acctDrawer.deleteAccount }}</span>
             <button class="btn btn--sm btn--danger rule__desc" @click="askDelete()">{{ t.common.delete }}</button>
           </div>
@@ -647,7 +647,7 @@ Allow group 'CFOCI' to read all-resources in tenancy`" />
 .sk-quota { display: flex; flex-direction: column; gap: 12px; }
 .sk-quota__row { display: grid; grid-template-columns: 80px 1fr 108px; gap: 10px; align-items: center; height: 16px; }
 .pol { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-.pol__sep { font-size: 11px; color: var(--text-tertiary); }
+.pol__sep { font-size: 12px; color: var(--text-tertiary); }
 .pol__num { display: flex; align-items: center; gap: 6px; }
 .pol__num .input { width: 84px; }
 .pol__hint { margin: 10px 0 0; line-height: 1.8; }

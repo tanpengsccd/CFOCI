@@ -19,6 +19,7 @@ import InstanceRowActions from '@/components/InstanceRowActions.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import ColumnPicker from '@/components/ColumnPicker.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import { useColumns, isMobile, type ColumnDef } from '@/lib/columns'
 
@@ -388,7 +389,7 @@ const subtitle = computed(() => {
 })
 
 const bootTone = (i: Instance) =>
-  i.bootGb / i.bootLimitGb >= 0.9 ? 'var(--warning)' : 'var(--text-primary)'
+  i.bootGb / i.bootLimitGb >= 0.9 ? 'var(--warning)' : 'var(--foreground)'
 const route = useRoute()
 const router = useRouter()
 const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
@@ -443,11 +444,13 @@ function selectInstanceTab(val: unknown) {
     <p v-if="state.loadError" class="load-err">{{ state.loadError }}</p>
 
     <div class="toolbar">
-      <div class="toolbar__filters">
-        <button v-for="f in filters" :key="f" class="pill"
-                :class="{ 'is-active': state.stateFilter === f }" @click="state.stateFilter = f">
-          {{ t.instancesPage.filter[f] }}<span class="mono toolbar__count">{{ countByFilter(f) }}</span>
-        </button>
+      <div class="toolbar__filters-wrap">
+        <div class="toolbar__filters" data-instances-filters>
+          <button v-for="f in filters" :key="f" type="button" class="pill"
+                  :class="{ 'is-active': state.stateFilter === f }" @click="state.stateFilter = f">
+            {{ t.instancesPage.filter[f] }}<span class="mono toolbar__count">{{ countByFilter(f) }}</span>
+          </button>
+        </div>
       </div>
       <span class="toolbar__spacer" />
       <div class="toolbar__tools">
@@ -479,9 +482,9 @@ function selectInstanceTab(val: unknown) {
               :class="{ table__right: c.key === 'actions' || c.key === 'boot' || c.key === 'uptime' }"
               :aria-sort="SORTABLE.has(c.key) ? ariaSort(c.key as SortKey) : undefined">
           <template v-if="c.key === 'check'">
-            <input v-if="showCheckColumn && filteredInstances.length > 0" type="checkbox"
-                   :checked="allVisibleSelected" :aria-label="t.instancesPage.selectAll"
-                   @change="toggleSelectAll()" />
+            <Checkbox v-if="showCheckColumn && filteredInstances.length > 0"
+                      :checked="allVisibleSelected" :aria-label="t.instancesPage.selectAll"
+                      @change="toggleSelectAll()" />
           </template>
           <template v-else-if="c.key === 'actions'">{{ c.label }}</template>
           <template v-else-if="!SORTABLE.has(c.key)">{{ c.label }}</template>
@@ -518,10 +521,11 @@ function selectInstanceTab(val: unknown) {
             <span class="acct-bar" :style="{ background: acctColor(accountById(i.accountId).colorIndex) }" />
             <span v-if="showCheckColumn && state.selection.has(i.id)" class="sel-bar" />
 
-            <label v-if="showCheckColumn" class="cell cell--check" :style="{ order: displayPos('check') }">
-              <input type="checkbox" :checked="state.selection.has(i.id)"
-                     @change="toggleSelection(i.id)" :aria-label="t.instancesPage.select(i.name)" />
-            </label>
+            <span v-if="showCheckColumn" class="cell cell--check" :style="{ order: displayPos('check') }">
+              <Checkbox :checked="state.selection.has(i.id)"
+                        :aria-label="t.instancesPage.select(i.name)"
+                        @change="toggleSelection(i.id)" />
+            </span>
 
             <span class="cell" :class="{ 'cell--leading': !showCheckColumn }" :style="{ order: displayPos('state') }">
               <StateBadge :state="i.state" :anomaly="i.anomaly" :settled="!!i.settledAt"
@@ -648,10 +652,11 @@ function selectInstanceTab(val: unknown) {
             <span v-if="showCheckColumn && state.selection.has(i.id)" class="sel-bar" />
 
             <header class="m-card__head">
-              <label v-if="showCheckColumn" class="m-card__check" @click.stop>
-                <input type="checkbox" :checked="state.selection.has(i.id)" @change="toggleSelection(i.id)"
-                       :aria-label="t.instancesPage.select(i.name)" />
-              </label>
+              <span v-if="showCheckColumn" class="m-card__check" @click.stop>
+                <Checkbox :checked="state.selection.has(i.id)"
+                          :aria-label="t.instancesPage.select(i.name)"
+                          @change="toggleSelection(i.id)" />
+              </span>
 
               <div class="m-card__title-wrap">
                 <input v-if="editingName === i.id" class="name-edit" maxlength="255"
@@ -767,8 +772,8 @@ function selectInstanceTab(val: unknown) {
 <style scoped>
 .note-view {
   width: 100%; min-height: 24px; padding: 2px 6px; border: 0; border-radius: var(--radius-sm);
-  background: transparent; color: var(--text-secondary);
-  font-size: 11px; font-family: inherit; text-align: left; cursor: text;
+  background: transparent; color: var(--muted-foreground);
+  font-size: 12px; font-family: inherit; text-align: left; cursor: text;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .note-view:hover { background: var(--bg-inset); }
@@ -777,10 +782,11 @@ function selectInstanceTab(val: unknown) {
 .table-row:hover .note-view.is-empty { opacity: 1; }
 .note-edit {
   width: 100%; height: 26px; padding: 0 6px;
-  border: 1px solid var(--accent); border-radius: var(--radius-sm);
-  background: var(--bg-surface); color: var(--text-primary);
-  font-size: 11px; font-family: inherit; outline: none;
+  border: 1px solid var(--primary); border-radius: var(--radius-sm);
+  background: var(--card); color: var(--foreground);
+  font-size: 12px; font-family: inherit;
 }
+.note-edit:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 .burst-tag { color: var(--info); }
 .ip { display: flex; align-items: center; gap: 6px; }
@@ -790,11 +796,11 @@ function selectInstanceTab(val: unknown) {
   border: 0; background: transparent; color: inherit; font: inherit;
   letter-spacing: inherit; text-transform: inherit; cursor: pointer;
 }
-.th-sort:hover, .th-sort.is-on { color: var(--text-primary); }
-.th-sort__dir { font-size: 10px; opacity: 0.45; }
-.th-sort.is-on .th-sort__dir { opacity: 1; color: var(--accent); }
+.th-sort:hover, .th-sort.is-on { color: var(--foreground); }
+.th-sort__dir { font-size: 12px; opacity: 0.45; }
+.th-sort.is-on .th-sort__dir { opacity: 1; color: var(--primary); }
 /* 本次会话里换过 IP 的行：新 IP 用强调色，下方带一行原 IP，方便核对 DNS */
-.ip.is-changed .ip__v { color: var(--accent); }
+.ip.is-changed .ip__v { color: var(--primary); }
 /* 竖排：IPv4 在上，原 IP、IPv6 各占一行 */
 .ip__v { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; overflow: hidden; }
 .ip__v > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -811,23 +817,24 @@ function selectInstanceTab(val: unknown) {
   opacity: 0.35; transition: opacity var(--dur-fast) var(--ease-standard);
 }
 .table-row:hover .ip__copy { opacity: 1; }
-.ip__copy:hover { background: var(--bg-hover); color: var(--text-primary); }
+.ip__copy:hover { background: var(--bg-hover); color: var(--foreground); }
 .ip__copy:focus-visible { opacity: 1; }
 
-.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-.toolbar__filters, .toolbar__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.toolbar__filters-wrap { position: relative; min-width: 0; max-width: 100%; }
+.toolbar__filters, .toolbar__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .toolbar__spacer { flex: 1 1 auto; }
 .head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .offline {
-  font-size: 11px; padding: 3px 9px; border-radius: var(--radius-full);
+  font-size: 12px; padding: 3px 9px; border-radius: var(--radius-full);
   border: 1px solid var(--warning); background: var(--warning-soft); color: var(--warning);
 }
 .load-err {
   margin: 0 0 12px; padding: 10px 14px; border-radius: var(--radius-md);
-  border: 1px solid var(--danger); background: var(--danger-soft);
-  color: var(--danger); font-size: 12px; line-height: 18px;
+  border: 1px solid var(--destructive); background: var(--danger-soft);
+  color: var(--destructive); font-size: 12px; line-height: 18px;
 }
-.toolbar__count { font-size: 11px; opacity: 0.65; }
+.toolbar__count { font-size: 12px; opacity: 0.65; }
 
 /* 列拖宽后总宽可能超出卡片，这时让表格内部横向滚动，而不是把操作列裁掉。
    避免使用 .table 类名（Tailwind CSS v4 的 .table 会施加 display: table 导致忽略 overflow-x: auto 并撑破 div.page）。 */
@@ -848,10 +855,10 @@ function selectInstanceTab(val: unknown) {
 }
 .th__resize::after {
   content: ''; position: absolute; top: 25%; bottom: 25%; right: 3px; width: 1px;
-  background: var(--border-default); opacity: 0; transition: opacity var(--dur-fast);
+  background: var(--border); opacity: 0; transition: opacity var(--dur-fast);
 }
 .table-head:hover .th__resize::after { opacity: 1; }
-.th__resize:hover::after, .th__resize.is-active::after { opacity: 1; width: 2px; background: var(--accent); }
+.th__resize:hover::after, .th__resize.is-active::after { opacity: 1; width: 2px; background: var(--primary); }
 :global(body.is-col-resizing) { cursor: col-resize; user-select: none; }
 /* grid-template-columns 由 cols.template 内联给出——列是可隐藏的，
    写死在这里就会和实际渲染的单元格数量对不上。 */
@@ -862,17 +869,17 @@ function selectInstanceTab(val: unknown) {
 .cell { min-width: 0; padding-right: 10px; display: flex; align-items: center; gap: 6px; }
 .cell--leading { padding-left: 14px; }
 .cell--check { padding-left: 14px; justify-content: flex-start; }
-.cell--check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+.cell--check input { accent-color: var(--primary); width: 15px; height: 15px; cursor: pointer; }
 .cell--name, .cell--shape, .cell--boot { flex-direction: column; align-items: flex-start; gap: 0; }
 .cell--shape > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell--actions { justify-content: flex-end; padding-right: 10px; }
 
 .name {
-  border: 0; background: none; padding: 0; color: var(--text-primary);
+  border: 0; background: none; padding: 0; color: var(--foreground);
   font-size: 13px; font-weight: 500; cursor: pointer; max-width: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.name:hover { color: var(--accent); }
+.name:hover { color: var(--primary); }
 .name-row { display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
 /* 与复制 IP 按钮同一套：平时隐藏，悬停行时出现，避免一整列铅笔 */
 .name__edit {
@@ -882,18 +889,19 @@ function selectInstanceTab(val: unknown) {
   opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard);
 }
 .table-row:hover .name__edit, .name__edit:focus-visible { opacity: 1; }
-.name__edit:hover { background: var(--bg-hover); color: var(--text-primary); }
+.name__edit:hover { background: var(--bg-hover); color: var(--foreground); }
 .name-edit {
   width: 100%; height: 26px; padding: 0 6px;
-  border: 1px solid var(--accent); border-radius: var(--radius-sm);
-  background: var(--bg-surface); color: var(--text-primary);
-  font-size: 13px; font-weight: 500; font-family: inherit; outline: none;
+  border: 1px solid var(--primary); border-radius: var(--radius-sm);
+  background: var(--card); color: var(--foreground);
+  font-size: 13px; font-weight: 500; font-family: inherit;
 }
+.name-edit:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .name.is-terminated { text-decoration: line-through; }
 
 .is-selected { background: var(--accent-soft); }
 .is-dimmed { opacity: 0.6; }
-.sel-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); z-index: 2; }
+.sel-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--primary); z-index: 2; }
 .is-fresh { animation: fade-in var(--dur-slow) var(--ease-decelerate); }
 
 .row-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; }
@@ -902,11 +910,11 @@ function selectInstanceTab(val: unknown) {
 .row-err, .m-card__err {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 6px 16px 6px 44px; border-bottom: 1px solid var(--border-subtle);
-  background: var(--danger-soft); color: var(--danger); font-size: 12px; line-height: 18px;
+  background: var(--danger-soft); color: var(--destructive); font-size: 12px; line-height: 18px;
 }
 .m-card__err {
   padding: 7px 10px; border-radius: var(--radius-sm);
-  border: 1px solid var(--danger);
+  border: 1px solid var(--destructive);
 }
 .row-err__text { flex: 1 1 auto; min-width: 0; word-break: break-word; }
 .row-err__close {
@@ -914,7 +922,7 @@ function selectInstanceTab(val: unknown) {
   opacity: 0.75; cursor: pointer; padding: 0 4px; font-size: 12px;
 }
 .row-err__close:hover { opacity: 1; }
-.row-progress > span { display: block; height: 2px; width: 40%; background: var(--accent); animation: indeterminate 1.4s var(--ease-standard) infinite; }
+.row-progress > span { display: block; height: 2px; width: 40%; background: var(--primary); animation: indeterminate 1.4s var(--ease-standard) infinite; }
 .row-sweep { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .row-sweep > span {
   position: absolute; top: 0; bottom: 0; width: 38%;
@@ -925,11 +933,11 @@ function selectInstanceTab(val: unknown) {
 .group {
   display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 20px 0 0;
   border: 0; border-bottom: 1px solid var(--border-subtle); background: var(--bg-inset);
-  color: var(--text-primary); cursor: pointer; text-align: left;
+  color: var(--foreground); cursor: pointer; text-align: left;
 }
 .group__bar { width: 3px; height: 36px; flex: 0 0 auto; }
-.group__caret { font-size: 9px; color: var(--text-tertiary); }
-.group__code { font-size: 11px; font-weight: 600; }
+.group__caret { font-size: 12px; color: var(--text-tertiary); }
+.group__code { font-size: 12px; font-weight: 600; }
 .group__spacer { flex: 1 1 auto; }
 
 .rows-enter-active { animation: fade-in var(--dur-normal) var(--ease-out); }
@@ -942,7 +950,7 @@ function selectInstanceTab(val: unknown) {
   animation: rise var(--dur-fast) var(--ease-decelerate);
 }
 .bulk__n { font-weight: 600; }
-.bulk__sep { width: 1px; height: 20px; background: var(--border-default); }
+.bulk__sep { width: 1px; height: 20px; background: var(--border); }
 .bulk__close { border: 0; background: none; color: var(--text-tertiary); cursor: pointer; }
 
 /* §9 响应式 */
@@ -962,7 +970,7 @@ function selectInstanceTab(val: unknown) {
 }
 .m-card__head { display: flex; align-items: flex-start; gap: 10px; }
 .m-card__check { display: flex; align-items: center; padding-top: 2px; flex: 0 0 auto; }
-.m-card__check input { accent-color: var(--accent); width: 18px; height: 18px; cursor: pointer; }
+.m-card__check input { accent-color: var(--primary); width: 18px; height: 18px; cursor: pointer; }
 .m-card__title-wrap { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .m-card__name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .m-card__name { font-size: 14px; font-weight: 600; text-align: left; }
@@ -978,7 +986,7 @@ function selectInstanceTab(val: unknown) {
   padding: 8px 10px; border-radius: var(--radius-md);
   background: var(--bg-inset); border: 1px solid var(--border-subtle);
 }
-.m-card__ip.is-changed .ip__v { color: var(--accent); }
+.m-card__ip.is-changed .ip__v { color: var(--primary); }
 .m-card__copy { flex: 0 0 auto; }
 
 .m-card__specs { display: flex; flex-wrap: wrap; gap: 4px 10px; line-height: 18px; }
@@ -987,10 +995,10 @@ function selectInstanceTab(val: unknown) {
 .m-card__note-btn.is-empty { opacity: 0.65; }
 
 .m-card__foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding-top: 8px; border-top: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding-top: 8px; border-top: 1px solid var(--border-subtle); min-width: 0;
 }
-.m-card__detail { height: 34px; padding: 0 12px; }
+.m-card__detail { min-height: 44px; padding: 0 12px; }
 
 /* 触屏设备去掉纯 hover 依赖 */
 @media (hover: none) {
@@ -1000,10 +1008,36 @@ function selectInstanceTab(val: unknown) {
 @media (max-width: 767px) {
   .head-actions { justify-content: flex-end; }
   .head-actions .btn { flex: 1 1 auto; }
-  .toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .toolbar { flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; max-width: 100%; }
+  .toolbar__filters-wrap { width: 100%; overflow: hidden; }
+  .toolbar__filters-wrap::before,
+  .toolbar__filters-wrap::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 16px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .toolbar__filters-wrap::before {
+    left: 0;
+    background: linear-gradient(to right, var(--background), transparent);
+  }
+  .toolbar__filters-wrap::after {
+    right: 0;
+    background: linear-gradient(to left, var(--background), transparent);
+  }
   .toolbar__filters {
-    flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
-    scrollbar-width: none; padding-bottom: 2px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 2px 4px;
   }
   .toolbar__filters::-webkit-scrollbar { display: none; }
   .toolbar__filters .pill { flex: 0 0 auto; white-space: nowrap; }

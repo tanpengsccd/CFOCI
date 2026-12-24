@@ -21,7 +21,7 @@ import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
@@ -360,20 +360,13 @@ onMounted(() => {
           <!-- Step 1：基础凭据、授权白名单与 Webhook 回调配置 -->
           <div class="space-y-4">
             <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
-              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">1</span>
+              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">1</span>
               <span>{{ isEn ? 'Bot Credentials, Chat Whitelist & Webhook Endpoint' : '基础凭据、授权白名单与 Webhook 回调配置' }}</span>
             </div>
 
             <!-- Bot Token -->
             <div class="field">
-              <div class="flex items-center gap-1.5">
-                <label for="tg-bot-token">Bot Token</label>
-                <FieldHelpTip
-                  :text="isEn
-                    ? 'Issued by @BotFather. Encrypted at rest with AES-256-GCM; leave blank to keep existing token.'
-                    : '从 @BotFather 获取；服务端 AES-256-GCM 加密落库，编辑时留空保留原密文。'"
-                />
-              </div>
+              <label for="tg-bot-token">Bot Token</label>
               <input
                 id="tg-bot-token"
                 v-model="form.botToken"
@@ -384,18 +377,16 @@ onMounted(() => {
                   ? (isEn ? `Stored (${config.tokenHint || '***'}) — leave blank to keep` : `已保存密文（${config.tokenHint || '***'}），留空保持不变`)
                   : 'demo_token_placeholder'"
               >
+              <p class="field-help">
+                {{ isEn
+                  ? 'Issued by @BotFather. Encrypted at rest with AES-256-GCM; leave blank to keep existing token.'
+                  : '从 @BotFather 获取；服务端 AES-256-GCM 加密落库，编辑时留空保留原密文。' }}
+              </p>
             </div>
 
             <!-- Chat ID 白名单 TagChipInput -->
             <div id="tg-chat-ids-section" class="field">
-              <div class="flex items-center gap-1.5">
-                <label>{{ isEn ? 'Authorized Chat ID Whitelist' : '允许交互的 Chat ID 白名单' }}</label>
-                <FieldHelpTip
-                  :text="isEn
-                    ? 'Only numeric Telegram user/group IDs in this list can execute commands or receive daily reports.'
-                    : '仅此白名单内的个人或群组数字 ID 可执行 Bot 指令并接收每日播报，支持多行粘贴自动拆分去重。'"
-                />
-              </div>
+              <label>{{ isEn ? 'Authorized Chat ID Whitelist' : '允许交互的 Chat ID 白名单' }}</label>
               <TagChipInput
                 v-model="form.chatIdsText"
                 :validate="validateChatIdToken"
@@ -403,18 +394,16 @@ onMounted(() => {
                 :placeholder="isEn ? 'Enter numeric Chat ID and press Enter' : '输入数字 Chat ID 后按回车、逗号或空格确认'"
                 :invalid-label="isEn ? 'Invalid Chat ID' : '无效 Chat ID'"
               />
+              <p class="field-help">
+                {{ isEn
+                  ? 'Only numeric Telegram user/group IDs in this list can execute commands or receive daily reports.'
+                  : '仅此白名单内的个人或群组数字 ID 可执行 Bot 指令并接收每日播报，支持多行粘贴自动拆分去重。' }}
+              </p>
             </div>
 
             <!-- 只读自动拼装 Webhook 回调地址 -->
             <div class="field">
-              <div class="flex items-center gap-1.5">
-                <label for="tg-webhook-url">{{ isEn ? 'Webhook Callback URL (Auto-assembled)' : 'Webhook 回调地址（自动拼装）' }}</label>
-                <FieldHelpTip
-                  :text="isEn
-                    ? 'Automatically derived from your current Workers origin. Telegram delivers updates here over HTTPS.'
-                    : '根据当前 Workers 站点域名自动拼装，Telegram 官方服务器将通过 HTTPS 推送更新至此端点。'"
-                />
-              </div>
+              <label for="tg-webhook-url">{{ isEn ? 'Webhook Callback URL (Auto-assembled)' : 'Webhook 回调地址（自动拼装）' }}</label>
               <div class="flex items-center gap-2">
                 <input
                   id="tg-webhook-url"
@@ -432,7 +421,12 @@ onMounted(() => {
                   <span>{{ isEn ? 'Copy' : '复制' }}</span>
                 </button>
               </div>
-              <p v-if="!isHttpsOrigin" class="m-0 mt-1 text-xs text-amber-700 dark:text-amber-300">
+              <p class="field-help">
+                {{ isEn
+                  ? 'Automatically derived from your current Workers origin. Telegram delivers updates here over HTTPS.'
+                  : '根据当前 Workers 站点域名自动拼装，Telegram 官方服务器将通过 HTTPS 推送更新至此端点。' }}
+              </p>
+              <p v-if="!isHttpsOrigin" class="m-0 mt-1 text-xs text-warning">
                 {{ isEn
                   ? 'Local HTTP origin detected. Deploy to HTTPS (Cloudflare Workers domain) before registering Webhook with Telegram.'
                   : '当前为本地 HTTP 地址，部署至 HTTPS 域名（如 Cloudflare Workers 正式域名）后即可完成 Telegram Webhook 注册。' }}
@@ -441,14 +435,7 @@ onMounted(() => {
 
             <!-- Webhook Secret 验签密钥（带随机生成按钮） -->
             <div class="field">
-              <div class="flex items-center gap-1.5">
-                <label for="tg-webhook-secret">{{ isEn ? 'Webhook Secret Token' : 'Webhook Secret（验签密钥）' }}</label>
-                <FieldHelpTip
-                  :text="isEn
-                    ? 'Verified via X-Telegram-Bot-Api-Secret-Token header on every incoming webhook request.'
-                    : '用于校验 Telegram 回调请求头 X-Telegram-Bot-Api-Secret-Token，防伪造请求；编辑时留空保持原密文。'"
-                />
-              </div>
+              <label for="tg-webhook-secret">{{ isEn ? 'Webhook Secret Token' : 'Webhook Secret（验签密钥）' }}</label>
               <div class="flex items-center gap-2">
                 <input
                   id="tg-webhook-secret"
@@ -469,13 +456,18 @@ onMounted(() => {
                   <span>{{ isEn ? 'Generate' : '随机生成' }}</span>
                 </button>
               </div>
+              <p class="field-help">
+                {{ isEn
+                  ? 'Verified via X-Telegram-Bot-Api-Secret-Token header on every incoming webhook request.'
+                  : '用于校验 Telegram 回调请求头 X-Telegram-Bot-Api-Secret-Token，防伪造请求；编辑时留空保持原密文。' }}
+              </p>
             </div>
           </div>
 
           <!-- Step 2：启用双向交互控制与一键注册 Webhook（缺 Token 或白名单时真锁定） -->
           <div class="space-y-3 border-t border-border pt-4">
             <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
-              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">2</span>
+              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">2</span>
               <span>{{ isEn ? 'Interactive Control & Webhook Registration' : '启用双向交互控制与注册 Webhook' }}</span>
             </div>
 
@@ -485,23 +477,16 @@ onMounted(() => {
               :action-label="prereqActionLabel"
               :action="focusMissingPrereq"
             >
-              <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-background p-3.5">
-                <input
-                  v-model="form.enabled"
-                  type="checkbox"
-                  class="mt-0.5 size-4 accent-[var(--primary)]"
-                >
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-semibold text-foreground">
-                    {{ isEn ? 'Enable Telegram Bot Interactive Control' : '启用 Telegram Bot 双向交互控制' }}
-                  </span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">
-                    {{ isEn
-                      ? 'Receive commands from authorized chat IDs via Webhook to inspect accounts, instances, tasks, traffic, and trigger safe actions.'
-                      : '启用后仅响应白名单 Chat ID 通过 Webhook 发来的运维指令，高危实例操作将附带内联二次确认按钮。' }}
-                  </span>
+              <Checkbox v-model="form.enabled" align="start" class="w-full rounded-xl border border-border bg-background p-3.5">
+                <span class="block text-sm font-semibold text-foreground">
+                  {{ isEn ? 'Enable Telegram Bot Interactive Control' : '启用 Telegram Bot 双向交互控制' }}
                 </span>
-              </label>
+                <span class="mt-0.5 block text-xs text-muted-foreground">
+                  {{ isEn
+                    ? 'Receive commands from authorized chat IDs via Webhook to inspect accounts, instances, tasks, traffic, and trigger safe actions.'
+                    : '启用后仅响应白名单 Chat ID 通过 Webhook 发来的运维指令，高危实例操作将附带内联二次确认按钮。' }}
+                </span>
+              </Checkbox>
             </LockedControlGuard>
 
             <LockedControlGuard
@@ -538,7 +523,7 @@ onMounted(() => {
           <!-- Step 3：每日定时运维播报（凭据未就绪整块真锁定；未勾选时子项优雅收起，零孤锁） -->
           <div class="space-y-2.5 border-t border-border pt-4">
             <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
-              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-accent-foreground">3</span>
+              <span class="inline-flex size-5 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">3</span>
               <span>{{ isEn ? 'Scheduled Daily Fleet Report' : '每日定时运维播报' }}</span>
             </div>
 
@@ -550,16 +535,11 @@ onMounted(() => {
             >
               <div class="space-y-3 rounded-xl border border-border bg-muted/25 p-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <label class="flex cursor-pointer items-center gap-2.5">
-                    <input
-                      v-model="form.dailyReportEnabled"
-                      type="checkbox"
-                      class="size-4 accent-[var(--primary)]"
-                    >
+                  <Checkbox v-model="form.dailyReportEnabled">
                     <span class="text-sm font-semibold text-foreground">
                       {{ isEn ? 'Enable Scheduled Daily Fleet Report' : '开启每日定时运维播报' }}
                     </span>
-                  </label>
+                  </Checkbox>
 
                   <LockedControlGuard
                     v-if="guards.canConfigureDailyReport"

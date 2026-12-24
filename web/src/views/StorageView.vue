@@ -19,7 +19,6 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import AccountGroupRow from '@/components/AccountGroupRow.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import { groupByAccount } from '@/lib/grouping'
 
 const { state, accountById, openDrawer, visibleInstances } = useStore()
@@ -123,9 +122,8 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
         <div class="head cols-boot">
           <span>{{ t.storagePage.colInstance }}</span><span>{{ t.storagePage.colAccount }}</span><span>{{ t.storagePage.colRegion }}</span>
           <span class="num-col">{{ t.storagePage.colSize }}</span>
-          <span class="num-col inline-flex items-center justify-end gap-1">
-            <span>{{ t.storagePage.colVpu }}</span>
-            <FieldHelpTip :text="locale === 'en' ? 'VPUs/GB controls OCI Block Volume performance tier (0 Lower Cost, 10 Balanced, 20 Higher, 30+ Ultra High).' : 'VPU（每 GB 性能单元）决定 OCI 块存储 IOPS 档位：0 低成本 / 10 均衡 / 20 高性能 / 30+ 超高性能。'" />
+          <span class="num-col" :title="locale === 'en' ? 'VPUs/GB controls OCI Block Volume performance tier (0 Lower Cost, 10 Balanced, 20 Higher, 30+ Ultra High).' : 'VPU（每 GB 性能单元）决定 OCI 块存储 IOPS 档位：0 低成本 / 10 均衡 / 20 高性能 / 30+ 超高性能。'">
+            {{ t.storagePage.colVpu }}
           </span>
           <span>{{ t.storagePage.colPerf }}</span><span />
         </div>
@@ -189,7 +187,7 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
   color: var(--warning); font-size: 12px; line-height: 18px; white-space: pre-line;
 }
 .head, .row { display: grid; align-items: center; gap: 12px; padding: 0 20px 0 14px; }
-.head { height: 34px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-tertiary); }
+.head { height: 34px; background: var(--bg-inset); border-bottom: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-tertiary); }
 .row { min-height: 46px; border-bottom: 1px solid var(--border-subtle); position: relative; }
 .row:hover { background: var(--bg-hover); }
 .row > span:not(.acct-bar), .head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

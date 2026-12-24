@@ -4,7 +4,7 @@ import type { CheckItem } from '@/types'
 const props = defineProps<{ items: CheckItem[] }>()
 const icon = { ok: '✔', warn: '⚠', fail: '✕', info: '·' }
 const color = {
-  ok: 'var(--success)', warn: 'var(--warning)', fail: 'var(--danger)', info: 'var(--text-tertiary)'
+  ok: 'var(--success)', warn: 'var(--warning)', fail: 'var(--destructive)', info: 'var(--text-tertiary)'
 }
 </script>
 
@@ -21,6 +21,6 @@ const color = {
 .checks { margin: 0; padding: 12px 16px; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 li { display: flex; align-items: flex-start; gap: 9px; font-size: 12px; }
 .checks__icon { flex: 0 0 auto; color: var(--c); }
-.checks__text { color: var(--text-secondary); }
+.checks__text { color: var(--muted-foreground); }
 .checks__text.is-strong { color: var(--c); }
 </style>

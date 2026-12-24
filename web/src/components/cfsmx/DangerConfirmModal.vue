@@ -98,19 +98,19 @@ useOverlayStack({
         <div
           ref="dlgRef"
           class="modal-pop w-full max-w-[30rem] max-h-[90dvh] overflow-y-auto rounded-2xl border bg-card p-6 text-foreground shadow-2xl"
-          :class="isL3 ? 'border-rose-500/60' : 'border-amber-500/50'"
+          :class="isL3 ? 'border-destructive/60' : 'border-warning/50'"
         >
           <div class="flex items-start gap-3">
             <span
               class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl"
               :class="isL3
-                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'"
+                ? 'bg-destructive/15 text-destructive'
+                : 'bg-warning/15 text-warning'"
             >
               <Icon :icon="isL3 ? 'tabler:alert-octagon' : 'tabler:alert-triangle'" width="20" height="20" />
             </span>
             <div class="min-w-0 flex-1">
-              <h2 class="m-0 text-base leading-6 font-semibold break-words" :class="isL3 ? 'text-rose-700 dark:text-rose-300' : 'text-foreground'">
+              <h2 class="m-0 text-base leading-6 font-semibold break-words" :class="isL3 ? 'text-destructive' : 'text-foreground'">
                 {{ req.title }}
               </h2>
               <p class="mt-1.5 mb-0 text-xs leading-5 text-muted-foreground break-words">
@@ -127,11 +127,11 @@ useOverlayStack({
           </div>
 
           <template v-if="req.level === 3">
-            <div class="mt-4 rounded-xl border border-rose-500/25 bg-rose-500/8 p-3.5">
-              <p class="m-0 mb-2 text-xs font-medium text-rose-800 dark:text-rose-200">{{ t.ui.losses }}</p>
+            <div class="mt-4 rounded-xl border border-destructive/25 bg-destructive/8 p-3.5">
+              <p class="m-0 mb-2 text-xs font-medium text-destructive">{{ t.ui.losses }}</p>
               <ul class="m-0 list-none space-y-1 p-0 text-xs text-foreground">
                 <li v-for="l in req.losses" :key="l" class="flex items-start gap-2 break-all">
-                  <span class="font-bold text-rose-600 dark:text-rose-400">·</span>
+                  <span class="font-bold text-destructive">·</span>
                   <span class="font-mono">{{ l }}</span>
                 </li>
               </ul>
@@ -158,8 +158,8 @@ useOverlayStack({
           <div
             class="mt-4 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-5"
             :class="willDelay
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
-              : 'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200'"
+              ? 'border-primary/30 bg-success/10 text-success'
+              : 'border-warning/30 bg-warning/10 text-warning'"
           >
             <Icon :icon="willDelay ? 'tabler:clock-shield' : 'tabler:bolt'" width="15" height="15" class="mt-0.5 shrink-0" />
             <span>{{ delayHint }}</span>

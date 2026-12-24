@@ -14,6 +14,7 @@ import {
   type SwitchEphemeralIpDTO
 } from '@/api'
 import SectionCard from '@/components/SectionCard.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import AccountChip from '@/components/AccountChip.vue'
 import AccountGroupRow from '@/components/AccountGroupRow.vue'
 import MaskedText from '@/components/MaskedText.vue'
@@ -581,10 +582,10 @@ function unassignPublicIp(row: PublicIpRow) {
     <EmptyState v-else-if="publicIps.length === 0" :title="t.networkPage.noIps" />
     <template v-else-if="!isMobile">
       <div class="head" :class="ipBatchMode ? 'cols-ip cols-ip--batch' : 'cols-ip'">
-        <label v-if="ipBatchMode" class="ip-check">
-          <input type="checkbox" :checked="allPublicIpsSelected" :indeterminate="somePublicIpsSelected"
-                 :aria-label="t.networkPage.selectAll" @change="toggleSelectAllIps" />
-        </label>
+        <span v-if="ipBatchMode" class="ip-check">
+          <Checkbox :checked="allPublicIpsSelected" :indeterminate="somePublicIpsSelected"
+                    :aria-label="t.networkPage.selectAll" @change="toggleSelectAllIps" />
+        </span>
         <span>IP</span>
         <span>{{ t.networkPage.colType }}</span>
         <span>{{ t.networkPage.colAccount }}</span>
@@ -599,11 +600,11 @@ function unassignPublicIp(row: PublicIpRow) {
              :class="[ipBatchMode ? 'cols-ip cols-ip--batch' : 'cols-ip', { 'is-selected': ipBatchMode && selectedIpKeys.has(r.key) }]">
           <span class="acct-bar" :style="{ background: acctColor(accountById(r.accountId).colorIndex) }" />
           <span v-if="ipBatchMode && selectedIpKeys.has(r.key)" class="sel-bar" />
-          <label v-if="ipBatchMode" class="ip-check">
-            <input type="checkbox" :checked="selectedIpKeys.has(r.key)"
-                   :aria-label="t.networkPage.selectIp(shownIp(r.ipAddress))"
-                   @change="toggleSelectIpRow(r.key)" />
-          </label>
+          <span v-if="ipBatchMode" class="ip-check">
+            <Checkbox :checked="selectedIpKeys.has(r.key)"
+                      :aria-label="t.networkPage.selectIp(shownIp(r.ipAddress))"
+                      @change="toggleSelectIpRow(r.key)" />
+          </span>
           <span class="mono t-xs"><MaskedText :value="r.ipAddress" kind="ip" copyable /></span>
           <span class="ip-tag-cell">
             <span class="ip-tag t-2xs" :class="`ip-tag--${ipTagInfo(r).tone}`" :title="ipTagInfo(r).title">
@@ -615,7 +616,7 @@ function unassignPublicIp(row: PublicIpRow) {
           <span class="t-xs" :title="!r.isPrimaryPrivateIp && r.privateIp ? `${r.instanceName} · ${shownIp(r.privateIp)}` : r.instanceName">
             {{ r.instanceName }}<span v-if="!r.isPrimaryPrivateIp && r.privateIp" class="mono dim"> · <MaskedText :value="r.privateIp" kind="ip" /></span>
           </span>
-          <span class="t-xs" :style="{ color: r.instanceState === 'STOPPED' ? 'var(--warning)' : 'var(--text-secondary)' }">
+          <span class="t-xs" :style="{ color: r.instanceState === 'STOPPED' ? 'var(--warning)' : 'var(--muted-foreground)' }">
             {{ r.instanceState === 'STOPPED' ? t.networkPage.instanceStopped : t.networkPage.bound }}
           </span>
           <span class="ip-acts">
@@ -647,18 +648,18 @@ function unassignPublicIp(row: PublicIpRow) {
           <span class="acct-bar" :style="{ background: acctColor(accountById(r.accountId).colorIndex) }" />
           <span v-if="ipBatchMode && selectedIpKeys.has(r.key)" class="sel-bar" />
           <div class="m-ip__top">
-            <label v-if="ipBatchMode" class="ip-check m-ip__check">
-              <input type="checkbox" :checked="selectedIpKeys.has(r.key)"
-                     :aria-label="t.networkPage.selectIp(shownIp(r.ipAddress))"
-                     @change="toggleSelectIpRow(r.key)" />
-            </label>
+            <span v-if="ipBatchMode" class="ip-check m-ip__check">
+              <Checkbox :checked="selectedIpKeys.has(r.key)"
+                        :aria-label="t.networkPage.selectIp(shownIp(r.ipAddress))"
+                        @change="toggleSelectIpRow(r.key)" />
+            </span>
             <span class="mono t-sm m-ip__addr"><MaskedText :value="r.ipAddress" kind="ip" copyable /></span>
             <span class="ip-tag t-2xs" :class="`ip-tag--${ipTagInfo(r).tone}`">{{ ipTagInfo(r).label }}</span>
           </div>
           <div class="m-ip__meta">
             <AccountChip :account="accountById(r.accountId)" />
             <span class="mono t-2xs dim">{{ r.region }}</span>
-            <span class="t-2xs m-ip__state" :style="{ color: r.instanceState === 'STOPPED' ? 'var(--warning)' : 'var(--text-secondary)' }">
+            <span class="t-2xs m-ip__state" :style="{ color: r.instanceState === 'STOPPED' ? 'var(--warning)' : 'var(--muted-foreground)' }">
               {{ r.instanceState === 'STOPPED' ? t.networkPage.instanceStopped : t.networkPage.bound }}
             </span>
           </div>
@@ -692,5 +693,5 @@ function unassignPublicIp(row: PublicIpRow) {
 <style scoped>
 .ip-batch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ip-check { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-.ip-check input { width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
+.ip-check input { width: 14px; height: 14px; accent-color: var(--primary); cursor: pointer; }
 </style>

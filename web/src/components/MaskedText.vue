@@ -75,14 +75,14 @@ async function onCopy() {
 .mk { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .mk__v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 打码态压暗一点，一眼能看出"这里被藏起来了"而不是"数据就长这样" */
-.mk__v.is-hidden { color: var(--text-secondary); letter-spacing: 0.02em; }
+.mk__v.is-hidden { color: var(--muted-foreground); letter-spacing: 0.02em; }
 
 .mk__btn {
   flex: 0 0 auto; border: 0; background: transparent; cursor: pointer;
-  padding: 0 2px; line-height: 1; font-size: 11px;
+  padding: 0 2px; line-height: 1; font-size: 12px;
   color: var(--text-tertiary); opacity: 0.55;
   transition: opacity var(--dur-fast), color var(--dur-fast);
 }
-.mk__btn:hover { opacity: 1; color: var(--accent); }
-.mk__btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; opacity: 1; }
+.mk__btn:hover { opacity: 1; color: var(--primary); }
+.mk__btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; opacity: 1; }
 </style>

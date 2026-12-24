@@ -62,7 +62,7 @@ const isEn = computed(() => locale.value === 'en')
         >
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Icon icon="tabler:first-aid-kit" width="14" height="14" class="text-amber-600 dark:text-amber-400" />
+              <Icon icon="tabler:first-aid-kit" width="14" height="14" class="text-warning" />
               <span>{{ isEn ? '9-Step Auto-Rescue / Shrink' : '9 步一键救砖 / 缩小硬盘' }}</span>
             </div>
             <div class="mt-0.5 text-xs text-muted-foreground">

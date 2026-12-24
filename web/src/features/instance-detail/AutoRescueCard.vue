@@ -8,7 +8,7 @@ import { useStore } from '@/store'
 import { createDefaultAutoRescueForm, validateAutoRescueForm } from '@/lib/wave2'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import type { DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
@@ -185,10 +185,7 @@ function goJobs() {
       <!-- 参数表单 -->
       <div class="space-y-3.5">
         <div class="field">
-          <div class="flex items-center gap-1.5">
-            <label for="rescue-boot-size">{{ isEn ? 'Target Boot Volume Size (GB)' : '目标引导卷容量（GB）' }}</label>
-            <FieldHelpTip :text="isEn ? 'OCI minimum boot volume size is 47 GB. Use 47 GB to reclaim free-tier block storage quota.' : 'OCI 引导卷最小支持 47 GB，常用于将 100/200 GB 硬盘缩容回 47 GB 以释放免费块存储额度。'" />
-          </div>
+          <label for="rescue-boot-size">{{ isEn ? 'Target Boot Volume Size (GB)' : '目标引导卷容量（GB）' }}</label>
           <div class="flex flex-wrap items-center gap-2">
             <input
               id="rescue-boot-size"
@@ -210,6 +207,9 @@ function goJobs() {
               {{ gb }} GB
             </button>
           </div>
+          <p class="field-help">
+            {{ isEn ? 'OCI minimum boot volume size is 47 GB. Use 47 GB to reclaim free-tier block storage quota.' : 'OCI 引导卷最小支持 47 GB，常用于将 100/200 GB 硬盘缩容回 47 GB 以释放免费块存储额度。' }}
+          </p>
         </div>
 
         <div class="field">
@@ -236,7 +236,7 @@ function goJobs() {
 
         <div
           v-else
-          class="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5 text-xs leading-5 text-emerald-900 dark:text-emerald-200"
+          class="flex items-start gap-2 rounded-xl border border-primary/30 bg-success/8 px-3.5 py-2.5 text-xs leading-5 text-success"
         >
           <Icon icon="tabler:key" width="15" height="15" class="mt-0.5 shrink-0" />
           <span>
@@ -247,10 +247,7 @@ function goJobs() {
         </div>
 
         <div class="field">
-          <div class="flex items-center gap-1.5">
-            <label for="rescue-temp-shape">{{ isEn ? 'Temporary Rescue Shape (Optional)' : '临时救砖机规格（选填，留空自动选择）' }}</label>
-            <FieldHelpTip :text="isEn ? 'Leave empty to let backend pick an available minimal shape in the same AD.' : '留空将由后端在同可用域自动匹配可用的最小规格临时实例。'" />
-          </div>
+          <label for="rescue-temp-shape">{{ isEn ? 'Temporary Rescue Shape (Optional)' : '临时救砖机规格（选填，留空自动选择）' }}</label>
           <input
             id="rescue-temp-shape"
             v-model="form.tempShape"
@@ -258,25 +255,25 @@ function goJobs() {
             class="input mono w-full"
             placeholder="VM.Standard.E2.1.Micro"
           >
+          <p class="field-help">
+            {{ isEn ? 'Leave empty to let backend pick an available minimal shape in the same AD.' : '留空将由后端在同可用域自动匹配可用的最小规格临时实例。' }}
+          </p>
         </div>
 
         <!-- 强制默认勾选 keepBackupVolume -->
-        <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-xs leading-5">
-          <input v-model="form.keepBackupVolume" type="checkbox" class="mt-0.5 size-4 accent-[var(--primary)]">
-          <div>
-            <div class="font-semibold text-foreground">
-              {{ isEn ? 'Keep original boot volume as backup (Strongly Recommended)' : '保留原引导卷作为安全备份（默认开启，强烈推荐）' }}
-            </div>
-            <div class="text-muted-foreground">
-              {{ form.keepBackupVolume
-                ? (isEn ? 'Original boot volume will be preserved so you can roll back manually if needed.' : '原引导卷不会被删除，若救砖后启动异常可随时手动挂回回滚。')
-                : (isEn ? 'Warning: Unchecking deletes the original boot volume permanently after cloning!' : '警告：取消勾选将在完成后销毁原引导卷，存在不可逆数据丢失风险！') }}
-            </div>
-          </div>
-        </label>
+        <Checkbox v-model="form.keepBackupVolume" align="start" class="w-full rounded-xl border border-border bg-muted/40 p-3">
+          <span class="block font-semibold text-foreground">
+            {{ isEn ? 'Keep original boot volume as backup (Strongly Recommended)' : '保留原引导卷作为安全备份（默认开启，强烈推荐）' }}
+          </span>
+          <span class="block text-xs text-muted-foreground">
+            {{ form.keepBackupVolume
+              ? (isEn ? 'Original boot volume will be preserved so you can roll back manually if needed.' : '原引导卷不会被删除，若救砖后启动异常可随时手动挂回回滚。')
+              : (isEn ? 'Warning: Unchecking deletes the original boot volume permanently after cloning!' : '警告：取消勾选将在完成后销毁原引导卷，存在不可逆数据丢失风险！') }}
+          </span>
+        </Checkbox>
 
         <!-- 输名确认解锁提交 -->
-        <div class="space-y-1.5 rounded-xl border border-rose-500/35 bg-rose-500/8 p-3.5">
+        <div class="space-y-1.5 rounded-xl border border-destructive/35 bg-destructive/8 p-3.5">
           <label for="rescue-confirm-name" class="block text-xs text-foreground">
             {{ isEn ? 'Type exact instance name' : '请输入完整实例名' }}
             <code class="mono mx-1 rounded bg-background px-1.5 py-0.5 font-semibold">{{ ctx.inst.value?.name }}</code>
@@ -296,7 +293,7 @@ function goJobs() {
 
         <p
           v-if="!validation.valid"
-          class="m-0 text-xs text-amber-800 dark:text-amber-300"
+          class="m-0 text-xs text-warning"
         >
           {{ validation.errors[0] }}
         </p>

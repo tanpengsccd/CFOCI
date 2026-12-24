@@ -100,22 +100,22 @@ defineExpose({ importFile })
 </template>
 
 <style scoped>
-.dropzone { border: 1px dashed var(--border-strong); padding: 12px; border-radius: var(--radius-md); overflow-wrap: anywhere; }
-.dropzone.hovering { border: 2px dashed var(--accent); background: var(--accent-soft); color: var(--accent); }
+.dropzone { border: 1px dashed var(--border-control); padding: 12px; border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.dropzone.hovering { border: 2px dashed var(--primary); background: var(--accent-soft); color: var(--primary); }
 .hovering > * { pointer-events: none; }
 @media (max-width: 767px) { .dropzone .cred__upload { min-height: 44px; } }
 .cred { transition: height var(--dur-fast) var(--ease-standard); }
 .cred.is-filled { border-color: var(--success); }
 .cred__label { display: flex; align-items: center; gap: 8px; }
-.cred__label > label { flex: 1 1 auto; font-size: 12px; color: var(--text-secondary); }
+.cred__label > label { flex: 1 1 auto; font-size: 12px; color: var(--muted-foreground); }
 .cred__upload {
   flex: none; height: 24px; padding: 0 10px; border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default); background: transparent;
-  color: var(--accent); font-size: 11px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent;
+  color: var(--primary); font-size: 12px; cursor: pointer;
 }
-.cred__upload:hover { border-color: var(--accent); background: var(--accent-soft); }
+.cred__upload:hover { border-color: var(--primary); background: var(--accent-soft); }
 .cred__file { display: none; }
-.cred__note { font-size: 11px; color: var(--text-tertiary); line-height: 16px; }
+.cred__note { font-size: 12px; color: var(--text-tertiary); line-height: 16px; }
 .cred__note.is-ok { color: var(--success); }
-.cred__note.is-err { color: var(--danger); }
+.cred__note.is-err { color: var(--destructive); }
 </style>

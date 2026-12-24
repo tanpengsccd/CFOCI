@@ -16,6 +16,8 @@ import {
   type ChannelDTO, type ChannelKindDTO, type NotifyEventDTO
 } from '@/api'
 import SectionCard from '@/components/SectionCard.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import CheckList from '@/components/CheckList.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
@@ -261,7 +263,7 @@ onMounted(load)
             <button class="btn btn--sm" @click="openEdit(ch)">{{ t.common.edit }}</button>
             <button class="btn btn--sm btn--danger" @click="removeChannel(ch)">{{ t.common.delete }}</button>
             <span class="t-2xs chcard__state" :style="{
-              color: ch.lastError ? 'var(--danger)' : ch.enabled ? 'var(--success)' : 'var(--text-tertiary)'
+              color: ch.lastError ? 'var(--destructive)' : ch.enabled ? 'var(--success)' : 'var(--text-tertiary)'
             }">
               {{ ch.lastError ? t.capNotify.ntf.lastFailed : ch.enabled ? t.capNotify.ntf.on : t.capNotify.ntf.off }}
             </span>
@@ -269,7 +271,7 @@ onMounted(load)
           <p
             v-if="missing(ch.kind, ch.config)"
             data-lock-reason
-            class="mt-2 mb-0 flex items-center gap-1 text-xs leading-5 break-words text-amber-800 dark:text-amber-300"
+            class="mt-2 mb-0 flex items-center gap-1 text-xs leading-5 break-words text-warning"
           >
             <Icon icon="tabler:info-circle" width="14" height="14" class="shrink-0" />
             <span>{{ missing(ch.kind, ch.config) }}</span>
@@ -308,18 +310,27 @@ onMounted(load)
             {{ testing ? t.capNotify.ntf.sending : t.capNotify.ntf.sendTest }}
           </button>
         </LockedControlGuard>
-        <details class="rounded-lg border border-border p-3">
-          <summary class="cursor-pointer text-sm font-medium">{{ t.capNotify.ntf.subscribedEvents }} · {{ form.events.length }}/{{ events.length }}</summary>
+        <CollapsibleSection
+          id="notify-subscribed-events"
+          :title="t.capNotify.ntf.subscribedEvents"
+          :badge="`${form.events.length}/${events.length}`"
+          icon="tabler:bell-ringing"
+          :default-open="false"
+        >
           <div class="evt-list">
-            <label v-for="e in events" :key="e.key" class="evt">
-              <input type="checkbox" :value="e.key" v-model="form.events" />
-              <span>
-                <span class="evt__label">{{ e.label }}</span>
-                <span class="evt__desc">{{ e.description }}</span>
-              </span>
-            </label>
+            <Checkbox
+              v-for="e in events"
+              :key="e.key"
+              v-model="form.events"
+              :value="e.key"
+              align="start"
+              class="evt"
+            >
+              <span class="evt__label">{{ e.label }}</span>
+              <span class="evt__desc">{{ e.description }}</span>
+            </Checkbox>
           </div>
-        </details>
+        </CollapsibleSection>
 
         <div class="form__foot">
           <button class="btn" @click="formOpen = false">{{ t.common.cancel }}</button>
@@ -363,39 +374,39 @@ onMounted(load)
 .mt { margin-top: 16px; }
 .cards { padding: 16px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; }
 .chcard { min-width: 0; overflow-wrap: anywhere; padding: 16px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle); background: var(--bg-inset); }
-.chcard.is-on { border-color: var(--border-strong); }
+.chcard.is-on { border-color: var(--border-control); }
 .chcard__head { display: flex; align-items: center; gap: 10px; }
 .chcard__title { margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
-.chcard__kind { flex: 0 0 auto; font-size: 11px; color: var(--text-tertiary); }
-.chcard__config { margin: 8px 0 0; font-size: 11px; color: var(--text-tertiary); word-break: break-all; }
-.chcard__err { margin: 8px 0 0; font-size: 11px; color: var(--danger); word-break: break-all; }
+.chcard__kind { flex: 0 0 auto; font-size: 12px; color: var(--text-tertiary); }
+.chcard__config { margin: 8px 0 0; font-size: 12px; color: var(--text-tertiary); word-break: break-all; }
+.chcard__err { margin: 8px 0 0; font-size: 12px; color: var(--destructive); word-break: break-all; }
 .chcard__foot { margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chcard__state { background: var(--bg-surface); padding: 3px 8px; border-radius: var(--radius-full); margin-left: auto; }
+.chcard__state { background: var(--card); padding: 3px 8px; border-radius: var(--radius-full); margin-left: auto; }
 
-.track { width: 36px; height: 20px; flex: 0 0 auto; border: 0; border-radius: var(--radius-full); background: var(--border-strong); position: relative; cursor: pointer; }
-.track.is-on { background: var(--accent); }
+.track { width: 36px; height: 20px; flex: 0 0 auto; border: 0; border-radius: var(--radius-full); background: var(--border-control); position: relative; cursor: pointer; }
+.track.is-on { background: var(--primary); }
 .knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: var(--radius-full); background: #fff; transition: transform var(--dur-fast) var(--ease-standard); }
 .track.is-on .knob { transform: translateX(16px); }
 
 .form { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
 .form__foot { flex-wrap: wrap; display: flex; align-items: flex-start; gap: 10px; justify-content: flex-end; }
-.req { color: var(--danger); margin-left: 3px; }
-.hint { margin: 4px 0 0; font-size: 11px; color: var(--text-tertiary); }
+.req { color: var(--destructive); margin-left: 3px; }
+.hint { margin: 4px 0 0; font-size: 12px; color: var(--text-tertiary); }
 .evt-list { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .evt { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
 .evt__label { display: block; font-size: 13px; }
-.evt__desc { display: block; font-size: 11px; color: var(--text-tertiary); }
+.evt__desc { display: block; font-size: 12px; color: var(--text-tertiary); }
 
 .matrix { padding: 16px 20px; display: grid; gap: 4px; align-items: center; }
-.matrix__col { font-size: 11px; color: var(--text-tertiary); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix__col { font-size: 12px; color: var(--text-tertiary); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .matrix__label { font-size: 13px; padding: 7px 0; }
 .matrix__cell { display: flex; justify-content: center; padding: 7px 0; }
 .check {
   width: 17px; height: 17px; display: flex; align-items: center; justify-content: center;
-  border-radius: 5px; border: 1px solid var(--border-strong); background: transparent;
-  color: transparent; font-size: 10px; cursor: pointer;
+  border-radius: 5px; border: 1px solid var(--border-control); background: transparent;
+  color: transparent; font-size: 12px; cursor: pointer;
 }
-.check.is-on { background: var(--accent); border-color: var(--accent); color: var(--bg-base); }
+.check.is-on { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
 
 @media (max-width: 767px) {
   .cards { padding: 14px; }

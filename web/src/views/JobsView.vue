@@ -30,8 +30,8 @@ type Filter = 'all' | 'active' | 'failed' | 'done'
 const filter = ref<Filter>('all')
 
 const STATUS_TONE: Record<JobStatus, string> = {
-  queued: 'var(--text-tertiary)', running: 'var(--accent)', succeeded: 'var(--success)',
-  failed: 'var(--danger)', canceled: 'var(--text-tertiary)', interrupted: 'var(--warning)'
+  queued: 'var(--text-tertiary)', running: 'var(--primary)', succeeded: 'var(--success)',
+  failed: 'var(--destructive)', canceled: 'var(--text-tertiary)', interrupted: 'var(--warning)'
 }
 const KIND_ICON: Record<string, string> = {
   'instance.launch': '＋', 'instance.change_ip': '⇄', 'instance.reshape': '⇕',
@@ -207,12 +207,12 @@ function askClear() {
 .filter {
   height: 30px; padding: 0 12px; border-radius: var(--radius-full);
   border: 1px solid var(--border-subtle); background: transparent;
-  color: var(--text-secondary); font-size: 12px; cursor: pointer;
+  color: var(--muted-foreground); font-size: 12px; cursor: pointer;
   display: inline-flex; align-items: center; gap: 6px;
 }
-.filter:hover { border-color: var(--border-strong); color: var(--text-primary); }
-.filter.is-on { border-color: var(--accent); color: var(--text-primary); background: var(--bg-hover); }
-.filter__n { font-size: 11px; color: var(--text-tertiary); }
+.filter:hover { border-color: var(--border-control); color: var(--foreground); }
+.filter.is-on { border-color: var(--primary); color: var(--foreground); background: var(--bg-hover); }
+.filter__n { font-size: 12px; color: var(--text-tertiary); }
 
 .job { border-bottom: 1px solid var(--border-subtle); }
 .job:last-child { border-bottom: none; }
@@ -222,7 +222,7 @@ function askClear() {
   border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer;
 }
 .job__head:hover { background: var(--bg-hover); }
-.job__head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.job__head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 .job__icon {
   width: 26px; height: 26px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
@@ -230,7 +230,7 @@ function askClear() {
 }
 .job__spin {
   width: 12px; height: 12px; border-radius: var(--radius-full);
-  border: 2px solid var(--accent); border-right-color: transparent;
+  border: 2px solid var(--primary); border-right-color: transparent;
   animation: spin 0.9s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -240,10 +240,10 @@ function askClear() {
 .job__line2 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
 .job__title { font-size: 13px; font-weight: 600; }
 .job__status { font-weight: 600; white-space: nowrap; }
-.job__summary { color: var(--text-secondary); }
+.job__summary { color: var(--muted-foreground); }
 /* 错误原文可能很长，截断而不是撑破整行；展开后有完整内容 */
 .job__error {
-  color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--destructive); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   max-width: 100%; min-width: 0; flex: 1 1 200px;
 }
 
@@ -253,7 +253,7 @@ function askClear() {
 
 .job__bar { height: 3px; margin: 0 16px 10px 54px; background: var(--bg-inset); border-radius: var(--radius-full); overflow: hidden; }
 .job__bar > span {
-  display: block; height: 100%; background: var(--accent); border-radius: inherit;
+  display: block; height: 100%; background: var(--primary); border-radius: inherit;
   transition: width 600ms var(--ease-standard);
 }
 .job__bar.is-queued > span { background: var(--text-tertiary); }
@@ -269,7 +269,7 @@ function askClear() {
 .job__empty { margin: 0; }
 .job__errbox {
   margin: 0; padding: 10px 12px; border-radius: var(--radius-md);
-  border: 1px solid var(--danger); color: var(--danger); font-size: 12px; white-space: pre-line; word-break: break-word;
+  border: 1px solid var(--destructive); color: var(--destructive); font-size: 12px; white-space: pre-line; word-break: break-word;
 }
 .job__actions { display: flex; gap: 8px; }
 

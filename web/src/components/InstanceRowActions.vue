@@ -237,21 +237,21 @@ function askTerminate() {
 .acts__menu {
   /* fixed + teleport：绝对定位会被表格卡片的 overflow: hidden 裁掉。 */
   position: fixed; z-index: 45; width: 228px; max-width: calc(100vw - 16px); padding: 6px;
-  border-radius: var(--radius-md); border: 1px solid var(--border-default);
-  background: var(--bg-elevated); box-shadow: var(--shadow-3);
+  border-radius: var(--radius-md); border: 1px solid var(--border);
+  background: var(--popover); box-shadow: var(--shadow-3);
   animation: pop var(--dur-fast) var(--ease-out);
 }
 .acts__menu button {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-sm);
-  background: transparent; color: var(--text-primary); font-size: 13px; cursor: pointer; text-align: left;
+  background: transparent; color: var(--foreground); font-size: 13px; cursor: pointer; text-align: left;
 }
 .acts__menu button:hover:not([disabled]) { background: var(--bg-hover); }
 .acts__menu button[disabled] { opacity: 0.5; cursor: not-allowed; }
 .acts__menu hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 4px 0; }
 .acts__menu .is-warning { color: var(--warning); }
-.acts__menu .is-danger { color: var(--danger); }
-.acts__hint { font-size: 11px; color: var(--text-tertiary); }
+.acts__menu .is-danger { color: var(--destructive); }
+.acts__hint { font-size: 12px; color: var(--text-tertiary); }
 
 @media (max-width: 767px) {
   .acts { gap: 6px; }

@@ -97,11 +97,11 @@ const rows = computed(() =>
 
 
 const STATUS_TONE: Record<BillingStatusDTO, string> = {
-  ok: 'var(--text-primary)',
+  ok: 'var(--foreground)',
   free: 'var(--success)',
   no_permission: 'var(--warning)',
   disabled: 'var(--text-tertiary)',
-  error: 'var(--danger)'
+  error: 'var(--destructive)'
 }
 
 /**
@@ -501,7 +501,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
         </div>
 
         <div v-else-if="detail.status === 'error'" class="perm">
-          <p class="t-xs perm__body" style="color: var(--danger)">{{ detail.error }}</p>
+          <p class="t-xs perm__body" style="color: var(--destructive)">{{ detail.error }}</p>
         </div>
 
         <template v-else>
@@ -655,7 +655,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 
 /* ---- 权限提示 ---- */
 .perm { padding: 4px 0 14px; }
-.perm__body { margin: 14px 16px 0; line-height: 1.8; color: var(--text-secondary); }
+.perm__body { margin: 14px 16px 0; line-height: 1.8; color: var(--muted-foreground); }
 .perm__foot { margin: 0 16px; line-height: 1.7; }
 
 /* ---- KPI ---- */
@@ -676,7 +676,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 }
 .acct:last-child { border-bottom: none; }
 .acct:hover { background: var(--bg-hover); }
-.acct:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.acct:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .acct.is-open { background: var(--bg-hover); }
 .acct__bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 .acct__spacer { flex: 1 1 auto; min-width: 8px; }
@@ -686,15 +686,15 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 .acct__last { width: 96px; text-align: right; flex: 0 0 auto; }
 .acct__region { width: 108px; text-align: right; flex: 0 0 auto; }
 .acct__err {
-  color: var(--danger); max-width: 220px;
+  color: var(--destructive); max-width: 220px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.acct__caret { color: var(--text-tertiary); font-size: 11px; width: 12px; }
+.acct__caret { color: var(--text-tertiary); font-size: 12px; width: 12px; }
 
 /* ---- 明细 ---- */
 .range { display: flex; gap: 6px; }
 
-.detail-err { color: var(--danger); padding: 16px; line-height: 1.7; }
+.detail-err { color: var(--destructive); padding: 16px; line-height: 1.7; }
 
 .chart { padding: 16px; }
 .chart__head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
@@ -707,7 +707,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 }
 .bar {
   flex: 1 1 0; min-width: 2px; border-radius: 1px 1px 0 0;
-  background: var(--accent); opacity: 0.75;
+  background: var(--primary); opacity: 0.75;
   transition: opacity var(--dur-fast);
 }
 .bar:hover { opacity: 1; }
@@ -716,7 +716,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 /* ---- 免费态 ---- */
 .free { padding: 22px 16px 8px; }
 .free__title { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--success); }
-.free__sub { margin: 0; color: var(--text-secondary); line-height: 1.8; max-width: 62ch; }
+.free__sub { margin: 0; color: var(--muted-foreground); line-height: 1.8; max-width: 62ch; }
 
 /* ---- 构成 ---- */
 .splits {
@@ -744,7 +744,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 }
 .egress-month__fill { display: block; height: 100%; border-radius: var(--radius-full); }
 .egress-month__msg { margin: 0; line-height: 1.7; }
-.egress-month__err { color: var(--danger); }
+.egress-month__err { color: var(--destructive); }
 .split__head { margin: 0 0 10px; }
 .splits__none { margin: 0; line-height: 1.7; }
 
@@ -764,7 +764,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
   height: 6px; border-radius: var(--radius-full);
   background: var(--bg-inset); overflow: hidden;
 }
-.brow__fill { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-full); }
+.brow__fill { display: block; height: 100%; background: var(--primary); border-radius: var(--radius-full); }
 .brow__fill--usage { background: var(--success); }
 .brow__v { width: 128px; text-align: right; flex: 0 0 auto; }
 /* 单位靠 margin 与数字分开：模板里的空格会被 Vue 的 whitespace: condense

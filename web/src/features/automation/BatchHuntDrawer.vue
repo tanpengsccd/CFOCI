@@ -13,7 +13,7 @@ import {
   loadFormTemplate,
   saveFormTemplate
 } from '@/lib/formTemplate'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 
@@ -248,26 +248,28 @@ async function submitBatch() {
               {{ isEn ? 'Defaults follow the top bar filters. Select additional accounts to expand the scope.' : '默认目标已按顶栏筛选锁定，可手动勾选其他账号扩展范围。' }}
             </p>
             <div class="grid max-h-44 gap-2 overflow-y-auto sm:grid-cols-2">
-              <label
+              <div
                 v-for="acc in activeAccounts"
                 :key="acc.id"
-                class="flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-xs transition-colors"
+                class="rounded-xl border px-3 py-2 text-xs transition-colors"
                 :class="selectedAccountIds.includes(acc.id)
                   ? 'border-primary bg-primary/8'
                   : 'border-border bg-card hover:bg-muted/60'"
               >
-                <input
-                  type="checkbox"
-                  class="size-4 accent-[var(--primary)]"
+                <Checkbox
                   :checked="selectedAccountIds.includes(acc.id)"
+                  class="w-full"
                   @change="toggleAccount(acc.id)"
                 >
-                <span class="size-2 shrink-0 rounded-full" :style="{ background: acctColor(acc.colorIndex) }" />
-                <div class="min-w-0 flex-1">
-                  <div class="truncate font-semibold">{{ acc.code }} · {{ acc.alias }}</div>
-                  <div class="mono truncate text-[11px] text-muted-foreground">{{ getDefaultScopedRegion(acc.regions, state) || '—' }}</div>
-                </div>
-              </label>
+                  <span class="flex min-w-0 items-center gap-2">
+                    <span class="size-2 shrink-0 rounded-full" :style="{ background: acctColor(acc.colorIndex) }" />
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate font-semibold">{{ acc.code }} · {{ acc.alias }}</span>
+                      <span class="mono block truncate text-xs text-muted-foreground">{{ getDefaultScopedRegion(acc.regions, state) || '—' }}</span>
+                    </span>
+                  </span>
+                </Checkbox>
+              </div>
             </div>
           </div>
 
@@ -316,11 +318,11 @@ async function submitBatch() {
 
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="field">
-              <div class="flex items-center gap-1.5">
-                <label for="bh-interval">{{ isEn ? 'Interval (sec)' : '轮询间隔（秒）' }}</label>
-                <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s; >=60s also avoids OCI 429 rate limits.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒，同时避免触发 OCI 429 限流。'" />
-              </div>
+              <label for="bh-interval">{{ isEn ? 'Interval (sec)' : '轮询间隔（秒）' }}</label>
               <input id="bh-interval" v-model.number="form.intervalSeconds" type="number" min="60" max="3600" class="input mono w-full tabular-nums">
+              <p class="field-help">
+                {{ isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s; >=60s also avoids OCI 429 rate limits.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒，同时避免触发 OCI 429 限流。' }}
+              </p>
             </div>
             <div class="field">
               <label for="bh-expires">{{ isEn ? 'Expiry Window (hours)' : '有效期（小时）' }}</label>
@@ -329,11 +331,11 @@ async function submitBatch() {
           </div>
 
           <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label for="bh-image">{{ isEn ? 'Image OCID (Optional, auto-select default OS)' : '镜像 OCID（选填，留空由后端按区域自动选最新 Ubuntu）' }}</label>
-              <FieldHelpTip :text="isEn ? 'Leave empty so each region resolves its matching ARM/AMD image automatically.' : '跨多区域批量抢机时推荐留空，避免单区域镜像 OCID 不通用。'" />
-            </div>
+            <label for="bh-image">{{ isEn ? 'Image OCID (Optional, auto-select default OS)' : '镜像 OCID（选填，留空由后端按区域自动选最新 Ubuntu）' }}</label>
             <input id="bh-image" v-model="form.imageId" type="text" class="input mono w-full" placeholder="ocid1.image.oc1...">
+            <p class="field-help">
+              {{ isEn ? 'Leave empty so each region resolves its matching ARM/AMD image automatically.' : '跨多区域批量抢机时推荐留空，避免单区域镜像 OCID 不通用。' }}
+            </p>
           </div>
 
           <div class="field">
@@ -342,22 +344,18 @@ async function submitBatch() {
           </div>
 
           <div class="grid gap-2 rounded-xl border border-border bg-muted/40 p-3.5 text-xs sm:grid-cols-2">
-            <label class="flex cursor-pointer items-center gap-2">
-              <input v-model="form.precheckCapacity" type="checkbox" class="size-4 accent-[var(--primary)]">
+            <Checkbox v-model="form.precheckCapacity">
               <span>{{ isEn ? 'Pre-check capacity report' : '每轮先查容量报告预检' }}</span>
-            </label>
-            <label class="flex cursor-pointer items-center gap-2">
-              <input v-model="form.autoCreateNetwork" type="checkbox" class="size-4 accent-[var(--primary)]">
+            </Checkbox>
+            <Checkbox v-model="form.autoCreateNetwork">
               <span>{{ isEn ? 'Auto-create network' : '无网络时自动建网' }}</span>
-            </label>
-            <label class="flex cursor-pointer items-center gap-2">
-              <input v-model="form.assignPublicIp" type="checkbox" class="size-4 accent-[var(--primary)]">
+            </Checkbox>
+            <Checkbox v-model="form.assignPublicIp">
               <span>{{ isEn ? 'Assign public IPv4' : '分配公网 IPv4' }}</span>
-            </label>
-            <label class="flex cursor-pointer items-center gap-2">
-              <input v-model="form.enableIpv6" type="checkbox" class="size-4 accent-[var(--primary)]">
+            </Checkbox>
+            <Checkbox v-model="form.enableIpv6">
               <span>{{ isEn ? 'Enable IPv6' : '同步启用 IPv6' }}</span>
-            </label>
+            </Checkbox>
           </div>
         </div>
       </form>

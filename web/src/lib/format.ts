@@ -4,9 +4,9 @@ import { intlLocale } from '@/i18n'
 export function usageTone(used: number, limit: number): string {
   if (!limit) return 'var(--text-tertiary)'
   const p = used / limit
-  if (p >= 1) return 'var(--danger)'
+  if (p >= 1) return 'var(--destructive)'
   if (p >= 0.9) return 'var(--warning)'
-  return 'var(--accent)'
+  return 'var(--primary)'
 }
 
 export const pct = (used: number, limit: number) =>

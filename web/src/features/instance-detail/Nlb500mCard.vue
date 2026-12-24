@@ -17,7 +17,7 @@ import { evaluateNlb500mGuard, extractPermItemStatus, formatNlbIpAddresses } fro
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
@@ -217,7 +217,7 @@ watch(() => props.ctx.inst.value?.id, () => {
       <!-- 显性前置条件芯片 -->
       <DependencyChips :items="guard.chips" />
 
-      <p v-if="loadError" role="alert" class="m-0 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+      <p v-if="loadError" role="alert" class="m-0 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive">
         {{ loadError }}
       </p>
 
@@ -240,10 +240,10 @@ watch(() => props.ctx.inst.value?.id, () => {
         :reason="guard.lockReason"
       >
         <!-- 已开启状态 -->
-        <div v-if="status?.enabled && status.activeNlb" class="space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3.5">
+        <div v-if="status?.enabled && status.activeNlb" class="space-y-3 rounded-xl border border-primary/30 bg-success/8 p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+              <div class="text-xs font-semibold text-success">
                 {{ status.activeNlb.displayName }}
               </div>
               <div class="mono mt-0.5 text-xs text-muted-foreground">
@@ -274,7 +274,7 @@ watch(() => props.ctx.inst.value?.id, () => {
           <div
             v-if="guard.quotaExceeded || quotaError"
             role="alert"
-            class="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/12 p-3 text-xs leading-5 text-amber-950 dark:text-amber-200"
+            class="space-y-2 rounded-xl border border-warning/40 bg-warning/12 p-3 text-xs leading-5 text-amber-950 dark:text-amber-200"
           >
             <div class="flex items-center gap-1.5 font-semibold">
               <Icon icon="tabler:alert-triangle" width="15" height="15" class="shrink-0" />
@@ -285,18 +285,14 @@ watch(() => props.ctx.inst.value?.id, () => {
                 ? `This region already has ${status?.existingNlbCount ?? 1} NLB(s). Creating another NLB may incur OCI charges.`
                 : `当前区域已存在 ${status?.existingNlbCount ?? 1} 个 NLB，超额创建可能触发 OCI 计费。如确需继续请勾选下方确认项。`) }}
             </p>
-            <label class="flex cursor-pointer items-center gap-2 pt-0.5 font-medium">
-              <input v-model="allowPaidFallback" type="checkbox" class="size-4 accent-[var(--primary)]">
+            <Checkbox v-model="allowPaidFallback" class="pt-0.5 font-medium">
               <span>{{ isEn ? 'I understand the cost risk and allow paid NLB fallback' : '我已知晓费用风险，允许超额创建付费 NLB（需二次确认）' }}</span>
-            </label>
+            </Checkbox>
           </div>
 
           <div class="flex flex-wrap items-end gap-3">
-            <div class="field w-36">
-              <div class="flex items-center gap-1">
-                <label for="nlb-ssh-port">{{ isEn ? 'SSH Port' : 'SSH 转发端口' }}</label>
-                <FieldHelpTip :text="isEn ? 'Default 22. Used to configure NLB listener health check and forwarding.' : '默认 22，用于配置 NLB 监听器转发与健康检查。'" />
-              </div>
+            <div class="field w-52">
+              <label for="nlb-ssh-port">{{ isEn ? 'SSH Port' : 'SSH 转发端口' }}</label>
               <input
                 id="nlb-ssh-port"
                 v-model.number="sshPort"
@@ -305,6 +301,9 @@ watch(() => props.ctx.inst.value?.id, () => {
                 max="65535"
                 class="input mono w-full tabular-nums"
               >
+              <p class="field-help">
+                {{ isEn ? 'Default 22. Used for NLB listener forwarding & health checks.' : '默认 22，用于配置 NLB 监听器转发与健康检查。' }}
+              </p>
             </div>
 
             <LockedControlGuard

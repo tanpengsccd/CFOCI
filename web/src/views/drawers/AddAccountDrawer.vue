@@ -286,7 +286,7 @@ async function save() {
           <textarea v-model="form.paste" @paste="pasteConfig" class="textarea paste" spellcheck="false"
                     placeholder="[DEFAULT]&#10;user=ocid1.user.oc1..aaaa…&#10;fingerprint=20:3b:97:13:…&#10;tenancy=ocid1.tenancy.oc1..aaaa…&#10;region=ap-tokyo-1&#10;key_file=/path/to/key.pem" />
           <div class="row">
-            <button v-if="form.paste.trim()" class="btn btn--sm" style="border-color: var(--accent); color: var(--accent)"
+            <button v-if="form.paste.trim()" class="btn btn--sm" style="border-color: var(--primary); color: var(--primary)"
                     @click="parseConfig()">{{ t.addAcctProxy.add.parseFill }}</button>
           </div>
           <div v-if="parsedProfiles.length > 1" class="profile-switcher" data-profile-switcher>
@@ -378,7 +378,7 @@ async function save() {
         <template #action>
           <LockedControlGuard :block="false" :locked="!canTest"
             :reason="locale === 'en' ? 'Complete credentials and region first.' : '请先填写完整凭据与区域。'">
-          <button class="btn btn--sm" style="border-color: var(--accent); color: var(--accent)"
+          <button class="btn btn--sm" style="border-color: var(--primary); color: var(--primary)"
                   :disabled="testing" @click="runTest()">
             {{ testing ? t.addAcctProxy.add.checking : steps.length ? t.addAcctProxy.add.retest : t.addAcctProxy.add.test }}
           </button>
@@ -425,13 +425,13 @@ async function save() {
   gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border);
   background: var(--bg-inset);
 }
 .profile-switcher__hint {
   margin: 0;
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
 }
 .profile-switcher__pills {
   display: flex;
@@ -441,7 +441,7 @@ async function save() {
 .profile-pill {
   gap: 4px;
 }
-.ok-tag { margin-left: 6px; font-size: 11px; color: var(--success); }
+.ok-tag { margin-left: 6px; font-size: 12px; color: var(--success); }
 .input.is-ok { border-color: var(--success); background: var(--success-soft); }
 
 .code-input { font-weight: 600; text-transform: uppercase; }
@@ -449,14 +449,14 @@ async function save() {
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .swatch { width: 28px; height: 28px; border: 0; border-radius: var(--radius-full); cursor: pointer; opacity: 0.8; }
 .swatch.is-taken { opacity: 0.4; }
-.swatch.is-picked { opacity: 1; box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent); }
+.swatch.is-picked { opacity: 1; box-shadow: 0 0 0 2px var(--popover), 0 0 0 4px var(--primary); }
 .preview { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: center; gap: 9px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-inset); }
 .preview__bar { width: 3px; height: 22px; }
-.preview__code { font-size: 11px; font-weight: 600; }
+.preview__code { font-size: 12px; font-weight: 600; }
 .preview__hint { margin-left: auto; }
 .foot {
   flex: 0 0 auto; padding: 14px 20px; border-top: 1px solid var(--border-subtle);
-  background: var(--bg-surface); display: flex; align-items: center; gap: 10px;
+  background: var(--card); display: flex; align-items: center; gap: 10px;
 }
 .foot > .foot__note { flex: 1 1 0%; min-width: 0; line-height: 1.45; }
 

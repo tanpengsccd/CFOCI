@@ -21,7 +21,6 @@ import {
 } from '@/lib/wave4'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import type { DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 
 const { toast, toastError } = useStore()
@@ -216,14 +215,14 @@ onMounted(() => {
     <div class="space-y-4">
       <!-- 绑定新 Passkey -->
       <div class="space-y-2 rounded-xl border border-border bg-muted/35 p-3.5">
-        <div class="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-          <span>{{ isEn ? 'Enroll a New Passkey' : '绑定新的通行密钥' }}</span>
-          <FieldHelpTip
-            :text="isEn
-              ? 'Passkey enrollment requires Tier 2 administrator password verification and a secure context (HTTPS or localhost).'
-              : '绑定新 Passkey 会先走 Tier 2 管理员密码核验，随后调起系统生物识别或硬件安全密钥；仅支持 HTTPS 或 localhost。'"
-          />
+        <div class="text-xs font-semibold text-foreground">
+          {{ isEn ? 'Enroll a New Passkey' : '绑定新的通行密钥' }}
         </div>
+        <p class="field-help">
+          {{ isEn
+            ? 'Passkey enrollment requires Tier 2 administrator password verification and a secure context (HTTPS or localhost).'
+            : '绑定新 Passkey 会先走 Tier 2 管理员密码核验，随后调起系统生物识别或硬件安全密钥；仅支持 HTTPS 或 localhost。' }}
+        </p>
 
         <LockedControlGuard :locked="sectionGate.enrollLocked" :reason="sectionGate.enrollLockReason">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -239,7 +238,7 @@ onMounted(() => {
             >
             <button
               type="button"
-              class="btn min-h-10 shrink-0 border-emerald-600/40 bg-emerald-500/12 font-semibold text-emerald-800 hover:bg-emerald-500/20 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+              class="btn min-h-10 shrink-0 border-emerald-600/40 bg-success/12 font-semibold text-success hover:bg-success/20 dark:border-emerald-400/40 dark:bg-success/15 dark:text-emerald-200"
               :disabled="busy"
               @click="registerPasskey"
             >
@@ -255,7 +254,7 @@ onMounted(() => {
           role="status"
           class="m-0 rounded-lg border px-3 py-2 text-xs leading-5"
           :class="statusTone === 'danger'
-            ? 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+            ? 'border-destructive/30 bg-destructive/10 text-destructive'
             : 'border-border bg-card text-muted-foreground'"
         >
           {{ statusMessage }}
@@ -323,19 +322,19 @@ onMounted(() => {
                 <span class="truncate text-sm font-semibold text-foreground">{{ pk.name || pk.id }}</span>
                 <span
                   v-if="pk.backupState"
-                  class="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-300"
+                  class="rounded-md bg-success/12 px-1.5 py-0.5 text-xs font-medium text-success"
                 >
                   {{ isEn ? 'Cloud Synced' : '云同步通行密钥' }}
                 </span>
                 <span
                   v-else-if="pk.backupEligible"
-                  class="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+                  class="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
                 >
                   {{ isEn ? 'Sync Eligible' : '支持云同步' }}
                 </span>
                 <span
                   v-else
-                  class="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+                  class="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
                 >
                   {{ isEn ? 'Device Bound' : '仅本设备绑定' }}
                 </span>
@@ -347,7 +346,7 @@ onMounted(() => {
                   <span
                     v-for="tr in pk.transports"
                     :key="tr"
-                    class="rounded border border-border bg-muted/60 px-1.5 py-0.25 text-[11px] text-foreground"
+                    class="rounded border border-border bg-muted/60 px-1.5 py-0.25 text-xs text-foreground"
                   >
                     {{ formatPasskeyTransport(tr, locale) }}
                   </span>

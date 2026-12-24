@@ -395,12 +395,12 @@ function applyShape() {
 <style scoped>
 .pad { padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
 .slider { display: flex; flex-direction: column; gap: 8px; }
-.slider__head { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
-.slider__head .mono { color: var(--text-primary); }
-.slider__hint { font-size: 11px; color: var(--text-tertiary); }
-input[type='range'] { width: 100%; accent-color: var(--accent); }
+.slider__head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted-foreground); }
+.slider__head .mono { color: var(--foreground); }
+.slider__hint { font-size: 12px; color: var(--text-tertiary); }
+input[type='range'] { width: 100%; accent-color: var(--primary); }
 input[type='range']:disabled { opacity: 0.4; }
 .burst { display: flex; flex-direction: column; gap: 6px; }
-.burst__label { font-size: 12px; color: var(--text-secondary); }
+.burst__label { font-size: 12px; color: var(--muted-foreground); }
 .quota-note { margin: -4px 0 0; line-height: 1.6; }
 </style>

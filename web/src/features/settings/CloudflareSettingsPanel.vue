@@ -11,7 +11,7 @@ import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 
 const router = useRouter()
 const { toast, toastError } = useStore()
@@ -239,7 +239,7 @@ onMounted(() => { void loadStatus() })
               <span>{{ isEn ? '4-Way Permission Health' : '四维实时权限体检状态' }}</span>
               <span
                 v-if="isDraftPreview"
-                class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+                class="rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning"
               >
                 {{ isEn ? 'Draft Preview (Unsaved)' : '草稿直测预览（尚未保存）' }}
               </span>
@@ -267,23 +267,29 @@ onMounted(() => { void loadStatus() })
         <p
           v-if="loadError"
           role="alert"
-          class="m-0 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+          class="m-0 rounded-xl border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           {{ loadError }}
         </p>
 
-        <details class="rounded-xl border border-border p-3 text-xs leading-5" :open="!guard.canManageDns">
-          <summary class="cursor-pointer font-semibold">{{ isEn ? 'Create or repair a DNS token' : '申请 Token 或补齐权限' }}</summary>
-          <div class="mt-3 space-y-3">
+        <CollapsibleSection
+          id="cf-token-wizard-guide"
+          :title="isEn ? 'Create or repair a DNS token' : '申请 Token 或补齐权限'"
+          :subtitle="isEn ? 'Minimal Zone & DNS scopes with one-click Cloudflare wizard link' : '核对最小权限并直达 Cloudflare 控制台创建 Token'"
+          icon="tabler:key"
+          :tone="guard.configured && !guard.canManageDns ? 'warning' : 'neutral'"
+          :default-open="!guard.canManageDns"
+        >
+          <div class="space-y-3 text-xs leading-5">
             <div class="flex flex-wrap items-center gap-2">
               <strong>{{ isEn ? '1. Review permissions' : '1. 核对最小权限' }}</strong>
-              <button class="btn btn--sm" @click="copyScopes">{{ isEn ? 'Copy list' : '复制权限清单' }}</button>
+              <button type="button" class="btn btn--sm" @click="copyScopes">{{ isEn ? 'Copy list' : '复制权限清单' }}</button>
             </div>
             <div class="grid gap-2 sm:grid-cols-2">
               <div v-for="row in CF_SCOPES" :key="row.key" class="rounded-lg border border-border bg-muted/40 p-3">
                 <code>{{ row.label }}</code>
                 <span v-if="guard.configured && row.checks.some(k => guard.missing.includes(k))"
-                      class="block font-medium text-amber-800 dark:text-amber-300">{{ isEn ? 'Missing permission' : '需补权' }}</span>
+                      class="block font-medium text-warning">{{ isEn ? 'Missing permission' : '需补权' }}</span>
               </div>
             </div>
             <div>
@@ -294,21 +300,14 @@ onMounted(() => { void loadStatus() })
               <p class="m-0 text-muted-foreground">{{ isEn ? 'Restrict Zone Resources to the domains you manage.' : '在 Zone Resources 中仅选择需要管理的域名。' }}</p>
             </div>
             <strong>{{ isEn ? '3. Paste the token below, test the draft and verify your password to save.' : '3. 在下方粘贴 Token，先直测草稿，再验密保存。' }}</strong>
-            <p v-if="guard.configured && !guard.canManageDns" role="alert" class="break-words text-amber-800 dark:text-amber-300">{{ guard.dnsLockReason }}</p>
+            <p v-if="guard.configured && !guard.canManageDns" role="alert" class="break-words text-warning">{{ guard.dnsLockReason }}</p>
           </div>
-        </details>
+        </CollapsibleSection>
 
         <!-- 主凭据表单（单列 <= 36rem） -->
         <div class="max-w-[36rem] space-y-3.5">
           <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label for="cf-primary-token">{{ isEn ? 'Primary API Token' : 'Cloudflare 主 API Token' }}</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'Leave blank to keep the existing encrypted token when updating Default Zone ID. Use Test Draft Token to check permissions without saving.'
-                  : '仅修改默认 Zone ID 时可留空保留现有加密 Token；输入新 Token 后可先点「无副作用草稿直测」再验密保存。'"
-              />
-            </div>
+            <label for="cf-primary-token">{{ isEn ? 'Primary API Token' : 'Cloudflare 主 API Token' }}</label>
             <input
               id="cf-primary-token"
               v-model="tokenInput"
@@ -320,17 +319,15 @@ onMounted(() => { void loadStatus() })
                 ? (isEn ? 'Leave empty to keep stored token, or paste new token…' : '留空保留现有凭据，或粘贴新 Token 进行草稿体检/替换…')
                 : 'demo_token_placeholder'"
             >
+            <p class="field-help">
+              {{ isEn
+                ? 'Leave blank to keep the existing encrypted token when updating Default Zone ID. Use Test Draft Token to check permissions without saving.'
+                : '仅修改默认 Zone ID 时可留空保留现有加密 Token；输入新 Token 后可先点「无副作用草稿直测」再验密保存。' }}
+            </p>
           </div>
 
           <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label for="cf-default-zone">{{ isEn ? 'Default Zone ID (Optional)' : '默认域名区域 Default Zone ID（可选）' }}</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'Used as the default DNS Zone for DDNS sync and quick DNS lookups when a task does not specify a Zone.'
-                  : '当换 IP 自动同步或手动同步 DNS 未指定 Zone 时，默认使用此域名区域。'"
-              />
-            </div>
+            <label for="cf-default-zone">{{ isEn ? 'Default Zone ID (Optional)' : '默认域名区域 Default Zone ID（可选）' }}</label>
             <SelectMenu
               v-if="zones.length > 0"
               v-model="defaultZoneId"
@@ -348,6 +345,11 @@ onMounted(() => { void loadStatus() })
               :disabled="zonesLoading"
               :placeholder="isEn ? 'Optional 32-char Zone ID (auto-filled when selecting above)' : '选填 32 位 Zone ID（权限通过后可从上方列表选择）'"
             >
+            <p class="field-help">
+              {{ isEn
+                ? 'Used as the default DNS Zone for DDNS sync and quick DNS lookups when a task does not specify a Zone.'
+                : '当换 IP 自动同步或手动同步 DNS 未指定 Zone 时，默认使用此域名区域。' }}
+            </p>
           </div>
 
           <LockedControlGuard :block="false" :locked="!tokenInput.trim() && !status?.configured" :reason="isEn ? 'Enter a Token first' : '请先填写 Token'">

@@ -10,10 +10,10 @@ const copied = ref(false)
 watch(() => state.toast, () => { copied.value = false })
 const tone = computed(() => {
   const map = {
-    success: 'var(--success)', warning: 'var(--warning)', danger: 'var(--danger)',
-    info: 'var(--info)', accent: 'var(--accent)'
+    success: 'var(--success)', warning: 'var(--warning)', danger: 'var(--destructive)',
+    info: 'var(--info)', accent: 'var(--primary)'
   }
-  return state.toast ? map[state.toast.tone] : 'var(--accent)'
+  return state.toast ? map[state.toast.tone] : 'var(--primary)'
 })
 
 async function onCopy() {
@@ -82,15 +82,15 @@ async function onCopy() {
 .toast__dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--c); }
 .toast__title { flex: 1 1 auto; font-size: 13px; font-weight: 600; }
 .toast__close { border: 0; background: none; color: var(--text-tertiary); cursor: pointer; font-size: 12px; }
-.toast__body { margin: 6px 0 0; font-size: 12px; color: var(--text-secondary); white-space: pre-line; }
+.toast__body { margin: 6px 0 0; font-size: 12px; color: var(--muted-foreground); white-space: pre-line; }
 .toast__cmd {
   margin-top: 10px; width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px;
   border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);
-  background: var(--bg-inset); color: var(--text-primary); cursor: pointer;
+  background: var(--bg-inset); color: var(--foreground); cursor: pointer;
 }
-.toast__cmd:hover { border-color: var(--border-strong); }
-.toast__cmd > span:first-child { flex: 1 1 auto; font-size: 11px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toast__cmd-action { font-size: 11px; color: var(--accent); }
-.toast__link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--accent); text-decoration: none; }
+.toast__cmd:hover { border-color: var(--border-control); }
+.toast__cmd > span:first-child { flex: 1 1 auto; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast__cmd-action { font-size: 12px; color: var(--primary); }
+.toast__link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--primary); text-decoration: none; }
 .toast__link:hover { text-decoration: underline; }
 </style>

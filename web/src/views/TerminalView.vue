@@ -20,7 +20,6 @@ import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 
 const route = useRoute()
@@ -344,7 +343,7 @@ onBeforeUnmount(() => {
             <div class="min-w-0 space-y-1.5">
               <div class="flex items-center justify-between gap-2">
                 <AccountChip :account="accountById(item.accountId)" />
-                <span class="mono shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+                <span class="mono shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
                   {{ item.region }}
                 </span>
               </div>
@@ -354,7 +353,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
-              <span class="mono truncate text-[11px] text-muted-foreground">cloud.oracle.com</span>
+              <span class="mono truncate text-xs text-muted-foreground">cloud.oracle.com</span>
               <a
                 :href="item.url"
                 target="_blank"
@@ -466,14 +465,7 @@ onBeforeUnmount(() => {
           :default-open="false"
         >
           <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label for="console-rsa-pub">{{ isEn ? 'RSA Public Key (ssh-rsa ...)' : 'RSA 公钥内容（ssh-rsa ...）' }}</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'Generate via: ssh-keygen -t rsa -b 4096 -f ~/.ssh/oci_console'
-                  : '可使用 ssh-keygen -t rsa -b 4096 -f ~/.ssh/oci_console 生成配套 RSA 密钥对。'"
-              />
-            </div>
+            <label for="console-rsa-pub">{{ isEn ? 'RSA Public Key (ssh-rsa ...)' : 'RSA 公钥内容（ssh-rsa ...）' }}</label>
             <textarea
               id="console-rsa-pub"
               v-model="customSshPubKey"
@@ -481,6 +473,11 @@ onBeforeUnmount(() => {
               spellcheck="false"
               placeholder="ssh-rsa AAAAB3NzaC1yc2E..."
             />
+            <p class="field-help">
+              {{ isEn
+                ? 'Generate via: ssh-keygen -t rsa -b 4096 -f ~/.ssh/oci_console'
+                : '可使用 ssh-keygen -t rsa -b 4096 -f ~/.ssh/oci_console 生成配套 RSA 密钥对。' }}
+            </p>
           </div>
         </CollapsibleSection>
 
@@ -525,11 +522,11 @@ onBeforeUnmount(() => {
               >
                 <div class="flex w-full flex-wrap items-center gap-2">
                   <span class="mono min-w-0 break-all text-xs font-semibold text-foreground">{{ item.id }}</span>
-                  <span class="shrink-0 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  <span class="shrink-0 rounded bg-success/12 px-1.5 py-0.5 font-mono text-xs font-medium text-success">
                     {{ item.lifecycleState || 'ACTIVE' }}
                   </span>
                 </div>
-                <span v-if="item.fingerprint" class="mono break-all text-[11px] text-muted-foreground">
+                <span v-if="item.fingerprint" class="mono break-all text-xs text-muted-foreground">
                   FP: {{ item.fingerprint }}
                 </span>
               </button>

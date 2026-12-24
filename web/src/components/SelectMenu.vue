@@ -174,19 +174,19 @@ onBeforeUnmount(() => {
 .sm__trigger {
   display: inline-flex; align-items: center; gap: 8px;
   height: 32px; padding: 0 10px; max-width: 100%;
-  border: 1px solid var(--border-default); border-radius: var(--radius-md);
-  background: var(--bg-surface); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--card); color: var(--foreground);
   font-size: 12px; font-family: inherit; cursor: pointer;
   transition: border-color var(--dur-fast);
 }
-.sm__trigger:hover:not([disabled]) { border-color: var(--border-strong); }
-.sm__trigger.is-open { border-color: var(--accent); }
+.sm__trigger:hover:not([disabled]) { border-color: var(--border-control); }
+.sm__trigger.is-open { border-color: var(--primary); }
 .sm__trigger[disabled] { opacity: 0.5; cursor: not-allowed; }
 
 .sm__dot { width: 7px; height: 7px; border-radius: var(--radius-full); flex: 0 0 auto; }
 .sm__label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .sm__label.is-placeholder { color: var(--text-tertiary); }
-.sm__caret { flex: 0 0 auto; font-size: 10px; color: var(--text-tertiary); }
+.sm__caret { flex: 0 0 auto; font-size: 12px; color: var(--text-tertiary); }
 
 /* 层级要压过弹窗（55）。面板 Teleport 到 body，抽屉也是 fixed，
    低于它就会被整个盖住——面板确实展开了，只是看不见，点一下还会被自己的
@@ -196,24 +196,24 @@ onBeforeUnmount(() => {
 .sm__panel {
   position: fixed; z-index: 59; max-height: 320px; max-width: calc(100vw - 16px); overflow-y: auto;
   padding: 6px; border-radius: var(--radius-md);
-  border: 1px solid var(--border-default); background: var(--bg-elevated);
+  border: 1px solid var(--border); background: var(--popover);
   box-shadow: var(--shadow-3);
   animation: pop var(--dur-fast) var(--ease-out);
 }
 .sm__group {
-  padding: 6px 10px 4px; font-size: 10px; font-weight: 600;
+  padding: 6px 10px 4px; font-size: 12px; font-weight: 600;
   color: var(--text-tertiary); letter-spacing: 0.03em;
 }
 .sm__option {
   display: flex; align-items: center; gap: 8px; width: 100%;
   min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-sm);
-  background: transparent; color: var(--text-primary);
+  background: transparent; color: var(--foreground);
   font-size: 12px; font-family: inherit; text-align: left; cursor: pointer;
 }
 .sm__option.is-active { background: var(--bg-hover); }
-.sm__option.is-selected { color: var(--accent); }
+.sm__option.is-selected { color: var(--primary); }
 .sm__option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sm__check { flex: 0 0 auto; font-size: 11px; }
+.sm__check { flex: 0 0 auto; font-size: 12px; }
 .sm__empty { padding: 12px 10px; font-size: 12px; color: var(--text-tertiary); }
 
 @media (max-width: 767px) {

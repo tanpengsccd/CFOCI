@@ -25,7 +25,7 @@ import {
 import SectionCard from '@/components/SectionCard.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
@@ -67,16 +67,16 @@ const strengthLabel = computed(() => {
 
 const strengthTextClass = computed(() => {
   if (strength.value.length === 0) return 'text-muted-foreground'
-  if (!strength.value.valid) return 'font-medium text-amber-700 dark:text-amber-300'
-  return 'font-medium text-emerald-700 dark:text-emerald-300'
+  if (!strength.value.valid) return 'font-medium text-warning'
+  return 'font-medium text-success'
 })
 
 const strengthBarColor = computed(() => {
   switch (strength.value.level) {
     case 'too-short': return 'bg-destructive'
-    case 'weak': return 'bg-amber-500'
+    case 'weak': return 'bg-warning'
     case 'fair': return 'bg-blue-500'
-    case 'strong': return 'bg-emerald-500'
+    case 'strong': return 'bg-success'
   }
 })
 
@@ -243,7 +243,7 @@ function conflictActionBadgeClass(tone: 'warning' | 'danger' | 'muted'): string 
   if (tone === 'muted') {
     return 'border-border bg-muted text-muted-foreground'
   }
-  return 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+  return 'border-warning/35 bg-warning/12 text-warning'
 }
 
 async function runDryRun() {
@@ -347,14 +347,7 @@ async function executeRestore() {
 
         <form class="max-w-[600px] space-y-4" @submit.prevent="runEncryptedExport">
           <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label for="backup-export-pass">{{ isEn ? 'Encryption Passphrase (min 12 chars)' : '备份加密口令（至少 12 位）' }}</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'This passphrase is never stored on the server. Keep it safe—without it the backup archive cannot be decrypted.'
-                  : '此口令仅用于本次导出加密派生，服务端绝不保存；若遗失口令，该加密备份文件将无法解密恢复。'"
-              />
-            </div>
+            <label for="backup-export-pass">{{ isEn ? 'Encryption Passphrase (min 12 chars)' : '备份加密口令（至少 12 位）' }}</label>
             <input
               id="backup-export-pass"
               v-model="exportPassphrase"
@@ -363,6 +356,11 @@ async function executeRestore() {
               autocomplete="new-password"
               :placeholder="isEn ? 'At least 12 characters with mixed symbols' : '请输入至少 12 位高强度加密口令'"
             >
+            <p class="field-help">
+              {{ isEn
+                ? 'This passphrase is never stored on the server. Keep it safe—without it the backup archive cannot be decrypted.'
+                : '此口令仅用于本次导出加密派生，服务端绝不保存；若遗失口令，该加密备份文件将无法解密恢复。' }}
+            </p>
             <!-- 口令强度条 -->
             <div class="mt-2 space-y-1">
               <div class="grid grid-cols-4 gap-1">
@@ -396,14 +394,9 @@ async function executeRestore() {
             >
           </div>
 
-          <label class="flex cursor-pointer items-center gap-2.5 text-xs text-foreground">
-            <input
-              v-model="includeAuditLogs"
-              type="checkbox"
-              class="size-4 accent-[var(--primary)]"
-            >
+          <Checkbox v-model="includeAuditLogs">
             <span>{{ isEn ? 'Include panel audit logs in backup archive' : '在加密备份包中包含历史审计日志' }}</span>
-          </label>
+          </Checkbox>
 
           <div
             v-if="exportError"
@@ -448,7 +441,7 @@ async function executeRestore() {
               class="input py-1.5 text-xs"
               @change="onBackupFileChange"
             >
-            <p v-if="restoreFileName && !restoreFileError" class="mono m-0 mt-1 text-xs text-emerald-700 dark:text-emerald-300">
+            <p v-if="restoreFileName && !restoreFileError" class="mono m-0 mt-1 text-xs text-success">
               ✓ {{ restoreFileName }} ({{ formatBytes(restoreFileSize) }})
             </p>
             <p v-if="restoreFileError" role="alert" class="m-0 mt-1 text-xs text-destructive">
@@ -469,20 +462,18 @@ async function executeRestore() {
           </div>
 
           <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label>{{ isEn ? 'Restore Mode' : '恢复模式' }}</label>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'merge inserts missing records and keeps existing ones; replace overwrites backed-up tables atomically while keeping your active admin session.'
-                  : 'merge 模式增量合并并保留现有记录；replace 模式按事务全量覆盖业务表，且绝不破坏当前管理员会话。'"
-              />
-            </div>
+            <label>{{ isEn ? 'Restore Mode' : '恢复模式' }}</label>
             <SegmentedControl
               :model-value="restoreMode"
               :options="modeOptions"
               :aria-label="isEn ? 'Backup restore mode' : '备份恢复模式'"
               @update:model-value="v => restoreMode = String(v) as BackupRestoreMode"
             />
+            <p class="field-help">
+              {{ isEn
+                ? 'merge inserts missing records and keeps existing ones; replace overwrites backed-up tables atomically while keeping your active admin session.'
+                : 'merge 模式增量合并并保留现有记录；replace 模式按事务全量覆盖业务表，且绝不破坏当前管理员会话。' }}
+            </p>
           </div>
 
           <div
@@ -509,7 +500,7 @@ async function executeRestore() {
           v-if="dryRunResult"
           class="space-y-3 rounded-xl border p-4"
           :class="dryRunResult.ok
-            ? 'border-emerald-500/35 bg-emerald-500/5'
+            ? 'border-primary/35 bg-success/5'
             : 'border-destructive/35 bg-destructive/5'"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -518,7 +509,7 @@ async function executeRestore() {
                 :icon="dryRunResult.ok ? 'tabler:circle-check' : 'tabler:alert-triangle'"
                 width="18"
                 height="18"
-                :class="dryRunResult.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'"
+                :class="dryRunResult.ok ? 'text-success' : 'text-destructive'"
               />
               <span>
                 {{ dryRunResult.ok
@@ -572,7 +563,7 @@ async function executeRestore() {
                   </div>
                   <span
                     v-if="item.isStructured && item.actionLabel"
-                    class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    class="shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium"
                     :class="conflictActionBadgeClass(item.tone)"
                   >
                     {{ item.actionLabel }}
@@ -583,10 +574,10 @@ async function executeRestore() {
           </div>
 
           <div v-if="(dryRunResult.warnings?.length ?? 0) > 0" class="space-y-1">
-            <div class="text-xs font-semibold text-amber-800 dark:text-amber-300">
+            <div class="text-xs font-semibold text-warning">
               {{ isEn ? `Warnings (${dryRunResult.warnings.length})` : `注意事项（${dryRunResult.warnings.length}）` }}
             </div>
-            <ul class="m-0 list-disc space-y-1 pl-5 text-xs text-amber-800 dark:text-amber-300">
+            <ul class="m-0 list-disc space-y-1 pl-5 text-xs text-warning">
               <li v-for="(item, i) in dryRunResult.warnings" :key="i">{{ item }}</li>
             </ul>
           </div>
@@ -599,7 +590,7 @@ async function executeRestore() {
             <span>{{ isEn ? 'Step 2 · Confirm RESTORE & Execute Atomic Import' : '第 2 步 · 确认 RESTORE 并执行原子恢复' }}</span>
           </div>
 
-          <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200">
+          <div class="rounded-lg border border-primary/30 bg-success/8 px-3 py-2 text-xs text-success">
             <Icon icon="tabler:shield-check" width="14" height="14" class="mr-1 inline-block align-text-bottom" />
             {{ isEn
               ? 'Session Safety Guarantee: Atomic restore preserves your current administrator user and active login session (Tier 0 anti-lockout).'
@@ -613,18 +604,13 @@ async function executeRestore() {
               : '请先完成第 1 步 Dry-Run 预校验并通过后再解锁第 2 步原子恢复操作。'"
           >
             <div class="space-y-3 rounded-xl border border-border bg-muted/25 p-4">
-              <label class="flex cursor-pointer items-start gap-2.5 text-xs text-foreground">
-                <input
-                  v-model="acknowledged"
-                  type="checkbox"
-                  class="mt-0.5 size-4 accent-[var(--primary)]"
-                >
+              <Checkbox v-model="acknowledged" align="start">
                 <span>
                   {{ isEn
                     ? 'I have reviewed the dry-run entity counts, conflicts, and warnings and understand this writes to the panel database.'
                     : '我已核对上方 Dry-Run 待恢复实体清单、冲突项与警告，确认立即写入面板数据库。' }}
                 </span>
-              </label>
+              </Checkbox>
 
               <div class="field">
                 <label for="backup-confirm-phrase">
@@ -651,7 +637,7 @@ async function executeRestore() {
 
               <p
                 v-if="dryRunReady && !restoreGate.allowed && restoreGate.reason"
-                class="m-0 text-xs text-amber-800 dark:text-amber-300"
+                class="m-0 text-xs text-warning"
               >
                 {{ restoreGate.reason }}
               </p>
@@ -671,16 +657,16 @@ async function executeRestore() {
           <!-- 恢复完成回执 -->
           <div
             v-if="restoreResult?.ok"
-            class="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-xs"
+            class="rounded-xl border border-primary/35 bg-success/10 p-3.5 text-xs"
           >
-            <div class="font-semibold text-emerald-800 dark:text-emerald-200">
+            <div class="font-semibold text-success">
               {{ isEn ? 'Restore Completed Successfully' : '加密备份恢复成功' }}
             </div>
             <div v-if="restoredEntries.length > 0" class="mt-2 flex flex-wrap gap-2">
               <span
                 v-for="[k, v] in restoredEntries"
                 :key="k"
-                class="mono rounded-md border border-emerald-500/25 bg-card px-2 py-0.5 text-foreground tabular-nums"
+                class="mono rounded-md border border-primary/25 bg-card px-2 py-0.5 text-foreground tabular-nums"
               >
                 {{ entityLabel(k) }}: {{ v }}
               </span>

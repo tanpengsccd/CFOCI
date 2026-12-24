@@ -29,7 +29,6 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import QrCode from '@/components/QrCode.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
@@ -563,7 +562,7 @@ watch([auditAccountFilter, auditActionFilter], () => { void loadAudit(false) })
 const codeOf = (id: string) => (id ? state.accounts.find(a => a.id === id)?.code ?? '—' : '—')
 const colorOf = (id: string) => {
   const a = id ? state.accounts.find(x => x.id === id) : undefined
-  return a ? acctColor(a.colorIndex) : 'var(--border-default)'
+  return a ? acctColor(a.colorIndex) : 'var(--border)'
 }
 const auditTime = (iso: string) => {
   const d = new Date(iso)
@@ -636,20 +635,13 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             <!-- 全局延迟撤回秒数（admin_action_delay_secs） -->
             <div data-setting-id="setting-admin-delay" class="chk border-b border-border">
               <div class="chk__text">
-                <div class="flex items-center gap-1.5">
-                  <span class="chk__title">
-                    {{ isEn ? 'Global Danger Action Undo Delay (admin_action_delay_secs)' : '高危操作全局延迟撤回秒数' }}
-                  </span>
-                  <FieldHelpTip
-                    :text="isEn
-                      ? 'Range 0–60s (default 10s). When > 0, confirmed Tier 1 actions enter the global BottomStack countdown bar before executing. When 0, actions execute immediately with no undo promise.'
-                      : '范围 0–60 秒（默认 10 秒）。大于 0 时，Tier 1 高危确认后进入跨页全局浮动撤回条；设为 0 时确认后立即执行且不承诺可撤回。'"
-                  />
+                <div class="chk__title">
+                  {{ isEn ? 'Global Danger Action Undo Delay (admin_action_delay_secs)' : '高危操作全局延迟撤回秒数' }}
                 </div>
                 <div class="chk__sub">
                   {{ isEn
-                    ? `Current: ${state.options.adminActionDelaySecs}s. Applies across all views via the global BottomStack bar.`
-                    : `当前生效：${state.options.adminActionDelaySecs} 秒（0 表示立即执行）。修改后跨全站高危确认框即时生效。` }}
+                    ? `Current: ${state.options.adminActionDelaySecs}s (range 0–60s, default 10s). When > 0, confirmed Tier 1 actions enter the global BottomStack countdown bar; 0 executes immediately with no undo.`
+                    : `当前生效：${state.options.adminActionDelaySecs} 秒（范围 0–60 秒，默认 10 秒）。大于 0 时高危确认进入跨页全局撤回条；设为 0 则立即执行且不可撤回。` }}
                 </div>
                 <div class="mt-2 flex flex-wrap items-center gap-1.5">
                   <button
@@ -727,7 +719,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
               v-if="policyDirty"
               data-policy-save-bar
               class="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs"
-              :class="policyLoosens ? 'bg-amber-500/10 text-amber-950 dark:text-amber-200' : 'bg-muted/40 text-foreground'"
+              :class="policyLoosens ? 'bg-warning/10 text-amber-950 dark:text-amber-200' : 'bg-muted/40 text-foreground'"
             >
               <div class="flex min-w-0 items-center gap-2">
                 <Icon
@@ -770,16 +762,11 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
           <SectionCard :title="t.settingsPage.themeDensity">
             <div data-setting-id="setting-theme-mode" class="chk border-b border-border">
               <div class="chk__text">
-                <div class="flex items-center gap-1.5">
-                  <span class="chk__title">{{ isEn ? 'Appearance Theme (Local)' : '本机外观主题（三态）' }}</span>
-                  <FieldHelpTip
-                    :text="isEn
-                      ? 'Follows Dark Reader official protocol: dark mode locks darkreader-lock (1 meta), light mode removes it (0 meta).'
-                      : '遵循 Dark Reader 官方协议：深色态注入唯一 darkreader-lock 防二次反色，浅色态彻底移除以尊重扩展用户。'"
-                  />
-                </div>
+                <div class="chk__title">{{ isEn ? 'Appearance Theme (Local)' : '本机外观主题（三态）' }}</div>
                 <div class="chk__sub">
-                  {{ isEn ? 'System / Light / Dark synced with OKLCH Emerald tokens.' : '支持跟随系统 / 浅色翡翠 / 深邃墨色，首屏零闪屏切换。' }}
+                  {{ isEn
+                    ? 'System / Light / Dark synced with OKLCH Emerald tokens. Follows Dark Reader protocol (dark locks darkreader-lock, light removes it).'
+                    : '支持跟随系统 / 浅色翡翠 / 深邃墨色，遵循 Dark Reader 协议（深色自动防反色，浅色移除锁以尊重扩展）。' }}
                 </div>
               </div>
               <SegmentedControl
@@ -1036,7 +1023,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 <div class="space-y-0.5">
                   <div class="flex items-center gap-2 text-sm font-semibold">
                     <span class="mono">{{ state.username || 'admin' }}</span>
-                    <span class="rounded-md bg-emerald-500/12 px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    <span class="rounded-md bg-success/12 px-2 py-0.5 text-xs font-semibold text-success">
                       {{ isEn ? 'Active Admin (Self)' : '当前活跃管理员' }}
                     </span>
                   </div>
@@ -1123,7 +1110,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                     <span v-if="r.actorKind" class="rounded-md bg-muted px-2 py-1 text-muted-foreground">{{ actorKindLabel(r.actorKind) }}</span>
                     <span
                       class="ml-auto rounded-md px-2 py-1 font-semibold"
-                      :class="r.result === 'ok' ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-800 dark:text-rose-200'"
+                      :class="r.result === 'ok' ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive'"
                     >{{ r.result === 'ok' ? t.settingsPage.ok : t.settingsPage.failed }}</span>
                   </div>
                   <div class="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
@@ -1167,7 +1154,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                     <span class="mono t-xs dim-3"><MaskedText :value="r.ip || '—'" kind="ip" /></span>
                     <span
                       class="t-xs num-col"
-                      :style="{ color: r.result === 'ok' ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }"
+                      :style="{ color: r.result === 'ok' ? 'var(--success)' : 'var(--destructive)', fontWeight: 600 }"
                     >
                       {{ r.result === 'ok' ? t.settingsPage.ok : t.settingsPage.failed }}
                     </span>
@@ -1262,7 +1249,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
   border-radius: 5px;
   background: var(--accent);
   color: var(--accent-foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
 }

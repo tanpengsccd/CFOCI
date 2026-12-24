@@ -22,22 +22,43 @@
   --secondary-foreground: oklch(0.21 0.008 265);
   --muted: oklch(0.955 0.005 260);
   --muted-foreground: oklch(0.46 0.014 265);
-  --accent: var(--primary);
+  /* --accent 对标 CF-Server-Monitor：柔和选中表面色，配 --accent-foreground 双主题均 >= 10:1 */
   --accent-surface: oklch(0.945 0.024 162);
+  --accent: var(--accent-surface);
   --accent-foreground: oklch(0.26 0.065 162);
 
   --destructive: oklch(0.54 0.21 25);
   --destructive-hover: oklch(0.46 0.21 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --warning: oklch(0.62 0.155 68);
+  --warning: oklch(0.46 0.14 64);
   --success: oklch(0.50 0.145 162);
   --info: oklch(0.52 0.16 250);
 
   --border: oklch(0.90 0.006 260);
-  --border-control: oklch(0.76 0.01 260);
-  --input: oklch(0.86 0.008 260);
-  --ring: oklch(0.55 0.15 162);
+  --border-control: oklch(0.60 0.012 260);
+  --input: var(--border-control);
+  --ring: oklch(0.52 0.15 162);
   --radius: 0.625rem;
+
+  /* 开关语义色（轨道与滑块双主题均 >= 3.0:1） */
+  --switch-off-track: oklch(0.56 0.012 260);
+  --switch-off-knob: oklch(0.99 0 0);
+  --switch-on-track: var(--primary);
+  --switch-on-knob: var(--primary-foreground);
+
+  /* 图表同源语义色板（供 getChartPalette 运行时读取） */
+  --chart-1: #047857;
+  --chart-2: #1d4ed8;
+  --chart-3: #c2410c;
+  --chart-4: #6d28d9;
+  --chart-1-area: rgba(4, 120, 87, 0.12);
+  --chart-2-area: rgba(29, 78, 216, 0.10);
+  --chart-grid: rgba(15, 23, 42, 0.08);
+  --chart-axis: rgba(15, 23, 42, 0.16);
+  --chart-text: #475569;
+  --chart-tooltip-bg: #ffffff;
+  --chart-tooltip-border: rgba(15, 23, 42, 0.14);
+  --chart-tooltip-fg: #0f172a;
 
   /* 自托管可变字体栈 */
   --font-sans: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'PingFang SC',
@@ -72,14 +93,14 @@
   --danger-soft: oklch(0.95 0.035 20);
   --info-soft: oklch(0.95 0.03 245);
 
-  --acct-1: #e11d48;
-  --acct-2: #d97706;
-  --acct-3: #4d7c0f;
+  --acct-1: #be123c;
+  --acct-2: #92400e;
+  --acct-3: #3f6212;
   --acct-4: #047857;
-  --acct-5: #2563eb;
-  --acct-6: #7c3aed;
-  --acct-7: #c026d3;
-  --acct-8: #475569;
+  --acct-5: #1d4ed8;
+  --acct-6: #6d28d9;
+  --acct-7: #a21caf;
+  --acct-8: #334155;
 
   --glass-bg: color-mix(in oklch, var(--card) 86%, transparent);
   --glass-border: var(--border);
@@ -143,8 +164,8 @@
   --secondary-foreground: oklch(0.97 0.004 260);
   --muted: oklch(0.235 0.01 265);
   --muted-foreground: oklch(0.72 0.014 265);
-  --accent: var(--primary);
   --accent-surface: oklch(0.25 0.038 162);
+  --accent: var(--accent-surface);
   --accent-foreground: oklch(0.86 0.12 162);
 
   --destructive: oklch(0.70 0.19 24);
@@ -155,9 +176,29 @@
   --info: oklch(0.74 0.14 245);
 
   --border: oklch(1 0 0 / 11%);
-  --border-control: oklch(1 0 0 / 22%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.70 0.15 162);
+  --border-control: oklch(1 0 0 / 38%);
+  --input: var(--border-control);
+  --ring: oklch(0.72 0.155 162);
+
+  /* 开关语义色（深色关闭态轨道 vs 卡片 >= 3.5:1，开启态亮绿轨配深墨滑块 >= 9:1） */
+  --switch-off-track: oklch(0.54 0.012 265);
+  --switch-off-knob: oklch(0.99 0 0);
+  --switch-on-track: var(--primary);
+  --switch-on-knob: var(--primary-foreground);
+
+  /* 图表同源语义色板（深色） */
+  --chart-1: #34d399;
+  --chart-2: #60a5fa;
+  --chart-3: #fb923c;
+  --chart-4: #a78bfa;
+  --chart-1-area: rgba(52, 211, 153, 0.14);
+  --chart-2-area: rgba(96, 165, 250, 0.12);
+  --chart-grid: rgba(255, 255, 255, 0.08);
+  --chart-axis: rgba(255, 255, 255, 0.16);
+  --chart-text: #a1a1aa;
+  --chart-tooltip-bg: #181c24;
+  --chart-tooltip-border: rgba(255, 255, 255, 0.16);
+  --chart-tooltip-fg: #f8fafc;
 
   /* 既有组件语义桥接（深色） */
   --bg-base: var(--background);

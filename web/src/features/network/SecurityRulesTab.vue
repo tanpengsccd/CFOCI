@@ -29,7 +29,8 @@ import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu, { type SelectGroup } from '@/components/SelectMenu.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
+import { isMobile } from '@/lib/columns'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import { listKey, type Located, type NetworkWorkspace } from './useNetworkWorkspace'
@@ -330,10 +331,10 @@ function removeRule(row: RuleRow) {
         :locked="!selectedList"
         :reason="t.networkPage.noEditable"
       >
-        <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 680px">
+        <div v-if="!isMobile" class="table-scroll sec-desktop"><div class="table-scroll__inner" style="min-width: 680px">
           <div v-for="tpl in ws.templates.value" :key="tpl.key" class="row cols-tpl">
-            <span class="acct-bar" :style="{ background: tpl.dangerous ? 'var(--danger)' : 'var(--success)' }" />
-            <span class="t-xs" :style="{ color: tpl.dangerous ? 'var(--danger)' : 'var(--success)', fontWeight: 600 }">
+            <span class="acct-bar" :style="{ background: tpl.dangerous ? 'var(--destructive)' : 'var(--success)' }" />
+            <span class="t-xs" :style="{ color: tpl.dangerous ? 'var(--destructive)' : 'var(--success)', fontWeight: 600 }">
               {{ tpl.dangerous ? '⚠ ' : '' }}{{ tpl.label }}
             </span>
             <span class="t-xs dim">{{ tpl.description }}</span>
@@ -345,6 +346,25 @@ function removeRule(row: RuleRow) {
                     :disabled="savingRules" @click="addTemplate(tpl)">{{ t.networkPage.add }}</button>
           </div>
         </div></div>
+        <div v-else class="sec-cards">
+          <article v-for="tpl in ws.templates.value" :key="tpl.key" class="sec-card">
+            <span class="acct-bar" :style="{ background: tpl.dangerous ? 'var(--destructive)' : 'var(--success)' }" />
+            <div class="sec-card__top">
+              <span class="t-sm font-semibold" :style="{ color: tpl.dangerous ? 'var(--destructive)' : 'var(--success)' }">
+                {{ tpl.dangerous ? '⚠ ' : '' }}{{ tpl.label }}
+              </span>
+              <span class="mono t-xs dim">
+                {{ t.networkPage.dir[tpl.direction === 'egress' ? 'egress' : 'ingress'] }}
+                {{ PROTO_NAME[tpl.protocol] ?? tpl.protocol }} 0.0.0.0/0{{ tpl.port ? ' : ' + tpl.port : '' }}
+              </span>
+            </div>
+            <p class="m-0 t-xs dim">{{ tpl.description }}</p>
+            <div class="sec-card__foot">
+              <button type="button" class="btn btn--sm" :class="tpl.dangerous ? 'btn--danger' : ''"
+                      :disabled="savingRules" @click="addTemplate(tpl)">{{ t.networkPage.add }}</button>
+            </div>
+          </article>
+        </div>
       </LockedControlGuard>
     </SectionCard>
 
@@ -370,20 +390,16 @@ function removeRule(row: RuleRow) {
                           :aria-label="t.networkPage.ruleProtocol" />
             </div>
             <div class="field">
-              <div class="flex items-center gap-1">
-                <label for="rule-cidr">{{ manual.direction === 'egress' ? t.networkPage.targetCidr : t.networkPage.sourceCidr }}</label>
-                <FieldHelpTip :text="t.networkPage.cidrFormat" />
-              </div>
+              <label for="rule-cidr">{{ manual.direction === 'egress' ? t.networkPage.targetCidr : t.networkPage.sourceCidr }}</label>
               <input id="rule-cidr" v-model="manual.cidr" class="input mono" placeholder="0.0.0.0/0" />
+              <p class="field-help">{{ t.networkPage.cidrFormat }}</p>
             </div>
             <div v-if="manualHasPorts" class="field">
-              <div class="flex items-center gap-1">
-                <label for="rule-ports">{{ t.networkPage.ports }}</label>
-                <FieldHelpTip :text="t.networkPage.portFormat" />
-              </div>
+              <label for="rule-ports">{{ t.networkPage.ports }}</label>
               <input id="rule-ports" v-model="manual.ports" class="input mono"
                      :disabled="manual.allowAllPorts"
                      :placeholder="manual.allowAllPorts ? t.networkPage.allPorts : (isEn ? 'e.g. 443 or 8000-8080' : '必填，如 443 或 8000-8080')" />
+              <p class="field-help">{{ t.networkPage.portFormat }}</p>
               <div class="port-presets">
                 <button
                   v-for="preset in PORT_PRESETS"
@@ -395,14 +411,13 @@ function removeRule(row: RuleRow) {
                 >
                   {{ preset.label }}
                 </button>
-                <label class="all-ports-toggle">
-                  <input
-                    v-model="manual.allowAllPorts"
-                    type="checkbox"
-                    @change="onToggleAllPorts"
-                  >
+                <Checkbox
+                  v-model="manual.allowAllPorts"
+                  class="all-ports-toggle"
+                  @change="onToggleAllPorts"
+                >
                   <span>{{ isEn ? 'All ports (1–65535)' : '全部端口（1–65535）' }}</span>
-                </label>
+                </Checkbox>
               </div>
             </div>
             <div class="field manual-desc">
@@ -426,7 +441,7 @@ function removeRule(row: RuleRow) {
           </div>
 
           <div class="manual-foot">
-            <span class="t-xs" :style="{ color: manualError ? 'var(--danger)' : 'var(--text-secondary)' }">
+            <span class="t-xs" :style="{ color: manualError ? 'var(--destructive)' : 'var(--muted-foreground)' }">
               {{ manualError || manualPreview }}
             </span>
             <button class="btn btn--sm btn--primary"
@@ -443,7 +458,7 @@ function removeRule(row: RuleRow) {
       <SkeletonRows v-if="ws.loading.value && !ws.hasNet.value" :rows="4" />
       <EmptyState v-else-if="!selectedList" :title="t.networkPage.noLists" />
       <template v-else>
-        <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 690px">
+        <div v-if="!isMobile" class="table-scroll sec-desktop"><div class="table-scroll__inner" style="min-width: 690px">
           <div class="head cols-rule">
             <span>{{ t.networkPage.colDir }}</span>
             <span>{{ t.networkPage.colProto }}</span>
@@ -453,17 +468,35 @@ function removeRule(row: RuleRow) {
             <span />
           </div>
           <div v-for="r in ruleRows" :key="r.dir + r.index" class="row cols-rule">
-            <span class="acct-bar" :style="{ background: r.danger ? 'var(--danger)' : 'var(--success)' }" />
-            <span class="t-xs" :style="{ color: r.danger ? 'var(--danger)' : 'var(--text-primary)' }">{{ t.networkPage.dir[r.dir] }}</span>
+            <span class="acct-bar" :style="{ background: r.danger ? 'var(--destructive)' : 'var(--success)' }" />
+            <span class="t-xs" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--foreground)' }">{{ t.networkPage.dir[r.dir] }}</span>
             <span class="mono t-xs">{{ r.proto }}</span>
             <span class="mono t-xs">{{ r.cidr }}</span>
             <span class="mono t-xs">{{ r.ports }}</span>
-            <span class="t-xs" :style="{ color: r.danger ? 'var(--danger)' : 'var(--text-secondary)' }">
+            <span class="t-xs" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--muted-foreground)' }">
               {{ r.danger ? t.networkPage.openWarn : r.desc }}
             </span>
             <button class="btn btn--sm btn--danger" :disabled="savingRules" @click="removeRule(r)">{{ t.common.delete }}</button>
           </div>
         </div></div>
+        <div v-else class="sec-cards">
+          <article v-for="r in ruleRows" :key="r.dir + r.index" class="sec-card">
+            <span class="acct-bar" :style="{ background: r.danger ? 'var(--destructive)' : 'var(--success)' }" />
+            <div class="sec-card__top">
+              <span class="t-sm font-semibold" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--foreground)' }">
+                {{ t.networkPage.dir[r.dir] }} · <span class="mono">{{ r.proto }}</span>
+              </span>
+              <span class="mono t-xs sec-card__pill">{{ r.ports }}</span>
+            </div>
+            <div class="mono t-xs dim">{{ r.cidr }}</div>
+            <div class="sec-card__foot">
+              <span class="t-xs min-w-0 flex-1" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--muted-foreground)' }">
+                {{ r.danger ? t.networkPage.openWarn : (r.desc || '—') }}
+              </span>
+              <button type="button" class="btn btn--sm btn--danger" :disabled="savingRules" @click="removeRule(r)">{{ t.common.delete }}</button>
+            </div>
+          </article>
+        </div>
       </template>
     </SectionCard>
   </div>
@@ -494,23 +527,23 @@ function removeRule(row: RuleRow) {
 .port-preset {
   height: 24px;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .all-ports-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
   cursor: pointer;
 }
 .wide-open-banner {
   margin: 0 20px 12px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--danger);
+  border: 1px solid var(--destructive);
   background: var(--danger-soft);
-  color: var(--danger);
+  color: var(--destructive);
   font-size: 12px;
   line-height: 18px;
 }
@@ -519,7 +552,7 @@ function removeRule(row: RuleRow) {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }
 .manual-desc { grid-column: 1 / -1; }
-.manual .lbl { font-size: 12px; color: var(--text-secondary); }
+.manual .lbl { font-size: 12px; color: var(--muted-foreground); }
 .manual :deep(.sm__trigger) { width: 100%; }
 .manual .input { height: 32px; }
 .manual-foot {
@@ -533,6 +566,39 @@ function removeRule(row: RuleRow) {
   background: var(--warning-soft); color: var(--warning); line-height: 18px;
 }
 .warn-bar .btn { flex-shrink: 0; }
+
+.sec-cards { display: flex; flex-direction: column; }
+.sec-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 12px 17px;
+  border-bottom: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.sec-card:last-child { border-bottom: 0; }
+.sec-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sec-card__pill {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-inset);
+  color: var(--foreground);
+}
+.sec-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
 
 @media (max-width: 767px) {
   .picker { flex-direction: column; align-items: stretch; padding: 12px 14px; }

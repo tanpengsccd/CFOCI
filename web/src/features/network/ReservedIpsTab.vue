@@ -433,7 +433,7 @@ function submitBindReserved() {
           </span>
           <span v-else-if="r.assigned" class="t-xs dim">{{ t.networkPage.reservedBoundOther }}</span>
           <span v-else class="t-xs dim">{{ t.networkPage.reservedUnbound }}</span>
-          <span class="t-xs" :style="{ color: r.assigned ? 'var(--text-secondary)' : (!r.lifecycleState || r.lifecycleState === 'AVAILABLE') ? 'var(--success)' : 'var(--warning)' }">
+          <span class="t-xs" :style="{ color: r.assigned ? 'var(--muted-foreground)' : (!r.lifecycleState || r.lifecycleState === 'AVAILABLE') ? 'var(--success)' : 'var(--warning)' }">
             {{ r.assigned ? t.networkPage.bound : (!r.lifecycleState || r.lifecycleState === 'AVAILABLE') ? t.networkPage.reservedAvailable : t.networkPage.reservedTransitioning }}
           </span>
           <span class="res-acts">
@@ -459,7 +459,7 @@ function submitBindReserved() {
           <span class="acct-bar" :style="{ background: acctColor(accountById(r.accountId).colorIndex) }" />
           <div class="m-ip__top">
             <span class="mono t-sm m-ip__addr"><MaskedText :value="r.ipAddress" kind="ip" copyable /></span>
-            <span class="t-2xs m-ip__state" :style="{ color: r.assigned ? 'var(--text-secondary)' : (!r.lifecycleState || r.lifecycleState === 'AVAILABLE') ? 'var(--success)' : 'var(--warning)' }">
+            <span class="t-2xs m-ip__state" :style="{ color: r.assigned ? 'var(--muted-foreground)' : (!r.lifecycleState || r.lifecycleState === 'AVAILABLE') ? 'var(--success)' : 'var(--warning)' }">
               {{ r.assigned ? t.networkPage.bound : (!r.lifecycleState || r.lifecycleState === 'AVAILABLE') ? t.networkPage.reservedAvailable : t.networkPage.reservedTransitioning }}
             </span>
           </div>

@@ -28,13 +28,13 @@ function symbolOf(state: 'ok' | 'warning' | 'danger' | 'neutral'): string {
 
 function clsOf(state: 'ok' | 'warning' | 'danger' | 'neutral'): string {
   if (state === 'ok') {
-    return 'border-emerald-500/30 bg-emerald-500/12 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200'
+    return 'border-primary/30 bg-success/12 text-success dark:border-emerald-400/30 dark:bg-success/15 dark:text-emerald-200'
   }
   if (state === 'danger') {
-    return 'border-rose-500/30 bg-rose-500/12 text-rose-800 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-200'
+    return 'border-destructive/30 bg-destructive/12 text-rose-800 dark:border-rose-400/30 dark:bg-destructive/15 dark:text-rose-200'
   }
   if (state === 'warning') {
-    return 'border-amber-500/35 bg-amber-500/14 text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200'
+    return 'border-warning/35 bg-warning/14 text-amber-900 dark:border-amber-400/30 dark:bg-warning/15 dark:text-amber-200'
   }
   return 'border-border bg-muted text-muted-foreground'
 }

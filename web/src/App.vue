@@ -89,13 +89,16 @@ onUnmounted(() => window.removeEventListener('keydown', onPaletteShortcut))
 .shell__main {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
 }
 .shell__content {
   flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-overflow-scrolling: touch;
 }
 </style>

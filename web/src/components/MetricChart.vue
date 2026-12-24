@@ -10,6 +10,7 @@
  *  - 悬停 / 触控十字线与纯 Vue 文本插值浮层（无 innerHTML，彻底消除 DOM-XSS 注入面）
  */
 import { t, intlLocale } from '@/i18n'
+import { getChartPalette } from '@/lib/chartPalette'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 export interface MetricSeries {
@@ -38,14 +39,10 @@ const props = withDefaults(defineProps<{
   emptyText: ''
 })
 
-const SERIES_COLORS = {
-  light: ['#2a78d6', '#eb6834', '#059669', '#7c3aed'],
-  dark: ['#3987e5', '#d95926', '#10b981', '#a78bfa']
-}
-
 const wrapEl = ref<HTMLDivElement | null>(null)
 const containerWidth = ref(560)
 const darkTheme = ref(true)
+const themeTick = ref(0)
 const hoverIndex = ref<number | null>(null)
 
 let resizeObs: ResizeObserver | null = null
@@ -53,6 +50,7 @@ let themeObs: MutationObserver | null = null
 
 function detectDark(): boolean {
   if (typeof document === 'undefined') return true
+  if (document.documentElement.classList.contains('dark')) return true
   const attr = document.documentElement.getAttribute('data-theme')
   if (attr) return attr === 'dark'
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true
@@ -60,6 +58,7 @@ function detectDark(): boolean {
 
 onMounted(() => {
   darkTheme.value = detectDark()
+  themeTick.value++
   if (wrapEl.value) {
     const w = wrapEl.value.clientWidth
     if (w > 0) containerWidth.value = w
@@ -72,8 +71,9 @@ onMounted(() => {
   }
   themeObs = new MutationObserver(() => {
     darkTheme.value = detectDark()
+    themeTick.value++
   })
-  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] })
 })
 
 onBeforeUnmount(() => {
@@ -82,8 +82,12 @@ onBeforeUnmount(() => {
 })
 
 const hasData = computed(() => props.series.some(s => s.data.length > 0))
-const palette = computed(() => (darkTheme.value ? SERIES_COLORS.dark : SERIES_COLORS.light))
-const colorAt = (i: number): string => palette.value[i % palette.value.length] ?? '#3987e5'
+const palette = computed(() => {
+  void themeTick.value
+  const p = getChartPalette(darkTheme.value)
+  return [p.series[1], p.series[2], p.series[0], p.series[3]]
+})
+const colorAt = (i: number): string => palette.value[i % palette.value.length] ?? palette.value[0]!
 
 function timeLabel(ms: number, withDate: boolean): string {
   const d = new Date(ms)
@@ -465,39 +469,39 @@ const hoverState = computed(() => {
 .mchart__wrap { display: flex; flex-direction: column; width: 100%; user-select: none; }
 .mchart__legend {
   display: flex; align-items: center; flex-wrap: wrap; gap: 14px;
-  height: 24px; padding-bottom: 4px; font-size: 12px; color: var(--text-secondary);
+  height: 24px; padding-bottom: 4px; font-size: 12px; color: var(--muted-foreground);
 }
 .mchart__leg-item { display: inline-flex; align-items: center; gap: 6px; }
 .mchart__leg-swatch { width: 12px; height: 4px; border-radius: 2px; display: inline-block; }
 .mchart__stage { position: relative; flex: 1 1 auto; min-height: 0; }
 .mchart__svg { display: block; width: 100%; height: 100%; overflow: visible; touch-action: pan-y; }
 .mchart__grid-line { stroke: var(--border-subtle); stroke-width: 1; }
-.mchart__axis-line { stroke: var(--border-default); stroke-width: 1; }
+.mchart__axis-line { stroke: var(--border); stroke-width: 1; }
 .mchart__tick {
-  fill: var(--text-tertiary);
+  fill: var(--muted-foreground);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 .mchart__hover-band { fill: var(--bg-hover); opacity: 0.65; pointer-events: none; }
 .mchart__crosshair {
-  stroke: var(--text-tertiary);
+  stroke: var(--muted-foreground);
   stroke-width: 1;
   stroke-dasharray: 3 3;
   pointer-events: none;
 }
-.mchart__dot { stroke: var(--bg-elevated); stroke-width: 1.5; pointer-events: none; }
+.mchart__dot { stroke: var(--popover); stroke-width: 1.5; pointer-events: none; }
 .mchart__tip {
   position: absolute; top: 8px; z-index: 4; pointer-events: none;
   padding: 8px 10px; border-radius: var(--radius-md);
-  border: 1px solid var(--border-default); background: var(--bg-elevated);
-  box-shadow: var(--shadow-2); font-size: 12px; color: var(--text-primary);
+  border: 1px solid var(--border); background: var(--popover);
+  box-shadow: var(--shadow-2); font-size: 12px; color: var(--popover-foreground);
   white-space: nowrap;
 }
-.mchart__tip-head { font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; }
+.mchart__tip-head { font-size: 12px; color: var(--muted-foreground); margin-bottom: 4px; }
 .mchart__tip-row { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
 .mchart__tip-swatch { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 auto; }
 .mchart__tip-val { font-weight: 600; }
-.mchart__tip-name { color: var(--text-secondary); }
+.mchart__tip-name { color: var(--muted-foreground); }
 .mchart__empty {
   margin: 0; display: flex; align-items: center; justify-content: center;
   font-size: 12px; color: var(--text-tertiary);

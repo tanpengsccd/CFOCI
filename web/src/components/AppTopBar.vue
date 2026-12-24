@@ -171,13 +171,13 @@ async function doLogout() {
 
     <button class="top__icon-btn top__jobs relative" :aria-label="jobsLabel" @click="jobsOpen = true">
       <Icon icon="tabler:list-details" width="18" />
-      <span v-if="activeJobCount" class="absolute -right-1 -top-1 rounded-full bg-emerald-700 px-1 text-xs text-white">{{ activeJobCount }}</span>
+      <span v-if="activeJobCount" class="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-xs text-primary-foreground">{{ activeJobCount }}</span>
     </button>
     <ModalDialog v-if="jobsOpen" size="sm" :title="jobsLabel" @close="jobsOpen = false">
       <p v-if="!recentJobs.length">{{ locale === 'en' ? 'No recent jobs' : '暂无近期作业' }}</p>
       <div v-for="job in recentJobs" :key="job.id" class="grid gap-1 text-sm">
         <span>{{ job.title }} · {{ job.status }} · {{ job.progress }}%</span>
-        <progress class="w-full accent-emerald-600" :value="job.progress" max="100" />
+        <progress class="w-full accent-primary" :value="job.progress" max="100" />
       </div>
       <template #footer>
         <RouterLink class="btn m-3" to="/settings?section=maintenance&focus=section-jobs" @click="jobsOpen = false">
@@ -297,7 +297,7 @@ async function doLogout() {
         :aria-label="state.username || t.ui.settings"
         @click="togglePop('user')"
       >
-        {{ initial }}
+        <span class="top__avatar-circle">{{ initial }}</span>
       </button>
     </div>
   </header>
@@ -504,7 +504,7 @@ async function doLogout() {
 .top__search:hover { border-color: var(--border-control); color: var(--foreground); }
 .top__search-label { flex: 1 1 auto; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top__kbd {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 5px;
   border-radius: 5px;
   border: 1px solid var(--border);
@@ -548,7 +548,7 @@ async function doLogout() {
   padding: 0;
 }
 .top__icon-btn:hover { color: var(--foreground); border-color: var(--border-control); background: var(--bg-hover); }
-.top__lang-btn { font-size: 11px; font-weight: 600; }
+.top__lang-btn { font-size: 12px; font-weight: 600; }
 .top__mobile-filter { display: none; }
 .top__filter-btn { position: relative; }
 .top__filter-btn.is-active {
@@ -568,7 +568,7 @@ async function doLogout() {
 .top__pop-heading {
   margin: 0;
   padding: 6px 10px 2px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted-foreground);
 }
@@ -623,7 +623,7 @@ async function doLogout() {
   border-radius: 4px;
   border: 1px solid var(--border-control);
   color: transparent;
-  font-size: 10px;
+  font-size: 12px;
 }
 .top__check.is-on {
   background: var(--primary);
@@ -662,10 +662,21 @@ async function doLogout() {
 .top__pop--user { min-width: 176px; width: 196px; }
 .top__user { margin: 0; padding: 8px 10px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
 .top__avatar {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   flex: 0 0 auto;
   border: 0;
+  border-radius: 2px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.top__avatar-circle {
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-full);
   background: var(--primary);
   color: var(--primary-foreground);
@@ -674,36 +685,19 @@ async function doLogout() {
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  padding: 0;
 }
 
 @media (max-width: 1023px) {
-  .top { padding: 0 12px; gap: 6px; }
-  .top__menu { display: inline-flex; }
+  .top { padding: 0 10px; gap: 6px; }
+  .top__menu { display: inline-flex; min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
   .top__crumb-root, .top__crumb-mid { display: none; }
-  .top__search { width: 150px; }
-  .top__kbd { display: none; }
-}
-
-@media (max-width: 767px) {
-  .top { padding: 0 10px; gap: 6px; max-width: 100%; overflow: hidden; }
-  .top__crumbs { flex: 1 1 auto; min-width: 0; overflow: hidden; }
-  .top__spacer { display: none; }
-  .top__search { width: 38px; height: 38px; padding: 0; justify-content: center; flex: 0 0 auto; }
-  .top__search-label { display: none; }
-  .top__control { height: 38px; padding: 0 8px; gap: 4px; font-size: 12px; }
-  .top__control-label { max-width: 72px; }
-  .top__dots, .top__trans-label, .top__sep { display: none; }
-  .top__icon-btn { width: 38px; height: 38px; }
-  .top__avatar { width: 34px; height: 34px; }
-  .top__pop { left: 12px; right: 12px; width: auto; max-width: none; max-height: 65dvh; }
-  .top__pop--user { left: auto; right: 10px; width: 196px; }
-  .top__pop-row, .top__pop-all { min-height: 44px; font-size: 13px; }
-}
-
-@media (max-width: 1023px), (pointer: coarse) {
-  [data-theme-toggle], .top__avatar { position: relative; margin-inline: 5px; }
+  .top__search { width: 150px; min-height: 44px; height: 44px; }
+  .top__icon-btn { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
+  .top__control { min-height: 44px; height: 44px; }
+  .top__transitions { min-height: 44px; height: 44px; }
+  .top__avatar { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
+  .top__avatar-circle { width: 34px; height: 34px; }
+  [data-theme-toggle], .top__avatar { position: relative; }
   [data-theme-toggle]::after, .top__avatar::after {
     content: "";
     position: absolute;
@@ -713,16 +707,34 @@ async function doLogout() {
     left: 50%;
     transform: translate(-50%, -50%);
   }
+  .top__kbd { display: none; }
+}
+
+@media (max-width: 767px) {
+  .top { padding: 0 8px; gap: 4px; max-width: 100%; overflow: hidden; }
+  .top__crumbs { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+  .top__spacer { display: none; }
+  .top__search { min-width: 44px; width: 44px; min-height: 44px; height: 44px; padding: 0; justify-content: center; flex: 0 0 auto; }
+  .top__search-label { display: none; }
+  .top__control { min-height: 44px; height: 44px; padding: 0 8px; gap: 4px; font-size: 12px; }
+  .top__control-label { max-width: 72px; }
+  .top__dots, .top__trans-label, .top__sep { display: none; }
+  .top__icon-btn { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
+  .top__avatar { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
+  .top__pop { left: 12px; right: 12px; width: auto; max-width: none; max-height: 65dvh; }
+  .top__pop--user { left: auto; right: 10px; width: 196px; }
+  .top__pop-row, .top__pop-all { min-height: 44px; font-size: 13px; }
 }
 
 @media (max-width: 639px) {
-  .top { padding: 0 8px; gap: 5px; }
-  .top__jobs::before { content: ''; position: absolute; inset: -4px; }
+  .top { padding: 0 6px; gap: 2px; }
   .top__desktop-filter, .top__lang-btn { display: none; }
   .top__mobile-filter { display: block; flex: 0 0 auto; }
   .top__pop-lang-row { display: flex; }
-  .top__menu, .top__search, .top__icon-btn { width: 36px; height: 36px; }
-  .top__avatar { width: 34px; height: 34px; }
-  .top__transitions { height: 34px; padding: 0 8px; gap: 5px; font-size: 11px; }
+  .top__menu, .top__search, .top__icon-btn, .top__avatar { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
+  .top__transitions { min-height: 44px; height: 44px; padding: 0 8px; gap: 4px; font-size: 12px; }
+}
+@media (max-width: 359px) {
+  .top { padding: 0 4px; gap: 1px; }
 }
 </style>

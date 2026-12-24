@@ -30,7 +30,7 @@ const shortDate = (d: Date) =>
 
 function ipv6Items(v: D.VnicInfoDTO): KvItem[] {
   const ipv6 = v.ipv6
-  if (!ipv6?.length) return [{ k: 'IPv6', v: t.instDrawer.notEnabled, tone: 'var(--text-secondary)' }]
+  if (!ipv6?.length) return [{ k: 'IPv6', v: t.instDrawer.notEnabled, tone: 'var(--muted-foreground)' }]
   const created = new Map((v.ipv6Info ?? []).map(e => [e.address, e.timeCreated]))
   return ipv6.map((ip, n) => {
     const at = created.get(ip)
@@ -872,15 +872,15 @@ function detachVnic(v: D.VnicInfoDTO) {
 .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .ip-group { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .ip-group--secondary { border-top: 1px solid var(--border-subtle); padding-top: 14px; }
-.ip-group__head { font-weight: 600; color: var(--text-primary); letter-spacing: 0.01em; }
-.ip-group--secondary .ip-group__head { font-weight: 500; color: var(--text-secondary); }
+.ip-group__head { font-weight: 600; color: var(--foreground); letter-spacing: 0.01em; }
+.ip-group--secondary .ip-group__head { font-weight: 500; color: var(--muted-foreground); }
 .ip-slot {
   display: flex; flex-direction: column;
   border-radius: var(--radius-md);
   background: var(--bg-inset); border: 1px solid var(--border-subtle);
   overflow: hidden;
 }
-.ip-slot--primary { border-left: 3px solid var(--accent); }
+.ip-slot--primary { border-left: 3px solid var(--primary); }
 .ip-slot__top {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   flex-wrap: wrap; padding: 10px 12px;
@@ -891,7 +891,7 @@ function detachVnic(v: D.VnicInfoDTO) {
 .ip-slot__v { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .ip-slot__tag {
   padding: 1px 6px; border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default); color: var(--text-secondary);
+  border: 1px solid var(--border); color: var(--muted-foreground);
   font-family: var(--font-ui);
 }
 .ip-slot__tag--reserved {
@@ -909,9 +909,9 @@ function detachVnic(v: D.VnicInfoDTO) {
 .bind-box {
   display: flex; flex-direction: column; gap: 8px;
   padding: 12px; border-top: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: var(--card);
 }
-.bind-box__head { font-weight: 500; color: var(--text-primary); }
+.bind-box__head { font-weight: 500; color: var(--foreground); }
 .bind-box__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bind-box__row :deep(.sm__trigger) { min-width: 240px; }
 .bind-box__acts { display: flex; align-items: center; gap: 8px; }

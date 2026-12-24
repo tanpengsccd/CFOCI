@@ -13,7 +13,6 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import { isMobile } from '@/lib/columns'
 
 const { state, matchesGlobalFilters, openDrawer } = useStore()
@@ -41,14 +40,14 @@ function trialText(a: Account): string {
 
 function trialTone(a: Account): string {
   const d = trialDaysLeft(a)
-  if (d === null) return 'var(--text-secondary)'
-  if (d <= 0) return 'var(--danger)'
+  if (d === null) return 'var(--muted-foreground)'
+  if (d <= 0) return 'var(--destructive)'
   if (d <= 7) return 'var(--warning)'
-  return 'var(--text-secondary)'
+  return 'var(--muted-foreground)'
 }
 
 const lampTone: Record<Account['status'], string> = {
-  ok: 'var(--success)', checking: 'var(--info)', error: 'var(--danger)', disabled: 'var(--neutral)'
+  ok: 'var(--success)', checking: 'var(--info)', error: 'var(--destructive)', disabled: 'var(--neutral)'
 }
 const checkIcon: Record<Account['status'], string> = { ok: '✔', checking: '◍', error: '✕', disabled: '○' }
 
@@ -201,9 +200,8 @@ function accountDepChips(a: Account): DepChipItem[] {
           </header>
 
           <p class="acct__mail"><MaskedText :value="a.email" kind="email" /></p>
-          <p class="acct__ocid mono flex items-center gap-1">
+          <p class="acct__ocid mono" :title="locale === 'en' ? 'OCID (Oracle Cloud Identifier) uniquely identifies this tenancy.' : 'OCID 为 Oracle Cloud 租户全局唯一标识符，隐私模式下仅显示末尾校验段。'">
             <span>ocid1.tenancy…<MaskedText :value="a.tenancyTail" /></span>
-            <FieldHelpTip :text="locale === 'en' ? 'OCID (Oracle Cloud Identifier) uniquely identifies this tenancy.' : 'OCID 为 Oracle Cloud 租户全局唯一标识符，隐私模式下仅显示末尾校验段。'" />
           </p>
 
           <div class="acct__tier">
@@ -242,7 +240,7 @@ function accountDepChips(a: Account): DepChipItem[] {
               }" />
             </span>
             <span class="mono t-2xs acct__quota-val"
-                  :style="{ color: a.quota.unlimited.ocpu ? 'var(--text-secondary)' : usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit) }">
+                  :style="{ color: a.quota.unlimited.ocpu ? 'var(--muted-foreground)' : usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit) }">
               <template v-if="a.quota.unlimited.ocpu">{{ a.quota.ocpuUsed }} OCPU · {{ t.accountsPage.unlimited }}</template>
               <template v-else>{{ a.quota.ocpuUsed }} / {{ a.quota.ocpuLimit }} OCPU</template>
             </span>
@@ -314,7 +312,7 @@ function accountDepChips(a: Account): DepChipItem[] {
             }" />
           </span>
           <span class="mono t-2xs acct__quota-val"
-                :style="{ color: a.quota.unlimited.ocpu ? 'var(--text-secondary)' : usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit) }">
+                :style="{ color: a.quota.unlimited.ocpu ? 'var(--muted-foreground)' : usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit) }">
             <template v-if="a.quota.unlimited.ocpu">{{ a.quota.ocpuUsed }} · {{ t.accountsPage.unlimited }}</template>
             <template v-else>{{ a.quota.ocpuUsed }} / {{ a.quota.ocpuLimit }}</template>
           </span>
@@ -351,23 +349,23 @@ function accountDepChips(a: Account): DepChipItem[] {
 .acct__foot-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .perm-badge {
   margin-left: auto; flex: 0 0 auto; border: 0; cursor: pointer;
-  font: inherit; font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: var(--radius-full);
+  font: inherit; font-size: 12px; line-height: 18px; padding: 0 8px; border-radius: var(--radius-full);
   color: var(--c-badge); background: var(--bg-badge);
 }
 .perm-badge:hover { filter: brightness(1.1); text-decoration: underline; }
 .perm-badge--inline { margin-left: 0; align-self: flex-start; margin-top: 2px; }
 .perm-badge.is-ok { --c-badge: var(--success); --bg-badge: var(--success-soft); }
-.perm-badge.is-missing { --c-badge: var(--danger); --bg-badge: var(--danger-soft); font-weight: 600; }
-.perm-badge.is-unknown, .perm-badge.is-none { --c-badge: var(--text-secondary); --bg-badge: var(--bg-inset); }
+.perm-badge.is-missing { --c-badge: var(--destructive); --bg-badge: var(--danger-soft); font-weight: 600; }
+.perm-badge.is-unknown, .perm-badge.is-none { --c-badge: var(--muted-foreground); --bg-badge: var(--bg-inset); }
 
-.segmented { display: inline-flex; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
 .segmented__btn {
   padding: 6px 12px; border: 0; background: transparent;
-  color: var(--text-secondary); font-size: 12px; cursor: pointer;
+  color: var(--muted-foreground); font-size: 12px; cursor: pointer;
 }
-.segmented__btn + .segmented__btn { border-left: 1px solid var(--border-default); }
+.segmented__btn + .segmented__btn { border-left: 1px solid var(--border); }
 .segmented__btn:hover { background: var(--bg-hover); }
-.segmented__btn.is-on { background: var(--bg-inset); color: var(--accent); }
+.segmented__btn.is-on { background: var(--bg-inset); color: var(--primary); }
 
 /* 列表视图。列宽与实例表同源，保持两张表的视觉节奏一致。 */
 .acols {
@@ -381,7 +379,7 @@ function accountDepChips(a: Account): DepChipItem[] {
 .cell { min-width: 0; padding-right: 12px; display: flex; align-items: center; gap: 8px; }
 .table-row.acols { position: relative; height: 56px; cursor: pointer; }
 .table-row.acols:hover { background: var(--bg-hover); }
-.table-row.acols.is-error { background: color-mix(in srgb, var(--danger) 5%, transparent); }
+.table-row.acols.is-error { background: color-mix(in srgb, var(--destructive) 5%, transparent); }
 .table-row.acols.is-disabled { opacity: 0.55; }
 .acols .acct-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 
@@ -390,11 +388,11 @@ function accountDepChips(a: Account): DepChipItem[] {
 .lcell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
 .lcell__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lcell__alias { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lcell__sub { font-size: 11px; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcell__sub { font-size: 12px; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lquota { display: flex; align-items: center; gap: 8px; }
 .lquota .acct__track { flex: 1 1 auto; }
 
-.acct__age { font-size: 10px; color: var(--text-tertiary); }
+.acct__age { font-size: 12px; color: var(--text-tertiary); }
 /* 不换行。升级号的上限曾经是一亿，"2 / 100000000 OCPU" 把这一行挤成三行，
    把卡片底部整个撑开。现在已经不显示那串数字了，但这条约束要留着：
    任何一个意外的长值都不该把卡片布局带歪。 */
@@ -421,15 +419,15 @@ function accountDepChips(a: Account): DepChipItem[] {
 .sk-acct__bar { width: 4px; flex: 0 0 auto; background: var(--bg-inset); }
 .sk-acct__body { flex: 1 1 auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .acct { display: flex; overflow: hidden; cursor: pointer; transition: border-color var(--dur-fast); }
-.acct:hover { border-color: var(--border-strong); }
-.acct:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.acct.is-error { border-color: var(--danger); filter: saturate(0.72); }
+.acct:hover { border-color: var(--border-control); }
+.acct:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.acct.is-error { border-color: var(--destructive); filter: saturate(0.72); }
 .acct.is-disabled { opacity: 0.55; }
 .acct__bar { width: 4px; flex: 0 0 auto; background: var(--c); }
 .acct__body { flex: 1 1 auto; min-width: 0; padding: 20px; }
 .acct__errbar {
   margin: -20px -20px 14px; padding: 7px 20px; background: var(--danger-soft);
-  border-bottom: 1px solid var(--danger); color: var(--danger); font-size: 11px; font-weight: 600;
+  border-bottom: 1px solid var(--destructive); color: var(--destructive); font-size: 12px; font-weight: 600;
 }
 .acct__head { display: flex; align-items: center; gap: 9px; }
 .acct__lamp {
@@ -442,26 +440,26 @@ function accountDepChips(a: Account): DepChipItem[] {
   background: var(--l); animation: ring 2s ease-out infinite;
 }
 .acct__alias { margin: 0; flex: 1 1 auto; min-width: 0; font-size: 16px; line-height: 24px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acct__code { font-size: 11px; font-weight: 600; color: var(--c); padding: 2px 7px; border-radius: var(--radius-full); background: var(--bg-inset); }
-.acct__menu { border: 0; background: none; color: var(--text-secondary); cursor: pointer; font-size: 13px; }
-.acct__mail { font-size: 11px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct__code { font-size: 12px; font-weight: 600; color: var(--c); padding: 2px 7px; border-radius: var(--radius-full); background: var(--bg-inset); }
+.acct__menu { border: 0; background: none; color: var(--muted-foreground); cursor: pointer; font-size: 13px; }
+.acct__mail { font-size: 12px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct__tier { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .acct__tag {
   padding: 2px 8px; border-radius: var(--radius-full);
-  font-size: 10px; font-weight: 600; letter-spacing: .02em;
-  border: 1px solid var(--border-default); color: var(--text-secondary);
+  font-size: 12px; font-weight: 600; letter-spacing: .02em;
+  border: 1px solid var(--border); color: var(--muted-foreground);
 }
 .acct__tag.is-trial { border-color: color-mix(in srgb, var(--warning) 45%, transparent); color: var(--warning); }
 .acct__tag.is-paid { border-color: color-mix(in srgb, var(--success) 45%, transparent); color: var(--success); }
-.acct__trial { font-size: 10px; }
-.acct__ocid { margin: 6px 0 0; font-size: 11px; color: var(--text-tertiary); }
+.acct__trial { font-size: 12px; }
+.acct__ocid { margin: 6px 0 0; font-size: 12px; color: var(--text-tertiary); }
 .acct__regions { margin-top: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
 .acct__region {
   padding: 2px 8px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle);
-  background: var(--bg-inset); font-size: 11px; color: var(--text-secondary);
+  background: var(--bg-inset); font-size: 12px; color: var(--muted-foreground);
 }
 .acct__stats { margin-top: 16px; display: flex; gap: 20px; }
-.acct__stat-label { margin: 0; font-size: 11px; color: var(--text-tertiary); }
+.acct__stat-label { margin: 0; font-size: 12px; color: var(--text-tertiary); }
 .acct__stat { margin: 0; font-size: 16px; font-weight: 600; }
 .acct__quota { margin-top: 14px; display: grid; grid-template-columns: 66px 1fr 82px; gap: 10px; align-items: center; }
 .acct__track { height: 6px; border-radius: var(--radius-full); background: var(--bg-inset); overflow: hidden; }

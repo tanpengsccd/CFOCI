@@ -111,7 +111,7 @@ useOverlayStack({
           <p
             v-if="errMsg"
             role="alert"
-            class="mt-2.5 mb-0 flex items-center gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+            class="mt-2.5 mb-0 flex items-center gap-1.5 text-xs font-medium text-destructive"
           >
             <Icon icon="tabler:alert-circle" width="14" height="14" class="shrink-0" />
             <span>{{ errMsg }}</span>

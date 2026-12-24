@@ -19,7 +19,7 @@ const props = defineProps<{
 }>()
 
 const tone = computed(() =>
-  props.fullOk && props.used <= props.limit ? 'var(--accent)' : usageTone(props.used, props.limit))
+  props.fullOk && props.used <= props.limit ? 'var(--primary)' : usageTone(props.used, props.limit))
 
 /** 首帧宽度为 0，下一帧再给真实宽度，让进度条从左边长出来而不是直接跳到位。 */
 const grown = ref(false)
@@ -53,14 +53,14 @@ const over = computed(() =>
 
 <style scoped>
 .meter { display: grid; grid-template-columns: 80px 1fr 108px; gap: 10px; align-items: center; }
-.meter__label { font-size: 11px; color: var(--text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meter__track--none { background: transparent; border-top: 1px dashed var(--border-default); height: 0; }
+.meter__label { font-size: 12px; color: var(--muted-foreground); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter__track--none { background: transparent; border-top: 1px dashed var(--border); height: 0; }
 .meter__track { height: 6px; min-width: 36px; border-radius: var(--radius-full); background: var(--bg-inset); overflow: hidden; }
 .meter__fill {
   display: block; height: 6px; border-radius: var(--radius-full);
   background: var(--c); transition: width var(--dur-slow) var(--ease-standard);
 }
-.meter__value { font-size: 11px; color: var(--c); text-align: right; white-space: nowrap; }
+.meter__value { font-size: 12px; color: var(--c); text-align: right; white-space: nowrap; }
 
 @media (max-width: 480px) {
   .meter { grid-template-columns: 68px minmax(40px, 1fr) auto; gap: 8px; }

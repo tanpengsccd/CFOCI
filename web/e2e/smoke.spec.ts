@@ -1008,3 +1008,331 @@ test.describe('Wave P1-A 安全护栏与新手直觉回归', () => {
     guard.assertClean('p1a-console-confirm-palette-multiprofile')
   })
 })
+
+test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与横屏 Modal 回归', () => {
+  const mockAccounts = [
+    {
+      id: 'p1b-a', alias: 'Osaka Prod', code: 'OSA', colorIndex: 0, enabled: true, status: 'ok',
+      defaultRegion: 'ap-osaka-1', subscribedRegions: ['ap-osaka-1'], tier: 'trial',
+      tenancyOcid: 'ocid1.tenancy.oc1..osaka', fingerprint: 'aa:bb', createdAt: new Date().toISOString()
+    },
+    {
+      id: 'p1b-b', alias: 'Tokyo Lab', code: 'TYO', colorIndex: 3, enabled: true, status: 'ok',
+      defaultRegion: 'ap-tokyo-1', subscribedRegions: ['ap-tokyo-1'], tier: 'free',
+      tenancyOcid: 'ocid1.tenancy.oc1..tokyo', fingerprint: 'cc:dd', createdAt: new Date().toISOString()
+    }
+  ]
+
+  const mockInstance = {
+    id: 'inst-p1b-1', accountId: 'p1b-a', displayName: 'edge-osaka', region: 'ap-osaka-1',
+    availabilityDomain: 'xxxx:AP-OSAKA-1-AD-1', lifecycleState: 'RUNNING',
+    shape: 'VM.Standard.A1.Flex', ocpus: 2, memoryGb: 12, bootVolumeGb: 50,
+    publicIp: '192.0.2.88', privateIp: '10.0.0.8', lastError: '', timeCreated: new Date().toISOString()
+  }
+
+  test('P1B-1: 浅/深双主题实算对比度（审计徽标/输入框边框/SwitchRow/告警与账号色）+ 零 ? 表单提示与零裸 <details>', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: mockAccounts } }))
+    await page.route('**/api/audit?*', r => r.fulfill({
+      json: {
+        entries: [{
+          id: 1, action: 'instance.stop', actorKind: 'mcp', actorName: 'cursor-mcp',
+          result: 'ok', detail: 'demo', createdAt: new Date().toISOString()
+        }],
+        hasMore: false
+      }
+    }))
+    await ensureSignedIn(page)
+
+    for (const theme of ['light', 'dark'] as const) {
+      await page.goto('/#/settings?section=audit')
+      await setTheme(page, theme)
+      await page.waitForTimeout(80)
+
+      const auditBadgeRatio = await page.locator('.audit-actor-badge').first().evaluate(el => {
+        const ctx = document.createElement('canvas').getContext('2d')!
+        const toRgba = (color: string) => {
+          ctx.clearRect(0, 0, 1, 1)
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, 1, 1)
+          return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+        }
+        const lum = (rgba: number[]) => {
+          const [r, g, b] = rgba.slice(0, 3).map(v => {
+            const n = v / 255
+            return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
+          })
+          return r * 0.2126 + g * 0.7152 + b * 0.0722
+        }
+        const st = getComputedStyle(el)
+        const l1 = lum(toRgba(st.color))
+        const l2 = lum(toRgba(st.backgroundColor))
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+      })
+      console.log(`[P1B-1] ${theme} .audit-actor-badge contrast=${auditBadgeRatio.toFixed(2)}`)
+      expect(auditBadgeRatio, `${theme} audit-actor-badge contrast`).toBeGreaterThanOrEqual(4.5)
+
+      await page.goto('/#/settings?section=general')
+      await expect(page.locator('.swrow .track').first()).toBeVisible()
+      await expect(page.locator('.input').first()).toBeVisible()
+      const controlMetrics = await page.evaluate(() => {
+        const ctx = document.createElement('canvas').getContext('2d')!
+        const toRgba = (color: string, baseBg?: string) => {
+          ctx.clearRect(0, 0, 1, 1)
+          if (baseBg) {
+            ctx.fillStyle = baseBg
+            ctx.fillRect(0, 0, 1, 1)
+          }
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, 1, 1)
+          return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+        }
+        const lum = (rgba: number[]) => {
+          const [r, g, b] = rgba.slice(0, 3).map(v => {
+            const n = v / 255
+            return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
+          })
+          return r * 0.2126 + g * 0.7152 + b * 0.0722
+        }
+        const ratio = (c1: string, c2: string, base2?: string) => {
+          const b = toRgba(c2, base2)
+          const f = toRgba(c1, `rgb(${b[0]}, ${b[1]}, ${b[2]})`)
+          const l1 = lum(f)
+          const l2 = lum(b)
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+        }
+
+        const root = getComputedStyle(document.documentElement)
+        const cardBg = root.getPropertyValue('--card').trim()
+        const insetBg = root.getPropertyValue('--bg-inset').trim()
+
+        const inputEl = document.querySelector<HTMLElement>('.input')!
+        const inputSt = getComputedStyle(inputEl)
+        const inputBorderRatio = ratio(inputSt.borderTopColor, inputSt.backgroundColor, cardBg)
+
+        const offTrack = document.querySelector<HTMLElement>('.swrow .track:not(.is-on)')!
+        const onTrack = document.querySelector<HTMLElement>('.swrow .track.is-on')!
+        if (!offTrack || !onTrack) {
+          throw new Error(`Expected both off and on SwitchRow tracks, got off=${!!offTrack} on=${!!onTrack}`)
+        }
+        const swOffTrackRatio = ratio(getComputedStyle(offTrack).backgroundColor, cardBg)
+        const swOffKnobRatio = ratio(
+          getComputedStyle(offTrack.querySelector('.knob')!).backgroundColor,
+          getComputedStyle(offTrack).backgroundColor
+        )
+        const swOnKnobRatio = ratio(
+          getComputedStyle(onTrack.querySelector('.knob')!).backgroundColor,
+          getComputedStyle(onTrack).backgroundColor
+        )
+
+        const warnSoftRatio = ratio(root.getPropertyValue('--warning').trim(), root.getPropertyValue('--warning-soft').trim(), cardBg)
+        const acctRatios = Array.from({ length: 8 }, (_, idx) =>
+          ratio(root.getPropertyValue(`--acct-${idx + 1}`).trim(), insetBg, cardBg)
+        )
+        const detailsCount = document.querySelectorAll('details').length
+        return { inputBorderRatio, swOffTrackRatio, swOffKnobRatio, swOnKnobRatio, warnSoftRatio, acctRatios, detailsCount }
+      })
+
+      console.log(`[P1B-1] ${theme}`, JSON.stringify(controlMetrics))
+      expect(controlMetrics.inputBorderRatio, `${theme} .input border`).toBeGreaterThanOrEqual(3.0)
+      expect(controlMetrics.swOffTrackRatio, `${theme} SwitchRow off track`).toBeGreaterThanOrEqual(3.0)
+      expect(controlMetrics.swOffKnobRatio, `${theme} SwitchRow off knob`).toBeGreaterThanOrEqual(3.0)
+      expect(controlMetrics.swOnKnobRatio, `${theme} SwitchRow on knob`).toBeGreaterThanOrEqual(3.0)
+      expect(controlMetrics.warnSoftRatio, `${theme} warning badge`).toBeGreaterThanOrEqual(4.5)
+      for (const [idx, r] of controlMetrics.acctRatios.entries()) {
+        expect(r, `${theme} acct-${idx + 1} contrast`).toBeGreaterThanOrEqual(4.5)
+      }
+      expect(controlMetrics.detailsCount).toBe(0)
+    }
+
+    // 验证设置与安全规则页 0 处原生 <details> 与 0 处默认 ? FieldHelpTip 按钮
+    for (const hash of ['/#/settings?section=cloudflare', '/#/settings?section=notify', '/#/network?tab=rules']) {
+      await page.goto(hash)
+      await expect(page.locator('details')).toHaveCount(0)
+      await expect(page.locator('button svg[data-icon="tabler:help-circle"]')).toHaveCount(0)
+    }
+
+    await setTheme(page, 'light')
+    guard.assertClean('p1b-contrast-and-form-standards')
+  })
+
+  test('P1B-2: 390×844 / 320×568 零溢出 + 筛选条横滑 + 侧栏关态 0 离屏可聚焦 + 顶栏 44px + 窄屏卡片化', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: mockAccounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: [mockInstance], sync: {} } }))
+    await page.route('**/api/accounts/*/resources**', r => r.fulfill({
+      json: {
+        accountId: 'p1b-a', instances: [mockInstance], publicIps: [], consoleConnections: [], vcns: [],
+        volumes: [{
+          id: 'vol-1', displayName: 'disk-osaka', kind: 'boot', region: 'ap-osaka-1',
+          availabilityDomain: 'AD-1', sizeInGbs: 50, vpusPerGb: 10, lifecycleState: 'AVAILABLE',
+          attachedTo: [], timeCreated: new Date().toISOString()
+        }],
+        usage: { armOcpus: 2, armMemoryGb: 12, microInstances: 0, storageGb: 50 },
+        freeTier: { tier: 'free', armOcpus: 4, armMemoryGb: 24, microInstances: 2, storageGb: 200 },
+        quota: { region: 'ap-osaka-1', items: [] }, fetchedAt: new Date().toISOString()
+      }
+    }))
+    await page.route('**/api/network/**', r => r.fulfill({
+      json: {
+        securityLists: [{
+          id: 'sl-1', displayName: 'Default SL', etag: 'e1', rulesVersion: 'v1',
+          ingressSecurityRules: [{ protocol: '6', source: '0.0.0.0/0', tcpOptions: { destinationPortRange: { min: 443, max: 443 } }, description: 'HTTPS' }],
+          egressSecurityRules: [{ protocol: 'all', destination: '0.0.0.0/0' }]
+        }],
+        vcns: [], subnets: [], templates: []
+      }
+    }))
+    await ensureSignedIn(page)
+
+    for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(vp)
+      await page.goto('/#/instances')
+      await expect(page.locator('[data-instances-filters]')).toBeVisible()
+
+      const metrics = await page.evaluate(() => {
+        const docOverflow = document.documentElement.scrollWidth - window.innerWidth
+        const main = document.querySelector<HTMLElement>('.shell__content')!
+        const mainOverflow = main.scrollWidth - main.clientWidth
+
+        const filters = document.querySelector<HTMLElement>('[data-instances-filters]')!
+        const filterCanScroll = filters.scrollWidth > filters.clientWidth
+        filters.scrollLeft = 80
+        const filterScrollAfter = filters.scrollLeft
+        const lastPill = filters.querySelector<HTMLElement>('.pill:last-child')
+        lastPill?.focus()
+        const mainScrollAfterFocus = main.scrollLeft
+
+        // 侧栏关闭态 inert 与 0 个离屏可聚焦按钮
+        const sidebar = document.querySelector<HTMLElement>('aside.side')!
+        const sidebarInert = sidebar.hasAttribute('inert')
+        const sidebarAriaHidden = sidebar.getAttribute('aria-hidden')
+        let offscreenFocusable = 0
+        for (const btn of Array.from(sidebar.querySelectorAll<HTMLElement>('button, a[href]'))) {
+          btn.focus()
+          if (document.activeElement === btn) offscreenFocusable++
+        }
+
+        // 顶栏全部可见按钮 >= 44x44
+        const topButtons = Array.from(document.querySelectorAll<HTMLElement>('header.top button'))
+          .filter(el => {
+            const st = getComputedStyle(el)
+            const r = el.getBoundingClientRect()
+            return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0
+          })
+          .map(el => {
+            const r = el.getBoundingClientRect()
+            return { cls: el.className, w: Math.round(r.width), h: Math.round(r.height) }
+          })
+
+        return {
+          docOverflow, mainOverflow, filterCanScroll, filterScrollAfter, mainScrollAfterFocus,
+          sidebarInert, sidebarAriaHidden, offscreenFocusable, topButtons
+        }
+      })
+
+      console.log(`[P1B-2] ${vp.width}x${vp.height}`, JSON.stringify(metrics))
+      expect(metrics.docOverflow, `doc overflow at ${vp.width}`).toBeLessThanOrEqual(0)
+      expect(metrics.mainOverflow, `main overflow at ${vp.width}`).toBeLessThanOrEqual(0)
+      expect(metrics.filterCanScroll, `filter bar scrollable at ${vp.width}`).toBe(true)
+      expect(metrics.filterScrollAfter, `filter bar scrollLeft > 0 at ${vp.width}`).toBeGreaterThan(0)
+      expect(metrics.mainScrollAfterFocus, `main scrollLeft stays 0 at ${vp.width}`).toBe(0)
+      expect(metrics.sidebarInert).toBe(true)
+      expect(metrics.sidebarAriaHidden).toBe('true')
+      expect(metrics.offscreenFocusable).toBe(0)
+      expect(metrics.topButtons.length).toBeGreaterThanOrEqual(5)
+      for (const b of metrics.topButtons) {
+        expect(b.w, `top button ${b.cls} width at ${vp.width}`).toBeGreaterThanOrEqual(44)
+        expect(b.h, `top button ${b.cls} height at ${vp.width}`).toBeGreaterThanOrEqual(44)
+      }
+
+      // 打开移动侧栏 → 焦点入抽屉 → Escape 关闭并归位至 .top__menu
+      await page.locator('.top__menu').click()
+      await expect(page.locator('aside.side')).toHaveClass(/is-mobile-open/)
+      await expect(page.locator('aside.side')).not.toHaveAttribute('inert', '')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('aside.side')).not.toHaveClass(/is-mobile-open/)
+      await expect(page.locator('.top__menu')).toBeFocused()
+    }
+
+    // 窄屏 ResourcesView 与 SecurityRulesTab 卡片化且操作按钮位于视口内
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/#/accounts?tab=inventory')
+    await page.getByRole('tab', { name: /存储|Storage/ }).click()
+    await expect(page.locator('.res-cards')).toBeVisible()
+    await expect(page.locator('.res-desktop')).toHaveCount(0)
+    const delVolBtn = page.locator('.res-cards button').first()
+    const volBox = (await delVolBtn.boundingBox())!
+    expect(volBox.x + volBox.width).toBeLessThanOrEqual(390)
+
+    await page.goto('/#/network?tab=rules')
+    await expect(page.locator('.sec-cards').last()).toBeVisible()
+    const delRuleBtn = page.locator('.sec-cards').last().locator('button').first()
+    const ruleBox = (await delRuleBtn.boundingBox())!
+    expect(ruleBox.x + ruleBox.width).toBeLessThanOrEqual(390)
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    guard.assertClean('p1b-mobile-overflow-a11y-cards')
+  })
+
+  test('P1B-3: 844×390 横屏实例详情 Modal 内容区 >= 65% 且多层 Modal Escape 焦点归位非 BODY', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: mockAccounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: [mockInstance], sync: {} } }))
+    await page.route('**/api/instances/inst-p1b-1', r => r.fulfill({ json: { instance: mockInstance, vnics: [], warnings: [] } }))
+    await page.route('**/api/accounts/p1b-a/permissions', r => r.fulfill({ json: { report: null } }))
+    await page.route('**/api/accounts/p1b-a/instances/inst-p1b-1/nlb-500m*', r => r.fulfill({ json: { enabled: false } }))
+    await ensureSignedIn(page)
+
+    // 1. 844×390 横屏打开 InstanceDrawer 测量 DrawerBody 可视高度占比
+    await page.setViewportSize({ width: 844, height: 390 })
+    await page.goto('/#/instances')
+    const triggerBtn = page.locator('button.name', { hasText: 'edge-osaka' }).first()
+    await expect(triggerBtn).toBeVisible()
+    await triggerBtn.click()
+
+    const modal = page.locator('.modal-panel[role="dialog"]')
+    await expect(modal).toBeVisible()
+    const landscape = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>('.modal-panel header.dh')!.getBoundingClientRect()
+      const tabs = document.querySelector<HTMLElement>('.modal-panel .tabs')!.getBoundingClientRect()
+      const body = document.querySelector<HTMLElement>('.modal-panel .db')!.getBoundingClientRect()
+      return {
+        vh: window.innerHeight,
+        headerH: Math.round(header.height),
+        tabsH: Math.round(tabs.height),
+        bodyH: Math.round(body.height),
+        ratio: Number((body.height / window.innerHeight).toFixed(4))
+      }
+    })
+    console.log('[P1B-3] landscape 844x390:', JSON.stringify(landscape))
+    expect(landscape.headerH).toBeLessThanOrEqual(48)
+    expect(landscape.tabsH).toBeLessThanOrEqual(34)
+    expect(landscape.bodyH).toBeGreaterThanOrEqual(254)
+    expect(landscape.ratio).toBeGreaterThanOrEqual(0.65)
+
+    // 2. 在 InstanceDrawer 内点击「关机」打开二层 DangerConfirmModal，两次 Escape 均精准归位非 BODY
+    const stopBtn = modal.locator('header.dh button', { hasText: /关机|Stop/ }).first()
+    await stopBtn.click()
+    await expect(page.locator('.modal-pop')).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.modal-pop')).toHaveCount(0)
+    const afterFirstEsc = await page.evaluate(() => document.activeElement?.tagName ?? '')
+    expect(afterFirstEsc).not.toBe('BODY')
+    await expect(stopBtn).toBeFocused()
+
+    await page.keyboard.press('Escape')
+    await expect(modal).toHaveCount(0)
+    const afterSecondEsc = await page.evaluate(() => document.activeElement?.tagName ?? '')
+    expect(afterSecondEsc).not.toBe('BODY')
+    await expect(triggerBtn).toBeFocused()
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    guard.assertClean('p1b-landscape-modal-and-focus-restore')
+  })
+})

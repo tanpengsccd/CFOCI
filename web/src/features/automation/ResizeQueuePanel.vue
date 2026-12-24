@@ -13,7 +13,6 @@ import EmptyState from '@/components/EmptyState.vue'
 import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 
 const emit = defineEmits<{
@@ -325,7 +324,7 @@ defineExpose({
 
 <template>
   <div class="space-y-4">
-    <p v-if="loadError" role="alert" class="m-0 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
+    <p v-if="loadError" role="alert" class="m-0 rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-3 text-xs text-destructive">
       {{ loadError }}
     </p>
 
@@ -372,7 +371,7 @@ defineExpose({
             <div
               v-if="tk.lastError || tk.lastMessage"
               class="text-xs break-words"
-              :class="tk.lastError ? 'text-rose-600 dark:text-rose-300' : 'text-muted-foreground'"
+              :class="tk.lastError ? 'text-destructive' : 'text-muted-foreground'"
             >
               {{ tk.lastError || tk.lastMessage }}
             </div>
@@ -477,13 +476,13 @@ defineExpose({
               </div>
             </div>
 
-            <div class="grid items-end gap-3 sm:grid-cols-2">
+            <div class="grid items-start gap-3 sm:grid-cols-2">
               <div class="field">
-                <div class="flex items-center gap-1.5">
-                  <label for="rz-interval">{{ isEn ? 'Interval (sec)' : '重试间隔（秒）' }}</label>
-                  <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。'" />
-                </div>
+                <label for="rz-interval">{{ isEn ? 'Interval (sec)' : '重试间隔（秒）' }}</label>
                 <input id="rz-interval" v-model.number="form.intervalSec" type="number" min="60" max="86400" class="input mono w-full tabular-nums">
+                <p class="field-help">
+                  {{ isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。' }}
+                </p>
               </div>
               <div class="field">
                 <label for="rz-count">{{ isEn ? 'Target Count' : '目标升配次数' }}</label>
@@ -493,7 +492,7 @@ defineExpose({
 
             <div
               v-if="!validation.valid"
-              class="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+              class="rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning"
             >
               {{ validation.errors[0] }}
             </div>

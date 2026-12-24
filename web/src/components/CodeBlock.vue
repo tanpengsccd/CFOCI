@@ -29,9 +29,9 @@ async function onCopy(e: MouseEvent) {
 .code {
   margin: 14px 16px; padding: 12px; border-radius: var(--radius-md);
   background: var(--bg-inset); border: 1px solid var(--border-subtle);
-  font-size: 11px; line-height: 18px; color: var(--text-secondary);
+  font-size: 12px; line-height: 18px; color: var(--muted-foreground);
   white-space: pre-wrap; word-break: break-all;
 }
 .is-copyable { cursor: copy; }
-.is-copyable:hover { border-color: var(--border-strong); }
+.is-copyable:hover { border-color: var(--border-control); }
 </style>

@@ -90,27 +90,27 @@ const notes = computed(() => t.perm.setup.notes.map(text => ({ tone: 'warn' as c
   width: 100%; display: flex; align-items: center; gap: 10px; padding: 13px 16px;
   border: 0; background: none; cursor: pointer; text-align: left; color: inherit; font: inherit;
 }
-.guide__head:hover .guide__toggle { color: var(--accent); }
+.guide__head:hover .guide__toggle { color: var(--primary); }
 .guide__chev { flex: 0 0 auto; width: 10px; color: var(--text-tertiary); transition: transform 0.15s; }
 .guide__chev.is-open { transform: rotate(90deg); }
 .guide__title { flex: 0 1 auto; font-size: 13px; font-weight: 600; }
-.guide__note { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--text-tertiary); }
-.guide__toggle { flex: 0 0 auto; font-size: 11px; color: var(--text-secondary); }
+.guide__note { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--text-tertiary); }
+.guide__toggle { flex: 0 0 auto; font-size: 12px; color: var(--muted-foreground); }
 
 .guide__body { border-top: 1px solid var(--border-subtle); padding: 12px 0 14px; }
 .guide__p, .guide__steps, .guide__h, .guide__field, .guide__table, .guide__foot { margin-left: 16px; margin-right: 16px; }
-.guide__p { margin-top: 0; margin-bottom: 0; font-size: 12px; line-height: 19px; color: var(--text-secondary); }
-.guide__h { margin-top: 14px; margin-bottom: 6px; font-size: 11px; font-weight: 600; color: var(--text-tertiary); }
-.guide__steps { margin-top: 0; margin-bottom: 0; padding-left: 18px; font-size: 12px; line-height: 19px; color: var(--text-secondary); }
+.guide__p { margin-top: 0; margin-bottom: 0; font-size: 12px; line-height: 19px; color: var(--muted-foreground); }
+.guide__h { margin-top: 14px; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--text-tertiary); }
+.guide__steps { margin-top: 0; margin-bottom: 0; padding-left: 18px; font-size: 12px; line-height: 19px; color: var(--muted-foreground); }
 .guide__steps li + li { margin-top: 4px; }
 .guide__field { display: flex; flex-direction: column; gap: 5px; margin-top: 14px; }
-.guide__label { font-size: 11px; font-weight: 600; color: var(--text-tertiary); }
-.guide__hint { font-size: 11px; color: var(--text-tertiary); }
+.guide__label { font-size: 12px; font-weight: 600; color: var(--text-tertiary); }
+.guide__hint { font-size: 12px; color: var(--text-tertiary); }
 .guide__body :deep(.code) { margin: 0 16px; }
-.guide__table { width: calc(100% - 32px); border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+.guide__table { width: calc(100% - 32px); border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .guide__table th { text-align: left; font-weight: 500; color: var(--text-tertiary); padding: 3px 8px 3px 0; }
-.guide__table td { padding: 5px 8px 5px 0; color: var(--text-secondary); vertical-align: top; word-break: break-word; border-top: 1px solid var(--border-subtle); }
+.guide__table td { padding: 5px 8px 5px 0; color: var(--muted-foreground); vertical-align: top; word-break: break-word; border-top: 1px solid var(--border-subtle); }
 .guide__table th:first-child { width: 46%; }
 .guide__body > :deep(.checklist), .guide__body > :deep(ul) { margin-top: 10px; }
-.guide__foot { margin-top: 10px; margin-bottom: 0; font-size: 11px; color: var(--text-tertiary); }
+.guide__foot { margin-top: 10px; margin-bottom: 0; font-size: 12px; color: var(--text-tertiary); }
 </style>

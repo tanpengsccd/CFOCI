@@ -75,14 +75,14 @@ useOverlayStack({
 .dlg {
   width: 400px; max-width: 100%; max-height: 90dvh; overflow-y: auto;
   padding: 24px; border-radius: var(--radius-xl);
-  border: 1px solid var(--border-default); background: var(--bg-elevated);
+  border: 1px solid var(--border); background: var(--popover);
   box-shadow: var(--shadow-4);
   transform-origin: center;
   animation: pop var(--dur-normal) var(--ease-out);
 }
 .dlg__title { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; }
-.dlg__body { margin: 10px 0 0; font-size: 13px; color: var(--text-secondary); }
-.dlg__label { display: block; margin-top: 14px; font-size: 12px; color: var(--text-secondary); }
+.dlg__body { margin: 10px 0 0; font-size: 13px; color: var(--muted-foreground); }
+.dlg__label { display: block; margin-top: 14px; font-size: 12px; color: var(--muted-foreground); }
 .dlg__input { width: 100%; margin-top: 6px; height: 38px; letter-spacing: 0.2em; }
 .dlg__foot { margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px; }
 

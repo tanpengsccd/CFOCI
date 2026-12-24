@@ -525,13 +525,13 @@ function onTotpPaste(e: ClipboardEvent) {
 </template>
 
 <style scoped>
-.login__lang { margin-left: auto; border: 0; background: none; color: var(--text-tertiary); font-size: 11px; cursor: pointer; }
-.login__lang:hover { color: var(--text-primary); }
+.login__lang { margin-left: auto; border: 0; background: none; color: var(--text-tertiary); font-size: 12px; cursor: pointer; }
+.login__lang:hover { color: var(--foreground); }
 .login {
   position: relative; flex: 1 1 auto; min-height: 0;
   display: flex; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
   padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
-  background: var(--bg-base);
+  background: var(--background);
 }
 .login__bg { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 .login__grid {
@@ -544,7 +544,7 @@ function onTotpPaste(e: ClipboardEvent) {
 .login__glow { position: absolute; border-radius: var(--radius-full); filter: blur(30px); }
 .login__glow--a {
   top: -140px; left: 14%; width: 600px; height: 600px; opacity: 0.13;
-  background: radial-gradient(circle, var(--accent) 0%, transparent 62%);
+  background: radial-gradient(circle, var(--primary) 0%, transparent 62%);
   animation: drift 60s ease-in-out infinite;
 }
 .login__glow--b {
@@ -566,11 +566,11 @@ function onTotpPaste(e: ClipboardEvent) {
 }
 .login__form { display: flex; flex-direction: column; gap: 14px; }
 .login__methods :deep(button) { padding-inline: 4px; min-height: 36px; }
-.login__methods :deep([aria-checked="true"]) { background: var(--accent-surface); color: var(--text-primary); transition: none; }
-.login__note, .login__success { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.login__methods :deep([aria-checked="true"]) { background: var(--accent-surface); color: var(--foreground); transition: none; }
+.login__note, .login__success { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .login__badge { display: block; width: fit-content; margin-bottom: 8px; padding: 2px 8px; background: var(--bg-inset); border-radius: var(--radius-md); font-size: 12px; }
-.login__success { padding: 12px; background: var(--success-soft); color: color-mix(in oklch, var(--success) 80%, var(--text-primary)); border-radius: var(--radius-md); }
-.login__form .input::placeholder { color: var(--text-secondary); opacity: 1; }
+.login__success { padding: 12px; background: var(--success-soft); color: color-mix(in oklch, var(--success) 80%, var(--foreground)); border-radius: var(--radius-md); }
+.login__form .input::placeholder { color: var(--muted-foreground); opacity: 1; }
 .login__form .btn { min-height: 36px; white-space: nowrap; }
 .login__submit { margin-top: 6px; height: 40px; }
 .login__divider {
@@ -588,25 +588,25 @@ function onTotpPaste(e: ClipboardEvent) {
 }
 .login__passkey-hint {
   margin: 0; padding: 8px 12px; border-radius: var(--radius-md);
-  border: 1px solid var(--border); background: var(--bg-inset); color: var(--text-secondary);
+  border: 1px solid var(--border); background: var(--bg-inset); color: var(--muted-foreground);
   font-size: 12px; line-height: 18px;
 }
 .login__skip { margin-top: 2px; height: 34px; font-size: 12px; }
-.login__step-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--text-primary); }
-.login__step-sub { margin: -8px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 18px; }
-.login__hint { display: block; margin-top: 4px; font-size: 11px; color: var(--text-tertiary); line-height: 16px; }
+.login__step-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--foreground); }
+.login__step-sub { margin: -8px 0 0; font-size: 12px; color: var(--muted-foreground); line-height: 18px; }
+.login__hint { display: block; margin-top: 4px; font-size: 12px; color: var(--text-tertiary); line-height: 16px; }
 .login__secret {
   display: flex; align-items: center; gap: 8px;
   padding: 10px 12px; border-radius: var(--radius-md);
-  border: 1px solid var(--border-default); background: var(--bg-inset);
+  border: 1px solid var(--border); background: var(--bg-inset);
 }
 .login__secret-value {
   flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 2px 8px;
   font-size: 12.5px; letter-spacing: 0.05em; line-height: 1.5;
 }
-.login__copy { flex: none; height: 28px; font-size: 11px; }
+.login__copy { flex: none; height: 28px; font-size: 12px; }
 .login__qr { align-self: center; max-width: 100%; }
-.login__uri { margin-top: -6px; font-size: 11px; color: var(--accent); }
+.login__uri { margin-top: -6px; font-size: 12px; color: var(--primary); }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
@@ -615,12 +615,12 @@ function onTotpPaste(e: ClipboardEvent) {
 .login__boxes { display: flex; gap: 8px; }
 .login__box {
   flex: 1 1 0; height: 52px; display: flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-inset);
-  color: var(--text-primary); font-size: 22px; font-weight: 600;
+  border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-inset);
+  color: var(--foreground); font-size: 22px; font-weight: 600;
   transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
-.login__box.is-active { border-color: var(--accent); box-shadow: var(--glow-accent); }
-.login__box.is-error { border-color: var(--danger); }
+.login__box.is-active { border-color: var(--primary); box-shadow: var(--glow-accent); }
+.login__box.is-error { border-color: var(--destructive); }
 /* 保持 opacity: 1 与完整宽高覆盖六格，避免 1Password 等密码管理器跳过隐藏输入框 */
 .login__totp-input {
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 1;
@@ -630,13 +630,13 @@ function onTotpPaste(e: ClipboardEvent) {
 .login__totp-input::selection { background: transparent; color: transparent; }
 .login__error {
   margin: 0; padding: 9px 12px; border-radius: var(--radius-md);
-  border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger);
+  border: 1px solid var(--destructive); background: var(--danger-soft); color: var(--destructive);
   font-size: 12px; line-height: 18px; white-space: pre-line;
 }
 .login__foot {
   margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--border-subtle);
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
-  font-size: 11px; line-height: 16px; color: var(--text-tertiary);
+  font-size: 12px; line-height: 16px; color: var(--text-tertiary);
 }
 
 @media (max-width: 480px) {

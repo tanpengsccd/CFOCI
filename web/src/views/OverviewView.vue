@@ -152,8 +152,8 @@ const hiddenQuotaAccounts = computed(() =>
 )
 
 const kpis = computed(() => [
-  { key: 'accounts', label: t.overviewHunt.ov.kpiAccounts, value: String(live.value[0]), sub: accountSummary.value, tone: 'var(--text-primary)' },
-  { key: 'instances', label: t.overviewHunt.ov.kpiInstances, value: String(live.value[1]), sub: t.overviewHunt.ov.kpiRegions(shownRegions.value.length), tone: 'var(--text-primary)' },
+  { key: 'accounts', label: t.overviewHunt.ov.kpiAccounts, value: String(live.value[0]), sub: accountSummary.value, tone: 'var(--foreground)' },
+  { key: 'instances', label: t.overviewHunt.ov.kpiInstances, value: String(live.value[1]), sub: t.overviewHunt.ov.kpiRegions(shownRegions.value.length), tone: 'var(--foreground)' },
   { key: 'running', label: t.overviewHunt.ov.kpiRunning, value: String(live.value[2]), sub: t.overviewHunt.ov.kpiStopped((totals.value[1] ?? 0) - (totals.value[2] ?? 0)), tone: 'var(--success)' },
   // 这张卡原来叫"同步状态"，值却是 SSE 连接的通断——两件事混在一格里，
   // 谁都看不懂它在说什么。现在标题说的就是那个值本身，上次同步降到副行。
@@ -193,7 +193,7 @@ const alerts = computed<Alert[]>(() => {
 })
 
 const severityTone = (s: Alert['severity']) =>
-  s === 'critical' ? 'var(--danger)' : s === 'info' ? 'var(--info)' : 'var(--warning)'
+  s === 'critical' ? 'var(--destructive)' : s === 'info' ? 'var(--info)' : 'var(--warning)'
 const severityBg = (s: Alert['severity']) =>
   s === 'critical' ? 'var(--danger-soft)' : s === 'info' ? 'var(--info-soft)' : 'var(--warning-soft)'
 
@@ -246,7 +246,7 @@ const timeline = computed(() =>
     return {
       code: a?.code ?? '—',
       // 账号可能已被删除，颜色要有兜底，不能用 ! 强断言。
-      color: a ? acctColor(a.colorIndex) : 'var(--border-default)',
+      color: a ? acctColor(a.colorIndex) : 'var(--border)',
       text: e.target ? `${label} ${auditTarget(e.target)}` : label,
       ok: e.result === 'ok',
       at: relativeTime(e.createdAt)
@@ -401,7 +401,7 @@ const timeline = computed(() =>
               <span class="mono">{{ row.account.code }}</span>
             </span>
             <span v-for="(c, n) in row.cells" :key="n" class="matrix__cell mono"
-                  :style="{ background: c.bg, color: c.n ? 'var(--text-primary)' : 'var(--text-tertiary)' }">
+                  :style="{ background: c.bg, color: c.n ? 'var(--foreground)' : 'var(--text-tertiary)' }">
               {{ c.n || '·' }}
             </span>
           </template>
@@ -435,7 +435,7 @@ const timeline = computed(() =>
           <span class="acct-bar" :style="{ background: tk.color }" />
           <span class="tl__code mono" :style="{ color: tk.color }">{{ tk.code }}</span>
           <span class="tl__text" :title="tk.text">{{ tk.text }}</span>
-          <span class="tl__result" :style="{ color: tk.ok ? 'var(--success)' : 'var(--danger)' }">{{ tk.ok ? t.overviewHunt.ov.ok : t.overviewHunt.ov.failed }}</span>
+          <span class="tl__result" :style="{ color: tk.ok ? 'var(--success)' : 'var(--destructive)' }">{{ tk.ok ? t.overviewHunt.ov.ok : t.overviewHunt.ov.failed }}</span>
           <span class="tl__at mono">{{ tk.at }}</span>
         </div>
       </SectionCard>
@@ -584,7 +584,7 @@ const timeline = computed(() =>
 }
 
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-.kpi__label { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.kpi__label { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 .kpi__value { margin: 4px 0 0; font-size: 40px; line-height: 48px; font-weight: 600; }
 .kpi__sub { margin: 0; font-size: 12px; color: var(--text-tertiary); }
 
@@ -602,13 +602,13 @@ const timeline = computed(() =>
 .alerts__row {
   display: flex; align-items: center; gap: 14px; width: 100%; height: 52px; padding: 0 20px 0 14px;
   border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent;
-  color: var(--text-primary); cursor: pointer; position: relative; text-align: left;
+  color: var(--foreground); cursor: pointer; position: relative; text-align: left;
 }
 .alerts__row:hover { background: var(--bg-hover); }
-.alerts__code { width: 44px; flex: 0 0 auto; font-size: 11px; font-weight: 600; }
-.alerts__sev { width: 62px; flex: 0 0 auto; text-align: center; padding: 2px 0; border-radius: var(--radius-full); font-size: 11px; font-weight: 600; }
+.alerts__code { width: 44px; flex: 0 0 auto; font-size: 12px; font-weight: 600; }
+.alerts__sev { width: 62px; flex: 0 0 auto; text-align: center; padding: 2px 0; border-radius: var(--radius-full); font-size: 12px; font-weight: 600; }
 .alerts__text { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.alerts__detail { flex: 0 0 auto; font-size: 11px; color: var(--text-tertiary); }
+.alerts__detail { flex: 0 0 auto; font-size: 12px; color: var(--text-tertiary); }
 
 /* 左列的卡片装进一个纵向容器，网格只有左右两格，配额卡固定在右列。
    卡片是条件渲染的（守候卡没任务就不存在），放进容器后不会影响配额卡的位置。
@@ -627,27 +627,27 @@ const timeline = computed(() =>
 .hunt {
   display: flex; align-items: center; gap: 12px; width: 100%; height: 44px;
   padding: 0 16px 0 14px; border: 0; border-bottom: 1px solid var(--border-subtle);
-  background: transparent; color: var(--text-primary); cursor: pointer;
+  background: transparent; color: var(--foreground); cursor: pointer;
   position: relative; text-align: left;
 }
 .hunt:last-child { border-bottom: none; }
 .hunt:hover { background: var(--bg-hover); }
-.hunt__code { width: 44px; flex: 0 0 auto; font-size: 11px; font-weight: 600; }
+.hunt__code { width: 44px; flex: 0 0 auto; font-size: 12px; font-weight: 600; }
 .hunt__name { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hunt__meta { flex: 0 0 auto; font-size: 11px; color: var(--text-tertiary); }
-.hunt__at { width: 78px; flex: 0 0 auto; text-align: right; font-size: 11px; color: var(--text-secondary); }
+.hunt__meta { flex: 0 0 auto; font-size: 12px; color: var(--text-tertiary); }
+.hunt__at { width: 78px; flex: 0 0 auto; text-align: right; font-size: 12px; color: var(--muted-foreground); }
 /* 区域多了以后格子会被压扁，给一个最小宽度并让容器横向滚动。
    SectionCard 是 overflow: hidden，滚动条必须放在它内部这一层。 */
 .matrix-scroll { overflow-x: auto; }
 .matrix { padding: 16px; display: grid; gap: 4px; align-items: center; min-width: max-content; }
-.matrix__col { font-size: 10px; color: var(--text-tertiary); text-align: center; }
-.matrix__row-head { display: flex; align-items: center; gap: 6px; height: 30px; font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+.matrix__col { font-size: 12px; color: var(--text-tertiary); text-align: center; }
+.matrix__row-head { display: flex; align-items: center; gap: 6px; height: 30px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
 .matrix__dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex: 0 0 auto; }
 .matrix__cell { height: 30px; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
 
 .quotas { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 .quotas__group { display: flex; flex-direction: column; gap: 5px; }
-.quotas__head { margin: 0 0 3px; display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; }
+.quotas__head { margin: 0 0 3px; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; }
 .card-empty {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 10px 14px; padding: 16px 18px;
@@ -657,11 +657,11 @@ const timeline = computed(() =>
 }
 
 .tl__row { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 20px 0 14px; border-bottom: 1px solid var(--border-subtle); position: relative; }
-.tl__code { width: 44px; flex: 0 0 auto; font-size: 11px; font-weight: 600; }
+.tl__code { width: 44px; flex: 0 0 auto; font-size: 12px; font-weight: 600; }
 .tl__text { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 结果列不许被挤窄：文字太长时截断的是左边的说明，不是「成功」两个字 */
-.tl__result { flex: 0 0 auto; font-size: 11px; font-weight: 600; white-space: nowrap; }
-.tl__at { width: 132px; text-align: right; font-size: 11px; color: var(--text-tertiary); }
+.tl__result { flex: 0 0 auto; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tl__at { width: 132px; text-align: right; font-size: 12px; color: var(--text-tertiary); }
 
 @media (max-width: 1279px) {
   .kpis { grid-template-columns: repeat(2, 1fr); }
@@ -678,7 +678,7 @@ const timeline = computed(() =>
   .onboard__steps { grid-template-columns: 1fr; padding-top: 12px; gap: 8px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .kpi__value { font-size: 28px; line-height: 34px; }
-  .kpi__sub { font-size: 11px; }
+  .kpi__sub { font-size: 12px; }
   .alerts { margin-top: 16px; }
   .alerts__head { padding: 12px 14px; }
   .alerts__row {

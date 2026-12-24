@@ -12,7 +12,7 @@ export function useInstanceDetail(getId: () => string) {
 
   const inst = computed(() => state.instances.find(i => i.id === getId()))
   const account = computed(() => (inst.value ? accountById(inst.value.accountId) : undefined))
-  const color = computed(() => (account.value ? acctColor(account.value.colorIndex) : 'var(--border-default)'))
+  const color = computed(() => (account.value ? acctColor(account.value.colorIndex) : 'var(--border)'))
   const locked = computed(() => !!inst.value && (account.value?.status !== 'ok' || inst.value.state === 'TERMINATED' || isTransitional(inst.value.state) || !!inst.value.busy))
 
   const uptimeDetail = computed(() => {

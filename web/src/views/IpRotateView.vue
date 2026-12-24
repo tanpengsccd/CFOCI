@@ -35,7 +35,7 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
@@ -582,7 +582,7 @@ async function submitTask() {
       <DependencyChips :items="depChips" />
     </section>
 
-    <p v-if="loadError" role="alert" class="m-0 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
+    <p v-if="loadError" role="alert" class="m-0 rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-3 text-xs text-destructive">
       {{ loadError }}
     </p>
 
@@ -629,14 +629,14 @@ async function submitTask() {
                     <AccountChip :account="accountById(tk.accountId)" />
                     <span class="mono text-xs text-muted-foreground">{{ tk.region }}</span>
                   </div>
-                  <div v-if="tk.lastError || tk.lastMessage" class="truncate text-xs" :class="tk.lastError ? 'text-rose-600 dark:text-rose-300' : 'text-muted-foreground'" :title="tk.lastError || tk.lastMessage">
+                  <div v-if="tk.lastError || tk.lastMessage" class="truncate text-xs" :class="tk.lastError ? 'text-destructive' : 'text-muted-foreground'" :title="tk.lastError || tk.lastMessage">
                     {{ tk.lastError || tk.lastMessage }}
                   </div>
                 </div>
 
                 <div class="min-w-0 space-y-0.5">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="mono rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold uppercase">{{ specOf(tk).ipVersion }}</span>
+                    <span class="mono rounded bg-muted px-1.5 py-0.5 text-xs font-semibold uppercase">{{ specOf(tk).ipVersion }}</span>
                     <span class="mono truncate text-xs" :title="specOf(tk).cidrList.join(', ')">
                       {{ formatTagSummary(specOf(tk).cidrList).text }}
                     </span>
@@ -714,7 +714,7 @@ async function submitTask() {
             <div v-if="specOf(tk).dnsRecord" class="mono text-xs text-primary break-all">
               DDNS → {{ specOf(tk).dnsRecord }}
             </div>
-            <div v-if="tk.lastError || tk.lastMessage" class="text-xs break-words" :class="tk.lastError ? 'text-rose-600 dark:text-rose-300' : 'text-muted-foreground'">
+            <div v-if="tk.lastError || tk.lastMessage" class="text-xs break-words" :class="tk.lastError ? 'text-destructive' : 'text-muted-foreground'">
               {{ tk.lastError || tk.lastMessage }}
             </div>
             <div class="flex flex-wrap justify-end gap-2 pt-1">
@@ -849,10 +849,7 @@ async function submitTask() {
               </div>
 
               <div class="field">
-                <div class="flex items-center gap-1.5">
-                  <label for="rot-interval">{{ isEn ? 'Interval (sec)' : '轮换间隔（秒）' }}</label>
-                  <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s. Recommended >=120s to avoid OCI 429 throttling.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒，建议 ≥ 120 秒降低 OCI 429 限流风险。'" />
-                </div>
+                <label for="rot-interval">{{ isEn ? 'Interval (sec)' : '轮换间隔（秒）' }}</label>
                 <input
                   id="rot-interval"
                   v-model.number="form.intervalSec"
@@ -861,6 +858,9 @@ async function submitTask() {
                   max="86400"
                   class="input mono w-full tabular-nums"
                 >
+                <p class="field-help">
+                  {{ isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60s. Recommended >=120s to avoid OCI 429 throttling.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒，建议 ≥ 120 秒降低 OCI 429 限流风险。' }}
+                </p>
               </div>
             </div>
 
@@ -872,10 +872,7 @@ async function submitTask() {
             <!-- 目标 CIDR Tag-Chip 输入 + 一键加载区域官方 CIDR -->
             <div class="field space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-1.5">
-                  <label>{{ isEn ? 'Target CIDR Ranges' : '目标命中 CIDR 网段' }}</label>
-                  <FieldHelpTip :text="isEn ? 'Press Enter, comma, space, or paste multiple CIDRs. Rotation stops when the new IP matches any listed CIDR.' : '支持回车、逗号、空格或多行粘贴自动去重；换出的新 IP 命中任一 CIDR 即停止任务。'" />
-                </div>
+                <label>{{ isEn ? 'Target CIDR Ranges' : '目标命中 CIDR 网段' }}</label>
                 <button
                   type="button"
                   class="btn btn--xs"
@@ -894,8 +891,11 @@ async function submitTask() {
                 :label="isEn ? 'Target CIDRs' : '目标 CIDR'"
                 :placeholder="isEn ? 'e.g. 192.0.2.0/24, 203.0.113.0/24' : '输入目标 CIDR，如 192.0.2.0/24'"
               />
+              <p class="field-help">
+                {{ isEn ? 'Press Enter, comma, space, or paste multiple CIDRs. Rotation stops when the new IP matches any listed CIDR.' : '支持回车、逗号、空格或多行粘贴自动去重；换出的新 IP 命中任一 CIDR 即停止任务。' }}
+              </p>
 
-              <p v-if="ociCidrsError" class="m-0 text-xs text-rose-700 dark:text-rose-300">{{ ociCidrsError }}</p>
+              <p v-if="ociCidrsError" class="m-0 text-xs text-destructive">{{ ociCidrsError }}</p>
 
               <div v-if="ociCidrs.length > 0" class="rounded-xl border border-border bg-muted/40 p-3 space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -921,11 +921,11 @@ async function submitTask() {
             </div>
 
             <div class="field">
-              <div class="flex items-center gap-1.5">
-                <label for="rot-max-tries">{{ isEn ? 'Max Attempts (0 = Unlimited)' : '最大尝试次数（0 表示不限）' }}</label>
-                <FieldHelpTip :text="isEn ? 'Task pauses automatically once max attempts is reached.' : '达到最大尝试次数后自动停止轮换，避免无限重试。'" />
-              </div>
+              <label for="rot-max-tries">{{ isEn ? 'Max Attempts (0 = Unlimited)' : '最大尝试次数（0 表示不限）' }}</label>
               <input id="rot-max-tries" v-model.number="form.maxAttempts" type="number" min="0" max="10000" class="input mono w-40 tabular-nums">
+              <p class="field-help">
+                {{ isEn ? 'Task pauses automatically once max attempts is reached.' : '达到最大尝试次数后自动停止轮换，避免无限重试。' }}
+              </p>
             </div>
 
             <!-- Cloudflare DNS 自动同步区块：缺 dnsWrite 权限时以 LockedControlGuard 锁定 -->
@@ -942,10 +942,9 @@ async function submitTask() {
                 :action="goCfSettings"
               >
                 <div class="space-y-3">
-                  <label class="flex cursor-pointer items-center gap-2 text-xs font-medium">
-                    <input v-model="form.enableDnsSync" type="checkbox" class="size-4 accent-[var(--primary)]">
+                  <Checkbox v-model="form.enableDnsSync" class="font-medium">
                     <span>{{ isEn ? 'Automatically update Cloudflare DNS record when target CIDR matches' : '命中目标 CIDR 后自动更新对应 Cloudflare DNS 解析记录' }}</span>
-                  </label>
+                  </Checkbox>
 
                   <template v-if="form.enableDnsSync">
                     <div class="field">
@@ -958,10 +957,9 @@ async function submitTask() {
                       <SelectMenu v-model="form.dnsZoneId" :groups="zoneGroups" :min-width="240" :aria-label="isEn ? 'Cloudflare Zone' : 'Cloudflare Zone'" />
                     </div>
 
-                    <label class="flex cursor-pointer items-center gap-2 text-xs">
-                      <input v-model="form.dnsProxied" type="checkbox" class="size-4 accent-[var(--primary)]">
+                    <Checkbox v-model="form.dnsProxied">
                       <span>{{ isEn ? 'Enable Cloudflare Proxy (Orange Cloud)' : '开启 Cloudflare 代理（橙云）' }}</span>
-                    </label>
+                    </Checkbox>
                   </template>
                 </div>
               </LockedControlGuard>
@@ -969,7 +967,7 @@ async function submitTask() {
 
             <div
               v-if="!validation.valid"
-              class="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+              class="rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning"
             >
               {{ validation.errors[0] }}
             </div>

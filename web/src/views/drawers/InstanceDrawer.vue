@@ -143,7 +143,7 @@ function askTerminate() {
   margin: 12px 16px 0; padding: 10px 12px; border-radius: var(--radius-md);
   font-size: 12px; line-height: 18px;
 }
-.err { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); }
+.err { border: 1px solid var(--destructive); background: var(--danger-soft); color: var(--destructive); }
 .warn { border: 1px solid var(--warning); background: var(--warning-soft); color: var(--warning); }
 .err--dismissible {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
@@ -156,15 +156,15 @@ function askTerminate() {
 .err__close:hover { opacity: 1; }
 .job-banner {
   display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px;
-  border-radius: var(--radius-md); border: 1px solid var(--accent);
-  background: var(--bg-inset); color: var(--text-primary); font-size: 12px; text-decoration: none;
+  border-radius: var(--radius-md); border: 1px solid var(--primary);
+  background: var(--bg-inset); color: var(--foreground); font-size: 12px; text-decoration: none;
 }
 .job-banner:hover { background: var(--bg-hover); }
 .job-banner__spin {
   width: 10px; height: 10px; flex: 0 0 auto; border-radius: var(--radius-full);
-  border: 2px solid var(--accent); border-right-color: transparent; animation: job-spin 0.9s linear infinite;
+  border: 2px solid var(--primary); border-right-color: transparent; animation: job-spin 0.9s linear infinite;
 }
 .job-banner__text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job-banner__pct { color: var(--text-secondary); }
+.job-banner__pct { color: var(--muted-foreground); }
 @keyframes job-spin { to { transform: rotate(360deg); } }
 </style>

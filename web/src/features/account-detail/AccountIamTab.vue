@@ -23,7 +23,7 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
@@ -214,7 +214,7 @@ async function copyResetTempPassword(pw: string) {
       </div>
     </div>
 
-    <p v-if="loadError" role="alert" class="m-0 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+    <p v-if="loadError" role="alert" class="m-0 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
       {{ loadError }}
     </p>
 
@@ -248,10 +248,10 @@ async function copyResetTempPassword(pw: string) {
       <!-- 重置密码单次结果展示 -->
       <div
         v-if="resetResult"
-        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-success/10 px-3.5 py-2.5 text-xs"
       >
         <div class="min-w-0 flex-1 space-y-0.5">
-          <div class="font-semibold text-emerald-900 dark:text-emerald-200">
+          <div class="font-semibold text-success">
             {{ isEn ? `Temporary password for ${resetResult.userName}` : `用户 ${resetResult.userName} 的临时重置密码（仅展示一次）` }}
           </div>
           <code class="mono break-all text-foreground">{{ resetResult.tempPassword }}</code>
@@ -285,10 +285,10 @@ async function copyResetTempPassword(pw: string) {
               <div class="flex flex-wrap items-center gap-2">
                 <span class="mono text-xs font-semibold text-foreground">{{ u.userName }}</span>
                 <span
-                  class="rounded px-1.5 py-0.5 text-[11px] font-semibold"
+                  class="rounded px-1.5 py-0.5 text-xs font-semibold"
                   :class="u.active
-                    ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
-                    : 'bg-rose-500/12 text-rose-800 dark:text-rose-300'"
+                    ? 'bg-success/12 text-success'
+                    : 'bg-destructive/12 text-destructive'"
                 >
                   {{ u.active ? (isEn ? 'Active' : '已启用') : (isEn ? 'Disabled' : '已禁用') }}
                 </span>
@@ -340,24 +340,19 @@ async function copyResetTempPassword(pw: string) {
         :note="isEn ? 'Explicit Save required (never writes on blur)' : '需显式点击底部保存生效，绝不失焦即写'"
       >
         <div class="space-y-4 p-4">
-          <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-xs leading-5">
-            <input v-model="passwordNeverExpires" type="checkbox" class="mt-0.5 size-4 accent-[var(--primary)]">
-            <div class="space-y-0.5">
-              <div class="flex items-center gap-1.5 font-semibold text-foreground">
-                <span>{{ isEn ? 'Password Never Expires' : '启用身份域「密码永不过期」' }}</span>
-                <FieldHelpTip :text="isEn ? 'Disables forced periodic console password rotation across this Identity Domain.' : '关闭该身份域的定期强制改密策略，降低忘记更新导致失联的风险。'" />
-              </div>
-              <div class="text-muted-foreground">
-                {{ isEn ? 'Applies to console passwords in this OCI Identity Domain.' : '作用于当前租户身份域控制台登录密码策略。' }}
-              </div>
-            </div>
-          </label>
+          <Checkbox v-model="passwordNeverExpires" align="start" class="w-full rounded-xl border border-border bg-muted/40 p-3">
+            <span class="block font-semibold text-foreground">
+              {{ isEn ? 'Password Never Expires' : '启用身份域「密码永不过期」' }}
+            </span>
+            <span class="block text-xs text-muted-foreground">
+              {{ isEn
+                ? 'Disables forced periodic console password rotation across this Identity Domain.'
+                : '关闭该身份域的定期强制改密策略，降低忘记更新导致失联的风险。' }}
+            </span>
+          </Checkbox>
 
           <div class="field">
-            <div class="flex items-center gap-1.5">
-              <label>{{ isEn ? 'Tenancy Alert Email Recipients' : '租户告警通知收件人邮箱' }}</label>
-              <FieldHelpTip :text="isEn ? 'Enter one or more email addresses; press Enter, comma, or paste to add.' : '支持回车、逗号或粘贴多个收件人邮箱，用于接收租户级账单与安全通知。'" />
-            </div>
+            <label>{{ isEn ? 'Tenancy Alert Email Recipients' : '租户告警通知收件人邮箱' }}</label>
             <TagChipInput
               v-model="recipientsRaw"
               :validate="validateEmailToken"
@@ -365,6 +360,11 @@ async function copyResetTempPassword(pw: string) {
               :placeholder="isEn ? 'e.g. ops@example.com' : '输入邮箱后按回车添加，如 ops@example.com'"
               :invalid-label="isEn ? 'Invalid email' : '邮箱格式无效'"
             />
+            <p class="field-help">
+              {{ isEn
+                ? 'Enter one or more email addresses; press Enter, comma, or paste to add.'
+                : '支持回车、逗号或粘贴多个收件人邮箱，用于接收租户级账单与安全通知。' }}
+            </p>
           </div>
 
           <div class="flex justify-end">

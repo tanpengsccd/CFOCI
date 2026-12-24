@@ -273,44 +273,55 @@
     color: var(--accent-foreground);
     font-weight: 600;
   }
-}
 
-.input, .textarea {
-  flex-shrink: 0;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-control);
-  background: var(--background);
-  color: var(--foreground);
-  font-size: 13px;
-  outline: none;
-  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
-}
-.textarea {
-  height: auto;
-  padding: 10px 12px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 18px;
-  resize: vertical;
-}
-.input:focus, .textarea:focus {
-  border-color: var(--ring);
-  box-shadow: var(--glow-accent);
-}
+  .input, .textarea {
+    flex-shrink: 0;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-control);
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 13px;
+    transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .textarea {
+    height: auto;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 18px;
+    resize: vertical;
+  }
+  .input:focus, .textarea:focus {
+    border-color: var(--ring);
+    box-shadow: var(--glow-accent);
+  }
+  .input:focus-visible, .textarea:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-color: var(--ring);
+  }
 
-select.input {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  padding-right: 30px;
-  background-image:
-    linear-gradient(45deg, transparent 38%, currentColor 38% 62%, transparent 62%),
-    linear-gradient(-45deg, transparent 38%, currentColor 38% 62%, transparent 62%);
-  background-repeat: no-repeat;
-  background-size: 5px 5px;
-  background-position: right 13px center, right 8px center;
+  select.input {
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    padding-right: 30px;
+    background-image:
+      linear-gradient(45deg, transparent 38%, currentColor 38% 62%, transparent 62%),
+      linear-gradient(-45deg, transparent 38%, currentColor 38% 62%, transparent 62%);
+    background-repeat: no-repeat;
+    background-size: 5px 5px;
+    background-position: right 13px center, right 8px center;
+  }
+
+  .field-help {
+    margin: 2px 0 0;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--muted-foreground);
+  }
 }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
@@ -353,9 +364,10 @@ select.input {
   .page-title { font-size: 20px; line-height: 26px; }
   .card-pad { padding: 16px; }
   .icon-btn { min-width: 44px; min-height: 44px; font-size: 13px; }
-  .pill { min-height: 40px; padding: 0 14px; }
+  .pill { min-height: 44px; padding: 0 14px; }
   .btn { min-height: 44px; }
-  .btn--sm { min-height: 38px; }
+  .btn--sm { min-height: 44px; }
+  .btn--xs { min-height: 40px; }
   .input, .textarea, select.input { font-size: 16px; }
 }
 

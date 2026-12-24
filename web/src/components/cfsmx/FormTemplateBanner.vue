@@ -41,7 +41,7 @@ const titleText = computed(() => {
       <Icon icon="tabler:sparkles" width="15" height="15" class="mt-0.5 shrink-0 text-primary" />
       <div class="min-w-0 flex-1">
         <div class="font-medium leading-5">{{ titleText }}</div>
-        <div v-if="summary" class="mt-0.5 text-[11px] leading-4 text-muted-foreground">{{ summary }}</div>
+        <div v-if="summary" class="mt-0.5 text-xs leading-4 text-muted-foreground">{{ summary }}</div>
       </div>
     </div>
     <button

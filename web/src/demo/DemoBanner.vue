@@ -27,14 +27,14 @@ const text = computed(() => locale.value === 'en'
 .demo-banner {
   position: relative; z-index: 2;
   flex: 0 0 auto; display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 16px;
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg-base)); border-bottom: 1px solid var(--accent); color: var(--text-primary); font-size: 12px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--background)); border-bottom: 1px solid var(--primary); color: var(--foreground); font-size: 12px;
 }
 .demo-banner__tag {
   flex: 0 0 auto; padding: 1px 8px; border-radius: var(--radius-full);
-  background: var(--accent); color: var(--bg-base); font-weight: 600; font-size: 11px;
+  background: var(--primary); color: var(--primary-foreground); font-weight: 600; font-size: 12px;
 }
-.demo-banner__text { flex: 1 1 auto; min-width: 0; color: var(--text-secondary); }
-.demo-banner__link { flex: 0 0 auto; color: var(--accent); text-decoration: none; font-weight: 500; }
+.demo-banner__text { flex: 1 1 auto; min-width: 0; color: var(--muted-foreground); }
+.demo-banner__link { flex: 0 0 auto; color: var(--primary); text-decoration: none; font-weight: 500; }
 .demo-banner__link:hover { text-decoration: underline; }
 @media (max-width: 767px) { .demo-banner__text { display: none; } }
 </style>

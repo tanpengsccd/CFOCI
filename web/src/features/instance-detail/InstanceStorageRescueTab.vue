@@ -8,6 +8,7 @@ import type * as D from '@/api/types'
 import BootVolumeEditor from '@/components/BootVolumeEditor.vue'
 import ReplaceBootVolume from '@/components/ReplaceBootVolume.vue'
 import SectionCard from '@/components/SectionCard.vue'
+import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import CheckList from '@/components/CheckList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -270,10 +271,15 @@ function reattachBoot() {
                   @click="attachToRescue()">{{ t.instDrawer.attachAsData }}</button>
         </div>
 
-        <details class="rescue__how">
-          <summary class="t-xs dim-2">{{ t.instDrawer.howToFix }}</summary>
+        <CollapsibleSection
+          id="manual-rescue-how"
+          class="rescue__how"
+          :title="t.instDrawer.howToFix"
+          icon="tabler:terminal-2"
+          :default-open="false"
+        >
           <CodeBlock :code="rescueSteps" />
-        </details>
+        </CollapsibleSection>
 
         <div class="rescue__back">
           <span class="t-2xs dim-3">{{ t.instDrawer.afterFix }}</span>
@@ -295,7 +301,6 @@ function reattachBoot() {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px;
 }
 .rescue__how { margin-top: 12px; }
-.rescue__how summary { cursor: pointer; user-select: none; padding: 4px 0; }
 .rescue__back {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle);

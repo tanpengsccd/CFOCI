@@ -147,37 +147,37 @@ function basis(n: PermItemDTO['needs'][number]): string {
 .perm { padding: 4px 0 12px; transition: opacity 0.2s; }
 .perm.is-stale { opacity: 0.55; }
 .perm__summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px 16px 0; }
-.pill { font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: var(--radius-full); font-weight: 500; }
+.pill { font-size: 12px; line-height: 18px; padding: 0 8px; border-radius: var(--radius-full); font-weight: 500; }
 .pill--ok { color: var(--success); background: var(--success-soft); }
-.pill--missing { color: var(--danger); background: var(--danger-soft); }
-.pill--unknown { color: var(--text-secondary); background: var(--bg-inset); }
+.pill--missing { color: var(--destructive); background: var(--danger-soft); }
+.pill--unknown { color: var(--muted-foreground); background: var(--bg-inset); }
 .perm__when { margin-left: auto; }
 
 .perm__group { padding: 0 16px; }
-.perm__cat { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: 0.04em; }
+.perm__cat { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: 0.04em; }
 .perm__item { border-top: 1px solid var(--border-subtle); padding: 7px 0; }
 .perm__row { display: flex; align-items: center; gap: 9px; font-size: 12px; }
 .perm__icon { flex: 0 0 auto; width: 12px; text-align: center; color: var(--c); font-weight: 600; }
-.perm__label { flex: 1 1 auto; min-width: 0; color: var(--text-primary); }
-.perm__status { flex: 0 0 auto; font-size: 11px; color: var(--c); }
+.perm__label { flex: 1 1 auto; min-width: 0; color: var(--foreground); }
+.perm__status { flex: 0 0 auto; font-size: 12px; color: var(--c); }
 .perm__toggle { flex: 0 0 auto; }
 .is-ok { --c: var(--success); }
-.is-missing { --c: var(--danger); }
+.is-missing { --c: var(--destructive); }
 .is-unknown { --c: var(--text-tertiary); }
-.perm__item.is-missing .perm__label { color: var(--danger); font-weight: 500; }
+.perm__item.is-missing .perm__label { color: var(--destructive); font-weight: 500; }
 
-.perm__reason { margin: 4px 0 0 21px; font-size: 11px; color: var(--text-secondary); }
+.perm__reason { margin: 4px 0 0 21px; font-size: 12px; color: var(--muted-foreground); }
 .perm__fix { margin: 6px 0 0 21px; }
-.perm__fix-title { margin: 0; font-size: 11px; color: var(--text-secondary); }
+.perm__fix-title { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 .perm__fix :deep(.code) { margin: 6px 0 0; }
 
-.perm__needs { width: calc(100% - 21px); margin: 8px 0 2px 21px; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+.perm__needs { width: calc(100% - 21px); margin: 8px 0 2px 21px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .perm__needs th { text-align: left; font-weight: 500; color: var(--text-tertiary); padding: 3px 6px 3px 0; }
-.perm__needs td { padding: 3px 6px 3px 0; color: var(--text-secondary); vertical-align: top; word-break: break-word; }
+.perm__needs td { padding: 3px 6px 3px 0; color: var(--muted-foreground); vertical-align: top; word-break: break-word; }
 .perm__needs th:nth-child(1) { width: 38%; }
 .perm__needs th:nth-child(2) { width: 27%; }
-.perm__needs tr.is-missing td { color: var(--danger); }
-.perm__basis { font-size: 11px; }
+.perm__needs tr.is-missing td { color: var(--destructive); }
+.perm__basis { font-size: 12px; }
 
 .perm__foot { margin: 10px 16px 0; }
 

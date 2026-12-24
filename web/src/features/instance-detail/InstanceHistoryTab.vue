@@ -30,7 +30,7 @@ watch(() => props.ctx.getId(), () => { void loadAudit() })
   <SectionCard :title="t.instDrawer.instanceAudit" :note="t.instDrawer.nRecords(auditRows.length)">
     <div v-for="r in auditRows" :key="r.id" class="rule">
       <span class="rule__bar"
-            :style="{ background: r.result === 'ok' ? 'var(--success)' : 'var(--danger)' }" />
+            :style="{ background: r.result === 'ok' ? 'var(--success)' : 'var(--destructive)' }" />
       <span class="t-xs">{{ r.action }}{{ r.detail ? ` · ${r.detail}` : '' }}</span>
       <span class="rule__desc mono t-2xs dim-3">{{ relativeTime(r.createdAt) }}</span>
     </div>

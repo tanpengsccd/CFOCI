@@ -34,7 +34,7 @@ const tooltip = computed(() =>
 }
 .chip--dot { padding: 0; background: none; }
 .chip__dot { width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--c); flex: 0 0 auto; }
-.chip__code { font-size: 11px; line-height: 16px; font-weight: 600; color: var(--c); }
-.chip__warn { color: var(--danger); font-size: 11px; }
-.chip__alias { font-size: 12px; color: var(--text-primary); }
+.chip__code { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--c); }
+.chip__warn { color: var(--destructive); font-size: 12px; }
+.chip__alias { font-size: 12px; color: var(--foreground); }
 </style>

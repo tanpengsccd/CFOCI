@@ -42,5 +42,5 @@ const pulsing = computed(() => meta.value.transitional && !props.staticDot)
 }
 .badge__label { font-size: 12px; font-weight: 500; color: var(--c); white-space: nowrap; }
 .is-settled .badge__label { animation: pop var(--dur-normal) var(--ease-spring); }
-.badge__warn { color: var(--warning); font-size: 11px; }
+.badge__warn { color: var(--warning); font-size: 12px; }
 </style>

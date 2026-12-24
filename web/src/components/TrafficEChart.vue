@@ -19,6 +19,7 @@ import { errorText, traffic as trafficApi } from '@/api'
 import type { TrafficGranularity, TrafficSeriesDTO, TrafficWindow } from '@/api/types'
 import { intlLocale, locale } from '@/i18n'
 import { useTheme } from '@/composables/useTheme'
+import { getChartPalette } from '@/lib/chartPalette'
 import { byteScale } from '@/lib/format'
 import {
   formatTrafficBps,
@@ -59,6 +60,8 @@ const props = withDefaults(defineProps<{
 
 const { isDark } = useTheme()
 const isEn = computed(() => locale.value === 'en')
+const themeTick = ref(0)
+let themeObs: MutationObserver | null = null
 
 const granularity = ref<TrafficGranularity>(props.initialGranularity)
 const windowRange = ref<TrafficWindow>(props.initialWindow)
@@ -125,21 +128,26 @@ const scale = computed(() => {
 })
 
 const chartOption = computed<TrafficChartOption>(() => {
+  void themeTick.value
   const dark = isDark.value
+  const palette = getChartPalette(dark)
   const pts = points.value
   const factor = scale.value.factor
   const unit = scale.value.unit
   const loc = intlLocale()
 
-  const textMuted = dark ? '#9ca3af' : '#64748b'
-  const gridLine = dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)'
-  const axisLine = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.14)'
-  const tooltipBg = dark ? '#181c24' : '#ffffff'
-  const tooltipBorder = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)'
-  const tooltipText = dark ? '#f8fafc' : '#0f172a'
-
-  const outColor = dark ? '#34d399' : '#059669'
-  const inColor = dark ? '#60a5fa' : '#2563eb'
+  const {
+    textMuted,
+    gridLine,
+    axisLine,
+    tooltipBg,
+    tooltipBorder,
+    tooltipText,
+    outLine: outColor,
+    outArea,
+    inLine: inColor,
+    inArea
+  } = palette
 
   const labels = pts.map(p => formatTrafficTimestamp(p.ts, granularity.value, loc))
   const outVals = pts.map(p => Number(((p.outBytes || 0) / factor).toFixed(3)))
@@ -199,7 +207,7 @@ const chartOption = computed<TrafficChartOption>(() => {
       axisTick: { show: false },
       axisLabel: {
         color: textMuted,
-        fontSize: 11,
+        fontSize: 12,
         hideOverlap: true
       }
     },
@@ -212,7 +220,7 @@ const chartOption = computed<TrafficChartOption>(() => {
       splitLine: { lineStyle: { color: gridLine } },
       axisLabel: {
         color: textMuted,
-        fontSize: 11,
+        fontSize: 12,
         formatter: (v: number) => `${v} ${unit}`
       }
     },
@@ -225,7 +233,7 @@ const chartOption = computed<TrafficChartOption>(() => {
         symbolSize: 5,
         lineStyle: { width: 2, color: outColor },
         areaStyle: {
-          color: dark ? 'rgba(52, 211, 153, 0.14)' : 'rgba(5, 150, 105, 0.12)'
+          color: outArea
         },
         data: outVals
       },
@@ -237,7 +245,7 @@ const chartOption = computed<TrafficChartOption>(() => {
         symbolSize: 5,
         lineStyle: { width: 2, color: inColor },
         areaStyle: {
-          color: dark ? 'rgba(96, 165, 250, 0.12)' : 'rgba(37, 99, 235, 0.10)'
+          color: inArea
         },
         data: inVals
       }
@@ -252,10 +260,15 @@ watch([() => props.accountIds, () => props.accountId, () => props.region, () => 
 
 onMounted(() => {
   void loadSeries()
+  if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+    themeObs = new MutationObserver(() => { themeTick.value++ })
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] })
+  }
 })
 
 onBeforeUnmount(() => {
   reqSeq++
+  themeObs?.disconnect()
   try {
     chartRef.value?.dispose()
   } catch {
@@ -319,13 +332,13 @@ defineExpose({ reload: loadSeries })
       </div>
       <div class="rounded-lg border border-border bg-muted/40 px-3 py-2">
         <div class="text-xs text-muted-foreground">{{ isEn ? 'Peak Outbound' : '峰值出站速率' }}</div>
-        <div class="mono mt-0.5 text-sm font-semibold text-emerald-700 tabular-nums dark:text-emerald-300">
+        <div class="mono mt-0.5 text-sm font-semibold text-primary tabular-nums">
           {{ data ? formatTrafficBps(data.peakOutBps) : '—' }}
         </div>
       </div>
       <div class="rounded-lg border border-border bg-muted/40 px-3 py-2">
         <div class="text-xs text-muted-foreground">{{ isEn ? 'Peak Inbound' : '峰值入站速率' }}</div>
-        <div class="mono mt-0.5 text-sm font-semibold text-blue-700 tabular-nums dark:text-blue-300">
+        <div class="mono mt-0.5 text-sm font-semibold text-info tabular-nums">
           {{ data ? formatTrafficBps(data.peakInBps) : '—' }}
         </div>
       </div>

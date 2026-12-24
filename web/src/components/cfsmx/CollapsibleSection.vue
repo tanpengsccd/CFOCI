@@ -75,11 +75,11 @@ defineExpose({ expand: () => setOpen(true), collapse: () => setOpen(false) })
               v-if="badge"
               class="max-w-full rounded-md px-2 py-0.5 text-xs font-medium tabular-nums"
               :class="tone === 'on'
-                ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                ? 'bg-success/12 text-success'
                 : tone === 'warning'
-                  ? 'bg-amber-500/14 text-amber-900 dark:text-amber-300'
+                  ? 'bg-warning/14 text-warning'
                   : tone === 'danger'
-                    ? 'bg-rose-500/12 text-rose-800 dark:text-rose-300'
+                    ? 'bg-destructive/12 text-destructive'
                     : 'bg-muted text-muted-foreground'"
             >
               {{ badge }}
@@ -87,7 +87,7 @@ defineExpose({ expand: () => setOpen(true), collapse: () => setOpen(false) })
 
             <DependencyChips v-if="depChips?.length" class="basis-full pt-0.5" :items="depChips" />
 
-            <span v-if="locked && lockReason" class="basis-full text-xs font-medium text-amber-800 dark:text-amber-300">
+            <span v-if="locked && lockReason" class="basis-full text-xs font-medium text-warning">
               {{ lockReason }}
             </span>
           </span>

@@ -42,7 +42,7 @@ import {
 import { formatTagSummary } from '@/lib/tagChips'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
+import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import MaskedText from '@/components/MaskedText.vue'
@@ -435,7 +435,7 @@ onMounted(() => {
             <Icon icon="tabler:api" width="15" height="15" class="shrink-0 text-primary" />
             <span class="truncate">REST API v1</span>
           </span>
-          <span class="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+          <span class="shrink-0 whitespace-nowrap rounded-md bg-success/12 px-1.5 py-0.5 text-xs font-semibold text-success">
             {{ isEn ? 'Online' : '运行中' }}
           </span>
         </div>
@@ -466,13 +466,13 @@ onMounted(() => {
             <Icon icon="tabler:plug-connected" width="15" height="15" class="shrink-0 text-primary" />
             <span class="truncate">Streamable /mcp</span>
           </span>
-          <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
             {{ formatDisplayVersion(info?.version || state.version) || 'RPC 2.0' }}
           </span>
         </div>
         <div
           class="flex min-h-7 items-center gap-1.5 whitespace-nowrap font-semibold text-foreground tabular-nums"
-          :class="isEn ? 'text-[11px] tracking-tight' : 'text-xs'"
+          :class="isEn ? 'text-xs tracking-tight' : 'text-xs'"
         >
           <span>{{ isEn ? `${toolCountDisplay} Tools` : `${toolCountDisplay} 工具` }}</span>
           <span class="text-muted-foreground/60">·</span>
@@ -488,7 +488,7 @@ onMounted(() => {
             <Icon icon="tabler:shield-check" width="15" height="15" class="shrink-0 text-primary" />
             <span class="truncate">OAuth 2.1 PKCE</span>
           </span>
-          <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">RFC 9728</span>
+          <span class="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">RFC 9728</span>
         </div>
         <div class="flex min-h-7 items-center justify-between gap-2">
           <code class="truncate font-mono text-xs text-foreground">/.well-known/oauth-*</code>
@@ -525,22 +525,22 @@ onMounted(() => {
     <section
       v-if="newlyIssuedToken"
       role="status"
-      class="rounded-xl border border-emerald-500/45 bg-emerald-500/10 p-4 space-y-3"
+      class="rounded-xl border border-primary/45 bg-success/10 p-4 space-y-3"
     >
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="space-y-1">
-          <div class="flex flex-wrap items-center gap-2 text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+          <div class="flex flex-wrap items-center gap-2 text-sm font-semibold text-success">
             <Icon icon="tabler:key" width="16" height="16" />
             <span>
               {{ isEn
                 ? `New API Token Issued: ${newlyIssuedMeta?.name || ''}`
                 : `新令牌已签发：${newlyIssuedMeta?.name || ''}` }}
             </span>
-            <span class="rounded-md bg-emerald-500/18 px-1.5 py-0.5 font-mono text-[11px]">
+            <span class="rounded-md bg-success/18 px-1.5 py-0.5 font-mono text-xs">
               {{ newlyIssuedMeta?.scope === 'full' ? 'full' : 'read' }}
             </span>
           </div>
-          <p class="m-0 flex items-center gap-1.5 text-xs font-medium text-amber-900 dark:text-amber-300">
+          <p class="m-0 flex items-center gap-1.5 text-xs font-medium text-warning">
             <Icon icon="tabler:alert-triangle" width="14" height="14" class="shrink-0" />
             <span>
               {{ isEn
@@ -555,12 +555,12 @@ onMounted(() => {
         </button>
       </div>
 
-      <div class="flex flex-col gap-2 rounded-lg border border-emerald-500/35 bg-card p-3 sm:flex-row sm:items-center">
+      <div class="flex flex-col gap-2 rounded-lg border border-primary/35 bg-card p-3 sm:flex-row sm:items-center">
         <code class="mono min-w-0 flex-1 break-all text-xs font-semibold text-foreground select-all">{{ newlyIssuedToken }}</code>
         <div class="flex shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
-            class="btn btn--sm border-emerald-600/40 bg-emerald-500/15 font-semibold text-emerald-900 hover:bg-emerald-500/25 dark:text-emerald-200"
+            class="btn btn--sm border-emerald-600/40 bg-success/15 font-semibold text-emerald-900 hover:bg-success/25 dark:text-emerald-200"
             @click="copyValue(newlyIssuedToken, '已复制明文令牌', 'Plaintext token copied')"
           >
             <Icon icon="tabler:copy" width="14" height="14" />
@@ -591,7 +591,7 @@ onMounted(() => {
 
     <!-- 分段 1：API 令牌管理 -->
     <template v-if="activeTab === 'tokens'">
-      <section class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-5 text-amber-950 dark:text-amber-200">
+      <section class="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs leading-5 text-amber-950 dark:text-amber-200">
         <div class="flex items-start gap-2">
           <Icon icon="tabler:shield-lock" width="16" height="16" class="mt-0.5 shrink-0" />
           <div>
@@ -648,14 +648,14 @@ onMounted(() => {
                 <tr v-for="item in partitioned.staticTokens" :key="item.id" class="hover:bg-muted/40">
                   <td class="px-4 py-3">
                     <div class="font-semibold text-foreground">{{ item.name }}</div>
-                    <code class="mono text-[11px] text-muted-foreground">{{ item.tokenPrefix || 'cfoci_****' }}</code>
+                    <code class="mono text-xs text-muted-foreground">{{ item.tokenPrefix || 'cfoci_****' }}</code>
                   </td>
                   <td class="px-3 py-3">
                     <span
-                      class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                      class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold"
                       :class="item.scope === 'full'
-                        ? 'bg-amber-500/14 text-amber-900 dark:text-amber-300'
-                        : 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'"
+                        ? 'bg-warning/14 text-warning'
+                        : 'bg-success/12 text-success'"
                     >
                       {{ item.scope === 'full' ? (isEn ? 'full' : '完整 full') : (isEn ? 'read' : '只读 read') }}
                     </span>
@@ -664,23 +664,23 @@ onMounted(() => {
                     {{ accountScopeSummary(item.accountIds) }}
                   </td>
                   <td class="px-3 py-3">
-                    <div class="mono text-[11px] text-foreground tabular-nums">{{ formatDate(item.lastUsedAt) }}</div>
-                    <div v-if="item.lastUsedIp" class="mono text-[11px] text-muted-foreground">
+                    <div class="mono text-xs text-foreground tabular-nums">{{ formatDate(item.lastUsedAt) }}</div>
+                    <div v-if="item.lastUsedIp" class="mono text-xs text-muted-foreground">
                       <MaskedText :value="item.lastUsedIp" kind="ip" />
                     </div>
                   </td>
                   <td class="px-3 py-3">
                     <span
-                      class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                      class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold"
                       :class="formatTokenStatus(item, locale).tone === 'success'
-                        ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                        ? 'bg-success/12 text-success'
                         : formatTokenStatus(item, locale).tone === 'warning'
-                          ? 'bg-amber-500/14 text-amber-900 dark:text-amber-300'
-                          : 'bg-rose-500/12 text-rose-800 dark:text-rose-300'"
+                          ? 'bg-warning/14 text-warning'
+                          : 'bg-destructive/12 text-destructive'"
                     >
                       {{ formatTokenStatus(item, locale).label }}
                     </span>
-                    <div class="mt-0.5 mono text-[11px] text-muted-foreground tabular-nums">
+                    <div class="mt-0.5 mono text-xs text-muted-foreground tabular-nums">
                       {{ item.expiresAt ? formatDate(item.expiresAt) : (isEn ? 'Never expires' : '永不过期') }}
                     </div>
                   </td>
@@ -708,31 +708,31 @@ onMounted(() => {
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="truncate text-sm font-semibold text-foreground">{{ item.name }}</div>
-                  <code class="mono text-[11px] text-muted-foreground">{{ item.tokenPrefix || 'cfoci_****' }}</code>
+                  <code class="mono text-xs text-muted-foreground">{{ item.tokenPrefix || 'cfoci_****' }}</code>
                 </div>
                 <span
-                  class="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                  class="shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold"
                   :class="formatTokenStatus(item, locale).tone === 'success'
-                    ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                    ? 'bg-success/12 text-success'
                     : formatTokenStatus(item, locale).tone === 'warning'
-                      ? 'bg-amber-500/14 text-amber-900 dark:text-amber-300'
-                      : 'bg-rose-500/12 text-rose-800 dark:text-rose-300'"
+                      ? 'bg-warning/14 text-warning'
+                      : 'bg-destructive/12 text-destructive'"
                 >
                   {{ formatTokenStatus(item, locale).label }}
                 </span>
               </div>
               <div class="flex flex-wrap items-center gap-2 text-muted-foreground">
                 <span
-                  class="rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                  class="rounded-md px-2 py-0.5 text-xs font-semibold"
                   :class="item.scope === 'full'
-                    ? 'bg-amber-500/14 text-amber-900 dark:text-amber-300'
-                    : 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'"
+                    ? 'bg-warning/14 text-warning'
+                    : 'bg-success/12 text-success'"
                 >
                   {{ item.scope === 'full' ? (isEn ? 'full' : '完整 full') : (isEn ? 'read' : '只读 read') }}
                 </span>
                 <span>{{ accountScopeSummary(item.accountIds) }}</span>
               </div>
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
                 <span class="mono tabular-nums">
                   {{ isEn ? 'Last used: ' : '最近使用：' }}{{ formatDate(item.lastUsedAt) }}
                 </span>
@@ -770,7 +770,7 @@ onMounted(() => {
 
         <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
           <div class="rounded-lg border border-border bg-muted/40 p-3">
-            <div class="mb-1 text-[11px] font-medium text-muted-foreground">Streamable HTTP /mcp</div>
+            <div class="mb-1 text-xs font-medium text-muted-foreground">Streamable HTTP /mcp</div>
             <div class="flex items-center justify-between gap-2">
               <code class="mono truncate text-xs text-foreground">{{ mcpEndpointUrl }}</code>
               <button
@@ -785,7 +785,7 @@ onMounted(() => {
           </div>
 
           <div class="rounded-lg border border-border bg-muted/40 p-3">
-            <div class="mb-1 text-[11px] font-medium text-muted-foreground">OAuth Protected Resource (RFC 9728)</div>
+            <div class="mb-1 text-xs font-medium text-muted-foreground">OAuth Protected Resource (RFC 9728)</div>
             <div class="flex items-center justify-between gap-2">
               <code class="mono truncate text-xs text-foreground">{{ oauthProtectedUrl }}</code>
               <button
@@ -800,7 +800,7 @@ onMounted(() => {
           </div>
 
           <div class="rounded-lg border border-border bg-muted/40 p-3">
-            <div class="mb-1 text-[11px] font-medium text-muted-foreground">OAuth Authorization Server (RFC 8414)</div>
+            <div class="mb-1 text-xs font-medium text-muted-foreground">OAuth Authorization Server (RFC 8414)</div>
             <div class="flex items-center justify-between gap-2">
               <code class="mono truncate text-xs text-foreground">{{ oauthAuthServerUrl }}</code>
               <button
@@ -851,20 +851,20 @@ onMounted(() => {
                   {{ item.name || formatOAuthClientId(item.clientId) || 'OAuth Client' }}
                 </span>
                 <span
-                  class="rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold"
+                  class="rounded-md px-2 py-0.5 font-mono text-xs font-semibold"
                   :class="item.scope === 'full'
-                    ? 'bg-amber-500/14 text-amber-900 dark:text-amber-300'
-                    : 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'"
+                    ? 'bg-warning/14 text-warning'
+                    : 'bg-success/12 text-success'"
                 >
                   {{ item.scope === 'full' ? 'mcp:full' : 'mcp:read' }}
                 </span>
                 <span
-                  class="rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                  class="rounded-md px-2 py-0.5 text-xs font-semibold"
                   :class="formatTokenStatus(item, locale).tone === 'success'
-                    ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                    ? 'bg-success/12 text-success'
                     : formatTokenStatus(item, locale).tone === 'warning'
-                      ? 'bg-amber-500/14 text-amber-900 dark:text-amber-300'
-                      : 'bg-rose-500/12 text-rose-800 dark:text-rose-300'"
+                      ? 'bg-warning/14 text-warning'
+                      : 'bg-destructive/12 text-destructive'"
                 >
                   {{ formatTokenStatus(item, locale).label }}
                 </span>
@@ -1061,7 +1061,7 @@ onMounted(() => {
             <template v-else>
               <div v-if="groupedTools.readTools.length > 0" class="space-y-2">
                 <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <span class="rounded-md bg-emerald-500/12 px-2 py-0.5 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">mcp:read</span>
+                  <span class="rounded-md bg-success/12 px-2 py-0.5 font-mono text-xs text-success">mcp:read</span>
                   <span>{{ isEn ? `Read-only Tools (${groupedTools.readTools.length})` : `只读巡检工具（${groupedTools.readTools.length}）` }}</span>
                 </div>
                 <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -1078,7 +1078,7 @@ onMounted(() => {
 
               <div v-if="groupedTools.fullTools.length > 0" class="space-y-2">
                 <div class="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <span class="rounded-md bg-amber-500/14 px-2 py-0.5 font-mono text-[11px] text-amber-900 dark:text-amber-300">mcp:full</span>
+                  <span class="rounded-md bg-warning/14 px-2 py-0.5 font-mono text-xs text-warning">mcp:full</span>
                   <span>{{ isEn ? `Operations Write Tools (${groupedTools.fullTools.length})` : `运维写操作工具（${groupedTools.fullTools.length}）` }}</span>
                 </div>
                 <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -1115,7 +1115,7 @@ onMounted(() => {
                 >
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <code class="mono text-xs font-semibold text-primary">{{ res.uri }}</code>
-                    <span class="text-[11px] text-muted-foreground">{{ res.name }}</span>
+                    <span class="text-xs text-muted-foreground">{{ res.name }}</span>
                   </div>
                   <p class="mt-1 mb-0 text-xs text-muted-foreground">{{ res.description }}</p>
                 </li>
@@ -1196,14 +1196,14 @@ onMounted(() => {
 
           <!-- 作用域：单选卡片（含影响说明） -->
           <div class="space-y-2">
-            <div class="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <span>{{ isEn ? 'Permission Scope' : '权限作用域' }}</span>
-              <FieldHelpTip
-                :text="isEn
-                  ? 'Choose read for monitoring/inspection, or full for instance/network/DNS operations. Both are blocked from admin credentials.'
-                  : '只读（read）适合巡检监控；完整（full）允许实例/网络/抢机/DNS 运维写操作，两者均硬禁止访问管理员凭据与恢复接口。'"
-              />
+            <div class="text-xs font-medium text-foreground">
+              {{ isEn ? 'Permission Scope' : '权限作用域' }}
             </div>
+            <p class="field-help">
+              {{ isEn
+                ? 'Choose read for monitoring/inspection, or full for instance/network/DNS operations. Both are blocked from admin credentials.'
+                : '只读（read）适合巡检监控；完整（full）允许实例/网络/抢机/DNS 运维写操作，两者均硬禁止访问管理员凭据与恢复接口。' }}
+            </p>
 
             <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" :aria-label="isEn ? 'Token scope' : '令牌权限作用域'">
               <button
@@ -1218,11 +1218,11 @@ onMounted(() => {
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-semibold text-foreground">{{ isEn ? 'Read Only (read)' : '只读（read）' }}</span>
-                  <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                  <span class="rounded bg-success/15 px-1.5 py-0.5 text-xs font-semibold text-success">
                     {{ isEn ? 'Recommended' : '推荐' }}
                   </span>
                 </div>
-                <p class="mt-1 mb-0 text-[11px] leading-4 text-muted-foreground">
+                <p class="mt-1 mb-0 text-xs leading-4 text-muted-foreground">
                   {{ isEn ? 'Query accounts, instances, network, traffic, billing, and audit logs.' : '查询账号摘要、实例、网络、流量、账单与审计日志。' }}
                 </p>
               </button>
@@ -1233,17 +1233,17 @@ onMounted(() => {
                 :aria-checked="formScope === 'full'"
                 class="cursor-pointer rounded-xl border p-3 text-left transition-colors"
                 :class="formScope === 'full'
-                  ? 'border-amber-500 bg-amber-500/10'
+                  ? 'border-amber-500 bg-warning/10'
                   : 'border-border bg-card hover:bg-muted/50'"
                 @click="formScope = 'full'"
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs font-semibold text-foreground">{{ isEn ? 'Full Ops (full)' : '完整运维（full）' }}</span>
-                  <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:text-amber-300">
+                  <span class="rounded bg-warning/15 px-1.5 py-0.5 text-xs font-semibold text-warning">
                     Write
                   </span>
                 </div>
-                <p class="mt-1 mb-0 text-[11px] leading-4 text-muted-foreground">
+                <p class="mt-1 mb-0 text-xs leading-4 text-muted-foreground">
                   {{ isEn ? 'Power actions, IP rotate, NLB 500M, hunt tasks, CF DNS sync.' : '启停实例、换 IP、500M 解锁、抢机任务与 CF DNS 同步。' }}
                 </p>
               </button>
@@ -1252,7 +1252,7 @@ onMounted(() => {
             <p
               v-if="formScope === 'full'"
               role="alert"
-              class="m-0 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-900 dark:text-amber-200"
+              class="m-0 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs leading-5 text-warning"
             >
               {{ isEn
                 ? 'Full-scope tokens can trigger operational changes, but remain hard-blocked (403) from admin password, Passkey, token, and backup restore routes.'
@@ -1266,7 +1266,7 @@ onMounted(() => {
               <span class="text-xs font-medium text-foreground">
                 {{ isEn ? 'Accessible OCI Accounts' : '可访问的 OCI 账号范围' }}
               </span>
-              <span class="text-[11px] text-muted-foreground">
+              <span class="text-xs text-muted-foreground">
                 {{ formAccountScopeMode === 'all'
                   ? (isEn ? 'All accounts (incl. future)' : '全部账号（含未来新增）')
                   : (isEn ? `${formAccountIds.length} selected` : `已选 ${formAccountIds.length} 个账号`) }}
@@ -1294,11 +1294,11 @@ onMounted(() => {
                   <span class="text-xs font-semibold text-foreground">
                     {{ isEn ? 'Specific accounts' : '仅限指定账号' }}
                   </span>
-                  <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                  <span class="rounded bg-success/15 px-1.5 py-0.5 text-xs font-semibold text-success">
                     {{ isEn ? 'Recommended' : '推荐' }}
                   </span>
                 </div>
-                <p class="mt-1 mb-0 text-[11px] leading-4 text-muted-foreground">
+                <p class="mt-1 mb-0 text-xs leading-4 text-muted-foreground">
                   {{ isEn ? 'Least privilege: restrict token strictly to checked accounts.' : '最小权限原则：仅允许访问下方勾选的 OCI 账号。' }}
                 </p>
               </button>
@@ -1310,7 +1310,7 @@ onMounted(() => {
                 :aria-checked="formAccountScopeMode === 'all'"
                 class="cursor-pointer rounded-xl border p-2.5 text-left transition-colors"
                 :class="formAccountScopeMode === 'all'
-                  ? 'border-amber-500 bg-amber-500/10'
+                  ? 'border-amber-500 bg-warning/10'
                   : 'border-border bg-card hover:bg-muted/50'"
                 @click="selectAccountScopeMode('all')"
               >
@@ -1319,7 +1319,7 @@ onMounted(() => {
                     {{ isEn ? 'All accounts (incl. future)' : '全部账号（含未来新增账号）' }}
                   </span>
                 </div>
-                <p class="mt-1 mb-0 text-[11px] leading-4 text-muted-foreground">
+                <p class="mt-1 mb-0 text-xs leading-4 text-muted-foreground">
                   {{ isEn ? 'Applies to every existing and newly added OCI account.' : '自动覆盖当前及以后新增的全部 OCI 账号。' }}
                 </p>
               </button>
@@ -1329,19 +1329,22 @@ onMounted(() => {
               v-if="formAccountScopeMode === 'selected' && state.accounts.length > 0"
               class="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-border bg-muted/25 p-2"
             >
-              <label
+              <div
                 v-for="acc in state.accounts"
                 :key="acc.id"
-                class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs hover:bg-muted/60"
+                class="rounded-lg px-2.5 py-1.5 hover:bg-muted/60"
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   :checked="formAccountIds.includes(acc.id)"
+                  class="w-full"
                   @change="toggleAccountSelection(acc.id)"
                 >
-                <span class="mono font-semibold text-foreground">{{ acc.code }}</span>
-                <span class="truncate text-muted-foreground">{{ acc.alias }}</span>
-              </label>
+                  <span class="flex min-w-0 items-center gap-2 text-xs">
+                    <span class="mono font-semibold text-foreground">{{ acc.code }}</span>
+                    <span class="truncate text-muted-foreground">{{ acc.alias }}</span>
+                  </span>
+                </Checkbox>
+              </div>
             </div>
             <p v-else-if="state.accounts.length === 0" class="m-0 text-xs text-muted-foreground">
               {{ isEn ? 'No OCI accounts configured yet; token will apply to all future accounts.' : '当前尚未添加 OCI 账号，签发后默认适用于全部账号。' }}
@@ -1351,7 +1354,7 @@ onMounted(() => {
               v-if="formAccountScopeMode === 'all' && formScope === 'full'"
               role="alert"
               data-all-accounts-full-risk
-              class="m-0 rounded-lg border border-amber-500/45 bg-amber-500/12 px-3 py-2 text-xs leading-5 text-amber-950 dark:text-amber-200"
+              class="m-0 rounded-lg border border-warning/45 bg-warning/12 px-3 py-2 text-xs leading-5 text-amber-950 dark:text-amber-200"
             >
               <strong>{{ isEn ? 'Broad Write Risk:' : '高风险组合提示：' }}</strong>
               {{ isEn
@@ -1377,7 +1380,7 @@ onMounted(() => {
         <p
           v-if="formError"
           role="alert"
-          class="m-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
+          class="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           {{ formError }}
         </p>

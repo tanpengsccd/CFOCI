@@ -263,7 +263,7 @@ onMounted(() => {
                   <td class="mono px-3 py-2.5 text-muted-foreground">
                     {{ item.accountName }} · {{ item.region }}
                   </td>
-                  <td class="mono px-3 py-2.5 text-right tabular-nums text-emerald-700 dark:text-emerald-300">
+                  <td class="mono px-3 py-2.5 text-right tabular-nums text-success">
                     {{ formatTrafficBytes(item.outBytes) }}
                   </td>
                   <td class="mono px-3 py-2.5 text-right tabular-nums text-blue-700 dark:text-blue-300">
@@ -299,7 +299,7 @@ onMounted(() => {
                 {{ item.accountName }} · {{ item.region }}
               </div>
               <div class="mt-2 flex flex-wrap gap-3 text-xs">
-                <span class="mono text-emerald-700 tabular-nums dark:text-emerald-300">
+                <span class="mono text-success tabular-nums dark:text-emerald-300">
                   ↑ {{ formatTrafficBytes(item.outBytes) }}
                 </span>
                 <span class="mono text-blue-700 tabular-nums dark:text-blue-300">

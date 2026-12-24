@@ -21,7 +21,6 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import CheckList from '@/components/CheckList.vue'
 import AccountChip from '@/components/AccountChip.vue'
-import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { useRoute } from 'vue-router'
 
@@ -107,8 +106,8 @@ onUnmounted(() => window.clearInterval(timer))
 
 
 const STATE_TONE: Record<string, string> = {
-  running: 'var(--accent)', paused: 'var(--warning)',
-  succeeded: 'var(--success)', failed: 'var(--danger)', pending: 'var(--text-tertiary)'
+  running: 'var(--primary)', paused: 'var(--warning)',
+  succeeded: 'var(--success)', failed: 'var(--destructive)', pending: 'var(--text-tertiary)'
 }
 
 /** 错误分类映射成人话。原始分类名同时保留在 title 里，方便搜索。 */
@@ -242,10 +241,11 @@ function openInstance(id: string) {
     <LoadingBar :active="refreshing" />
 
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span>{{ isEn ? 'Cron Floor: ≥60s' : '调度粒度下限：≥ 60 秒' }}</span>
-        <FieldHelpTip :text="isEn ? 'Cloudflare Workers Cron minimum schedule granularity is 60 seconds.' : 'Cloudflare Workers Cron 最小调度粒度为 60 秒。'" />
-      </div>
+      <p class="field-help m-0">
+        {{ isEn
+          ? 'Cron Floor: ≥60s — Cloudflare Workers Cron minimum schedule granularity is 60 seconds.'
+          : '调度粒度下限：≥ 60 秒（Cloudflare Workers Cron 最小调度粒度为 60 秒）。' }}
+      </p>
     </div>
 
     <ResizeQueuePanel
@@ -311,7 +311,7 @@ function openInstance(id: string) {
 
           <!-- 上次为什么没成，是这张表最重要的一列 -->
           <div v-if="tk.lastError" class="task__err" :title="tk.lastClass">
-            <span class="t-2xs" :style="{ color: tk.state === 'failed' ? 'var(--danger)' : 'var(--text-tertiary)' }">
+            <span class="t-2xs" :style="{ color: tk.state === 'failed' ? 'var(--destructive)' : 'var(--text-tertiary)' }">
               {{ classLabel(tk.lastClass) }}
             </span>
             <span class="mono t-2xs dim-3 task__errmsg">{{ tk.lastError }}</span>
@@ -366,7 +366,7 @@ function openInstance(id: string) {
 .task__line1 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .task__line2 { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 
-.task__state { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.task__state { font-size: 12px; font-weight: 600; white-space: nowrap; }
 .task__name { font-size: 13px; font-weight: 600; }
 
 .task__err { display: flex; align-items: baseline; gap: 8px; min-width: 0; }

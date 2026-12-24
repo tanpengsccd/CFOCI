@@ -6,7 +6,7 @@ const emit = defineEmits<{ 'update:active': [string] }>()
 
 <template>
   <div class="tabs" role="tablist">
-    <button v-for="t in props.tabs" :key="t" class="tabs__tab" role="tab"
+    <button v-for="t in props.tabs" :key="t" type="button" class="tabs__tab" role="tab"
             :aria-selected="t === props.active" :class="{ 'is-active': t === props.active }"
             @click="emit('update:active', t)">{{ props.labels?.[t] ?? t }}</button>
   </div>
@@ -15,18 +15,23 @@ const emit = defineEmits<{ 'update:active': [string] }>()
 <style scoped>
 .tabs {
   flex: 0 0 auto; display: flex; gap: 2px; padding: 0 20px;
-  border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); overflow-x: auto;
+  border-bottom: 1px solid var(--border-subtle); background: var(--card); overflow-x: auto;
 }
 .tabs__tab {
   height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent;
-  background: none; color: var(--text-secondary); font-size: 13px; cursor: pointer; white-space: nowrap;
+  background: none; color: var(--muted-foreground); font-size: 13px; cursor: pointer; white-space: nowrap;
 }
-.tabs__tab:hover { color: var(--text-primary); }
-.tabs__tab.is-active { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--accent); }
+.tabs__tab:hover { color: var(--foreground); }
+.tabs__tab.is-active { color: var(--foreground); font-weight: 600; border-bottom-color: var(--primary); }
 
 @media (max-width: 767px) {
   .tabs { padding: 0 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
   .tabs__tab { height: 44px; padding: 0 12px; }
+}
+
+@media (max-height: 500px) {
+  .tabs { padding: 0 12px; }
+  .tabs__tab { height: 32px; min-height: 32px; padding: 0 10px; font-size: 12px; }
 }
 </style>
