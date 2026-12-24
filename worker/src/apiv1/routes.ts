@@ -86,7 +86,9 @@ export function registerApiV1Routes(app: Hono<EcoHonoEnv>, hooks?: EcoHooks): vo
 
   // 自动化任务与后台作业
   app.get('/api/v1/hunt', read((c, p) => h.handleListHunt(c, p)));
+  app.get('/api/v1/hunt/:id', read((c, p) => h.handleGetHunt(c, p)));
   app.post('/api/v1/hunt', full((c, p) => h.handleCreateHunt(c, p)));
+  app.post('/api/v1/hunt/:id/clone', full((c, p) => h.handleCloneHunt(c, p)));
   app.post('/api/v1/hunt/:id/:action', full((c, p) => h.handleToggleHunt(c, p)));
   app.get('/api/v1/ip-tasks', read((c, p) => h.handleListIpTasks(c, p)));
   app.post('/api/v1/ip-tasks', full((c, p) => h.handleCreateIpTask(c, p)));

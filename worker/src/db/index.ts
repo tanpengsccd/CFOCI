@@ -275,26 +275,18 @@ export async function claimDueTask<T extends ClaimedTaskRow = ClaimedTaskRow>(
   const lockUntil = now + lockDuration;
   const candidateLimit = Math.min(Math.max(opts.candidateLimit ?? 10, 1), 50);
 
-  const dueCol = opts.table === 'automation_tasks' ? 'next_run_at' : 'next_at';
-  const selectSql =
-    opts.table === 'automation_tasks'
-      ? `SELECT * FROM automation_tasks
-         WHERE state = 'running' AND next_run_at <= ? AND locked_until <= ?
-         ORDER BY next_run_at ASC
-         LIMIT ?`
-      : `SELECT * FROM hunt_tasks
-         WHERE state = 'running' AND next_at <= ? AND locked_until <= ?
-         ORDER BY next_at ASC
-         LIMIT ?`;
-
-  const updateSql =
-    opts.table === 'automation_tasks'
-      ? `UPDATE automation_tasks
-         SET locked_until = ?, updated_at = ?
-         WHERE id = ? AND state = 'running' AND ${dueCol} <= ? AND locked_until <= ?`
-      : `UPDATE hunt_tasks
-         SET locked_until = ?, updated_at = ?
-         WHERE id = ? AND state = 'running' AND ${dueCol} <= ? AND locked_until <= ?`;
+  if (opts.table === 'hunt_tasks') {
+    return db.prepare(`UPDATE hunt_tasks SET locked_until = ?, updated_at = ?
+      WHERE id = (SELECT id FROM hunt_tasks
+        WHERE state = 'running' AND next_at <= ? AND locked_until <= ? AND succeeded_count < target_count
+        ORDER BY next_at ASC LIMIT 1)
+      RETURNING *`).bind(lockUntil, now, now, now).first<T>();
+  }
+  const selectSql = `SELECT * FROM automation_tasks
+    WHERE state = 'running' AND next_run_at <= ? AND locked_until <= ?
+    ORDER BY next_run_at ASC LIMIT ?`;
+  const updateSql = `UPDATE automation_tasks SET locked_until = ?, updated_at = ?
+    WHERE id = ? AND state = 'running' AND next_run_at <= ? AND locked_until <= ?`;
 
   const candidates = await db.prepare(selectSql).bind(now, now, candidateLimit).all<T>();
   for (const row of candidates.results) {

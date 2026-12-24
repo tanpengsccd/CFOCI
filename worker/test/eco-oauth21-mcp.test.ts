@@ -621,14 +621,15 @@ describe('W2-Eco: OAuth 2.1 (PKCE S256) + Streamable HTTP /mcp (24 Tools / 5 Res
         method: 'tools/call',
         params: {
           name: 'cfoci_create_hunt_task',
-          arguments: { interval_seconds: seconds, account_id: accountId, shape: 'VM.Standard.A1.Flex', image_id: 'ocid1.image.mcp' },
+          arguments: { interval_seconds: seconds, account_id: accountId, shape: 'VM.Standard.A1.Flex', image_id: 'image-demo', target_count: 3 },
         },
       });
       huntId = (huntRes.json as { result: { structuredContent: { task: { id: string } } } }).result.structuredContent.task.id;
       expect(await db.prepare('SELECT interval_seconds FROM hunt_tasks WHERE id = ?')
         .bind(huntId).first('interval_seconds')).toBe(60);
-      // 每个账号只允许一个活跃抢机任务。
-      if (seconds !== 60) await db.prepare("UPDATE hunt_tasks SET state = 'paused' WHERE id = ?").bind(huntId).run();
+      expect(huntRes.json).toMatchObject({ result: { structuredContent: { task: {
+        targetCount: 3, target_count: 3, succeededCount: 0, createdInstanceIds: [],
+      } } } });
     }
 
     let ipTaskId = '';

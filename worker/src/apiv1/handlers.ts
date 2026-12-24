@@ -1,4 +1,8 @@
-import { MIN_HUNT_INTERVAL_SEC } from '../services/huntsvc';
+import { invalidateWorkspace } from '../routes/workspace';
+import { assertOwned, guardedOci } from '../routes/resourceGuard';
+import { checkVersion, replacementRules } from '../routes/securityRules';
+import { ApiHttpError } from '../middleware/errors';
+import { cloneHuntTaskRow, createHuntTaskRow, getHuntTaskRow, huntTarget, toggleHunt } from '../services/huntsvc';
 import { MIN_AUTOMATION_INTERVAL_SEC } from '../services/autosvc';
 import type { Context } from 'hono';
 import { newId } from '../crypto/tokens';
@@ -52,6 +56,7 @@ import {
   listSecurityLists as ociListSecurityLists,
   listVcns as ociListVcns,
   terminateInstance as ociTerminateInstance,
+  getSecurityList,
   updateSecurityList as ociUpdateSecurityList,
   type InstanceActionType,
   type OciEgressSecurityRule,
@@ -910,6 +915,8 @@ export class ApiV1Handlers {
     const parsed = await parseJsonBodySafe<{
       accountId?: string;
       region?: string;
+      expectedEtag?: string;
+      expectedRulesVersion?: string;
       ingress?: OciIngressSecurityRule[];
       egress?: OciEgressSecurityRule[];
     }>(c, false);
@@ -920,12 +927,17 @@ export class ApiV1Handlers {
     const ctx = await this.resolveNetworkContext(c, p, parsed.data.accountId, parsed.data.region);
     if (!ctx.ok) return ctx.response;
 
-    const ingress = Array.isArray(parsed.data.ingress) ? parsed.data.ingress : [];
-    const egress = Array.isArray(parsed.data.egress) ? parsed.data.egress : [];
-
     try {
       const client = await getOciClient(c.env, ctx.account, this.hooks);
-      const updated = await ociUpdateSecurityList(client, ctx.region, listId, ingress, egress);
+      const current = await guardedOci(getSecurityList(client, ctx.region, listId));
+      assertOwned(ctx.account, listId, current);
+      await checkVersion(current, parsed.data, c.req.header('If-Match'));
+      const { ingress, egress } = replacementRules(current, parsed.data);
+      if (c.req.query('dry_run') === 'true') {
+        return v1Ok(c, { dryRun: true, valid: true, expectedEtag: current.etag, ingressCount: ingress.length, egressCount: egress.length });
+      }
+      const updated = await guardedOci(ociUpdateSecurityList(client, ctx.region, listId, ingress, egress, current.etag));
+      invalidateWorkspace(c.env.DB);
       await auditV1(
         c,
         p,
@@ -939,6 +951,7 @@ export class ApiV1Handlers {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       await auditV1(c, p, 'security_list_update', ctx.account.id, listId, msg, 'fail');
+      if (err instanceof ApiHttpError) return v1Error(c, err.status === 409 ? 409 : err.status === 422 ? 422 : 502, err.code, msg);
       return v1Error(c, 502, 'oci_error', msg);
     }
   }
@@ -1030,6 +1043,13 @@ export class ApiV1Handlers {
     return v1OkWithETag(c, { tasks });
   }
 
+  async handleGetHunt(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
+    const row = await getHuntTaskRow(c.env.DB, c.req.param('id') ?? '');
+    if (!row) return v1Error(c, 404, 'not_found', '抢机任务不存在');
+    const denied = checkAccountAllowed(c, p, row.account_id);
+    return denied ?? v1OkWithETag(c, { task: toHuntTaskDTO(row) });
+  }
+
   async handleCreateHunt(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
     await ensureSchema(c.env.DB);
     const parsed = await parseJsonBodySafe<Record<string, unknown>>(c, false);
@@ -1052,7 +1072,7 @@ export class ApiV1Handlers {
     }
 
     const region = normalizeRegionOrDefault(String(body.region ?? ''), acc.default_region);
-    const interval = Math.max(MIN_HUNT_INTERVAL_SEC, Number(body.intervalSeconds) || 60);
+    const interval = Number(body.intervalSeconds ?? body.interval_seconds) || 60;
     const expHours = Math.max(1, Number(body.expiresInHours) || 7 * 24);
     const displayName =
       String(body.displayName ?? '').trim() || String(body.name ?? '').trim() || 'cfoci-hunt';
@@ -1062,8 +1082,8 @@ export class ApiV1Handlers {
     const spec = {
       displayName,
       shape,
-      ocpus: Number(body.ocpus) || 4,
-      memoryInGbs: Number(body.memoryInGbs) || 24,
+      ocpus: Number(body.ocpus ?? body.ocpu) || 4,
+      memoryInGbs: Number(body.memoryInGbs ?? body.memoryInGBs ?? body.memoryGb) || 24,
       imageId,
       bootVolumeGb: Number(body.bootVolumeGb) || 0,
       baselineOcpuUtilization: String(body.baselineOcpuUtilization ?? ''),
@@ -1075,51 +1095,45 @@ export class ApiV1Handlers {
       cloudInit: String(body.cloudInit ?? ''),
     };
 
-    const now = nowUnixSec();
-    const id = newId();
     try {
-      await c.env.DB.prepare(
-        `INSERT INTO hunt_tasks
-         (id, account_id, region, name, spec, ads, state, attempts, interval_seconds, precheck_capacity, next_at, max_attempts, expires_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'running', 0, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(
-          id,
-          acc.id,
-          region,
-          String(body.name ?? '').trim() || displayName,
-          JSON.stringify(spec),
-          ads,
-          interval,
-          body.precheckCapacity === false ? 0 : 1,
-          now,
-          Number(body.maxAttempts) || 0,
-          now + expHours * 3600,
-          now,
-          now,
-        )
-        .run();
+      const created = await createHuntTaskRow(c.env.DB, {
+        accountId: acc.id, region, name: String(body.name ?? '').trim() || displayName,
+        spec: { ...spec, vpu: (body.vpu ?? body.bootVolumeVpus) as number | undefined }, ads: ads ? ads.split(',') : [],
+        intervalSeconds: interval, precheckCapacity: body.precheckCapacity !== false,
+        maxAttempts: Number(body.maxAttempts) || 0, expiresInHours: expHours, targetCount: huntTarget(body),
+      });
+      await auditV1(c, p, 'hunt_create', acc.id, created.name, region, 'ok');
+      return v1Ok(c, { task: toHuntTaskDTO(created) }, 201);
     } catch (err) {
-      return v1Error(
-        c,
-        409,
-        'conflict',
-        `该账号已有活跃抢机任务或约束冲突: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if (err instanceof ApiHttpError) return v1Error(c, 422, err.code, err.message);
+      throw err;
     }
+  }
 
-    const created = await c.env.DB.prepare('SELECT * FROM hunt_tasks WHERE id = ?')
-      .bind(id)
-      .first<HuntTaskRow>();
-    await auditV1(c, p, 'hunt_create', acc.id, created!.name, region, 'ok');
-    return v1Ok(c, { task: toHuntTaskDTO(created!) }, 201);
+  async handleCloneHunt(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
+    const source = await getHuntTaskRow(c.env.DB, c.req.param('id')?.trim() ?? '');
+    if (!source) return v1Error(c, 404, 'not_found', '抢机任务不存在');
+    const denied = checkAccountAllowed(c, p, source.account_id);
+    if (denied) return denied;
+
+    const parsed = await parseJsonBodySafe<Record<string, unknown>>(c, true);
+    if (!parsed.ok) return v1Error(c, 400, 'bad_request', parsed.error);
+
+    try {
+      const created = await cloneHuntTaskRow(c.env.DB, source, parsed.data);
+      await auditV1(c, p, 'hunt_clone', source.account_id, created.id, `source=${source.id} target=${created.target_count}`, 'ok');
+      return v1Ok(c, { task: toHuntTaskDTO(created) }, 201);
+    } catch (err) {
+      if (err instanceof ApiHttpError) return v1Error(c, 422, err.code, err.message);
+      throw err;
+    }
   }
 
   async handleToggleHunt(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
     await ensureSchema(c.env.DB);
     const id = c.req.param('id')?.trim() ?? '';
     const action = (c.req.param('action') ?? '').trim().toLowerCase();
-    let nextState: string;
+    let nextState: 'paused' | 'running';
     if (action === 'pause') nextState = 'paused';
     else if (action === 'resume' || action === 'start') nextState = 'running';
     else return v1Error(c, 422, 'invalid_action', 'action 仅支持 pause 或 resume');
@@ -1133,16 +1147,8 @@ export class ApiV1Handlers {
     const denied = checkAccountAllowed(c, p, existing.account_id);
     if (denied) return denied;
 
-    const now = nowUnixSec();
-    await c.env.DB.prepare(
-      'UPDATE hunt_tasks SET state = ?, next_at = CASE WHEN ? = \'running\' THEN ? ELSE next_at END, updated_at = ? WHERE id = ?',
-    )
-      .bind(nextState, nextState, now, now, id)
-      .run();
-
-    const updated = await c.env.DB.prepare('SELECT * FROM hunt_tasks WHERE id = ?')
-      .bind(id)
-      .first<HuntTaskRow>();
+    const updated = await toggleHunt(c.env.DB, id, nextState);
+    if (!updated) return v1Error(c, 409, 'invalid_state', '任务执行中或已完成');
     await auditV1(c, p, `hunt_${action}`, updated!.account_id, updated!.name, nextState, 'ok');
     return v1Ok(c, { task: toHuntTaskDTO(updated!) });
   }

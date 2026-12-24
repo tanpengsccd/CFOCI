@@ -1,5 +1,11 @@
+const HUNT_COLUMNS = [
+  `target_count INTEGER NOT NULL DEFAULT 1 CHECK (typeof(target_count) = 'integer' AND target_count BETWEEN 1 AND 20)`,
+  `succeeded_count INTEGER NOT NULL DEFAULT 0 CHECK (succeeded_count BETWEEN 0 AND target_count)`,
+  `created_instance_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(created_instance_ids) AND json_type(created_instance_ids) = 'array')`,
+] as const;
+
 /**
- * CFOCI v2 D1 SQLite 幂等建表语句集合（与 migrations/0001_init.sql 保持单源同步）。
+ * D1 初始化与增量迁移同步，已有库仅补缺列。
  * 每个 Isolate 生命周期内通过 WeakMap 缓存 ensureSchema Promise，仅初始化一次。
  */
 export const SCHEMA_STATEMENTS: readonly string[] = [
@@ -158,11 +164,26 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     max_attempts      INTEGER NOT NULL DEFAULT 0,
     expires_at        INTEGER NOT NULL DEFAULT 0,
     created_at        INTEGER NOT NULL,
-    updated_at        INTEGER NOT NULL
+    updated_at        INTEGER NOT NULL,
+    ${HUNT_COLUMNS.join(',\n    ')}
   )`,
   `CREATE INDEX IF NOT EXISTS idx_hunt_due ON hunt_tasks(state, next_at)`,
   `CREATE INDEX IF NOT EXISTS idx_hunt_account ON hunt_tasks(account_id)`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS idx_hunt_active_account ON hunt_tasks(account_id) WHERE state IN ('running', 'pending')`,
+  `DROP INDEX IF EXISTS idx_hunt_active_account`,
+  `CREATE INDEX IF NOT EXISTS idx_hunt_running ON hunt_tasks(state, account_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_instance_name ON instances(account_id, display_name)`,
+  `CREATE TABLE IF NOT EXISTS hunt_launch_names (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    base_name TEXT NOT NULL,
+    suffix INTEGER NOT NULL,
+    display_name TEXT NOT NULL,
+    retry_token TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (account_id, display_name),
+    UNIQUE (task_id, ordinal)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_hunt_suffix ON hunt_launch_names(account_id, base_name, suffix)`,
 
   `CREATE TABLE IF NOT EXISTS capacity_watches (
     id                  TEXT PRIMARY KEY,
@@ -317,6 +338,7 @@ export const EXPECTED_TABLES = [
   'settings',
   'notification_channels',
   'hunt_tasks',
+  'hunt_launch_names',
   'capacity_watches',
   'jobs',
   'automation_tasks',
@@ -327,6 +349,20 @@ export const EXPECTED_TABLES = [
   'rate_limits',
   'tgbot_confirmations',
 ] as const;
+
+const BACKFILL_HUNTS = `UPDATE hunt_tasks
+   SET succeeded_count = 1,
+       state = CASE WHEN target_count = 1 THEN 'succeeded' ELSE state END,
+       created_instance_ids = CASE WHEN instance_id = '' THEN '[]' ELSE
+         json_array(json_object('id', instance_id, 'displayName',
+           COALESCE((SELECT NULLIF(display_name, '') FROM instances WHERE id = hunt_tasks.instance_id),
+                    CASE WHEN json_valid(spec) THEN json_extract(spec, '$.displayName') END, name))) END
+ WHERE succeeded_count = 0 AND (state = 'succeeded' OR instance_id != '')`;
+
+export const RESTORE_HUNT_NAMES = `INSERT OR IGNORE INTO hunt_launch_names (account_id, task_id, ordinal, base_name, suffix, display_name)
+SELECT t.account_id, t.id, j.key + 1, j.value ->> '$.displayName', 1, j.value ->> '$.displayName'
+  FROM hunt_tasks t, json_each(t.created_instance_ids) j
+ WHERE t.succeeded_count > 0 AND j.type = 'object' AND (j.value ->> '$.displayName') != ''`;
 
 const schemaCache = new WeakMap<D1Database, Promise<void>>();
 
@@ -342,7 +378,23 @@ export function ensureSchema(db: D1Database): Promise<void> {
 
   const initPromise = (async () => {
     const batch = SCHEMA_STATEMENTS.map((sql) => db.prepare(sql));
-    await db.batch(batch);
+    const results = await db.batch<{ name: string }>([...batch, db.prepare('PRAGMA table_info(hunt_tasks)')]);
+    const columns = new Set(results.at(-1)!.results.map(row => row.name));
+    const missing = HUNT_COLUMNS.filter(def => !columns.has(def.split(' ')[0]));
+    if (missing.length) {
+      try {
+        await db.batch([
+          ...missing.map(def => db.prepare(`ALTER TABLE hunt_tasks ADD COLUMN ${def}`)),
+          db.prepare(BACKFILL_HUNTS),
+          db.prepare(RESTORE_HUNT_NAMES),
+        ]);
+      } catch (err) {
+        // 并发冷启动时，仅当另一事务已补齐所有列才接受重复列错误。
+        if (!/duplicate column/i.test(String(err))) throw err;
+        const current = await db.prepare('PRAGMA table_info(hunt_tasks)').all<{ name: string }>();
+        if (missing.some(def => !current.results.some(r => r.name === def.split(' ')[0]))) throw err;
+      }
+    }
   })().catch((err) => {
     schemaCache.delete(db);
     throw err;

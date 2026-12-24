@@ -5,11 +5,12 @@ import {
   type CryptoBox,
   type EncryptedBackupEnvelope,
 } from '../crypto';
+import { RESTORE_HUNT_NAMES } from '../db/schema';
 import { ensureSchema, listRawSettings } from '../db';
 import { ApiHttpError } from '../middleware/errors';
 import { accountKeyAad, decryptAccountKey, listAccounts } from './accountsvc';
 import { listAutomationTasks } from './autosvc';
-import { listHuntTasks } from './huntsvc';
+import { huntTarget, listHuntTasks } from './huntsvc';
 import { listChannels } from './notify';
 import { runtimeNowSec } from './runtime';
 
@@ -60,6 +61,12 @@ export interface BackupHuntPayload {
   spec: string;
   ads: string;
   state: string;
+  targetCount?: number;
+  succeededCount?: number;
+  createdInstanceIds?: Array<{ id: string; displayName: string }>;
+  instanceId?: string;
+  attempts?: number;
+  nextAt?: number;
   intervalSeconds: number;
   precheckCapacity: boolean;
   maxAttempts: number;
@@ -242,6 +249,12 @@ export async function exportEncryptedBackup(
       spec: h.spec,
       ads: h.ads,
       state: h.state,
+      targetCount: h.target_count,
+      succeededCount: h.succeeded_count,
+      createdInstanceIds: JSON.parse(h.created_instance_ids),
+      instanceId: h.instance_id,
+      attempts: h.attempts,
+      nextAt: h.next_at,
       intervalSeconds: h.interval_seconds,
       precheckCapacity: h.precheck_capacity !== 0,
       maxAttempts: h.max_attempts,
@@ -498,10 +511,15 @@ export async function restoreEncryptedBackup(
           `INSERT INTO hunt_tasks (
             id, account_id, region, name, spec, ads, state, attempts, interval_seconds,
             precheck_capacity, last_class, last_error, last_ad, last_try_at, next_at,
-            locked_until, instance_id, max_attempts, expires_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', '', '', 0, 0, 0, '', ?, ?, ?, ?)
+            locked_until, instance_id, max_attempts, expires_at, created_at, updated_at,
+            target_count, succeeded_count, created_instance_ids
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             name = excluded.name, spec = excluded.spec, ads = excluded.ads,
+            target_count = excluded.target_count, succeeded_count = excluded.succeeded_count,
+            created_instance_ids = excluded.created_instance_ids, instance_id = excluded.instance_id,
+            attempts = excluded.attempts, next_at = excluded.next_at, precheck_capacity = excluded.precheck_capacity,
+            max_attempts = excluded.max_attempts, expires_at = excluded.expires_at,
             state = excluded.state, interval_seconds = excluded.interval_seconds, updated_at = excluded.updated_at`,
         )
         .bind(
@@ -512,16 +530,24 @@ export async function restoreEncryptedBackup(
           h.spec,
           h.ads,
           h.state === 'running' ? 'paused' : h.state,
+          h.attempts ?? 0,
           Math.max(60, h.intervalSeconds || 60),
           h.precheckCapacity ? 1 : 0,
+          h.nextAt ?? 0,
+          h.instanceId ?? '',
           h.maxAttempts ?? 0,
           h.expiresAt ?? 0,
           now,
           now,
+          huntTarget(h),
+          h.succeededCount ?? (h.state === 'succeeded' ? 1 : 0),
+          JSON.stringify(h.createdInstanceIds ?? []),
         ),
     );
     restoredHunts++;
   }
+
+  if (restoredHunts > 0) stmts.push(db.prepare(RESTORE_HUNT_NAMES));
 
   let restoredSettings = 0;
   for (const s of snap.settings ?? []) {

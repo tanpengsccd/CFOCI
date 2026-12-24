@@ -160,8 +160,6 @@ CREATE TABLE IF NOT EXISTS hunt_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_hunt_due     ON hunt_tasks(state, next_at);
 CREATE INDEX IF NOT EXISTS idx_hunt_account ON hunt_tasks(account_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_hunt_active_account
-    ON hunt_tasks(account_id) WHERE state IN ('running', 'pending');
 
 CREATE TABLE IF NOT EXISTS capacity_watches (
     id                  TEXT PRIMARY KEY,

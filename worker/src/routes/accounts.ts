@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import { generateRescuePassword } from '../crypto';
 import { assertOwned, guardedOci, writeRegion } from './resourceGuard';
+import { invalidateWorkspace } from './workspace';
 import { writeAudit } from '../db';
 import {
   ApiHttpError,
@@ -739,6 +740,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(409, 'volume_in_use', '卷已挂载或状态已变化，无法删除，请刷新后核对');
     }
     await guardedOci((boot ? deleteBootVolume : deleteVolume)(client, region, volumeId, volume.etag));
+    invalidateWorkspace(c.env.DB);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',

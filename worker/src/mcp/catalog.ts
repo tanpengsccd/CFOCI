@@ -287,7 +287,7 @@ export const MCP_TOOLS: readonly McpToolDef[] = [
     name: 'cfoci_create_hunt_task',
     title: 'Create Hunt Task',
     scope: 'mcp:full',
-    description: '创建一个新的 OCI 容量守候（抢机）后台任务。',
+    description: '创建抢机任务，可重复提交。同一任务按 target_count 逐台创建并返回进度。',
     annotations: writeAnn(false),
     inputSchema: {
       type: 'object',
@@ -303,6 +303,8 @@ export const MCP_TOOLS: readonly McpToolDef[] = [
         image_id: { type: 'string' },
         subnet_id: { type: 'string' },
         auto_create_network: { type: 'boolean', default: true },
+        target_count: { type: 'integer', minimum: 1, maximum: 20, default: 1 },
+        targetCount: { type: 'integer', minimum: 1, maximum: 20, description: 'target_count 的别名' },
         interval_seconds: { type: 'integer', default: 60, description: '不足 60 秒按 60 秒保存' },
       },
     },

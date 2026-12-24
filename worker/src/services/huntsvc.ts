@@ -10,7 +10,9 @@ import {
   listAvailabilityDomains,
   listImages,
   type OciClient,
+  type OciInstance,
 } from '../oci';
+import { invalidateWorkspace } from '../routes/workspace';
 import type { Env } from '../types/env';
 import { buildOciClientForAccount, getAccountRow } from './accountsvc';
 import { upsertInstanceFromOci } from './instancesvc';
@@ -32,6 +34,7 @@ export interface HuntSpec {
   baselineOcpuUtilization?: string;
   imageId: string;
   bootVolumeGb?: number;
+  vpu?: number;
   subnetId?: string;
   autoCreateNetwork?: boolean;
   assignPublicIp?: boolean;
@@ -58,13 +61,49 @@ export interface HuntTaskRow {
   next_at: number;
   locked_until: number;
   instance_id: string;
+  target_count: number;
+  succeeded_count: number;
+  created_instance_ids: string;
   max_attempts: number;
   expires_at: number;
   created_at: number;
   updated_at: number;
 }
 
-export interface HuntTaskDTO {
+export const MAX_HUNT_TARGET = 20;
+
+export function huntTarget(input: { targetCount?: unknown; target_count?: unknown }): number {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ApiHttpError(422, 'invalid_hunt', '抢机参数必须是对象');
+  }
+  const { targetCount, target_count } = input;
+  const n = targetCount !== undefined ? targetCount : target_count;
+  if (n === undefined) return 1;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > MAX_HUNT_TARGET ||
+      (target_count !== undefined && target_count !== n)) {
+    throw new ApiHttpError(422, 'invalid_target_count', '目标数量必须为 1–20 的整数，两个字段不能冲突');
+  }
+  return n;
+}
+
+export function huntProgress(row: HuntTaskRow) {
+  let created: Array<{ id: string; displayName: string }> = [];
+  try {
+    const parsed = JSON.parse(row.created_instance_ids || '[]');
+    if (Array.isArray(parsed)) created = parsed as Array<{ id: string; displayName: string }>;
+  } catch {
+    created = [];
+  }
+  const targetCount = row.target_count ?? 1;
+  const succeededCount = row.succeeded_count ?? 0;
+  return {
+    targetCount, succeededCount, createdInstanceIds: created,
+    target_count: targetCount, succeeded_count: succeededCount, created_instance_ids: created,
+  };
+}
+
+export interface HuntTaskDTO extends ReturnType<typeof huntProgress> {
+  status: string;
   id: string;
   accountId: string;
   region: string;
@@ -86,6 +125,8 @@ export interface HuntTaskDTO {
   shape: string;
   ocpus: number;
   memoryGb: number;
+  bootVolumeGb: number;
+  vpu: number;
   displayName: string;
   ads: string[] | null;
 }
@@ -98,7 +139,7 @@ export function normalizeHuntInterval(sec?: number): number {
 export function rowToHuntDto(row: HuntTaskRow): HuntTaskDTO {
   let spec: Partial<HuntSpec> = {};
   try {
-    spec = JSON.parse(row.spec) as Partial<HuntSpec>;
+    spec = JSON.parse(row.spec) ?? {};
   } catch {
     spec = {};
   }
@@ -114,6 +155,8 @@ export function rowToHuntDto(row: HuntTaskRow): HuntTaskDTO {
     region: row.region,
     name: row.name,
     state: row.state,
+    status: row.state,
+    ...huntProgress(row),
     attempts: row.attempts,
     intervalSeconds: row.interval_seconds,
     precheckCapacity: row.precheck_capacity !== 0,
@@ -130,6 +173,8 @@ export function rowToHuntDto(row: HuntTaskRow): HuntTaskDTO {
     shape: spec.shape ?? '',
     ocpus: spec.ocpus ?? 0,
     memoryGb: spec.memoryInGbs ?? 0,
+    bootVolumeGb: spec.bootVolumeGb ?? 0,
+    vpu: spec.vpu ?? 0,
     displayName: spec.displayName ?? row.name,
     ads,
   };
@@ -146,15 +191,6 @@ export async function listHuntTasks(db: D1Database): Promise<HuntTaskRow[]> {
 export async function getHuntTaskRow(db: D1Database, id: string): Promise<HuntTaskRow | null> {
   await ensureSchema(db);
   return db.prepare('SELECT * FROM hunt_tasks WHERE id = ?').bind(id).first<HuntTaskRow>();
-}
-
-export async function countActiveHuntTasks(db: D1Database, accountId: string): Promise<number> {
-  await ensureSchema(db);
-  const row = await db
-    .prepare("SELECT COUNT(*) AS cnt FROM hunt_tasks WHERE account_id = ? AND state IN ('running', 'pending')")
-    .bind(accountId)
-    .first<{ cnt: number }>();
-  return row?.cnt ?? 0;
 }
 
 export async function resolveDefaultUbuntuImage(
@@ -188,252 +224,293 @@ export async function createHuntTaskRow(
     intervalSeconds: number;
     precheckCapacity: boolean;
     maxAttempts: number;
-    expiresInHours: number;
+    expiresInHours?: number;
+    expiresAt?: number;
+    targetCount?: number;
+    startImmediately?: boolean;
+    cloneAudit?: { sourceId: string; userId: string; ip: string };
   },
 ): Promise<HuntTaskRow> {
-  await ensureSchema(db);
-  const active = await countActiveHuntTasks(db, input.accountId);
-  if (active > 0) {
-    throw new ApiHttpError(409, 'hunt_already_running', '该账号已存在运行中的抢机任务');
+  const target = huntTarget(input);
+  if (!input.spec?.shape || !input.spec.imageId || !(input.spec.displayName || input.name)) {
+    throw new ApiHttpError(422, 'invalid_hunt', '建机参数不完整，请核对名称、规格与镜像');
   }
+  const vpu = input.spec.vpu;
+  if (vpu !== undefined && (!Number.isInteger(vpu) || vpu < 0 || vpu > 120 || vpu % 10 !== 0)) {
+    throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 10–120 的整十数，0 表示使用默认值');
+  }
+  await ensureSchema(db);
   const id = newId();
   const now = runtimeNowSec();
-  const hours = input.expiresInHours > 0 ? input.expiresInHours : DEFAULT_HUNT_EXPIRY_HOURS;
-  const expiresAt = now + hours * 3600;
-  const interval = normalizeHuntInterval(input.intervalSeconds);
-
-  await db
-    .prepare(
-      `INSERT INTO hunt_tasks (
-        id, account_id, region, name, spec, ads, state, attempts, interval_seconds,
-        precheck_capacity, last_class, last_error, last_ad, last_try_at, next_at,
-        locked_until, instance_id, max_attempts, expires_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'running', 0, ?, ?, '', '', '', 0, ?, 0, '', ?, ?, ?, ?)`,
-    )
-    .bind(
-      id,
-      input.accountId,
-      input.region,
-      input.name,
-      JSON.stringify(input.spec),
-      input.ads.join(','),
-      interval,
-      input.precheckCapacity ? 1 : 0,
-      now,
-      Math.max(0, input.maxAttempts),
-      expiresAt,
-      now,
-      now,
-    )
-    .run();
-
+  const hours = input.expiresInHours && input.expiresInHours > 0 ? input.expiresInHours : DEFAULT_HUNT_EXPIRY_HOURS;
+  const expiresAt = input.expiresAt ?? now + hours * 3600;
+  const statements = [db.prepare(`INSERT INTO hunt_tasks
+    (id, account_id, region, name, spec, ads, state, interval_seconds, precheck_capacity,
+     next_at, max_attempts, expires_at, created_at, updated_at, target_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    id, input.accountId, input.region, input.name, JSON.stringify(input.spec), input.ads.join(','),
+    input.startImmediately === false ? 'paused' : 'running', normalizeHuntInterval(input.intervalSeconds),
+    input.precheckCapacity ? 1 : 0, now, Math.max(0, input.maxAttempts), expiresAt, now, now, target,
+  )];
+  const audit = input.cloneAudit;
+  if (audit) statements.push(db.prepare(`INSERT INTO audit_logs
+    (user_id, action, account_id, target, detail, ip, created_at)
+    VALUES (?, 'hunt_clone', ?, ?, ?, ?, ?)`).bind(
+    audit.userId, input.accountId, id, JSON.stringify({ sourceId: audit.sourceId, targetCount: target }), audit.ip, now,
+  ));
+  await db.batch(statements);
   return (await getHuntTaskRow(db, id))!;
 }
 
-export async function runHuntTaskOnce(
-  env: Env,
-  box: CryptoBox,
-  task: HuntTaskRow,
-  budget?: SubrequestBudget,
+export async function cloneHuntTaskRow(
+  db: D1Database,
+  source: HuntTaskRow,
+  body: {
+    targetCount?: unknown;
+    target_count?: unknown;
+    displayName?: unknown;
+    startImmediately?: unknown;
+  },
+  cloneAudit?: { sourceId: string; userId: string; ip: string },
 ): Promise<HuntTaskRow> {
-  const now = runtimeNowSec();
-
-  // 检查是否已过期或达到尝试次数上限
-  if (task.expires_at > 0 && now >= task.expires_at) {
-    await env.DB.prepare(
-      `UPDATE hunt_tasks SET state = 'expired', last_error = '任务已到达过期时间自动停止', locked_until = 0, updated_at = ? WHERE id = ?`,
-    )
-      .bind(now, task.id)
-      .run();
-    await dispatchNotification(env.DB, {
-      event: NOTIFY_EVENTS.huntStopped,
-      title: `抢机任务已过期：${task.name}`,
-      body: `任务在尝试 ${task.attempts} 次后到达设定寿命上限自动停止。`,
-    });
-    return (await getHuntTaskRow(env.DB, task.id))!;
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    Array.isArray(body) ||
+    (body.startImmediately !== undefined && typeof body.startImmediately !== 'boolean') ||
+    (body.displayName !== undefined && (typeof body.displayName !== 'string' || !body.displayName.trim()))
+  ) {
+    throw new ApiHttpError(422, 'invalid_clone', '请输入非空实例名，startImmediately 必须为布尔值');
   }
-
-  if (task.max_attempts > 0 && task.attempts >= task.max_attempts) {
-    await env.DB.prepare(
-      `UPDATE hunt_tasks SET state = 'failed', last_error = '已达最大尝试次数上限', locked_until = 0, updated_at = ? WHERE id = ?`,
-    )
-      .bind(now, task.id)
-      .run();
-    await dispatchNotification(env.DB, {
-      event: NOTIFY_EVENTS.huntStopped,
-      title: '抢机任务已停止',
-      body: '已达最大尝试次数上限',
-    });
-    return (await getHuntTaskRow(env.DB, task.id))!;
-  }
-
-  const acc = await getAccountRow(env.DB, task.account_id);
-  if (!acc) {
-    await env.DB.prepare(
-      `UPDATE hunt_tasks SET state = 'failed', last_error = '目标账号不存在', locked_until = 0, updated_at = ? WHERE id = ?`,
-    )
-      .bind(now, task.id)
-      .run();
-    return (await getHuntTaskRow(env.DB, task.id))!;
-  }
-
-  const spec = JSON.parse(task.spec) as HuntSpec;
-  const client = await buildOciClientForAccount(env, box, acc, {
-    subrequestBudget: budget,
-    maxRetries: 0,
-  });
-  const compartmentId = acc.compartment_ocid || acc.tenancy_ocid;
-
-  let ads = task.ads
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (ads.length === 0) {
-    const adList = await listAvailabilityDomains(client, task.region, compartmentId);
-    ads = adList.map((a) => a.name).filter(Boolean);
-  }
-  if (ads.length === 0) {
-    await env.DB.prepare(
-      `UPDATE hunt_tasks SET state = 'failed', last_error = '当前区域未返回可用域', locked_until = 0, updated_at = ? WHERE id = ?`,
-    )
-      .bind(now, task.id)
-      .run();
-    return (await getHuntTaskRow(env.DB, task.id))!;
-  }
-
-  // 轮转 AD，每次 Cron 尝试当前轮次对应的可用域，控制子请求数
-  const ad = ads[task.attempts % ads.length]!;
-  const nextAttempts = task.attempts + 1;
-  const nextAt = now + Math.max(task.interval_seconds, MIN_HUNT_INTERVAL_SEC);
-
+  let spec: HuntSpec;
   try {
-    if (task.precheck_capacity !== 0) {
+    spec = JSON.parse(source.spec);
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error();
+  } catch {
+    throw new ApiHttpError(422, 'invalid_spec', '原任务参数损坏，无法克隆');
+  }
+  const nextDisplayName = typeof body.displayName === 'string' ? body.displayName.trim() : undefined;
+  if (nextDisplayName) spec.displayName = nextDisplayName;
+
+  const now = runtimeNowSec();
+  let expiresAt = source.expires_at;
+  if (expiresAt > 0 && expiresAt <= now) {
+    const originalTtl = source.expires_at - source.created_at;
+    expiresAt = now + (originalTtl >= 3600 ? originalTtl : DEFAULT_HUNT_EXPIRY_HOURS * 3600);
+  }
+  const ads = source.ads
+    ? source.ads.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+
+  return createHuntTaskRow(db, {
+    accountId: source.account_id,
+    region: source.region,
+    name: nextDisplayName ?? source.name,
+    spec,
+    ads,
+    intervalSeconds: source.interval_seconds,
+    maxAttempts: source.max_attempts,
+    precheckCapacity: source.precheck_capacity !== 0,
+    expiresAt,
+    targetCount: huntTarget(body),
+    startImmediately: body.startImmediately,
+    cloneAudit,
+  });
+}
+
+export async function toggleHunt(db: D1Database, id: string, state: 'paused' | 'running') {
+  const now = runtimeNowSec();
+  return db.prepare(`UPDATE hunt_tasks SET state = ?, updated_at = ?
+    WHERE id = ? AND locked_until <= ? AND succeeded_count < target_count
+      AND state IN ('pending', 'running', 'paused')
+    RETURNING *`).bind(state, now, id, now).first<HuntTaskRow>();
+}
+
+function mintRetryToken(): string {
+  return newId().replace(/-/g, '');
+}
+
+// 单条写语句分配账号内名称，跨任务、跨 Isolate 互斥。同一台重试沿用已占名称；
+// 仅在 LaunchUncertain 期间复用 retry_token，明确失败后轮换新令牌避免 24h 过期冲突。
+async function reserveLaunchSlot(db: D1Database, task: HuntTaskRow, base: string) {
+  const ordinal = task.succeeded_count + 1;
+  const previous = await db
+    .prepare('SELECT display_name, retry_token FROM hunt_launch_names WHERE task_id = ? AND ordinal = ?')
+    .bind(task.id, ordinal)
+    .first<{ display_name: string; retry_token: string }>();
+  if (previous) {
+    if (previous.retry_token) {
+      return { displayName: previous.display_name, retryToken: previous.retry_token };
+    }
+    const freshToken = mintRetryToken();
+    await db
+      .prepare('UPDATE hunt_launch_names SET retry_token = ? WHERE task_id = ? AND ordinal = ?')
+      .bind(freshToken, task.id, ordinal)
+      .run();
+    return { displayName: previous.display_name, retryToken: freshToken };
+  }
+  const freshToken = mintRetryToken();
+  const row = await db.prepare(`WITH RECURSIVE
+    start(n) AS (SELECT COALESCE(MAX(suffix), 0) + 1 FROM hunt_launch_names WHERE account_id = ?1 AND base_name = ?2),
+    candidates(n, candidate) AS (
+      SELECT n, CASE WHEN n = 1 THEN ?2 ELSE ?2 || '-' || n END FROM start
+      UNION ALL
+      SELECT n + 1, ?2 || '-' || (n + 1) FROM candidates
+      WHERE EXISTS (SELECT 1 FROM instances WHERE account_id = ?1 AND display_name = candidate)
+         OR EXISTS (SELECT 1 FROM hunt_launch_names WHERE account_id = ?1 AND display_name = candidate)
+    )
+    INSERT INTO hunt_launch_names(account_id, task_id, ordinal, base_name, suffix, display_name, retry_token)
+    SELECT ?1, ?3, ?4, ?2, n, candidate, ?5 FROM candidates ORDER BY n DESC LIMIT 1
+    RETURNING display_name, retry_token`)
+    .bind(task.account_id, base, task.id, ordinal, freshToken)
+    .first<{ display_name: string; retry_token: string }>();
+  if (!row?.display_name) throw new Error('分配实例名失败');
+  return { displayName: row.display_name, retryToken: row.retry_token };
+}
+
+export async function runHuntTaskOnce(
+  env: Env, box: CryptoBox, row: HuntTaskRow, budget?: SubrequestBudget, userId?: string,
+) {
+  const now = runtimeNowSec();
+  const claimed = await env.DB.prepare(`UPDATE hunt_tasks SET locked_until = ?, updated_at = ?
+    WHERE id = ? AND state = 'running' AND next_at <= ? AND locked_until <= ? AND succeeded_count < target_count
+    RETURNING *`).bind(now + 90, now, row.id, now, now).first<HuntTaskRow>();
+  if (!claimed) throw new ApiHttpError(409, 'hunt_not_due', '任务正在执行、尚未到期或已停止');
+  return runClaimedHunt(env, box, claimed, budget, userId);
+}
+
+export async function runClaimedHunt(
+  env: Env, box: CryptoBox, task: HuntTaskRow, budget?: SubrequestBudget, userId?: string,
+): Promise<HuntTaskRow> {
+  const db = env.DB;
+  const now = runtimeNowSec();
+  const attempts = task.attempts + 1;
+  const nextAt = now + Math.max(task.interval_seconds, MIN_HUNT_INTERVAL_SEC);
+  const latest = async () => (await getHuntTaskRow(db, task.id))!;
+  const stop = async (state: string, message: string) => {
+    await db.prepare(`UPDATE hunt_tasks SET state = ?, last_error = ?, locked_until = 0, updated_at = ?
+      WHERE id = ? AND locked_until = ?`).bind(state, message, now, task.id, task.locked_until).run();
+    await dispatchNotification(db, {
+      event: NOTIFY_EVENTS.huntStopped, title: `抢机任务已停止：${task.name}`, body: message,
+    });
+    return latest();
+  };
+  if (task.expires_at > 0 && now >= task.expires_at) return stop('expired', '任务已到达过期时间自动停止');
+  if (task.max_attempts > 0 && task.attempts >= task.max_attempts) return stop('failed', '已达最大尝试次数上限');
+
+  const acc = await getAccountRow(db, task.account_id);
+  if (!acc) return stop('failed', '目标账号不存在');
+  let ad = '';
+  let launched: OciInstance;
+  let spec: HuntSpec;
+  let displayName = '';
+  try {
+    spec = JSON.parse(task.spec) as HuntSpec;
+    const client = await buildOciClientForAccount(env, box, acc, { subrequestBudget: budget, maxRetries: 0 });
+    const compartmentId = acc.compartment_ocid || acc.tenancy_ocid;
+    const retryAd = task.last_class === 'LaunchUncertain' && task.last_ad;
+    let ads = task.ads.split(',').map(s => s.trim()).filter(Boolean);
+    if (retryAd) ads = [retryAd];
+    if (!ads.length) ads = (await listAvailabilityDomains(client, task.region, compartmentId)).map(a => a.name).filter(Boolean);
+    if (!ads.length) return stop('failed', '当前区域未返回可用域');
+    // 请求结果未知时，重试相同 AD 和创建令牌，避免网络超时导致超抢。
+    ad = ads[task.attempts % ads.length];
+    const shapeConfig = spec.ocpus > 0 || spec.memoryInGbs > 0 ? {
+      ocpus: spec.ocpus || undefined, memoryInGBs: spec.memoryInGbs || undefined,
+      baselineOcpuUtilization: spec.baselineOcpuUtilization || undefined,
+    } : undefined;
+    if (task.precheck_capacity && task.last_class !== 'LaunchUncertain') {
       const report = await createCapacityReport(client, task.region, ad, [
-        {
-          instanceShape: spec.shape,
-          ...(spec.ocpus > 0 || spec.memoryInGbs > 0
-            ? {
-                instanceShapeConfig: {
-                  ocpus: spec.ocpus || undefined,
-                  memoryInGBs: spec.memoryInGbs || undefined,
-                  baselineOcpuUtilization: spec.baselineOcpuUtilization || undefined,
-                },
-              }
-            : {}),
-        },
+        { instanceShape: spec.shape, instanceShapeConfig: shapeConfig },
       ]);
       const avail = report.shapeAvailabilities?.[0]?.availabilityStatus;
       if (avail && avail !== CAPACITY_AVAILABLE) {
-        await env.DB.prepare(
-          `UPDATE hunt_tasks
-           SET attempts = ?, last_ad = ?, last_class = 'OutOfCapacity', last_error = ?,
-               last_try_at = ?, next_at = ?, locked_until = 0, updated_at = ?
-           WHERE id = ?`,
-        )
-          .bind(nextAttempts, ad, `容量预检无货 (${avail})`, now, nextAt, now, task.id)
-          .run();
-        return (await getHuntTaskRow(env.DB, task.id))!;
+        await db.prepare(`UPDATE hunt_tasks SET attempts = ?, last_ad = ?, last_class = 'OutOfCapacity',
+          last_error = ?, last_try_at = ?, next_at = ?, locked_until = 0, updated_at = ?
+          WHERE id = ? AND locked_until = ?`)
+          .bind(attempts, ad, `容量预检无货 (${avail})`, now, nextAt, now, task.id, task.locked_until).run();
+        return latest();
       }
     }
-
     const metadata: Record<string, string> = {};
     if (spec.sshPublicKey?.trim()) metadata.ssh_authorized_keys = spec.sshPublicKey.trim();
     if (spec.cloudInit?.trim()) metadata.user_data = utf8ToBase64(spec.cloudInit);
-
-    const launched = await launchInstance(client, task.region, {
-      compartmentId,
-      availabilityDomain: ad,
-      displayName: spec.displayName || task.name,
-      shape: spec.shape,
-      ...(spec.ocpus > 0 || spec.memoryInGbs > 0
-        ? {
-            shapeConfig: {
-              ocpus: spec.ocpus || undefined,
-              memoryInGBs: spec.memoryInGbs || undefined,
-              baselineOcpuUtilization: spec.baselineOcpuUtilization || undefined,
-            },
-          }
-        : {}),
+    const slot = await reserveLaunchSlot(db, task, spec.displayName || task.name);
+    displayName = slot.displayName;
+    launched = await launchInstance(client, task.region, {
+      compartmentId, availabilityDomain: ad, displayName, shape: spec.shape, shapeConfig,
       sourceDetails: {
-        sourceType: 'image',
-        imageId: spec.imageId,
-        ...(spec.bootVolumeGb && spec.bootVolumeGb > 0 ? { bootVolumeSizeInGBs: spec.bootVolumeGb } : {}),
+        sourceType: 'image', imageId: spec.imageId,
+        bootVolumeSizeInGBs: spec.bootVolumeGb && spec.bootVolumeGb > 0 ? spec.bootVolumeGb : undefined,
+        bootVolumeVpusPerGB: spec.vpu || undefined,
       },
-      ...(spec.subnetId
-        ? {
-            createVnicDetails: {
-              subnetId: spec.subnetId,
-              assignPublicIp: spec.assignPublicIp !== false,
-              ...(spec.enableIpv6 ? { assignIpv6Ip: true } : {}),
-            },
-          }
-        : {}),
-      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
-    });
-
-    await upsertInstanceFromOci(env.DB, acc.id, launched, { subnetId: spec.subnetId ?? '' });
-    await env.DB.prepare(
-      `UPDATE hunt_tasks
-       SET state = 'succeeded', attempts = ?, last_ad = ?, last_class = '', last_error = '',
-           last_try_at = ?, next_at = 0, locked_until = 0, instance_id = ?, updated_at = ?
-       WHERE id = ?`,
-    )
-      .bind(nextAttempts, ad, now, launched.id, now, task.id)
-      .run();
-
-    await publishEvent(env, {
-      type: 'instance.updated',
-      accountId: acc.id,
-      instanceId: launched.id,
-      state: launched.lifecycleState,
-    });
-    await dispatchNotification(env.DB, {
-      event: NOTIFY_EVENTS.huntSucceeded,
-      title: `抢机成功：${launched.displayName}`,
-      body: `账号 ${acc.alias} 在 ${task.region} (${ad}) 成功创建实例 ${launched.id}`,
-    });
+      createVnicDetails: spec.subnetId ? {
+        subnetId: spec.subnetId, assignPublicIp: spec.assignPublicIp !== false,
+        ...(spec.enableIpv6 ? { assignIpv6Ip: true } : {}),
+      } : undefined,
+      metadata: Object.keys(metadata).length ? metadata : undefined,
+    }, slot.retryToken);
+    if (!launched.id) throw new Error('OCI 未返回实例 ID');
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    let lastClass = 'Unknown';
-    let nextState = 'running';
-    let effectiveNextAt = nextAt;
-
-    if (isOciApiError(err)) {
-      lastClass = err.errorClass;
-      if (err.errorClass === 'QuotaExceeded' || err.errorClass === 'AuthFailed' || err.errorClass === 'BadRequest') {
-        nextState = 'failed';
-        effectiveNextAt = 0;
-      } else if (err.errorClass === 'Throttled') {
-        effectiveNextAt = now + Math.max(120, task.interval_seconds * 2);
-      }
+    const message = err instanceof Error ? err.message : String(err);
+    const kind = isOciApiError(err) ? err.errorClass : 'Unknown';
+    const terminal = ['QuotaExceeded', 'AuthFailed', 'BadRequest'].includes(kind);
+    const retry = kind === 'Throttled' ? now + Math.max(120, task.interval_seconds * 2) : nextAt;
+    const uncertain = (!!displayName || task.last_class === 'LaunchUncertain') &&
+      (!isOciApiError(err) || err.status === 0 || kind === 'Transient');
+    const stmts = [
+      db.prepare(`UPDATE hunt_tasks SET state = ?, attempts = ?, last_ad = ?, last_class = ?, last_error = ?,
+        last_try_at = ?, next_at = ?, locked_until = 0, updated_at = ? WHERE id = ? AND locked_until = ?`)
+        .bind(terminal ? 'failed' : 'running', attempts, ad || task.last_ad, uncertain ? 'LaunchUncertain' : kind,
+          message, now, terminal ? 0 : retry, now, task.id, task.locked_until),
+    ];
+    if (!uncertain && displayName) {
+      stmts.push(
+        db.prepare(`UPDATE hunt_launch_names SET retry_token = '' WHERE task_id = ? AND ordinal = ?`)
+          .bind(task.id, task.succeeded_count + 1),
+      );
     }
-
-    await env.DB.prepare(
-      `UPDATE hunt_tasks
-       SET state = ?, attempts = ?, last_ad = ?, last_class = ?, last_error = ?,
-           last_try_at = ?, next_at = ?, locked_until = 0, updated_at = ?
-       WHERE id = ?`,
-    )
-      .bind(nextState, nextAttempts, ad, lastClass, errMsg, now, effectiveNextAt, now, task.id)
-      .run();
-
-    if (lastClass === 'QuotaExceeded') {
-      await dispatchNotification(env.DB, {
-        event: NOTIFY_EVENTS.quotaExceeded,
-        title: 'OCI 额度不足',
-        body: '抢机任务因配额不足停止，请检查账号限额。',
-      });
-    }
-    if (nextState === 'failed') {
-      await dispatchNotification(env.DB, {
-        event: NOTIFY_EVENTS.huntStopped,
-        title: `抢机任务已停止：${task.name}`,
-        body: `错误分类：${lastClass}；详情：${errMsg}`,
-      });
-    }
+    await db.batch(stmts);
+    if (kind === 'QuotaExceeded') await dispatchNotification(db, {
+      event: NOTIFY_EVENTS.quotaExceeded, title: 'OCI 额度不足', body: '抢机任务因配额不足停止，请检查账号限额。',
+    });
+    if (terminal) await dispatchNotification(db, {
+      event: NOTIFY_EVENTS.huntStopped, title: `抢机任务已停止：${task.name}`, body: message,
+    });
+    return latest();
   }
 
-  return (await getHuntTaskRow(env.DB, task.id))!;
+  // 成功记录与审计同事务。缓存或通知失败不能把已经创建的实例退回待抢状态。
+  const instance = JSON.stringify({ id: launched.id, displayName: launched.displayName || displayName });
+  const progress = `${task.succeeded_count + 1}/${task.target_count}`;
+  const [saved] = await db.batch([
+    db.prepare(`UPDATE hunt_tasks SET attempts = ?, last_ad = ?, last_class = '', last_error = '',
+      last_try_at = ?, locked_until = 0, instance_id = ?, updated_at = ?,
+      succeeded_count = succeeded_count + 1, created_instance_ids = json_insert(created_instance_ids, '$[#]', json(?)),
+      state = CASE WHEN succeeded_count + 1 >= target_count THEN 'succeeded' ELSE 'running' END,
+      next_at = CASE WHEN succeeded_count + 1 >= target_count THEN 0 ELSE ? END
+      WHERE id = ? AND locked_until = ? AND succeeded_count = ? AND succeeded_count < target_count`)
+      .bind(attempts, ad, now, launched.id, now, instance, nextAt, task.id, task.locked_until, task.succeeded_count),
+    db.prepare(`INSERT INTO audit_logs (user_id, actor_kind, action, account_id, target, detail, created_at)
+      SELECT ?, ?, 'hunt_succeeded', ?, ?, ?, ? WHERE changes() = 1`)
+      .bind(userId ?? '', userId ? 'session' : 'cron', acc.id, task.id, `${progress} ${instance}`, now),
+  ]);
+  if (saved.meta.changes === 1) {
+    invalidateWorkspace(db);
+    await Promise.allSettled([
+      upsertInstanceFromOci(db, acc.id, launched, {
+        subnetId: spec.subnetId, bootVolumeGb: spec.bootVolumeGb, bootVolumeVpus: spec.vpu,
+      }),
+      publishEvent(env, {
+        type: 'instance.updated', accountId: acc.id, instanceId: launched.id, state: launched.lifecycleState,
+      }),
+      dispatchNotification(db, {
+        event: NOTIFY_EVENTS.huntSucceeded, title: `抢机成功 ${progress}：${displayName}`,
+        body: `账号 ${acc.alias} 在 ${task.region} (${ad}) 成功创建实例 ${launched.id}`,
+      }),
+    ]);
+  }
+  return latest();
 }
 
 /* ---------- Capacity Watches ---------- */

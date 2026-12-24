@@ -53,6 +53,11 @@ function createMockOciClient(): OciClient {
     defaultRegion: 'ap-tokyo-1',
     resolveRegion: (r?: string) => r || 'ap-tokyo-1',
     async request(req: { method: string; path: string }) {
+      if (req.method === 'GET' && req.path.startsWith('/securityLists/')) {
+        return { etag: 'current', data: {
+          id: req.path.split('/').pop(), compartmentId: (this as OciClient).tenancyOcid, ingressSecurityRules: [], egressSecurityRules: [],
+        } };
+      }
       const resp = await mockFetch(`https://iaas.ap-tokyo-1.oraclecloud.com/20160918${req.path}`, {
         method: req.method,
       });
@@ -488,14 +493,16 @@ describe('W2-Eco: API Tokens, REST API v1, OpenAPI 3.1, Weak ETag, uTools CORS &
       const huntCreate = await app.request('https://oci.example.com/api/v1/hunt', {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ intervalSeconds: seconds, accountId: account1Id, shape: 'VM.Standard.A1.Flex', imageId: 'ocid1.image.demo' }),
+        body: JSON.stringify({ intervalSeconds: seconds, accountId: account1Id, shape: 'VM.Standard.A1.Flex', imageId: 'image-demo', targetCount: 3 }),
       }, env);
       expect(huntCreate.status).toBe(201);
       huntId = ((await huntCreate.json()) as { data: { task: { id: string } } }).data.task.id;
       expect(await db.prepare('SELECT interval_seconds FROM hunt_tasks WHERE id = ?')
         .bind(huntId).first('interval_seconds')).toBe(60);
-      // 每个账号只允许一个活跃抢机任务。
-      if (seconds !== 60) await db.prepare("UPDATE hunt_tasks SET state = 'paused' WHERE id = ?").bind(huntId).run();
+      const detail = await app.request(`/api/v1/hunt/${huntId}`, { headers: authHeaders }, env);
+      expect(await detail.json()).toMatchObject({ data: { task: {
+        targetCount: 3, target_count: 3, succeededCount: 0, createdInstanceIds: [],
+      } } });
     }
     expect(
       (await app.request(`https://oci.example.com/api/v1/hunt/${huntId}/pause`, { method: 'POST', headers: authHeaders }, env)).status,
@@ -503,6 +510,15 @@ describe('W2-Eco: API Tokens, REST API v1, OpenAPI 3.1, Weak ETag, uTools CORS &
     expect(
       (await app.request(`https://oci.example.com/api/v1/hunt/${huntId}/resume`, { method: 'POST', headers: authHeaders }, env)).status,
     ).toBe(200);
+    const huntClone = await app.request(`https://oci.example.com/api/v1/hunt/${huntId}/clone`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ target_count: 2, displayName: 'v1-cloned', startImmediately: false }),
+    }, env);
+    expect(huntClone.status).toBe(201);
+    expect(await huntClone.json()).toMatchObject({
+      data: { task: { state: 'paused', name: 'v1-cloned', displayName: 'v1-cloned', targetCount: 2, target_count: 2, succeededCount: 0 } },
+    });
 
     // IP Tasks create + pause + resume + start + run
     let ipTaskId = '';

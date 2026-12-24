@@ -15,7 +15,7 @@ function scopeMismatch() {
   return new ApiHttpError(409, 'resource_scope_mismatch', '当前账号、区间或区域下找不到该资源，或没有访问权限，请刷新后核对');
 }
 
-export function assertOwned(acc: AccountRow, id: string, item: { id: string; compartmentId: string }) {
+export function assertOwned(acc: Pick<AccountRow, 'compartment_ocid' | 'tenancy_ocid'>, id: string, item: { id: string; compartmentId: string }) {
   if (!id || item.id !== id || item.compartmentId !== (acc.compartment_ocid || acc.tenancy_ocid)) {
     throw scopeMismatch();
   }

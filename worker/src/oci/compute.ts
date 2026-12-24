@@ -21,6 +21,7 @@ export interface OciSourceDetails {
   imageId?: string;
   bootVolumeId?: string;
   bootVolumeSizeInGBs?: number;
+  bootVolumeVpusPerGB?: number;
   isPreserveBootVolumeEnabled?: boolean;
 }
 
@@ -251,6 +252,7 @@ export async function launchInstance(
   client: OciClient,
   region: string | undefined,
   req: LaunchInstanceRequest,
+  retryToken?: string,
 ): Promise<OciInstance> {
   const resolvedRegion = client.resolveRegion(region);
   const resp = await client.request<OciInstance>({
@@ -258,6 +260,7 @@ export async function launchInstance(
     service: OCI_SERVICES.core,
     path: '/instances',
     region: resolvedRegion,
+    retryToken,
     body: {
       ...req,
       compartmentId: req.compartmentId || client.tenancyOcid,

@@ -30,7 +30,7 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     mf = new Miniflare({
       modules: true,
       script: 'export default { fetch() { return new Response("ok"); } }',
-      d1Databases: ['DB', 'MIGRATION_TEST_DB'],
+      d1Databases: ['DB', 'MIGRATION_TEST_DB', 'UPGRADE_DB', 'RUNTIME_DB'],
     });
     db = await mf.getD1Database('DB');
   });
@@ -39,7 +39,7 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     await mf.dispose();
   });
 
-  it('ensureSchema is idempotent and creates all 18 expected tables (excluding proxies & ssh_connections)', async () => {
+  it('ensureSchema is idempotent and creates all expected tables (excluding proxies & ssh_connections)', async () => {
     await ensureSchema(db);
     // Reset cache and run a second time to verify SQL idempotency
     resetSchemaCacheForTesting(db);
@@ -60,28 +60,49 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     expect(await getSetting(db, 'security.admin_action_delay_secs')).toBe('10');
   });
 
-  it('migrations/0001_init.sql executes cleanly against a fresh D1 database', async () => {
-    const migDb = await mf.getD1Database('MIGRATION_TEST_DB');
-    const sqlPath = path.resolve(process.cwd(), 'migrations/0001_init.sql');
-    const rawSql = fs.readFileSync(sqlPath, 'utf8');
-    // Strip single-line SQL comments and split by statement terminator
-    const statements = rawSql
-      .split('\n')
-      .filter((line) => !line.trim().startsWith('--'))
-      .join('\n')
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean);
+  async function migrate(database: D1Database, file: string) {
+    const sql = fs.readFileSync(path.resolve(process.cwd(), 'migrations', file), 'utf8');
+    const parts = sql.replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+    await database.batch(parts.map(s => database.prepare(s)));
+  }
 
-    await migDb.batch(statements.map((s) => migDb.prepare(s)));
-
-    const rows = await migDb
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-      .all<{ name: string }>();
-    const tableNames = new Set(rows.results.map((r) => r.name));
-    for (const expected of EXPECTED_TABLES) {
-      expect(tableNames.has(expected)).toBe(true);
+  it.each(['MIGRATION_TEST_DB', 'UPGRADE_DB', 'RUNTIME_DB'])('新建与 v2 升级可重复执行 %s', async name => {
+    const target = await mf.getD1Database(name);
+    await migrate(target, '0001_init.sql');
+    await target.prepare(`INSERT INTO accounts
+      (id,alias,code,color_index,tenancy_ocid,user_ocid,fingerprint,key_ciphertext,default_region,created_at,updated_at)
+      VALUES ('a','demo','A',0,'demo','demo','','','region',1,1)`).run();
+    if (name !== 'MIGRATION_TEST_DB') {
+      await target.prepare(`CREATE UNIQUE INDEX idx_hunt_active_account ON hunt_tasks(account_id)
+        WHERE state IN ('running', 'pending')`).run();
+      await target.prepare(`INSERT INTO hunt_tasks
+        (id,account_id,region,name,spec,state,instance_id,created_at,updated_at)
+        VALUES ('old','a','region','demo','{}','succeeded','vm',1,1)`).run();
     }
+    if (name !== 'RUNTIME_DB') await migrate(target, '0002_hunt_repeat.sql');
+    await ensureSchema(target);
+    if (name !== 'MIGRATION_TEST_DB') {
+      expect(await target.prepare("SELECT * FROM hunt_tasks WHERE id='old'").first()).toMatchObject({
+        target_count: 1, succeeded_count: 1, created_instance_ids: '[{"id":"vm","displayName":"demo"}]',
+      });
+    }
+    await target.prepare(`INSERT INTO hunt_tasks
+      (id,account_id,region,spec,created_at,updated_at)
+      VALUES ('one','a','region','{}',1,1),('two','a','region','{}',1,1)`).run();
+    expect(await target.prepare("SELECT * FROM hunt_tasks WHERE id='two'").first()).toMatchObject({
+      target_count: 1, succeeded_count: 0, created_instance_ids: '[]',
+    });
+    await expect(target.prepare("UPDATE hunt_tasks SET target_count = 21 WHERE id='one'").run()).rejects.toThrow();
+    await target.prepare(`UPDATE hunt_tasks SET target_count=3, succeeded_count=1,
+      created_instance_ids='[{"id":"new","displayName":"node"}]' WHERE id='one'`).run();
+    const before = await target.prepare('SELECT * FROM hunt_tasks ORDER BY id').all();
+    await migrate(target, '0001_init.sql');
+    await migrate(target, '0002_hunt_repeat.sql');
+    resetSchemaCacheForTesting(target);
+    await ensureSchema(target);
+    expect((await target.prepare('SELECT * FROM hunt_tasks ORDER BY id').all()).results).toEqual(before.results);
+    const tables = await target.prepare("SELECT name FROM sqlite_master WHERE type='table'").all<{name: string}>();
+    expect(tables.results.map(row => row.name)).toEqual(expect.arrayContaining([...EXPECTED_TABLES]));
   });
 
   it('supports plain, JSON, and row-AAD-encrypted settings plus auto_db master key resolution', async () => {

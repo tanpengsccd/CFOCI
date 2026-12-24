@@ -12,7 +12,7 @@ import {
 import {
   CAPACITY_PROBE_INTERVAL_SEC,
   runCapacityWatchOnce,
-  runHuntTaskOnce,
+  runClaimedHunt,
   type CapacityWatchRow,
   type HuntTaskRow,
 } from '../services/huntsvc';
@@ -73,7 +73,7 @@ export async function runScheduledTick(
       nowSec: now,
     })) as HuntTaskRow | null;
     if (!task) break;
-    await runHuntTaskOnce(env, box, task, budget);
+    await runClaimedHunt(env, box, task, budget);
     summary.huntsProcessed++;
   }
 

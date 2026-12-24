@@ -1,6 +1,9 @@
+import { invalidateWorkspace } from './workspace';
 import type { Hono } from 'hono';
-import { sha256Hex } from '../crypto';
-import { assertOwned, guardedOci, versionConflict, writeRegion } from './resourceGuard';
+import {
+  ALLOW_ALL_INGRESS_RULE, checkVersion, normalizeEgress, normalizeIngress, publicAllKey, replacementRules, rulesVersion,
+} from './securityRules';
+import { assertOwned, guardedOci, writeRegion } from './resourceGuard';
 import { writeAudit } from '../db';
 import {
   ApiHttpError,
@@ -56,7 +59,6 @@ import {
   changeInstancePublicIp,
   getInstanceRow,
   isAllowAllIngressRule,
-  isValidIpv4OrIpv6Cidr,
   securityRuleTemplates,
   unassignInstancePublicIp,
 } from '../services/instancesvc';
@@ -74,16 +76,6 @@ async function resolveAccountTarget(c: OpsContext, accountIdOverride?: string, r
   return { acc, client, region, compartmentId: acc.compartment_ocid || acc.tenancy_ocid };
 }
 
-// 批量列表没有逐项 ETag。统一对象键顺序，保留规则数组顺序供按下标删除时校验。
-function rulesVersion(list: OciSecurityList) {
-  return sha256Hex(JSON.stringify(
-    [list.id, list.compartmentId, list.displayName, list.ingressSecurityRules, list.egressSecurityRules],
-    (_, value) => value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
-      : value,
-  ));
-}
-
 async function versionedList(list: OciSecurityList) {
   return { ...annotateSecurityList(list), rulesVersion: await rulesVersion(list) };
 }
@@ -93,76 +85,6 @@ function isDryRun(c: OpsContext, bodyFlag?: boolean): boolean {
   const q1 = (c.req.query('dry_run') ?? '').trim().toLowerCase();
   const q2 = (c.req.query('dryRun') ?? '').trim().toLowerCase();
   return q1 === 'true' || q1 === '1' || q2 === 'true' || q2 === '1';
-}
-
-function normalizeProtocol(raw?: string): string | null {
-  const p = (raw ?? '').trim().toLowerCase();
-  if (!p) return null;
-  if (p === 'all') return 'all';
-  if (/^\d+$/.test(p)) {
-    const n = Number(p);
-    if (n >= 0 && n <= 255) return String(n);
-  }
-  return null;
-}
-
-function validatePortRange(pr: OciPortRange | undefined, label: string): void {
-  if (!pr) return;
-  if (
-    !Number.isInteger(pr.min) ||
-    !Number.isInteger(pr.max) ||
-    pr.min < 1 ||
-    pr.min > 65535 ||
-    pr.max < 1 ||
-    pr.max > 65535 ||
-    pr.min > pr.max
-  ) {
-    throw new ApiHttpError(422, 'invalid_port_range', `${label}端口区间无效（${pr.min}-${pr.max}），必须在 1–65535 之间且 min <= max`);
-  }
-}
-
-function validateRuleCidr(cidr: string, rawType?: string): void {
-  const t = (rawType || 'CIDR_BLOCK').trim().toUpperCase();
-  if (t === 'CIDR_BLOCK') {
-    if (!cidr || !isValidIpv4OrIpv6Cidr(cidr)) {
-      throw new ApiHttpError(422, 'invalid_cidr', `CIDR 格式无效（"${cidr}"），请使用合法的 IPv4/IPv6 网段`);
-    }
-    return;
-  }
-  if (t === 'SERVICE_CIDR_BLOCK') {
-    if (!cidr) throw new ApiHttpError(422, 'invalid_cidr', 'SERVICE_CIDR_BLOCK 不能为空');
-    return;
-  }
-  throw new ApiHttpError(422, 'invalid_cidr_type', `不支持的网段类型 "${rawType}"`);
-}
-
-function validateRuleProtoOpts(
-  proto: string,
-  tcp?: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange },
-  udp?: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange },
-  icmp?: { type: number; code?: number },
-): void {
-  if (tcp) {
-    if (proto !== '6') throw new ApiHttpError(422, 'invalid_protocol_options', '仅 TCP（protocol=6）规则允许配置 tcpOptions');
-    validatePortRange(tcp.destinationPortRange, 'TCP 目标');
-    validatePortRange(tcp.sourcePortRange, 'TCP 源');
-  }
-  if (udp) {
-    if (proto !== '17') throw new ApiHttpError(422, 'invalid_protocol_options', '仅 UDP（protocol=17）规则允许配置 udpOptions');
-    validatePortRange(udp.destinationPortRange, 'UDP 目标');
-    validatePortRange(udp.sourcePortRange, 'UDP 源');
-  }
-  if (icmp) {
-    if (proto !== '1' && proto !== '58') {
-      throw new ApiHttpError(422, 'invalid_protocol_options', '仅 ICMP（protocol=1/58）规则允许配置 icmpOptions');
-    }
-    if (icmp.type < 0 || icmp.type > 255) {
-      throw new ApiHttpError(422, 'invalid_icmp_options', 'ICMP type 必须在 0–255 之间');
-    }
-    if (icmp.code !== undefined && (icmp.code < 0 || icmp.code > 255)) {
-      throw new ApiHttpError(422, 'invalid_icmp_options', 'ICMP code 必须在 0–255 之间');
-    }
-  }
 }
 
 function ingressCoversPort(rule: OciIngressSecurityRule, port: number): boolean {
@@ -265,28 +187,25 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       egress?: OciEgressSecurityRule[];
       confirm?: boolean;
     }>(c);
-    const ingress = body.ingress ?? [];
-    const egress = body.egress ?? [];
-    const dangerous = ingress.filter(isAllowAllIngressRule).length;
-    const confirmed = c.req.query('confirm') === 'true' || Boolean(body.confirm);
-
-    if ((dangerous > 0 || egress.length === 0) && !confirmed) {
-      const msg =
-        dangerous > 0
-          ? `检测到 ${dangerous} 条向全网放行所有端口的高危规则，请确认后提交`
-          : '出站规则为空将导致子网实例无法访问外网，请确认后提交';
-      throw new ApiHttpError(400, 'confirm_required', msg);
-    }
-
     writeRegion(acc, c.req.query('region'));
     const id = c.req.param('id').trim();
     const current = await guardedOci(getSecurityList(client, region, id));
     assertOwned(acc, id, current);
-    if (!current.etag || (body.expectedEtag !== undefined && body.expectedEtag !== current.etag) ||
-        (body.expectedRulesVersion !== undefined && body.expectedRulesVersion !== await rulesVersion(current))) {
-      throw versionConflict();
+    await checkVersion(current, body, c.req.header('If-Match'));
+    const { ingress, egress } = replacementRules(current, body);
+    const dangerous = ingress.filter(isAllowAllIngressRule).length;
+    const confirmed = c.req.query('confirm') === 'true' || body.confirm === true;
+    if (isDryRun(c)) return c.json({
+      dryRun: true, valid: true, expectedEtag: current.etag, ingressCount: ingress.length, egressCount: egress.length,
+      confirmRequired: dangerous > 0 || !egress.length,
+    });
+    if ((dangerous > 0 || !egress.length) && !confirmed) {
+      throw new ApiHttpError(400, 'confirm_required', dangerous > 0
+        ? '检测到向全网放行所有端口的高危规则，请确认后提交'
+        : '出站规则为空将导致子网实例无法访问外网，请确认后提交');
     }
     const updated = await guardedOci(updateSecurityList(client, region, id, ingress, egress, current.etag));
+    invalidateWorkspace(c.env.DB);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -306,17 +225,32 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     const body = await parseJsonBody<{
       region?: string;
       direction?: string;
+      preset?: string;
       ingressRule?: OciIngressSecurityRule;
       egressRule?: OciEgressSecurityRule;
       confirm?: boolean;
       dryRun?: boolean;
       dry_run?: boolean;
+      expectedEtag?: string;
+      expectedRulesVersion?: string;
     }>(c);
 
     const dryRun = isDryRun(c, Boolean(body.dryRun || body.dry_run));
     const { acc, client, region } = await resolveAccountTarget(c, c.req.param('id'), body.region);
     const listId = c.req.param('listId').trim();
     if (!listId) throw new ApiHttpError(422, 'invalid_list_id', '缺少安全列表 ID');
+
+    const preset = (body.preset ?? '').trim().toLowerCase();
+    if (preset) {
+      if (preset !== 'allow_all_in' && preset !== 'allow_all_ingress') {
+        throw new ApiHttpError(422, 'invalid_preset', '不支持的安全规则预设，当前仅支持 allow_all_in');
+      }
+      if (!body.direction) body.direction = 'ingress';
+      if (body.direction.trim().toLowerCase() !== 'ingress') {
+        throw new ApiHttpError(422, 'invalid_direction', 'allow_all_in 预设仅可用于 ingress 入站方向');
+      }
+      if (!body.ingressRule) body.ingressRule = { ...ALLOW_ALL_INGRESS_RULE };
+    }
 
     let dir = (body.direction ?? '').trim().toLowerCase();
     if (!dir) {
@@ -329,32 +263,26 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
 
     if (dir === 'ingress') {
       if (!body.ingressRule) throw new ApiHttpError(422, 'missing_rule', 'ingress 方向必须提供 ingressRule');
-      const proto = normalizeProtocol(body.ingressRule.protocol);
-      if (!proto) throw new ApiHttpError(422, 'invalid_protocol', `协议无效 "${body.ingressRule.protocol}"`);
-      body.ingressRule.protocol = proto;
-      body.ingressRule.source = (body.ingressRule.source ?? '').trim();
-      validateRuleCidr(body.ingressRule.source, body.ingressRule.sourceType);
-      validateRuleProtoOpts(proto, body.ingressRule.tcpOptions, body.ingressRule.udpOptions, body.ingressRule.icmpOptions);
+      body.ingressRule = normalizeIngress(body.ingressRule);
     } else {
       if (!body.egressRule) throw new ApiHttpError(422, 'missing_rule', 'egress 方向必须提供 egressRule');
-      const proto = normalizeProtocol(body.egressRule.protocol);
-      if (!proto) throw new ApiHttpError(422, 'invalid_protocol', `协议无效 "${body.egressRule.protocol}"`);
-      body.egressRule.protocol = proto;
-      body.egressRule.destination = (body.egressRule.destination ?? '').trim();
-      validateRuleCidr(body.egressRule.destination, body.egressRule.destinationType);
-      validateRuleProtoOpts(proto, body.egressRule.tcpOptions, body.egressRule.udpOptions, body.egressRule.icmpOptions);
+      body.egressRule = normalizeEgress(body.egressRule);
     }
-
-    const cur = await getSecurityList(client, region, listId);
-    const curIngress = cur.ingressSecurityRules ?? [];
-    const curEgress = cur.egressSecurityRules ?? [];
+    writeRegion(acc, body.region || c.req.query('region'));
+    const cur = await guardedOci(getSecurityList(client, region, listId));
+    assertOwned(acc, listId, cur);
+    await checkVersion(cur, body, c.req.header('If-Match'));
+    const curIngress = cur.ingressSecurityRules;
+    const curEgress = cur.egressSecurityRules;
+    const key = dir === 'ingress' && publicAllKey(body.ingressRule!);
+    const unchanged = !!key && curIngress.some(r => publicAllKey(r) === key);
 
     if (dryRun) {
       const warnings: Array<{ code: string; severity: 'high' | 'medium'; message: string }> = [];
       let ingressCount = curIngress.length;
       let egressCount = curEgress.length;
       if (dir === 'ingress') {
-        ingressCount++;
+        if (!unchanged) ingressCount++;
         const rule = body.ingressRule!;
         if (isAllowAllIngressRule(rule)) {
           warnings.push({
@@ -369,7 +297,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
             message: '该入站规则向全网开放 SSH（22 端口），建议收窄来源 CIDR',
           });
         }
-        if (curIngress.some((r) => sameIngress(r, rule))) {
+        if (key ? unchanged : curIngress.some((r) => sameIngress(r, rule))) {
           warnings.push({
             code: 'duplicate_rule',
             severity: 'medium',
@@ -389,26 +317,30 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       }
       return c.json({
         dryRun: true,
+        expectedEtag: cur.etag,
         valid: true,
         action: 'add',
+        unchanged,
         direction: dir,
         warnings,
-        summary: `预检通过：拟新增 1 条${dir === 'ingress' ? '入站' : '出站'}规则（执行后共 ${ingressCount} 条入站、${egressCount} 条出站），检测到 ${warnings.length} 项风险提示`,
+        summary: `预检通过：拟新增 ${unchanged ? 0 : 1} 条${dir === 'ingress' ? '入站' : '出站'}规则（执行后共 ${ingressCount} 条入站、${egressCount} 条出站），检测到 ${warnings.length} 项风险提示`,
         ingressCount,
         egressCount,
       });
     }
 
     await ensureDangerTotp(c);
-    const confirmed = c.req.query('confirm') === 'true' || Boolean(body.confirm);
+    const confirmed = c.req.query('confirm') === 'true' || body.confirm === true;
     if (dir === 'ingress' && isAllowAllIngressRule(body.ingressRule!) && !confirmed) {
       throw new ApiHttpError(400, 'confirm_required', '向全网开放全部端口的高危规则需要显式确认');
     }
 
+    if (unchanged) return c.json({ ...await versionedList(cur), unchanged });
     const nextIngress = dir === 'ingress' ? [...curIngress, body.ingressRule!] : curIngress;
     const nextEgress = dir === 'egress' ? [...curEgress, body.egressRule!] : curEgress;
-    const updated = await updateSecurityList(client, region, listId, nextIngress, nextEgress, cur.etag);
+    const updated = await guardedOci(updateSecurityList(client, region, listId, nextIngress, nextEgress, cur.etag));
 
+    invalidateWorkspace(c.env.DB);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -419,7 +351,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       ip: getClientIp(c),
       result: 'ok',
     });
-    return c.json(annotateSecurityList(updated));
+    return c.json({ ...await versionedList(updated), unchanged });
   });
 
   // DELETE /api/accounts/:id/security-lists/:listId/rules（完整保留 dry_run + 删 22 端口/末条规则告警）
@@ -432,6 +364,8 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       confirm?: boolean;
       dryRun?: boolean;
       dry_run?: boolean;
+      expectedEtag?: string;
+      expectedRulesVersion?: string;
     }>(c, true);
 
     const regionInput = body.region || c.req.query('region') || '';
@@ -449,7 +383,10 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(422, 'invalid_index', '必须提供合法的规则 index');
     }
 
-    const cur = await getSecurityList(client, region, listId);
+    writeRegion(acc, regionInput || undefined);
+    const cur = await guardedOci(getSecurityList(client, region, listId));
+    assertOwned(acc, listId, cur);
+    await checkVersion(cur, body, c.req.header('If-Match'));
     const ingress = [...(cur.ingressSecurityRules ?? [])];
     const egress = [...(cur.egressSecurityRules ?? [])];
 
@@ -496,6 +433,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
 
       return c.json({
         dryRun: true,
+        expectedEtag: cur.etag,
         valid: true,
         action: 'delete',
         direction: dir,
@@ -507,12 +445,13 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     }
 
     await ensureDangerTotp(c);
-    const confirmed = c.req.query('confirm') === 'true' || Boolean(body.confirm);
+    const confirmed = c.req.query('confirm') === 'true' || body.confirm === true;
     if (dir === 'egress' && egress.length === 0 && !confirmed) {
       throw new ApiHttpError(400, 'confirm_required', '删除最后一条出站规则将导致断网，请确认后提交');
     }
 
-    const updated = await updateSecurityList(client, region, listId, ingress, egress, cur.etag);
+    const updated = await guardedOci(updateSecurityList(client, region, listId, ingress, egress, cur.etag));
+    invalidateWorkspace(c.env.DB);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -523,7 +462,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       ip: getClientIp(c),
       result: 'ok',
     });
-    return c.json(annotateSecurityList(updated));
+    return c.json(await versionedList(updated));
   });
 
   app.get('/api/network/rule-templates', requireAuth, (c) => {

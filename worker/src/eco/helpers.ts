@@ -1,3 +1,5 @@
+import { rowToHuntDto, type HuntTaskRow } from '../services/huntsvc';
+export type { HuntTaskRow } from '../services/huntsvc';
 import type { Context } from 'hono';
 import { CryptoBox } from '../crypto/cryptobox';
 import { newId, sha256Hex } from '../crypto/tokens';
@@ -275,68 +277,11 @@ export function toInstanceDTO(row: InstanceRow): Record<string, unknown> {
   };
 }
 
-export interface HuntTaskRow {
-  id: string;
-  account_id: string;
-  region: string;
-  name: string;
-  spec: string;
-  ads: string;
-  state: string;
-  attempts: number;
-  interval_seconds: number;
-  precheck_capacity: number;
-  last_class: string;
-  last_error: string;
-  last_ad: string;
-  last_try_at: number;
-  next_at: number;
-  instance_id: string;
-  max_attempts: number;
-  expires_at: number;
-  created_at: number;
-  updated_at: number;
-}
-
 export function toHuntTaskDTO(row: HuntTaskRow): Record<string, unknown> {
-  let specObj: Record<string, unknown> = {};
-  try {
-    specObj = JSON.parse(row.spec) as Record<string, unknown>;
-  } catch {
-    specObj = {};
-  }
-  const ads = row.ads
-    ? row.ads
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
-  return {
-    id: row.id,
-    accountId: row.account_id,
-    region: row.region,
-    name: row.name,
-    state: row.state,
-    attempts: row.attempts,
-    intervalSeconds: row.interval_seconds,
-    precheckCapacity: row.precheck_capacity === 1,
-    lastClass: row.last_class,
-    lastError: row.last_error,
-    lastAd: row.last_ad,
-    lastTryAt: unixSecToIso(row.last_try_at) ?? '',
-    nextAt: unixSecToIso(row.next_at) ?? '',
-    instanceId: row.instance_id,
-    maxAttempts: row.max_attempts,
-    expiresAt: unixSecToIso(row.expires_at) ?? '',
-    createdAt: unixSecToIsoRequired(row.created_at),
-    updatedAt: unixSecToIsoRequired(row.updated_at),
-    shape: typeof specObj.shape === 'string' ? specObj.shape : '',
-    ocpus: typeof specObj.ocpus === 'number' ? specObj.ocpus : 0,
-    memoryGb: typeof specObj.memoryInGbs === 'number' ? specObj.memoryInGbs : 0,
-    displayName: typeof specObj.displayName === 'string' ? specObj.displayName : row.name,
-    ads,
-    spec: specObj,
-  };
+  let spec: Record<string, unknown> = {};
+  try { spec = JSON.parse(row.spec); } catch { /* 兼容旧数据 */ }
+  const dto = rowToHuntDto(row);
+  return { ...dto, ads: dto.ads ?? [], spec };
 }
 
 export interface AutomationTaskRow {

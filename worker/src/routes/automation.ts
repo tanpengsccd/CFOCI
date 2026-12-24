@@ -34,7 +34,11 @@ import {
   MIN_HUNT_INTERVAL_SEC,
   WARN_HUNT_INTERVAL_SEC,
   capacityStatusText,
-  countActiveHuntTasks,
+  cloneHuntTaskRow,
+  huntTarget,
+  MAX_HUNT_TARGET,
+  toggleHunt,
+  type HuntSpec,
   createHuntTaskRow,
   getHuntTaskRow,
   listHuntTasks,
@@ -49,7 +53,16 @@ import {
 import { getInstanceRow } from '../services/instancesvc';
 import { runtimeNowSec } from '../services/runtime';
 
-interface CreateHuntBody {
+interface CreateHuntBody extends Partial<HuntSpec> {
+  targetCount?: number;
+  target_count?: number;
+  ocpu?: number;
+  memoryGb?: number;
+  memoryInGBs?: number;
+  bootVolumeVpus?: number;
+  intervalSec?: number;
+  availabilityDomain?: string;
+  ad?: string;
   accountId?: string;
   region?: string;
   name?: string;
@@ -58,19 +71,33 @@ interface CreateHuntBody {
   maxAttempts?: number;
   expiresInHours?: number;
   precheckCapacity?: boolean;
-  displayName?: string;
-  shape?: string;
-  ocpus?: number;
-  memoryInGbs?: number;
-  baselineOcpuUtilization?: string;
-  imageId?: string;
-  bootVolumeGb?: number;
-  subnetId?: string;
-  autoCreateNetwork?: boolean;
-  assignPublicIp?: boolean;
-  enableIpv6?: boolean;
-  sshPublicKey?: string;
-  cloudInit?: string;
+}
+
+function huntAds(input: CreateHuntBody) {
+  const ads = input.availabilityDomains ?? [input.availabilityDomain ?? input.ad ?? ''];
+  if (!Array.isArray(ads) || ads.some(ad => typeof ad !== 'string')) {
+    throw new ApiHttpError(422, 'invalid_ads', '可用域必须是字符串数组');
+  }
+  return ads.map(s => s.trim()).filter(Boolean);
+}
+
+function huntSpec(input: CreateHuntBody, imageId: string): HuntSpec {
+  return {
+    displayName: input.displayName!.trim(),
+    shape: input.shape!.trim(),
+    ocpus: input.ocpus ?? input.ocpu ?? 0,
+    memoryInGbs: input.memoryInGbs ?? input.memoryInGBs ?? input.memoryGb ?? 0,
+    baselineOcpuUtilization: input.baselineOcpuUtilization,
+    imageId,
+    bootVolumeGb: input.bootVolumeGb,
+    vpu: input.vpu ?? input.bootVolumeVpus,
+    subnetId: input.subnetId?.trim() || undefined,
+    autoCreateNetwork: input.autoCreateNetwork,
+    assignPublicIp: input.assignPublicIp !== false,
+    enableIpv6: input.enableIpv6,
+    sshPublicKey: input.sshPublicKey,
+    cloudInit: input.cloudInit,
+  };
 }
 
 export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
@@ -89,6 +116,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({
       tasks: tasks.map(rowToHuntDto),
       limits: {
+        maxTargetCount: MAX_HUNT_TARGET,
         minIntervalSeconds: MIN_HUNT_INTERVAL_SEC,
         defaultIntervalSeconds: DEFAULT_HUNT_INTERVAL_SEC,
         warnIntervalSeconds: WARN_HUNT_INTERVAL_SEC,
@@ -96,10 +124,29 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
+  app.get('/api/hunt/:id', requireAuth, async (c) => {
+    const row = await getHuntTaskRow(c.env.DB, c.req.param('id'));
+    if (!row) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
+    return c.json({ task: rowToHuntDto(row) });
+  });
+
+  app.post('/api/hunt/:id/clone', requireAuth, requireDangerTotp, async (c) => {
+    const source = await getHuntTaskRow(c.env.DB, c.req.param('id'));
+    if (!source) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
+    const body = await parseJsonBody<{
+      targetCount?: number; target_count?: number; displayName?: string; startImmediately?: boolean;
+    }>(c, true);
+    const task = await cloneHuntTaskRow(c.env.DB, source, body, {
+      sourceId: source.id, userId: c.get('user')!.id, ip: getClientIp(c),
+    });
+    return c.json({ task: rowToHuntDto(task) }, 201);
+  });
+
   app.post('/api/hunt', requireAuth, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<CreateHuntBody>(c);
+    const targetCount = huntTarget(body);
 
     if (!body.accountId?.trim() || !body.shape?.trim() || !body.displayName?.trim()) {
       throw new ApiHttpError(400, 'missing_fields', 'accountId、displayName 与 shape 为必填项');
@@ -119,30 +166,14 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       imageId = await resolveDefaultUbuntuImage(client, comp, region, body.shape.trim());
     }
 
-    const ads = Array.isArray(body.availabilityDomains)
-      ? body.availabilityDomains.map((s) => s.trim()).filter(Boolean)
-      : [];
-    const interval = normalizeHuntInterval(body.intervalSeconds);
-
+    const ads = huntAds(body);
+    const interval = normalizeHuntInterval(body.intervalSeconds ?? body.intervalSec);
     const task = await createHuntTaskRow(c.env.DB, {
       accountId: acc.id,
       region,
       name: (body.name ?? body.displayName).trim(),
-      spec: {
-        displayName: body.displayName.trim(),
-        shape: body.shape.trim(),
-        ocpus: body.ocpus ?? 0,
-        memoryInGbs: body.memoryInGbs ?? 0,
-        baselineOcpuUtilization: body.baselineOcpuUtilization,
-        imageId,
-        bootVolumeGb: body.bootVolumeGb,
-        subnetId: body.subnetId?.trim() || undefined,
-        autoCreateNetwork: body.autoCreateNetwork,
-        assignPublicIp: body.assignPublicIp !== false,
-        enableIpv6: body.enableIpv6,
-        sshPublicKey: body.sshPublicKey,
-        cloudInit: body.cloudInit,
-      },
+      targetCount,
+      spec: huntSpec(body, imageId),
       ads,
       intervalSeconds: interval,
       precheckCapacity: body.precheckCapacity !== false,
@@ -186,7 +217,12 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     const errors: Array<{ index: number; accountId: string; code: string; error: string }> = [];
 
     for (let i = 0; i < items.length; i++) {
-      const item = items[i]!;
+      const item = items[i];
+      if (!item || typeof item.accountId !== 'string' || typeof item.shape !== 'string' ||
+          typeof item.displayName !== 'string' || (item.subnetId != null && typeof item.subnetId !== 'string')) {
+        errors.push({ index: i, accountId: '', code: 'missing_fields', error: '请检查账号、规格、实例名和子网' });
+        continue;
+      }
       const accountId = (item.accountId ?? '').trim();
       const shape = (item.shape ?? '').trim();
       const displayName = (item.displayName ?? '').trim();
@@ -215,17 +251,12 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
           errors.push({ index: i, accountId, code: 'account_not_found', error: '目标账号不存在' });
           continue;
         }
-        if ((await countActiveHuntTasks(c.env.DB, acc.id)) > 0) {
-          errors.push({ index: i, accountId: acc.id, code: 'hunt_already_running', error: '该账号已存在运行中的抢机任务' });
-          continue;
-        }
+        const targetCount = huntTarget(item);
         const client = await buildOciClientForAccount(c.env, box, acc);
         const region = normalizeRegion(item.region || '') || acc.default_region;
         const comp = acc.compartment_ocid || acc.tenancy_ocid;
 
-        const ads = Array.isArray(item.availabilityDomains)
-          ? item.availabilityDomains.map((s) => s.trim()).filter(Boolean)
-          : [];
+        const ads = huntAds(item);
         let checkAd = ads[0] ?? '';
         if (!checkAd) {
           const adList = await listAvailabilityDomains(client, region, comp);
@@ -247,23 +278,10 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
           accountId: acc.id,
           region,
           name: (item.name ?? displayName).trim(),
-          spec: {
-            displayName,
-            shape,
-            ocpus: item.ocpus ?? 0,
-            memoryInGbs: item.memoryInGbs ?? 0,
-            baselineOcpuUtilization: item.baselineOcpuUtilization,
-            imageId,
-            bootVolumeGb: item.bootVolumeGb,
-            subnetId: item.subnetId?.trim() || undefined,
-            autoCreateNetwork: item.autoCreateNetwork,
-            assignPublicIp: item.assignPublicIp !== false,
-            enableIpv6: item.enableIpv6,
-            sshPublicKey: item.sshPublicKey,
-            cloudInit: item.cloudInit,
-          },
+          targetCount,
+          spec: huntSpec(item, imageId),
           ads,
-          intervalSeconds: normalizeHuntInterval(item.intervalSeconds),
+          intervalSeconds: normalizeHuntInterval(item.intervalSeconds ?? item.intervalSec),
           precheckCapacity: item.precheckCapacity !== false,
           maxAttempts: item.maxAttempts ?? 0,
           expiresInHours: item.expiresInHours ?? 0,
@@ -284,7 +302,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
         errors.push({
           index: i,
           accountId,
-          code: 'create_failed',
+          code: err instanceof ApiHttpError ? err.code : 'create_failed',
           error: err instanceof Error ? err.message : String(err),
         });
       }
@@ -313,12 +331,17 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     const nextMax =
       body.maxAttempts !== undefined ? Math.max(0, Math.trunc(body.maxAttempts)) : existing.max_attempts;
     const nextState = body.state === 'paused' || body.state === 'running' ? body.state : existing.state;
+    if (!['pending', 'running', 'paused'].includes(existing.state)) {
+      throw new ApiHttpError(409, 'invalid_state', '已结束的抢机任务不可修改，请使用克隆重新创建');
+    }
 
-    await c.env.DB.prepare(
-      `UPDATE hunt_tasks SET interval_seconds = ?, precheck_capacity = ?, max_attempts = ?, state = ?, updated_at = ? WHERE id = ?`,
+    const changed = await c.env.DB.prepare(
+      `UPDATE hunt_tasks SET interval_seconds = ?, precheck_capacity = ?, max_attempts = ?, state = ?, updated_at = ?
+       WHERE id = ? AND locked_until <= ? AND succeeded_count < target_count AND state = ?`,
     )
-      .bind(nextInterval, nextPrecheck, nextMax, nextState, now, id)
+      .bind(nextInterval, nextPrecheck, nextMax, nextState, now, id, now, existing.state)
       .run();
+    if (!changed.meta.changes) throw new ApiHttpError(409, 'invalid_state', '任务执行中、已完成或状态已变化');
     const updated = (await getHuntTaskRow(c.env.DB, id))!;
     return c.json({ task: rowToHuntDto(updated) });
   });
@@ -332,7 +355,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
 
     if (action === 'run') {
       const box = await resolveCryptoBox(c.env);
-      const updated = await runHuntTaskOnce(c.env, box, existing);
+      const updated = await runHuntTaskOnce(c.env, box, existing, undefined, user.id);
       return c.json({ task: rowToHuntDto(updated) });
     }
 
@@ -340,23 +363,11 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(400, 'bad_action', '仅支持 pause / resume / run');
     }
 
-    if (action === 'resume') {
-      if (existing.state !== 'paused') {
-        throw new ApiHttpError(409, 'invalid_state', '仅暂停中的任务可恢复');
-      }
-      const active = await countActiveHuntTasks(c.env.DB, existing.account_id);
-      if (active > 0) {
-        throw new ApiHttpError(409, 'hunt_already_running', '该账号已存在运行中的抢机任务');
-      }
+    if (action === 'resume' && existing.state !== 'paused') {
+      throw new ApiHttpError(409, 'invalid_state', '仅暂停中的任务可恢复');
     }
-
-    const nextState = action === 'pause' ? 'paused' : 'running';
-    const now = runtimeNowSec();
-    await c.env.DB.prepare(
-      `UPDATE hunt_tasks SET state = ?, next_at = CASE WHEN ? = 'running' THEN ? ELSE next_at END, locked_until = 0, updated_at = ? WHERE id = ?`,
-    )
-      .bind(nextState, nextState, now, now, id)
-      .run();
+    const updated = await toggleHunt(c.env.DB, id, action === 'pause' ? 'paused' : 'running');
+    if (!updated) throw new ApiHttpError(409, 'invalid_state', '任务执行中或已完成');
 
     await writeAudit(c.env.DB, {
       userId: user.id,
@@ -368,7 +379,6 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       result: 'ok',
     });
 
-    const updated = (await getHuntTaskRow(c.env.DB, id))!;
     return c.json({ task: rowToHuntDto(updated) });
   });
 
@@ -377,7 +387,13 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     const id = c.req.param('id').trim();
     const existing = await getHuntTaskRow(c.env.DB, id);
     if (!existing) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
-    await c.env.DB.prepare('DELETE FROM hunt_tasks WHERE id = ?').bind(id).run();
+    const removed = await c.env.DB.prepare('DELETE FROM hunt_tasks WHERE id = ? AND locked_until <= ?')
+      .bind(id, runtimeNowSec()).run();
+    if (!removed.meta.changes) throw new ApiHttpError(409, 'invalid_state', '任务执行中，请稍后删除');
+    if (existing.last_class !== 'LaunchUncertain') {
+      await c.env.DB.prepare('DELETE FROM hunt_launch_names WHERE task_id = ? AND ordinal > ?')
+        .bind(id, existing.succeeded_count).run();
+    }
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',

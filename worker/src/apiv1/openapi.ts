@@ -138,7 +138,13 @@ export function buildOpenApiSpec(origin: string, version: string): Record<string
       },
       '/api/v1/hunt': {
         get: op('列出抢机守候任务（支持弱 ETag）', 'Automation', 'read', false),
-        post: op('新建抢机守候任务，intervalSeconds 默认 60 秒，不足 60 秒按 60 秒保存', 'Automation', 'full', true),
+        post: op('新建抢机守候任务，targetCount 或 target_count 为 1–20，默认 1，intervalSeconds 至少 60 秒', 'Automation', 'full', true),
+      },
+      '/api/v1/hunt/{id}': {
+        get: op('查询任务与进度 targetCount、succeededCount、createdInstanceIds', 'Automation', 'read', false),
+      },
+      '/api/v1/hunt/{id}/clone': {
+        post: op('按原任务配置一键克隆新抢机任务，支持 targetCount/displayName/startImmediately', 'Automation', 'full', true),
       },
       '/api/v1/hunt/{id}/{action}': {
         post: op('暂停或恢复抢机守候任务', 'Automation', 'full', false),

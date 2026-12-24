@@ -62,6 +62,7 @@ import {
 } from '../services/jobsvc';
 import { runtimeNowSec } from '../services/runtime';
 import { getAppSettings } from '../services/settings';
+import { invalidateWorkspace } from './workspace';
 
 const VALID_ACTIONS = new Set<InstanceActionType>(['START', 'SOFTSTOP', 'SOFTRESET', 'STOP', 'RESET']);
 
@@ -107,6 +108,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     });
     try {
       const report = await syncAllInstances(c.env, box, accountId);
+      invalidateWorkspace(c.env.DB);
       const done = (await updateJob(c.env, job.id, {
         status: 'succeeded',
         progress: 100,
@@ -274,6 +276,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       });
 
       await upsertInstanceFromOci(c.env.DB, acc.id, created, { subnetId: body.subnetId ?? '' });
+      invalidateWorkspace(c.env.DB);
       await publishEvent(c.env, {
         type: 'instance.updated',
         accountId: acc.id,
@@ -607,6 +610,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     await c.env.DB.prepare("UPDATE instances SET lifecycle_state = 'TERMINATING' WHERE id = ?")
       .bind(inst.id)
       .run();
+    invalidateWorkspace(c.env.DB);
     await publishEvent(c.env, {
       type: 'instance.removed',
       accountId: acc.id,

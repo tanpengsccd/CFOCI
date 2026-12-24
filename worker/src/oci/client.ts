@@ -67,6 +67,7 @@ export interface OciRequest {
   query?: Record<string, string | number | boolean | undefined>;
   headers?: Record<string, string>;
   body?: unknown;
+  retryToken?: string;
   noConflictRetry?: boolean;
   noThrottleRetry?: boolean;
   timeoutMs?: number;
@@ -195,7 +196,7 @@ export class OciClient {
         : hasBody
           ? new Uint8Array(0)
           : null;
-    const retryToken = hasBody ? randomHex(16) : '';
+    const retryToken = hasBody ? req.retryToken ?? randomHex(16) : '';
 
     for (let attempt = 0; ; attempt++) {
       try {

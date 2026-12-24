@@ -19,6 +19,7 @@ import { registerRescueRoutes } from './rescue';
 import { registerSettingsAndOverviewRoutes } from './settings';
 import { registerStorageTrafficBillingRoutes } from './storage';
 import { registerTgBotRoutes } from './tgbot';
+import { registerWorkspaceRoutes } from './workspace';
 import { registerUserRoutes } from './users';
 
 /**
@@ -37,6 +38,7 @@ export function registerOpsRoutes(ops: Hono<OpsAppEnv>): void {
   registerUserRoutes(ops);
   registerSettingsAndOverviewRoutes(ops);
   registerAccountRoutes(ops);
+  registerWorkspaceRoutes(ops);
   registerInstanceAndJobRoutes(ops);
   registerNetworkRoutes(ops);
   registerStorageTrafficBillingRoutes(ops);

@@ -1,4 +1,5 @@
-import { MIN_HUNT_INTERVAL_SEC } from '../services/huntsvc';
+import { ApiHttpError } from '../middleware/errors';
+import { createHuntTaskRow, huntTarget, toggleHunt } from '../services/huntsvc';
 import { MIN_AUTOMATION_INTERVAL_SEC } from '../services/autosvc';
 import { newId } from '../crypto/tokens';
 import { ensureSchema, listAuditLogs, nowUnixSec, writeAudit, type AuditActorKind } from '../db';
@@ -734,7 +735,7 @@ async function executeTool(
       const acc = await getAccountById(db, accId);
       if (!acc) throw new RpcFail(RPC_INVALID_PARAMS, '账号不存在');
       const region = normalizeRegionOrDefault(strArg(args, 'region'), acc.default_region);
-      const interval = Math.max(MIN_HUNT_INTERVAL_SEC, Math.floor(numArg(args, 'interval_seconds', 60)));
+      const interval = numArg(args, 'interval_seconds', 60);
       const displayName = firstNonEmpty(strArg(args, 'display_name'), strArg(args, 'name'), 'cfoci-hunt');
       const spec = {
         displayName,
@@ -746,18 +747,18 @@ async function executeTool(
         autoCreateNetwork: boolArg(args, 'auto_create_network', true),
         assignPublicIp: true,
       };
-      const now = nowUnixSec();
-      const id = newId();
-      await db
-        .prepare(
-          `INSERT INTO hunt_tasks (id, account_id, region, name, spec, state, interval_seconds, precheck_capacity, next_at, expires_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'running', ?, 1, ?, ?, ?, ?)`,
-        )
-        .bind(id, acc.id, region, firstNonEmpty(strArg(args, 'name'), displayName), JSON.stringify(spec), interval, now, now + 7 * 86400, now, now)
-        .run();
-      const created = await db.prepare('SELECT * FROM hunt_tasks WHERE id = ?').bind(id).first<HuntTaskRow>();
-      await auditMcp(ctx, 'mcp_create_hunt', acc.id, created!.name, region, 'ok');
-      return { task: toHuntTaskDTO(created!) };
+      try {
+        const created = await createHuntTaskRow(db, {
+          accountId: acc.id, region, name: firstNonEmpty(strArg(args, 'name'), displayName),
+          spec, ads: [], intervalSeconds: interval, precheckCapacity: true, maxAttempts: 0,
+          targetCount: huntTarget(args),
+        });
+        await auditMcp(ctx, 'mcp_create_hunt', acc.id, created.name, region, 'ok');
+        return { task: toHuntTaskDTO(created) };
+      } catch (err) {
+        if (err instanceof ApiHttpError) throw new RpcFail(RPC_INVALID_PARAMS, err.message);
+        throw err;
+      }
     }
 
     case 'cfoci_toggle_hunt_task': {
@@ -770,12 +771,8 @@ async function executeTool(
       if (!existing) throw new RpcFail(RPC_INVALID_PARAMS, '抢机任务不存在');
       assertAccount(existing.account_id);
       const nextState = action === 'pause' ? 'paused' : 'running';
-      const now = nowUnixSec();
-      await db
-        .prepare('UPDATE hunt_tasks SET state = ?, next_at = CASE WHEN ? = \'running\' THEN ? ELSE next_at END, updated_at = ? WHERE id = ?')
-        .bind(nextState, nextState, now, now, taskId)
-        .run();
-      const updated = await db.prepare('SELECT * FROM hunt_tasks WHERE id = ?').bind(taskId).first<HuntTaskRow>();
+      const updated = await toggleHunt(db, taskId, nextState);
+      if (!updated) throw new RpcFail(RPC_INVALID_PARAMS, '任务执行中或已完成');
       await auditMcp(ctx, 'mcp_toggle_hunt', updated!.account_id, updated!.name, nextState, 'ok');
       return { task: toHuntTaskDTO(updated!) };
     }
