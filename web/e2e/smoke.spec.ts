@@ -583,3 +583,217 @@ test('模拟账号与实例验证徽标、宽详情、二次确认焦点与低�
   await expect(page.locator('#body-instance-auto-rescue-wizard')).toHaveAttribute('inert', '')
   guard.assertClean('nested-dialogs')
 })
+
+test.describe('P0 延迟确认与顶栏范围', () => {
+  const accounts = [
+    { id: 'demo-a', code: 'OSA', alias: 'Demo A', defaultRegion: 'ap-osaka-1' },
+    { id: 'demo-b', code: 'TYO', alias: 'Demo B', defaultRegion: 'ap-tokyo-1' }
+  ].map((account, colorIndex) => ({
+    ...account, colorIndex, enabled: true, status: 'ok', tenancyOcid: 'demo', fingerprint: '',
+    createdAt: new Date().toISOString()
+  }))
+
+  function list(accountId: string) {
+    const a = accountId === accounts[0].id
+    return {
+      id: 'list-' + accountId, displayName: 'Rules ' + accountId,
+      etag: 'etag-' + accountId, rulesVersion: 'version-' + accountId,
+      ingressSecurityRules: [
+        { protocol: '6', source: '192.0.2.1/32', description: 'remove-' + accountId },
+        { protocol: '17', source: a ? '192.0.2.2/32' : '198.51.100.2/32', description: 'keep-' + accountId }
+      ],
+      egressSecurityRules: [{ protocol: 'all', destination: a ? '192.0.2.0/24' : '198.51.100.0/24' }]
+    }
+  }
+
+  async function prepare(page: Page) {
+    const guard = attachTelemetryGuard(page)
+    await page.addInitScript(() => {
+      localStorage.setItem('cfoci-locale', 'zh-CN')
+      localStorage.setItem('cfoci-theme', 'light')
+    })
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts } }))
+    await page.route('**/api/network/**', r => {
+      const url = new URL(r.request().url())
+      const item = list(url.searchParams.get('accountId') || '')
+      return r.fulfill({ json: r.request().method() === 'PUT'
+        ? item : { securityLists: [item], vcns: [], subnets: [], templates: [] } })
+    })
+    await page.route('**/api/accounts/*/resources**', r => {
+      if (r.request().method() === 'DELETE') return r.fulfill({ json: { ok: true } })
+      const account = accounts.find(a => r.request().url().includes('/' + a.id + '/'))!
+      return r.fulfill({ json: {
+        accountId: account.id, instances: [], publicIps: [], consoleConnections: [], vcns: [],
+        volumes: [{
+          id: 'volume-' + account.id, displayName: 'Disk ' + account.id, kind: 'boot',
+          region: account.defaultRegion, availabilityDomain: 'AD-1', sizeInGbs: 50,
+          lifecycleState: 'AVAILABLE', attachedTo: [], timeCreated: account.createdAt
+        }],
+        usage: { armOcpus: 0, armMemoryGb: 0, microInstances: 0, storageGb: 50 },
+        freeTier: { tier: 'free', armOcpus: 4, armMemoryGb: 24, microInstances: 2, storageGb: 200 },
+        quota: { region: account.defaultRegion, items: [] }, fetchedAt: account.createdAt
+      } })
+    })
+    await ensureSignedIn(page)
+    return guard
+  }
+
+  async function openDelete(page: Page) {
+    await page.goto('/#/accounts?tab=inventory')
+    await page.locator('.pend').filter({ hasText: 'Disk demo-a' }).locator('button').click()
+    await expect(page.locator('.modal-pop')).toContainText('[OSA] ap-osaka-1 · Disk demo-a')
+    const button = page.locator('.modal-pop .btn--danger-solid')
+    await expect(button).toBeDisabled()
+    await page.locator('#cf-confirm-phrase').fill('Disk demo-a')
+    await expect(button).toBeEnabled()
+    return button
+  }
+
+  test('A 安全规则倒计时切到 B，立即执行仍仅更新 A 的规则和版本', async ({ page }) => {
+    const guard = await prepare(page)
+    await page.goto('/#/network?tab=rules')
+    await page.locator('.cols-rule').filter({ hasText: 'remove-demo-a' }).locator('button').click()
+    const target = '[OSA] ap-osaka-1 · Rules demo-a'
+    await expect(page.locator('.modal-pop')).toContainText(target)
+    await expect(page.locator('.modal-pop')).toContainText('10')
+    await page.locator('.modal-pop .btn--warning').click()
+    await expect(page.locator('[data-undo-bar]')).toContainText(target)
+    await page.locator('.picker .sm__trigger').click()
+    await page.getByRole('option', { name: /Rules demo-b/ }).click()
+    await expect(page.getByText('keep-demo-b')).toBeVisible()
+    const write = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/security-lists/'))
+    await page.locator('[data-undo-now]').click()
+    const request = await write
+    const url = new URL(request.url())
+    expect(url.pathname).toBe('/api/network/security-lists/list-demo-a')
+    expect(url.searchParams.get('accountId')).toBe('demo-a')
+    expect(url.searchParams.get('region')).toBe('ap-osaka-1')
+    const a = list('demo-a')
+    expect(request.postDataJSON()).toMatchObject({
+      ingress: a.ingressSecurityRules.slice(1), egress: a.egressSecurityRules,
+      expectedEtag: a.etag, expectedRulesVersion: a.rulesVersion
+    })
+    await request.response()
+    await expect(page.getByText('keep-demo-b')).toBeVisible()
+    guard.assertClean('security-list')
+  })
+
+  test('B 删卷倒计时切到 B，立即执行仍仅删除 A 的卷', async ({ page }) => {
+    const guard = await prepare(page)
+    const confirm = await openDelete(page)
+    await confirm.click()
+    await expect(page.locator('[data-undo-bar]')).toContainText('[OSA] ap-osaka-1 · Disk demo-a')
+    await page.locator('.head-actions .sm__trigger').first().click()
+    await page.getByRole('option', { name: /Demo B/ }).click()
+    await expect(page.locator('.pend')).toContainText('Disk demo-b')
+    const write = page.waitForRequest(r => r.method() === 'DELETE' && r.url().includes('/resources/'))
+    await page.locator('[data-undo-now]').click()
+    const request = await write
+    const url = new URL(request.url())
+    expect(url.pathname).toBe('/api/accounts/demo-a/resources/volumes/volume-demo-a')
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      region: 'ap-osaka-1', kind: 'boot', confirm: 'Disk demo-a'
+    })
+    await request.response()
+    await expect(page.locator('.pend')).toContainText('Disk demo-b')
+    guard.assertClean('volume')
+  })
+
+  test('C 顶栏单选 B，批量抢机仅默认勾选 B，允许手动扩选', async ({ page }) => {
+    const guard = await prepare(page)
+    await page.goto('/#/hunt')
+    await page.locator('.top__desktop-filter .top__control').first().click()
+    await page.getByRole('option', { name: /Demo A/ }).click()
+    await page.locator('.top__scrim').click({ position: { x: 2, y: 2 } })
+    await page.getByRole('button', { name: /批量跨账号抢机/ }).click()
+    const form = page.locator('#modal-submitBatch')
+    await expect(form).toContainText('1 / 2')
+    const a = form.getByRole('checkbox', { name: /Demo A/ })
+    await expect(a).not.toBeChecked()
+    await expect(form.getByRole('checkbox', { name: /Demo B/ })).toBeChecked()
+    await a.check()
+    await expect(form).toContainText('2 / 2')
+    guard.assertClean('batch-hunt')
+  })
+
+  test('E 旧建机模板受顶栏约束，改表单后倒计时仍提交原抢机参数且保留新抽屉', async ({ page }) => {
+    const guard = await prepare(page)
+    await page.route('**/api/launch/**', r => r.fulfill({ json: {
+      presets: [], shapes: [], availabilityDomains: [{ id: 'ad-demo', name: 'AD-1' }],
+      images: [{ id: 'image-demo', displayName: 'Ubuntu', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04' }]
+    } }))
+    await page.route('**/api/quota**', r => r.fulfill({ json: { quotas: [] } }))
+    await page.route('**/api/hunt', r => r.fulfill({ json: { tasks: [], limits: {}, notice: 'demo submitted' } }))
+    await page.evaluate(() => localStorage.setItem('cfoci_tpl_v1:create_instance', JSON.stringify({
+      v: 1, savedAt: Date.now(), data: { accountId: 'demo-a', region: 'ap-osaka-1' }
+    })))
+    await page.goto('/#/hunt')
+    await page.locator('.top__desktop-filter .top__control').first().click()
+    await page.getByRole('option', { name: /Demo A/ }).click()
+    await page.locator('.top__scrim').click({ position: { x: 2, y: 2 } })
+    const open = page.locator('.head-actions .btn--primary')
+    await open.click()
+    const panel = page.locator('.modal-panel')
+    await expect(panel.locator('.opt.is-picked').first()).toContainText('Demo B')
+    const next = panel.locator('.foot .btn--primary')
+    for (let step = 0; step < 3; step++) await next.click()
+    await panel.locator('#iname').fill('original')
+    await panel.locator('#ci').fill('# 初始化系统 🚀')
+    await panel.locator('.mode').last().click()
+    await panel.locator('#hi').fill('120')
+    await next.click()
+    await expect(page.locator('.modal-pop')).toContainText('[TYO] ap-tokyo-1 · original')
+    const post = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/hunt'))
+    await page.locator('.modal-pop .btn--warning').click()
+    await panel.locator('#iname').fill('edited')
+    await panel.locator('#ci').fill('edited')
+    await panel.locator('#hi').fill('300')
+    await panel.locator('.head__close').click()
+    await expect(panel).toBeHidden()
+    await open.click()
+    await expect(panel.locator('.opt.is-picked').first()).toContainText('Demo B')
+    const request = await post
+    expect(request.postDataJSON()).toMatchObject({
+      accountId: 'demo-b', region: 'ap-tokyo-1', displayName: 'original',
+      cloudInit: '# 初始化系统 🚀', intervalSeconds: 120, availabilityDomains: ['AD-1']
+    })
+    await expect(page.locator('[data-toast-stack]')).toContainText('demo submitted')
+    await expect(panel).toBeVisible()
+    guard.assertClean('hunt-snapshot')
+  })
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`D L3 删除按钮默认与悬停对比度 ≥ 4.5（${theme}）`, async ({ page }, info) => {
+      const guard = await prepare(page)
+      await setTheme(page, theme)
+      const button = await openDelete(page)
+      for (const hover of [false, true]) {
+        if (hover) await button.hover()
+        else await page.mouse.move(1, 1)
+        const result = await button.evaluate(async el => {
+          await Promise.all(el.getAnimations().map(a => a.finished))
+          const style = getComputedStyle(el)
+          // 交由浏览器把 OKLCH 转为实际 sRGB，再用 WCAG 相对亮度计算对比度。
+          const ctx = document.createElement('canvas').getContext('2d')!
+          const luminance = (color: string) => {
+            ctx.fillStyle = color
+            ctx.fillRect(0, 0, 1, 1)
+            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+              const n = byte / 255
+              return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
+            })
+            return r * 0.2126 + g * 0.7152 + b * 0.0722
+          }
+          const fg = luminance(style.color)
+          const bg = luminance(style.backgroundColor)
+          return { hover: el.matches(':hover'), ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) }
+        })
+        console.log(`${theme} hover=${result.hover} contrast=${result.ratio.toFixed(2)}`)
+        expect(result.hover).toBe(hover)
+        expect(result.ratio).toBeGreaterThanOrEqual(4.5)
+      }
+      await page.screenshot({ path: info.outputPath(`danger-${theme}.png`), animations: 'disabled' })
+      guard.assertClean('contrast')
+    })
+  }
+})

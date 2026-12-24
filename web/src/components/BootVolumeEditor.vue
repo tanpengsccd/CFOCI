@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { snapshot, targetLabel } from '@/lib/confirmation'
 /** §6.8 ShapeConfigurator + 引导卷扩容/VPU：滑块联动 + 配额校验 + 前置提示 */
 import { t, fmtNumber } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -224,8 +225,16 @@ const overFreeBlockNote = computed(() => {
 function applyVolume() {
   if (!props.bootVolumeId) return
 
-  const grew = size.value > props.instance.bootGb
+  const { accountId, region, name, osFamily, bootGb, vpu: currentVpu } = props.instance
+  const volumeId = props.bootVolumeId
+  const grew = size.value > bootGb
+  const hint = grew ? growfsHint(osFamily) : null
+  const payload = snapshot({
+    sizeInGbs: size.value !== bootGb ? size.value : undefined,
+    vpusPerGb: vpu.value !== currentVpu ? vpu.value : undefined
+  })
   ask({
+    target: targetLabel(props.account.code, region, name),
     level: 2,
     title: t.bootVol.editVolumeTitle(props.instance.name),
     body: grew
@@ -235,16 +244,7 @@ function applyVolume() {
     onConfirm: async () => {
       applyingVolume.value = true
       try {
-        const { job } = await storage.updateBootVolume(
-          props.bootVolumeId!, props.instance.accountId, props.instance.region,
-          {
-            sizeInGbs: size.value !== props.instance.bootGb ? size.value : undefined,
-            vpusPerGb: vpu.value !== props.instance.vpu ? vpu.value : undefined
-          }
-        )
-        // 提交时就把命令算好：任务结束时这个组件可能已经卸载了。
-        const name = props.instance.name
-        const hint = grew ? growfsHint(props.instance.osFamily) : null
+        const { job } = await storage.updateBootVolume(volumeId, accountId, region, payload)
         trackJob(job, {
           onSuccess: done => {
             const notice = (done.result as { notice?: string } | undefined)?.notice
@@ -259,8 +259,11 @@ function applyVolume() {
         })
       } catch (err) {
         toastError(t.bootVol.volumeFailed, err)
-        size.value = props.instance.bootGb
-        vpu.value = props.instance.vpu
+        if (props.bootVolumeId === volumeId && size.value === (payload.sizeInGbs ?? bootGb) &&
+            vpu.value === (payload.vpusPerGb ?? currentVpu)) {
+          size.value = props.instance.bootGb
+          vpu.value = props.instance.vpu
+        }
       } finally {
         applyingVolume.value = false
       }
@@ -269,7 +272,13 @@ function applyVolume() {
 }
 
 function applyShape() {
+  const { id, region, name } = props.instance
+  const payload = snapshot({
+    ocpu: ocpu.value, mem: mem.value, baseline: baseline.value,
+    changeBaseline: baselineChanged.value ? (baseline.value || 'BASELINE_1_1') : undefined
+  })
   ask({
+    target: targetLabel(props.account.code, region, name),
     level: 2,
     title: t.bootVol.editShapeTitle(props.instance.name),
     body: `${props.instance.ocpu} OCPU / ${props.instance.memGb} GB → ${ocpu.value} OCPU / ${mem.value} GB. ` +
@@ -284,14 +293,16 @@ function applyShape() {
         // 只在改了突发设置时才带上基线；改回不突发要显式传 BASELINE_1_1，
         // 留空 Oracle 会保持原样。
         // 运行中的实例改完要等 Oracle 重启一轮，任务会一直跟到落定。
-        const { job } = await instances.reshape(props.instance.id, ocpu.value, mem.value,
-          baselineChanged.value ? (baseline.value || 'BASELINE_1_1') : undefined)
+        const { job } = await instances.reshape(id, payload.ocpu, payload.mem, payload.changeBaseline)
         trackJob(job)
       } catch (err) {
         toastError(t.bootVol.shapeFailed, err)
-        ocpu.value = props.instance.ocpu
-        mem.value = props.instance.memGb
-        baseline.value = props.instance.baseline
+        if (props.instance.id === id && ocpu.value === payload.ocpu &&
+            mem.value === payload.mem && baseline.value === payload.baseline) {
+          ocpu.value = props.instance.ocpu
+          mem.value = props.instance.memGb
+          baseline.value = props.instance.baseline
+        }
       } finally {
         applyingShape.value = false
       }

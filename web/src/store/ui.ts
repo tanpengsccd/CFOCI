@@ -48,6 +48,13 @@ export function openDrawer(request: DrawerRequest): void {
   state.drawer = request
 }
 
+// 比较打开时的请求对象，连同一实体关闭后重开的抽屉也不会被旧任务关掉。
+export function closeDrawerIf(expected: DrawerRequest | null): boolean {
+  if (!expected || state.drawer !== expected) return false
+  closeDrawer()
+  return true
+}
+
 export function closeDrawer(): void {
   state.drawer = null
 }

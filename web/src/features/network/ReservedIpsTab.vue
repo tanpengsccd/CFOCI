@@ -325,7 +325,9 @@ function submitBindReserved() {
           expectPublicIpId: slot.currentPublicIpId,
           expectPublicIp: slot.currentIp
         })
-        bindingReserved.value = null
+        if (bindingReserved.value === row && bindInstId.value === inst.id && bindSlotKey.value === slot.key) {
+          bindingReserved.value = null
+        }
         trackJob(job, {
           onSuccess: (finished) => {
             const res = finished.result as BindReservedIpDTO | undefined

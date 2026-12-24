@@ -1,4 +1,4 @@
-import { newId, type CryptoBox } from '../crypto';
+import { newId, utf8ToBase64, type CryptoBox } from '../crypto';
 import { ensureSchema } from '../db';
 import { ApiHttpError } from '../middleware/errors';
 import {
@@ -338,7 +338,7 @@ export async function runHuntTaskOnce(
 
     const metadata: Record<string, string> = {};
     if (spec.sshPublicKey?.trim()) metadata.ssh_authorized_keys = spec.sshPublicKey.trim();
-    if (spec.cloudInit?.trim()) metadata.user_data = btoa(spec.cloudInit);
+    if (spec.cloudInit?.trim()) metadata.user_data = utf8ToBase64(spec.cloudInit);
 
     const launched = await launchInstance(client, task.region, {
       compartmentId,

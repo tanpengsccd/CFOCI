@@ -18,7 +18,7 @@ import {
   type Density,
   type StateFilter
 } from './state'
-import { toast, toastError, dismissToast, ask, openDrawer, closeDrawer } from './ui'
+import { toast, toastError, dismissToast, ask, openDrawer, closeDrawer, closeDrawerIf } from './ui'
 import {
   loadAll,
   loadAccounts,
@@ -83,6 +83,7 @@ export function useStore() {
     ask,
     openDrawer,
     closeDrawer,
+    closeDrawerIf,
     markIpChanged,
     scheduleUndoAction,
     cancelUndoAction,

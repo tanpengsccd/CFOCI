@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import { errorText, terminal as terminalApi } from '@/api'
 import type { InstanceConsoleConnectionItemDTO } from '@/api/types'
 import { locale } from '@/i18n'
+import { getDefaultScopedRegion, getScopedAccounts, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
 import { useStore } from '@/store'
 import { acctColor, copy } from '@/lib/format'
 import {
@@ -86,43 +87,28 @@ const instanceGroups = computed(() => [{
 }])
 
 watch(
-  () => [validAccounts.value, state.instances, initialAccountId.value, initialRegion.value, initialInstanceId.value] as const,
-  ([accounts, instances, initAcct, initReg, initInst]) => {
-    if (initInst) {
-      const matched = instances.find(i => i.id === initInst)
-      if (matched && accounts.some(a => a.id === matched.accountId)) {
-        selectedAccountId.value = matched.accountId
-        selectedRegion.value = matched.region
-        selectedInstanceId.value = matched.id
-        return
-      }
-    }
-    if (initAcct && accounts.some(a => a.id === initAcct)) {
-      selectedAccountId.value = initAcct
-    } else if (!accounts.some(a => a.id === selectedAccountId.value) && accounts[0]) {
-      selectedAccountId.value = accounts[0].id
-    }
-    if (initReg) {
-      selectedRegion.value = initReg
-    } else if (!selectedRegion.value && availableRegions.value[0]) {
-      selectedRegion.value = availableRegions.value[0]
-    }
-    if (!selectedInstanceId.value && filteredInstances.value[0]) {
-      selectedInstanceId.value = filteredInstances.value[0].id
-    }
+  [() => scopeKey(validAccounts.value, state), initialAccountId, initialRegion, initialInstanceId],
+  () => {
+    const accounts = getScopedAccounts(validAccounts.value, state)
+    const matched = state.instances.find(i => i.id === initialInstanceId.value && i.state !== 'TERMINATED')
+    const target = resolveDefaultAccountScope(accounts, state, {
+      accountId: matched?.accountId || initialAccountId.value,
+      region: matched?.region || initialRegion.value
+    })
+    selectedAccountId.value = target.accountId
+    selectedRegion.value = getDefaultScopedRegion(availableRegions.value, state, target.region)
+    selectedInstanceId.value = filteredInstances.value.find(i => i.id === matched?.id)?.id ?? filteredInstances.value[0]?.id ?? ''
   },
   { immediate: true }
 )
 
 watch(selectedAccountId, () => {
-  if (!availableRegions.value.includes(selectedRegion.value)) {
-    selectedRegion.value = availableRegions.value[0] ?? ''
-  }
+  selectedRegion.value = getDefaultScopedRegion(availableRegions.value, state, selectedRegion.value)
 })
 
-watch([selectedAccountId, selectedRegion], () => {
-  if (!filteredInstances.value.some(i => i.id === selectedInstanceId.value)) {
-    selectedInstanceId.value = filteredInstances.value[0]?.id ?? ''
+watch(filteredInstances, items => {
+  if (!items.some(i => i.id === selectedInstanceId.value)) {
+    selectedInstanceId.value = items.find(i => i.id === initialInstanceId.value)?.id ?? items[0]?.id ?? ''
   }
 })
 
@@ -185,13 +171,14 @@ const depChips = computed<DepChipItem[]>(() => [
 
 let loadSeq = 0
 async function loadConsoleConnections() {
+  const seq = ++loadSeq
   if (consoleLocked.value || !selectedRegion.value) {
+    loadingConns.value = false
     consoleItems.value = []
     cloudShellUrl.value = ''
     connError.value = ''
     return
   }
-  const seq = ++loadSeq
   loadingConns.value = true
   connError.value = ''
   try {
@@ -214,6 +201,8 @@ async function loadConsoleConnections() {
 }
 
 watch([selectedAccountId, selectedRegion, selectedInstanceId], () => {
+  consoleItems.value = []
+  cloudShellUrl.value = ''
   void loadConsoleConnections()
 }, { immediate: true })
 
@@ -256,6 +245,7 @@ async function createConsoleConnection() {
 }
 
 function askDeleteConsoleConnection(item: InstanceConsoleConnectionItemDTO) {
+  const connectionId = item.id
   const acctId = selectedAccountId.value
   const instId = selectedInstanceId.value
   const region = selectedRegion.value
@@ -266,13 +256,13 @@ function askDeleteConsoleConnection(item: InstanceConsoleConnectionItemDTO) {
     body: isEn.value
       ? 'Removes this serial/VNC console connection from OCI without affecting the instance or disk data.'
       : '将从 OCI 删除该实例的串行/VNC 控制台连接，不会影响实例运行或磁盘数据。',
-    target: item.id,
+    target: connectionId,
     okLabel: isEn.value ? 'Delete Connection' : '删除连接',
     onConfirm: async () => {
       try {
-        await terminalApi.deleteConsoleConnection(acctId, instId, item.id, region)
+        await terminalApi.deleteConsoleConnection(acctId, instId, connectionId, region)
         toast({ tone: 'success', title: isEn.value ? 'Console connection deleted' : '控制台连接已删除' })
-        await loadConsoleConnections()
+        if (selectedInstanceId.value === instId && selectedAccountId.value === acctId) await loadConsoleConnections()
       } catch (err) {
         toastError(isEn.value ? 'Failed to delete console connection' : '删除控制台连接失败', err)
       }

@@ -599,6 +599,8 @@ export interface EgressRuleDTO {
 }
 
 export interface SecurityListDTO {
+  etag?: string
+  rulesVersion?: string
   id: string
   vcnId: string
   displayName: string

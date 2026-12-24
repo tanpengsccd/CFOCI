@@ -1,4 +1,6 @@
 import type { Hono } from 'hono';
+import { sha256Hex } from '../crypto';
+import { assertOwned, guardedOci, versionConflict, writeRegion } from './resourceGuard';
 import { writeAudit } from '../db';
 import {
   ApiHttpError,
@@ -45,6 +47,7 @@ import {
   type OciEgressSecurityRule,
   type OciIngressSecurityRule,
   type OciPortRange,
+  type OciSecurityList,
 } from '../oci';
 import { buildOciClientForAccount, getAccountRow } from '../services/accountsvc';
 import {
@@ -69,6 +72,20 @@ async function resolveAccountTarget(c: OpsContext, accountIdOverride?: string, r
   const client = await buildOciClientForAccount(c.env, box, acc);
   const region = normalizeRegion(regionOverride || c.req.query('region') || '') || acc.default_region;
   return { acc, client, region, compartmentId: acc.compartment_ocid || acc.tenancy_ocid };
+}
+
+// 批量列表没有逐项 ETag。统一对象键顺序，保留规则数组顺序供按下标删除时校验。
+function rulesVersion(list: OciSecurityList) {
+  return sha256Hex(JSON.stringify(
+    [list.id, list.compartmentId, list.displayName, list.ingressSecurityRules, list.egressSecurityRules],
+    (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value,
+  ));
+}
+
+async function versionedList(list: OciSecurityList) {
+  return { ...annotateSecurityList(list), rulesVersion: await rulesVersion(list) };
 }
 
 function isDryRun(c: OpsContext, bodyFlag?: boolean): boolean {
@@ -235,13 +252,15 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
   app.get('/api/network/security-lists', requireAuth, async (c) => {
     const { client, region, compartmentId } = await resolveAccountTarget(c);
     const lists = await listSecurityLists(client, region, compartmentId, c.req.query('vcnId')?.trim() || undefined);
-    return c.json({ securityLists: lists.map(annotateSecurityList) });
+    return c.json({ securityLists: await Promise.all(lists.map(versionedList)) });
   });
 
   app.put('/api/network/security-lists/:id', requireAuth, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const { acc, client, region } = await resolveAccountTarget(c);
     const body = await parseJsonBody<{
+      expectedEtag?: string;
+      expectedRulesVersion?: string;
       ingress?: OciIngressSecurityRule[];
       egress?: OciEgressSecurityRule[];
       confirm?: boolean;
@@ -259,7 +278,15 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(400, 'confirm_required', msg);
     }
 
-    const updated = await updateSecurityList(client, region, c.req.param('id').trim(), ingress, egress);
+    writeRegion(acc, c.req.query('region'));
+    const id = c.req.param('id').trim();
+    const current = await guardedOci(getSecurityList(client, region, id));
+    assertOwned(acc, id, current);
+    if (!current.etag || (body.expectedEtag !== undefined && body.expectedEtag !== current.etag) ||
+        (body.expectedRulesVersion !== undefined && body.expectedRulesVersion !== await rulesVersion(current))) {
+      throw versionConflict();
+    }
+    const updated = await guardedOci(updateSecurityList(client, region, id, ingress, egress, current.etag));
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -270,7 +297,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       ip: getClientIp(c),
       result: 'ok',
     });
-    return c.json(annotateSecurityList(updated));
+    return c.json(await versionedList(updated));
   });
 
   // POST /api/accounts/:id/security-lists/:listId/rules（完整保留 dry_run / dryRun 无副作用预校验）

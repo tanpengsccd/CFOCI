@@ -4,6 +4,7 @@ import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { errorText, traffic as trafficApi } from '@/api'
 import type { TrafficSummaryDTO, TrafficSummaryItemDTO, TrafficSummaryWindow } from '@/api/types'
 import { locale } from '@/i18n'
+import { getScopedAccounts } from '@/lib/accountScope'
 import { useStore } from '@/store'
 import { usageTone } from '@/lib/format'
 import {
@@ -21,7 +22,13 @@ const TrafficEChart = defineAsyncComponent(() => import('@/components/TrafficECh
 const { state } = useStore()
 const isEn = computed(() => locale.value === 'en')
 
-const selectedAccountId = ref('')
+const scopedAccounts = computed(() => getScopedAccounts(state.accounts, state))
+const scopedIds = computed(() => scopedAccounts.value.map(a => a.id).join(','))
+const multiple = computed(() => scopedAccounts.value.length > 1 && scopedAccounts.value.length < state.accounts.length)
+const defaultId = () => scopedAccounts.value.length === 1 ? scopedAccounts.value[0]!.id : ''
+const selectedAccountId = ref(defaultId())
+const accountIds = computed(() => !selectedAccountId.value && multiple.value ? scopedIds.value : undefined)
+watch(scopedIds, () => { selectedAccountId.value = defaultId() })
 const summaryWindow = ref<TrafficSummaryWindow>('30d')
 const focusedInstance = ref<TrafficSummaryItemDTO | null>(null)
 
@@ -32,8 +39,13 @@ const summaryError = ref('')
 const accountGroups = computed(() => [{
   label: isEn.value ? 'Account Scope' : '账号范围',
   options: [
-    { value: '', label: isEn.value ? 'All Accounts (Cross-Account)' : '全部账号（跨账号汇总）' },
-    ...state.accounts.map(a => ({ value: a.id, label: `${a.code} · ${a.alias}` }))
+    ...(scopedAccounts.value.length === 1 ? [] : [{
+      value: '',
+      label: multiple.value
+        ? (isEn.value ? `Filtered accounts (${scopedAccounts.value.length})` : `顶栏筛选（${scopedAccounts.value.length} 个账号）`)
+        : (isEn.value ? 'All Accounts (Cross-Account)' : '全部账号（跨账号汇总）')
+    }]),
+    ...scopedAccounts.value.map(a => ({ value: a.id, label: `${a.code} · ${a.alias}` }))
   ]
 }])
 
@@ -51,6 +63,7 @@ async function loadSummary() {
   try {
     const res = await trafficApi.summary({
       accountId: selectedAccountId.value || undefined,
+      accountIds: accountIds.value,
       window: summaryWindow.value
     })
     if (seq === summarySeq) summary.value = res
@@ -81,7 +94,8 @@ function selectInstanceForChart(item: TrafficSummaryItemDTO) {
   }
 }
 
-watch(selectedAccountId, () => {
+watch([selectedAccountId, accountIds], () => {
+  summary.value = null
   focusedInstance.value = null
   void loadSummary()
 })
@@ -193,6 +207,7 @@ onMounted(() => {
         </div>
 
         <TrafficEChart
+          :account-ids="focusedInstance ? undefined : accountIds"
           :account-id="focusedInstance ? focusedInstance.accountId : selectedAccountId"
           :region="focusedInstance ? focusedInstance.region : ''"
           :instance-id="focusedInstance ? focusedInstance.instanceId : ''"

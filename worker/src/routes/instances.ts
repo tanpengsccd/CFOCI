@@ -1,3 +1,4 @@
+import { utf8ToBase64 } from '../crypto';
 import type { Hono } from 'hono';
 import { getSetting, listAuditLogs, writeAudit } from '../db';
 import {
@@ -238,7 +239,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
 
     const metadata: Record<string, string> = {};
     if (body.sshPublicKey?.trim()) metadata.ssh_authorized_keys = body.sshPublicKey.trim();
-    if (body.cloudInit?.trim()) metadata.user_data = btoa(body.cloudInit);
+    if (body.cloudInit?.trim()) metadata.user_data = utf8ToBase64(body.cloudInit);
 
     try {
       const created = await launchInstance(client, region, {
@@ -550,7 +551,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     });
     const metadata: Record<string, string> = {};
     if (body.sshPublicKey?.trim()) metadata.ssh_authorized_keys = body.sshPublicKey.trim();
-    if (body.cloudInit?.trim()) metadata.user_data = btoa(body.cloudInit);
+    if (body.cloudInit?.trim()) metadata.user_data = utf8ToBase64(body.cloudInit);
 
     const updated = await updateInstance(client, inst.region, inst.id, {
       sourceDetails: {

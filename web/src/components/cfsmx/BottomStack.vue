@@ -141,7 +141,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0 flex-1">
               <div class="text-xs leading-5 font-semibold text-foreground break-words">{{ task.title }}</div>
-              <div v-if="task.target" class="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{{ task.target }}</div>
+              <div v-if="task.target" class="mt-0.5 break-all font-mono text-xs text-muted-foreground">{{ task.target }}</div>
             </div>
             <span class="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-900 tabular-nums dark:text-amber-200">
               <Icon icon="tabler:clock" width="12" height="12" />

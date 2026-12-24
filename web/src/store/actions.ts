@@ -1,7 +1,7 @@
 import { instances as instancesApi, launch as launchApi, errorText, type InstanceAction, type LaunchInput } from '@/api'
 import { t } from '@/i18n'
 import { state } from './state'
-import { ask, closeDrawer, toastError } from './ui'
+import { ask, toastError } from './ui'
 import { trackJob } from './jobs'
 
 export async function syncNow(accountId?: string): Promise<void> {
@@ -50,7 +50,7 @@ export const forceRestart = (id: string): Promise<void> => runAction(id, 'RESET'
 export function requestForceRestart(id: string): void {
   const inst = state.instances.find(i => i.id === id)
   if (!inst || inst.busy) return
-  const run = () => { void forceRestart(inst.id) }
+  const run = () => { void forceRestart(id) }
   if (!state.options.confirmForceRestart) {
     run()
     return
@@ -64,13 +64,13 @@ export function requestForceRestart(id: string): void {
   })
 }
 
-export async function terminate(id: string, preserveBootVolume = false): Promise<void> {
+export async function terminate(id: string, confirmedName: string, preserveBootVolume = false): Promise<void> {
   const inst = state.instances.find(i => i.id === id)
   if (!inst || inst.busy) return
 
   inst.busy = true
   try {
-    const { job } = await instancesApi.terminate(id, inst.name, preserveBootVolume)
+    const { job } = await instancesApi.terminate(id, confirmedName, preserveBootVolume)
     trackJob(job)
   } catch (err) {
     inst.anomaly = true
@@ -96,7 +96,7 @@ export async function bulk(action: 'start' | 'stop' | 'restart' | 'force-restart
     const force = action === 'force-restart'
     try {
       const { job } = await instancesApi.bulk(ids, op, force)
-      state.selection.clear()
+      for (const id of ids) state.selection.delete(id)
       trackJob(job)
     } catch (err) {
       toastError(t.store.bulkFailed, err)
@@ -120,7 +120,6 @@ export async function bulk(action: 'start' | 'stop' | 'restart' | 'force-restart
 export async function launchInstance(input: LaunchInput): Promise<string | null> {
   try {
     const { job } = await launchApi.create(input)
-    closeDrawer()
     trackJob(job)
     return job.id
   } catch (err) {

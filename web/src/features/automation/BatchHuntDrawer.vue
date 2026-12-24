@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { hunt as huntApi, type CreateHuntInput } from '@/api'
 import { locale, t } from '@/i18n'
+import { getScopedAccounts, getDefaultScopedRegion, scopeKey } from '@/lib/accountScope'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import {
-  adaptContextSelection,
   applySafeFormTemplate,
   clearFormTemplate,
   dedupeTemplateName,
@@ -53,14 +53,16 @@ function buildDefaults() {
 }
 
 const form = reactive(buildDefaults())
-const selectedAccountIds = ref<string[]>(activeAccounts.value.map(a => a.id))
+const selectedAccountIds = ref<string[]>([])
+const scopedIds = computed(() => getScopedAccounts(activeAccounts.value, state).map(a => a.id))
+const filtered = computed(() => state.regionFilter.size > 0 || scopedIds.value.length < activeAccounts.value.length)
+watch(() => scopeKey(activeAccounts.value, state), () => { selectedAccountIds.value = [...scopedIds.value] })
 const submitting = ref(false)
 const templateApplied = ref(false)
 
 function initFromTemplate() {
   const defaults = buildDefaults()
   const stored = loadFormTemplate<Record<string, unknown>>('batch_hunt')
-  const validAccountIds = activeAccounts.value.map(a => a.id)
   const { values, applied } = applySafeFormTemplate({
     defaults,
     saved: stored?.data as Partial<typeof defaults> | undefined,
@@ -83,9 +85,7 @@ function initFromTemplate() {
     }
   })
   Object.assign(form, values)
-  selectedAccountIds.value = applied
-    ? adaptContextSelection(stored?.data?.selectedAccountIds as string[] | undefined, validAccountIds, validAccountIds)
-    : [...validAccountIds]
+  selectedAccountIds.value = [...scopedIds.value]
   templateApplied.value = applied
 }
 
@@ -95,7 +95,7 @@ function resetTemplate() {
   clearFormTemplate('batch_hunt')
   templateApplied.value = false
   Object.assign(form, buildDefaults())
-  selectedAccountIds.value = activeAccounts.value.map(a => a.id)
+  selectedAccountIds.value = [...scopedIds.value]
 }
 
 const shapePresets = [
@@ -143,7 +143,7 @@ async function submitBatch() {
       const displayName = `${form.namePrefix.trim()}-${code}`
       return {
         accountId,
-        region: acc?.regions[0] || undefined,
+        region: getDefaultScopedRegion(acc?.regions ?? [], state) || undefined,
         name: displayName,
         displayName,
         shape: form.shape.trim(),
@@ -244,6 +244,9 @@ async function submitBatch() {
               </div>
             </div>
 
+            <p v-if="filtered" class="text-xs text-muted-foreground">
+              {{ isEn ? 'Defaults follow the top bar filters. Select additional accounts to expand the scope.' : '默认目标已按顶栏筛选锁定，可手动勾选其他账号扩展范围。' }}
+            </p>
             <div class="grid max-h-44 gap-2 overflow-y-auto sm:grid-cols-2">
               <label
                 v-for="acc in activeAccounts"
@@ -262,7 +265,7 @@ async function submitBatch() {
                 <span class="size-2 shrink-0 rounded-full" :style="{ background: acctColor(acc.colorIndex) }" />
                 <div class="min-w-0 flex-1">
                   <div class="truncate font-semibold">{{ acc.code }} · {{ acc.alias }}</div>
-                  <div class="mono truncate text-[11px] text-muted-foreground">{{ acc.regions[0] || '—' }}</div>
+                  <div class="mono truncate text-[11px] text-muted-foreground">{{ getDefaultScopedRegion(acc.regions, state) || '—' }}</div>
                 </div>
               </label>
             </div>

@@ -3,6 +3,7 @@
 import { t, locale } from '@/i18n'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { snapshot } from '@/lib/confirmation'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { passwordPolicy, type PasswordPolicyDTO } from '@/api'
@@ -31,7 +32,7 @@ const AccountIamTab = defineAsyncComponent(() => import('@/features/account-deta
 const props = defineProps<{ id: string; tab?: string }>()
 const router = useRouter()
 const {
-  state, closeDrawer, ask, toast, toastError,
+  state, closeDrawer, closeDrawerIf, ask, toast, toastError,
   loadAccounts, syncNow
 } = useStore()
 
@@ -40,11 +41,15 @@ const checkSteps = ref<CheckStepDTO[]>([])
 const checking = ref(false)
 const checkAdvice = ref('')
 
-async function recheck() {
+async function recheck(id = props.id) {
   checking.value = true
   checkAdvice.value = ''
   try {
-    const result = await accountsApi.check(props.id)
+    const result = await accountsApi.check(id)
+    if (id !== props.id) {
+      await loadAccounts()
+      return
+    }
     checkSteps.value = result.steps
     checkAdvice.value = result.accountMayBeInvalid ? t.ui.invalidAccount : result.advice ?? ''
     await loadAccounts()
@@ -77,21 +82,24 @@ const canRotate = computed(() =>
 function rotateKeyNow() {
   const acc = account.value
   if (!acc) return
+  const id = acc.id
+  const payload = snapshot({ fingerprint: rotateFingerprint.value.trim(), privateKeyPem: rotateKey.value.trim() })
   ask({
+    target: `[${acc.code}] ${acc.alias}`,
     level: 2, title: t.acctDrawer.rotateTitle(acc.alias),
     body: t.acctDrawer.rotateBody,
     okLabel: t.acctDrawer.rotate,
     onConfirm: async () => {
       rotating.value = true
       try {
-        await accountsApi.update(acc.id, {
-          fingerprint: rotateFingerprint.value.trim(),
-          privateKeyPem: rotateKey.value.trim()
-        })
-        rotateKey.value = ''
-        rotateFingerprint.value = ''
+        await accountsApi.update(id, payload)
+        if (props.id === id && rotateKey.value.trim() === payload.privateKeyPem &&
+            rotateFingerprint.value.trim() === payload.fingerprint) {
+          rotateKey.value = ''
+          rotateFingerprint.value = ''
+        }
         toast({ tone: 'success', title: t.acctDrawer.rotated, body: t.acctDrawer.rechecking })
-        await recheck()
+        await recheck(id)
       } catch (err) {
         toastError(t.acctDrawer.rotateFailed, err)
       } finally {
@@ -148,7 +156,12 @@ async function loadPolicy() {
  * 提交成功不等于生效，两者必须分开讲。
  */
 function applyPolicy(disable: boolean) {
+  const acc = account.value
+  if (!acc) return
+  const id = acc.id
+  const payload = snapshot(disable ? { disable: true } : { days: policyDays.value })
   ask({
+    target: `[${acc.code}] ${acc.alias}`,
     level: 2,
     title: disable ? t.acctDrawer.disableExpiry : t.acctDrawer.setExpiry(policyDays.value),
     body: t.acctDrawer.policyBody(account.value?.alias ?? ''),
@@ -156,10 +169,11 @@ function applyPolicy(disable: boolean) {
     onConfirm: async () => {
       policySaving.value = true
       try {
-        const res = await passwordPolicy.set(props.id,
-          disable ? { disable: true } : { days: policyDays.value })
-        policy.value = res.policy
-        policyNotice.value = res.notice
+        const res = await passwordPolicy.set(id, payload)
+        if (props.id === id) {
+          policy.value = res.policy
+          policyNotice.value = res.notice
+        }
         toast({ tone: 'success', title: t.acctDrawer.changed, body: res.notice })
       } catch (err) {
         toastError(t.acctDrawer.changeFailed, err)
@@ -302,7 +316,10 @@ function toggleDisabled() {
   const a = account.value
   if (!a) return
   const disabling = a.status !== 'disabled'
+  const { id, alias } = a
+  const count = instances.value.length
   ask({
+    target: `[${a.code}] ${alias}`,
     level: 2,
     title: t.acctDrawer.toggleTitle(disabling, a.alias),
     body: disabling
@@ -311,12 +328,12 @@ function toggleDisabled() {
     okLabel: disabling ? t.acctDrawer.disable : t.acctDrawer.enable,
     onConfirm: async () => {
       try {
-        await accountsApi.update(a.id, { enabled: !disabling })
+        await accountsApi.update(id, { enabled: !disabling })
         await loadAccounts()
         toast({
           tone: 'warning',
-          title: t.acctDrawer.toggled(a.alias, disabling),
-          body: t.acctDrawer.instancesUnder(instances.value.length)
+          title: t.acctDrawer.toggled(alias, disabling),
+          body: t.acctDrawer.instancesUnder(count)
         })
       } catch (err) {
         toastError(t.acctDrawer.actionFailed, err)
@@ -328,7 +345,10 @@ function toggleDisabled() {
 function askDelete() {
   const a = account.value
   if (!a) return
+  const { id, alias } = a
+  const drawer = state.drawer
   ask({
+    target: `[${a.code}] ${alias}`,
     level: 3,
     title: t.acctDrawer.deleteTitle(a.alias),
     body: t.acctDrawer.deleteBody,
@@ -342,12 +362,12 @@ function askDelete() {
     onConfirm: async () => {
       try {
         // 服务端要求回传账号别名——前端确认框可以被绕过，这道校验不能。
-        await accountsApi.remove(a.id, a.alias)
-        state.accountFilter.delete(a.id)
-        state.instances = state.instances.filter(i => i.accountId !== a.id)
+        await accountsApi.remove(id, alias)
+        state.accountFilter.delete(id)
+        state.instances = state.instances.filter(i => i.accountId !== id)
         await loadAccounts()
-        closeDrawer()
-        toast({ tone: 'danger', title: t.acctDrawer.removed(a.alias), body: t.acctDrawer.cloudUntouched })
+        if (drawer?.kind === 'account' && drawer.id === id) closeDrawerIf(drawer)
+        toast({ tone: 'danger', title: t.acctDrawer.removed(alias), body: t.acctDrawer.cloudUntouched })
       } catch (err) {
         toastError(t.acctDrawer.deleteFailed, err)
       }

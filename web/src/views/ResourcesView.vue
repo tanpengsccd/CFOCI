@@ -12,6 +12,8 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
  */
 import { t } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
+import { getDefaultScopedRegion, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
+import { snapshot, targetLabel } from '@/lib/confirmation'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { maskIP } from '@/lib/mask'
@@ -36,16 +38,20 @@ const { state, accountById, openDrawer, ask, toast, toastError } = useStore()
 const ACCOUNT_KEY = 'cfoci-resources.account'
 const usableAccounts = computed(() => state.accounts.filter(a => a.status === 'ok'))
 
-function rememberedAccount(): string {
-  try {
-    const id = localStorage.getItem(ACCOUNT_KEY) ?? ''
-    if (usableAccounts.value.some(a => a.id === id)) return id
-  } catch { /* 隐私模式下 localStorage 会抛，退回第一个账号 */ }
-  return usableAccounts.value[0]?.id ?? ''
+const isFiltered = computed(() => state.regionFilter.size > 0 ||
+  (state.accountFilter.size > 0 && state.accountFilter.size < state.accounts.length))
+
+function defaultScope() {
+  let remembered = ''
+  if (!isFiltered.value) {
+    try { remembered = localStorage.getItem(ACCOUNT_KEY) ?? '' } catch { /* 隐私模式 */ }
+  }
+  return resolveDefaultAccountScope(usableAccounts.value, state, { accountId: remembered })
 }
 
-const accountId = ref(rememberedAccount())
-const region = ref('')
+const initial = defaultScope()
+const accountId = ref(initial.accountId)
+const region = ref(state.regionFilter.size ? initial.region : '')
 const account = computed(() => (accountId.value ? accountById(accountId.value) : undefined))
 
 const accountGroups = computed(() => [{
@@ -75,15 +81,18 @@ const regionCount = computed(() => (region.value ? 1 : Math.max(1, account.value
 /**
  * 读取资源汇总。
  *
- * clear 为 true 时先清空旧数据：换账号时继续显示上一个账号的清单，
- * 用户会把它当成新账号的数据去删东西。换区域、刷新则保留旧数据、调暗显示，
- * 页面不会整块消失再出现。
+ * 切换账号或区域时清空旧清单，避免把上一目标的资源当作当前资源删除。
+ * 同一目标刷新时保留旧数据，调暗显示。
  */
 async function load(refresh = false, clear = false) {
   const id = accountId.value
-  if (!id) return
   const mine = ++seq
   if (clear) data.value = null
+  if (!id) {
+    loading.value = false
+    loadError.value = ''
+    return
+  }
   loading.value = true
   loadError.value = ''
   try {
@@ -99,18 +108,18 @@ async function load(refresh = false, clear = false) {
   }
 }
 
-watch(usableAccounts, accounts => {
-  if (!accounts.some(a => a.id === accountId.value)) {
-    data.value = null
-    accountId.value = accounts[0]?.id ?? ''
-  }
+watch(() => scopeKey(usableAccounts.value, state), () => {
+  const next = defaultScope()
+  accountId.value = next.accountId
+  region.value = state.regionFilter.size ? next.region : ''
 })
 watch(accountId, id => {
-  try { localStorage.setItem(ACCOUNT_KEY, id) } catch { /* 偏好丢了就丢了 */ }
-  region.value = ''
-  void load(false, true)
+  if (id && !isFiltered.value) {
+    try { localStorage.setItem(ACCOUNT_KEY, id) } catch { /* 隐私模式 */ }
+  }
+  region.value = state.regionFilter.size ? getDefaultScopedRegion(account.value?.regions ?? [], state) : ''
 })
-watch(region, () => void load())
+watch([accountId, region], () => void load(false, true))
 onMounted(() => void load())
 
 /* ---------- 汇总 ---------- */
@@ -232,12 +241,25 @@ function withoutRemoved(d: AccountResourcesDTO): AccountResourcesDTO {
 /** 正在处理的资源 OCID。同一时刻允许多条，各自的按钮各自转圈。 */
 const acting = ref<Set<string>>(new Set())
 
-async function run(id: string, label: string, failLabel: string, fn: () => Promise<string | void>) {
+function freezeResource<K extends string>(
+  item: { id: string; region: string }, kind: K, resourceName: string
+) {
+  const id = accountId.value
+  const accountCode = accountById(id).code
+  return snapshot({
+    accountId: id, accountCode, region: item.region, resourceId: item.id, resourceName, kind,
+    target: targetLabel(accountCode, item.region, kind === 'ip' ? ipShown(resourceName) : resourceName)
+  })
+}
+
+async function run(frozen: ReturnType<typeof freezeResource>, label: string, failLabel: string, fn: () => Promise<string | void>) {
+  const id = frozen.resourceId
   acting.value = new Set(acting.value).add(id)
   try {
     const notice = await fn()
     toast({ tone: 'success', title: label, body: notice || undefined })
     // 先在本地拿掉，待处理里那一项立刻滑出；随后静默重拉对一遍账。
+    if (accountId.value !== frozen.accountId || (region.value && region.value !== frozen.region)) return
     removed.add(id)
     if (data.value) data.value = withoutRemoved(data.value)
     await load(true)
@@ -253,42 +275,49 @@ async function run(id: string, label: string, failLabel: string, fn: () => Promi
 /** 删卷：L3，回传卷名。卷上的数据不可恢复。 */
 function deleteVolume(v: ResourceVolumeDTO) {
   const name = v.displayName || v.id
+  const frozen = freezeResource(v, v.kind, name)
+  const success = t.resources.volDeleted(volumeKind(v), name)
   ask({
+    target: frozen.target,
     level: 3,
     title: t.resources.deleteVolTitle(volumeKind(v), name),
     body: t.resources.deleteVolBody,
     noun: name, nounLabel: t.resources.volName,
     losses: [t.resources.volLoss(volumeKind(v), name, v.sizeInGbs)],
     okLabel: t.resources.deletePermanently,
-    onConfirm: () => run(v.id, t.resources.volDeleted(volumeKind(v), name), t.resources.failed(t.resources.deleteVol), async () =>
-      (await accountsApi.deleteVolume(accountId.value, v.id, v.region, v.kind, name)).notice)
+    onConfirm: () => run(frozen, success, t.resources.failed(t.resources.deleteVol), async () =>
+      (await accountsApi.deleteVolume(frozen.accountId, frozen.resourceId, frozen.region, frozen.kind, frozen.resourceName)).notice)
   })
 }
 
 /** 释放保留 IP：L3，回传 IP 地址。释放后这个地址永久归还 Oracle。 */
 function releaseIp(ip: ResourcePublicIpDTO) {
+  const frozen = freezeResource(ip, 'ip', ip.ipAddress)
   ask({
+    target: frozen.target,
     level: 3,
     title: t.resources.releaseTitle(ipShown(ip.ipAddress)),
     body: t.resources.releaseBody,
     noun: ip.ipAddress, nounLabel: t.resources.ipAddress,
     losses: [t.resources.ipLoss(ipShown(ip.ipAddress), ip.displayName ?? '')],
     okLabel: t.resources.release,
-    onConfirm: () => run(ip.id, t.resources.released, t.resources.failed(t.resources.releaseIp), () =>
-      accountsApi.releaseReservedIp(accountId.value, ip.id, ip.region, ip.ipAddress).then(() => undefined))
+    onConfirm: () => run(frozen, t.resources.released, t.resources.failed(t.resources.releaseIp), () =>
+      accountsApi.releaseReservedIp(frozen.accountId, frozen.resourceId, frozen.region, frozen.resourceName).then(() => undefined))
   })
 }
 
 /** 删控制台连接：L2。不丢任何数据，需要时可以随时重建。 */
 function deleteConsole(c: ResourceConsoleDTO) {
-  const name = c.instance.name || t.resources.unknownInstance
+  const name = c.instance.name || c.id
+  const frozen = freezeResource(c, 'console', name)
   ask({
+    target: frozen.target,
     level: 2,
     title: t.resources.deleteConsoleTitle(name),
     body: t.resources.deleteConsoleBody,
     okLabel: t.resources.deleteConn,
-    onConfirm: () => run(c.id, t.resources.consoleDeleted, t.resources.failed(t.resources.deleteConsole), () =>
-      accountsApi.deleteConsoleConnection(accountId.value, c.id, c.region).then(() => undefined))
+    onConfirm: () => run(frozen, t.resources.consoleDeleted, t.resources.failed(t.resources.deleteConsole), () =>
+      accountsApi.deleteConsoleConnection(frozen.accountId, frozen.resourceId, frozen.region).then(() => undefined))
   })
 }
 
@@ -389,7 +418,7 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
         </div>
       </div>
 
-      <!-- 换区域、刷新时保留旧数据并调暗，页头下方的进度条在走 -->
+      <!-- 同一目标刷新时保留旧数据并调暗 -->
       <div v-if="data" class="stale-able" :class="{ 'is-stale': loading }">
 
         <p v-if="data.errors?.length" class="warn reveal">

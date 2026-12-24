@@ -87,15 +87,13 @@ async function registerJob(jobId: string, jobObj?: unknown) {
   }
 }
 
-async function executeEnable(paidFallback: boolean) {
-  const inst = props.ctx.inst.value
-  if (!inst) return
+async function executeEnable(inst: { id: string; accountId: string; region: string; port: number }, paidFallback: boolean) {
   submitting.value = true
   quotaError.value = ''
   try {
     const res = await instanceOps.enableNlb500m(inst.accountId, inst.id, {
       region: inst.region,
-      sshPort: Number(sshPort.value) || 22,
+      sshPort: inst.port,
       allowPaidFallback: paidFallback
     })
     await registerJob(res.jobId, res.job)
@@ -126,6 +124,7 @@ async function executeEnable(paidFallback: boolean) {
 function handleEnableClick() {
   const inst = props.ctx.inst.value
   if (!inst || guard.value.permMissing) return
+  const request = { id: inst.id, accountId: inst.accountId, region: inst.region, port: Number(sshPort.value) || 22 }
   const needsPaid = guard.value.quotaExceeded || !!quotaError.value
   if (needsPaid) {
     if (!allowPaidFallback.value) {
@@ -145,17 +144,19 @@ function handleEnableClick() {
         : `当前区域（${inst.region}）已有 ${status.value?.existingNlbCount ?? 1} 个 NLB，免费配额已用尽。强制创建可能触发 OCI 计费，确认继续？`,
       target: `${inst.name} · ${inst.region} (allowPaidFallback=true)`,
       okLabel: isEn.value ? 'Create Anyway' : '确认超额创建',
-      onConfirm: () => executeEnable(true)
+      onConfirm: () => executeEnable(request, true)
     })
     return
   }
-  void executeEnable(false)
+  void executeEnable(request, false)
 }
 
 function handleDisableClick() {
   const inst = props.ctx.inst.value
   const nlb = status.value?.activeNlb
   if (!inst || !nlb) return
+  const { id, accountId, region } = inst
+  const nlbId = nlb.id
   ask({
     level: 2,
     title: isEn.value ? 'Disable 500Mbps NLB Unlock' : '关闭 AMD 500Mbps NLB 解锁',
@@ -167,10 +168,7 @@ function handleDisableClick() {
     onConfirm: async () => {
       submitting.value = true
       try {
-        const res = await instanceOps.disableNlb500m(inst.accountId, inst.id, {
-          region: inst.region,
-          nlbId: nlb.id
-        })
+        const res = await instanceOps.disableNlb500m(accountId, id, { region, nlbId })
         await registerJob(res.jobId, res.job)
         toast({
           tone: 'success',

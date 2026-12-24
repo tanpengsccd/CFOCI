@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { snapshot, targetLabel } from '@/lib/confirmation'
 /**
  * 替换引导卷（重装系统）。
  *
@@ -120,8 +121,10 @@ async function loadLooseVolumes(refresh = false): Promise<ResourceVolumeDTO[]> {
 function deleteLoose(v: ResourceVolumeDTO) {
   const name = v.displayName || v.id
   const kind = t.resources.bootVolume
-  const accountId = props.instance.accountId
+  const { accountId, id: instanceId } = props.instance
+  const { id, region } = v
   ask({
+    target: targetLabel(props.account.code, region, name),
     level: 3,
     title: t.resources.deleteVolTitle(kind, name),
     body: t.resources.deleteVolBody,
@@ -129,10 +132,10 @@ function deleteLoose(v: ResourceVolumeDTO) {
     losses: [t.resources.volLoss(kind, name, v.sizeInGbs)],
     okLabel: t.resources.deletePermanently,
     onConfirm: async () => {
-      deleting.value = v.id
+      deleting.value = id
       try {
-        const { notice } = await accountsApi.deleteVolume(accountId, v.id, v.region, 'boot', name)
-        looseVolumes.value = looseVolumes.value.filter(x => x.id !== v.id)
+        const { notice } = await accountsApi.deleteVolume(accountId, id, region, 'boot', name)
+        if (props.instance.id === instanceId) looseVolumes.value = looseVolumes.value.filter(x => x.id !== id)
         toast({ tone: 'success', title: t.resources.volDeleted(kind, name), body: notice || undefined })
         // 额度条读的是账号上的 blockUsed，删完顺手刷新。
         void loadAccounts().catch(() => undefined)
@@ -233,13 +236,23 @@ const checks = computed(() => {
 
 function submit() {
   if (!canSubmit.value || !selected.value) return
-  const name = props.instance.name
+  const { id: instanceId, accountId, region, name } = props.instance
+  const payload = snapshot({
+    imageId: imageId.value,
+    bootVolumeGb: sizeGb.value,
+    preserveBootVolume: preserveOld.value,
+    sshPublicKey: sshKey.value.trim() || undefined,
+    cloudInit: cloudInit.value.trim() || undefined,
+    confirm: name
+  })
+  const isCurrent = () => props.instance.id === instanceId && props.instance.accountId === accountId && props.instance.region === region
   const label = imageLabel(selected.value)
   const losses = [t.bootVol.lossSystem]
   if (!preserveOld.value) losses.push(t.bootVol.lossOldVolume)
 
   ask({
     level: 3,
+    target: targetLabel(props.account.code, region, name),
     title: t.bootVol.replaceConfirmTitle(name),
     body: t.bootVol.replaceConfirmBody(label, sizeGb.value),
     noun: name,
@@ -249,21 +262,13 @@ function submit() {
     onConfirm: async () => {
       submitting.value = true
       try {
-        const { job } = await instancesApi.replaceBootVolume(props.instance.id, {
-          imageId: imageId.value,
-          bootVolumeGb: sizeGb.value,
-          preserveBootVolume: preserveOld.value,
-          sshPublicKey: sshKey.value.trim() || undefined,
-          cloudInit: cloudInit.value.trim() || undefined,
-          confirm: name
-        })
-        const kept = preserveOld.value
+        const { job } = await instancesApi.replaceBootVolume(instanceId, payload)
         trackJob(job, {
           onSuccess: done => {
             toast({ tone: 'success', title: t.store.jobDone(done.title), body: done.summary })
             void loadAccounts().catch(() => undefined)
             // 保留了旧盘的话，换完马上把未挂载的盘列出来，提醒清理。
-            if (kept) {
+            if (payload.preserveBootVolume && isCurrent()) {
               void loadLooseVolumes(true).then(list => {
                 if (!list.length) return
                 const gb = list.reduce((n, v) => n + v.sizeInGbs, 0)
@@ -272,7 +277,7 @@ function submit() {
             }
           }
         })
-        open.value = false
+        if (isCurrent()) open.value = false
       } catch (err) {
         toastError(t.bootVol.replaceFailed, err)
       } finally {

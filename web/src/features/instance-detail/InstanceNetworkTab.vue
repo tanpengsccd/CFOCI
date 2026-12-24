@@ -367,7 +367,7 @@ function submitBindReserved() {
           expectPublicIpId: target.currentPublicIpId,
           expectPublicIp: target.currentIp
         })
-        bindTarget.value = null
+        if (bindTarget.value === target && selectedReservedId.value === chosen.id) bindTarget.value = null
         const id = i.id
         trackJob(job, {
           onSuccess: finished => {

@@ -464,16 +464,33 @@ export async function createConsoleConnection(
   return resp.data;
 }
 
+export async function getConsoleConnection(
+  client: OciClient,
+  region: string,
+  connectionId: string,
+): Promise<OciInstanceConsoleConnection & { etag: string }> {
+  const resp = await client.request<OciInstanceConsoleConnection>({
+    method: 'GET',
+    service: OCI_SERVICES.core,
+    path: `/instanceConsoleConnections/${encodeURIComponent(connectionId)}`,
+    region,
+  });
+  return { ...resp.data, etag: resp.etag };
+}
+
 export async function deleteConsoleConnection(
   client: OciClient,
   region: string | undefined,
   connectionId: string,
+  ifMatch?: string,
 ): Promise<void> {
   await client.request<void>({
     method: 'DELETE',
     service: OCI_SERVICES.core,
     path: `/instanceConsoleConnections/${encodeURIComponent(connectionId)}`,
     region,
+    noConflictRetry: Boolean(ifMatch),
+    headers: ifMatch ? { 'If-Match': ifMatch } : undefined,
   });
 }
 

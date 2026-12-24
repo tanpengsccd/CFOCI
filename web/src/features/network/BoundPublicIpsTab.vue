@@ -439,7 +439,7 @@ function submitSwitchReserved() {
           expectPublicIpId: row.publicIpId,
           expectPublicIp: row.ipAddress
         })
-        switchingReservedRow.value = null
+        if (switchingReservedRow.value === row && switchReservedId.value === chosen.id) switchingReservedRow.value = null
         trackJob(job, {
           onSuccess: (finished) => {
             const res = finished.result as BindReservedIpDTO | undefined

@@ -179,6 +179,89 @@ describe('Ops Accounts, Security List dry_run, Traffic Aggregation & Console Con
     expect(checkData.tenancyName).toBe('demo-tenancy');
   });
 
+  it('安全列表拒绝跨区间、旧指纹、旧 ETag 和读写间的版本竞争', async () => {
+    const headers = { Cookie: cookie, 'X-OCI-Tools': '1', 'Content-Type': 'application/json' };
+    const list = {
+      id: 'demo-list', compartmentId: 'ocid1.tenancy.oc1..demo1', displayName: 'demo',
+      ingressSecurityRules: [], egressSecurityRules: [{ protocol: 'all', destination: '192.0.2.0/24' }],
+    };
+    const writes: (string | null)[] = [];
+    let race = false;
+    setOpsRuntimeOverrides({
+      fetchImpl: async (input, init) => {
+        if (String(input).includes('/securityLists?')) return Response.json([list]);
+        if (init?.method === 'PUT') {
+          writes.push(new Headers(init.headers).get('if-match'));
+          if (race) return Response.json({ code: 'NoEtagMatch' }, { status: 412 });
+        }
+        return Response.json(list, { headers: { etag: 'latest' } });
+      },
+    });
+    const path = '/api/network/security-lists';
+    const query = `?accountId=${accountId}&region=sin`;
+    const read = await app.request(path + query, { headers }, env);
+    const { securityLists } = await read.json() as { securityLists: { rulesVersion: string }[] };
+    const expectedRulesVersion = securityLists[0].rulesVersion;
+    expect(expectedRulesVersion).toBeTruthy();
+    const write = (version: object) => app.request(path + '/demo-list' + query, {
+      method: 'PUT', headers, body: JSON.stringify({ ...version, ingress: [], egress: list.egressSecurityRules }),
+    }, env);
+    expect((await write({ expectedEtag: 'old' })).status).toBe(409);
+    list.egressSecurityRules[0].destination = '198.51.100.0/24';
+    expect((await write({ expectedRulesVersion })).status).toBe(409);
+    list.compartmentId = 'other';
+    expect(await (await write({ expectedEtag: 'latest' })).json()).toMatchObject({ code: 'resource_scope_mismatch' });
+    expect(writes).toEqual([]);
+    list.compartmentId = 'ocid1.tenancy.oc1..demo1';
+    race = true;
+    expect((await write({ expectedEtag: 'latest' })).status).toBe(409);
+    race = false;
+    expect((await write({ expectedEtag: 'latest' })).status).toBe(200);
+    expect(writes).toEqual(['latest', 'latest']);
+  });
+
+  it('闲置清理复核账号、区域、确认词和最新挂载状态，拒绝时不向 OCI 发送删除', async () => {
+    const headers = { Cookie: cookie, 'X-OCI-Tools': '1' };
+    const writes: (string | null)[] = [];
+    let compartmentId = 'other';
+    let attached = true;
+    setOpsRuntimeOverrides({
+      fetchImpl: async (input, init) => {
+        if (init?.method === 'DELETE') {
+          writes.push(new Headers(init.headers).get('if-match'));
+          return new Response(null, { status: 204 });
+        }
+        if (String(input).includes('Attachments?')) {
+          return Response.json(attached ? [{ volumeId: 'demo', bootVolumeId: 'demo', lifecycleState: 'ATTACHING' }] : []);
+        }
+        return Response.json({
+          id: 'demo', compartmentId, lifecycleState: 'AVAILABLE', displayName: 'demo',
+          ipAddress: '192.0.2.1', lifetime: 'RESERVED', privateIpId: attached ? 'in-use' : '',
+        }, { headers: { etag: 'latest' } });
+      },
+    });
+    const remove = (kind: string, region = 'sin') => app.request(
+      `/api/accounts/${accountId}/resources/${kind}&region=${region}`, { method: 'DELETE', headers }, env);
+    const volume = 'volumes/demo?kind=block&confirm=demo';
+    const boot = 'volumes/demo?kind=boot&confirm=demo';
+    const ip = 'public-ips/demo?confirm=192.0.2.1';
+    const consoleConn = 'console-connections/demo?confirm=true';
+    for (const path of [volume, boot, ip, consoleConn]) {
+      expect((await remove(path, 'ap-tokyo-1')).status).toBe(422);
+      expect(await (await remove(path)).json()).toMatchObject({ code: 'resource_scope_mismatch' });
+    }
+    compartmentId = 'ocid1.tenancy.oc1..demo1';
+    expect(await (await remove(volume + '-old')).json()).toMatchObject({ code: 'volume_name_mismatch' });
+    for (const path of [volume, boot]) {
+      expect(await (await remove(path)).json()).toMatchObject({ code: 'volume_in_use' });
+    }
+    expect(await (await remove(ip)).json()).toMatchObject({ code: 'ip_not_idle' });
+    expect(writes).toEqual([]);
+    attached = false;
+    for (const path of [volume, boot, ip, consoleConn]) expect((await remove(path)).status).toBe(200);
+    expect(writes).toEqual(Array(4).fill('latest'));
+  });
+
   it('supports zero-side-effect security list dry_run and warns on SSH-22 / last-rule deletion', async () => {
     const headers = { Cookie: cookie, 'X-OCI-Tools': '1', 'Content-Type': 'application/json' };
     let putCalled = 0;
@@ -277,6 +360,17 @@ describe('Ops Accounts, Security List dry_run, Traffic Aggregation & Console Con
     expect(delDryData.warnings.map((w) => w.code)).toContain('delete_ssh_rule');
     expect(delDryData.warnings.map((w) => w.code)).toContain('last_ingress_rule');
     expect(putCalled).toBe(0);
+  });
+
+  it('流量曲线与汇总均支持顶栏多选，错误账号不得退回全量', async () => {
+    const rows = await db.prepare('SELECT id FROM accounts ORDER BY id LIMIT 2').all<{ id: string }>();
+    const ids = rows.results.map(row => row.id).join(',');
+    for (const api of ['summary', 'series']) {
+      const url = `/api/traffic/${api}?accountIds=${ids}`;
+      const headers = { Cookie: cookie };
+      expect((await app.request(url, { headers }, env)).status).toBe(200);
+      expect((await app.request(url + ',unknown', { headers }, env)).status).toBe(404);
+    }
   });
 
   it('returns 200 empty series on empty traffic table and supports console-connections CRUD', async () => {

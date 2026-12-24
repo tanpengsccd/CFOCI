@@ -74,6 +74,15 @@ async function resolveStorageTarget(c: OpsContext) {
   return { acc, client, region, compartmentId: acc.compartment_ocid || acc.tenancy_ocid };
 }
 
+function trafficScope(accountId: string, raw: string | undefined, accounts: ReadonlyMap<string, unknown>) {
+  if (!accountId && raw === undefined) return undefined;
+  const ids = accountId ? [accountId] : [...new Set(raw!.split(',').map(id => id.trim()))];
+  if (ids.some(id => !accounts.has(id))) {
+    throw new ApiHttpError(404, 'not_found', '筛选范围包含无效账号，请刷新后重新选择');
+  }
+  return ids;
+}
+
 function foldTrafficSeries(
   inPts: Array<{ timestamp: string; value: number }>,
   outPts: Array<{ timestamp: string; value: number }>,
@@ -369,11 +378,8 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     if (!instanceId) {
       const accounts = await listAccounts(c.env.DB);
       const accMap = new Map(accounts.map((a) => [a.id, a]));
-      if (accountId && !accMap.has(accountId)) {
-        throw new ApiHttpError(404, 'not_found', '账号不存在');
-      }
       const instances = await queryInstances(c.env.DB, {
-        accountIds: accountId ? [accountId] : undefined,
+        accountIds: trafficScope(accountId, c.req.query('accountIds'), accMap),
         regions: region ? [region] : undefined,
       });
 
@@ -480,11 +486,8 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
 
     const accounts = await listAccounts(c.env.DB);
     const accMap = new Map(accounts.map((a) => [a.id, a]));
-    if (accountId && !accMap.has(accountId)) {
-      throw new ApiHttpError(404, 'not_found', '账号不存在');
-    }
     const instances = await queryInstances(c.env.DB, {
-      accountIds: accountId ? [accountId] : undefined,
+      accountIds: trafficScope(accountId, c.req.query('accountIds'), accMap),
     });
 
     const box = await resolveCryptoBox(c.env);

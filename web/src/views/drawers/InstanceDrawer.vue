@@ -3,6 +3,7 @@
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
+import { targetLabel } from '@/lib/confirmation'
 import { useStore } from '@/store'
 import { mask } from '@/lib/mask'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
@@ -24,7 +25,7 @@ const props = defineProps<{ id: string; tab?: string }>()
 const router = useRouter()
 const isEn = computed(() => locale.value === 'en')
 const {
-  state, closeDrawer, ask,
+  state, closeDrawer, closeDrawerIf, ask,
   start, stop, restart, requestForceRestart, terminate, dismissInstanceError
 } = useStore()
 
@@ -43,7 +44,10 @@ const rescueJob = computed(() => runningJobs.value.find(j => j.kind === 'instanc
 function askTerminate() {
   const i = inst.value
   if (!i) return
+  const { id, name } = i
+  const drawer = state.drawer
   ask({
+    target: targetLabel(account.value?.code ?? '', i.region, name),
     level: 3,
     title: t.instDrawer.terminateTitle(i.name),
     body: t.instDrawer.terminateBody,
@@ -56,8 +60,8 @@ function askTerminate() {
     ],
     okLabel: t.rowActions.terminatePermanently,
     onConfirm: () => {
-      closeDrawer()
-      terminate(i.id)
+      if (drawer?.kind === 'instance' && drawer.id === id) closeDrawerIf(drawer)
+      return terminate(id, name)
     }
   })
 }

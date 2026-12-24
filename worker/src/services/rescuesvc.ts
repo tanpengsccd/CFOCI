@@ -1,4 +1,4 @@
-import { generateRescuePassword, type CryptoBox } from '../crypto';
+import { generateRescuePassword, utf8ToBase64, type CryptoBox } from '../crypto';
 import { ApiHttpError } from '../middleware/errors';
 import {
   SubrequestBudget,
@@ -379,7 +379,7 @@ export async function advanceRescueJob(
           metadata.ssh_authorized_keys = state.sshPublicKey;
         } else if (state.authMode === 'random_password' && state.encryptedPassword) {
           const plainPwd = await box.decrypt(state.encryptedPassword, rescuePasswordAad(job.id));
-          metadata.user_data = btoa(buildPasswordCloudInit(plainPwd));
+          metadata.user_data = utf8ToBase64(buildPasswordCloudInit(plainPwd));
         }
 
         const tempInst = await launchInstance(client, state.region, {

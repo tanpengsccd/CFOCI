@@ -13,6 +13,7 @@ import {
   type IpRotateSpecDTO
 } from '@/api'
 import { locale, t } from '@/i18n'
+import { defaultInstanceTarget, getDefaultScopedRegion, scopeKey, resolveDefaultAccountScope } from '@/lib/accountScope'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { useSecondTicker } from '@/lib/clock'
@@ -268,7 +269,7 @@ const regionGroups = computed(() => {
 const matchingInstances = computed(() =>
   state.instances.filter(i =>
     i.state !== 'TERMINATED' &&
-    (!form.accountId || i.accountId === form.accountId) &&
+    i.accountId === form.accountId &&
     (!form.region || i.region === form.region)
   )
 )
@@ -299,11 +300,17 @@ watch(() => form.accountId, (accId) => {
   if (!drawerOpen.value || editingId.value) return
   const acc = validAccounts.value.find(a => a.id === accId)
   if (acc && (!form.region || !acc.regions.includes(form.region))) {
-    form.region = acc.regions[0] ?? ''
+    form.region = getDefaultScopedRegion(acc.regions, state)
   }
 })
 
-watch(() => form.region, () => {
+watch(() => scopeKey(validAccounts.value, state), () => {
+  if (!drawerOpen.value || editingId.value) return
+  const { accountId, region, instance } = defaultInstanceTarget(validAccounts.value, state.instances, state)
+  Object.assign(form, { accountId, region, instanceId: instance?.id ?? '', instanceName: instance?.name ?? '' })
+})
+
+watch(() => [form.accountId, form.region], () => {
   ociCidrs.value = []
   ociCidrsError.value = ''
   if (!drawerOpen.value || editingId.value) return
@@ -324,11 +331,9 @@ const validation = computed(() =>
 )
 
 function buildDefaultRotateForm() {
-  const firstAcc = validAccounts.value[0]
-  const firstInst = state.instances.find(i => i.state !== 'TERMINATED' && validAccounts.value.some(a => a.id === i.accountId))
+  const { accountId, region, instance: firstInst } = defaultInstanceTarget(validAccounts.value, state.instances, state)
   return {
-    accountId: firstInst?.accountId ?? firstAcc?.id ?? '',
-    region: firstInst?.region ?? firstAcc?.regions[0] ?? '',
+    accountId, region,
     instanceId: firstInst?.id ?? '',
     instanceName: firstInst?.name ?? '',
     intervalSec: 120,
@@ -347,7 +352,6 @@ function openCreateDrawer() {
   editingId.value = null
   const defaults = buildDefaultRotateForm()
   const stored = loadFormTemplate<Record<string, unknown>>('ip_rotate')
-  const validAccountIds = validAccounts.value.map(a => a.id)
   const validZoneIds = ['', ...cfZones.value.map(z => z.id)]
 
   const { values, applied } = applySafeFormTemplate({
@@ -360,15 +364,11 @@ function openCreateDrawer() {
       dnsProxied: false
     },
     adaptContext: (merged) => {
-      const nextAccountId = adaptContextOption(merged.accountId, validAccountIds, defaults.accountId)
-      const acc = validAccounts.value.find(a => a.id === nextAccountId)
-      const validRegions = [...new Set([
-        ...(acc?.regions ?? []),
-        ...state.instances.filter(i => i.accountId === nextAccountId).map(i => i.region)
-      ])]
-      const nextRegion = adaptContextOption(merged.region, validRegions, acc?.regions[0] ?? validRegions[0] ?? '')
+      const { accountId: nextAccountId, region: nextRegion } = resolveDefaultAccountScope(
+        validAccounts.value, state, merged
+      )
       const candidates = state.instances.filter(
-        i => i.state !== 'TERMINATED' && (!nextAccountId || i.accountId === nextAccountId) && (!nextRegion || i.region === nextRegion)
+        i => i.state !== 'TERMINATED' && i.accountId === nextAccountId && (!nextRegion || i.region === nextRegion)
       )
       const firstMatch = candidates[0]
       const nextIpVersion = (['ipv4', 'ipv6', 'reserved'] as const).includes(merged.ipVersion)

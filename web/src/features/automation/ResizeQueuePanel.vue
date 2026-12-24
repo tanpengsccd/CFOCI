@@ -3,6 +3,7 @@ import { Icon } from '@iconify/vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { automation, errorText, type AutomationTaskDTO, type ResizeSpecDTO } from '@/api'
 import { locale, t } from '@/i18n'
+import { defaultInstanceTarget, getDefaultScopedRegion, scopeKey } from '@/lib/accountScope'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { useSecondTicker } from '@/lib/clock'
@@ -195,7 +196,7 @@ const regionGroups = computed(() => {
 const matchingInstances = computed(() =>
   state.instances.filter(i =>
     i.state !== 'TERMINATED' &&
-    (!form.accountId || i.accountId === form.accountId) &&
+    i.accountId === form.accountId &&
     (!form.region || i.region === form.region)
   )
 )
@@ -212,11 +213,17 @@ watch(() => form.accountId, (accId) => {
   if (!drawerOpen.value || editingId.value) return
   const acc = validAccounts.value.find(a => a.id === accId)
   if (acc && (!form.region || !acc.regions.includes(form.region))) {
-    form.region = acc.regions[0] ?? ''
+    form.region = getDefaultScopedRegion(acc.regions, state)
   }
 })
 
-watch(() => form.region, () => {
+watch(() => scopeKey(validAccounts.value, state), () => {
+  if (!drawerOpen.value || editingId.value) return
+  const { accountId, region, instance } = defaultInstanceTarget(validAccounts.value, state.instances, state)
+  Object.assign(form, { accountId, region, instanceId: instance?.id ?? '', instanceName: instance?.name ?? '' })
+})
+
+watch(() => [form.accountId, form.region], () => {
   if (!drawerOpen.value || editingId.value) return
   if (!matchingInstances.value.some(i => i.id === form.instanceId)) {
     const first = matchingInstances.value[0]
@@ -238,11 +245,9 @@ const validation = computed(() => validateResizeTaskForm(form, locale.value))
 
 function openCreate() {
   editingId.value = null
-  const firstInst = state.instances.find(i => i.state !== 'TERMINATED' && validAccounts.value.some(a => a.id === i.accountId))
-  const firstAcc = validAccounts.value[0]
+  const { accountId, region, instance: firstInst } = defaultInstanceTarget(validAccounts.value, state.instances, state)
   Object.assign(form, {
-    accountId: firstInst?.accountId ?? firstAcc?.id ?? '',
-    region: firstInst?.region ?? firstAcc?.regions[0] ?? '',
+    accountId, region,
     instanceId: firstInst?.id ?? '',
     instanceName: firstInst?.name ?? '',
     targetShape: firstInst?.shape || 'VM.Standard.A1.Flex',

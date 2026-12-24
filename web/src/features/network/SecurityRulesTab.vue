@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { snapshot, targetLabel } from '@/lib/confirmation'
 import { t } from '@/i18n'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
@@ -69,36 +70,55 @@ const templateTargetNote = computed(() => {
 
 const ruleRows = computed<RuleRow[]>(() => flattenSecurityRules(selectedList.value?.item))
 
+function freezeList() {
+  const list = selectedList.value
+  if (!list) return
+  const { accountId, region, item } = list
+  const accountCode = accountById(accountId).code
+  return snapshot({
+    accountId, accountCode, region, listId: item.id, displayName: item.displayName,
+    key: listKey(list), target: targetLabel(accountCode, region, item.displayName || item.id),
+    etag: item.etag || undefined, rulesVersion: item.rulesVersion,
+    ingress: item.ingressSecurityRules ?? [], egress: item.egressSecurityRules ?? []
+  })
+}
+
+type ListSnapshot = NonNullable<ReturnType<typeof freezeList>>
+
+function isCurrent(frozen: ListSnapshot) {
+  return props.ws.selectedListKey.value === frozen.key
+}
+
 async function saveRules(
+  frozen: ListSnapshot,
   ingress: IngressRuleDTO[],
   egress: EgressRuleDTO[],
   successText: string,
   confirmed = false
 ): Promise<boolean> {
-  const target = selectedList.value
-  if (!target) return false
-
   savingRules.value = true
   try {
     const updated = await network.updateSecurityList(
-      target.item.id, target.accountId, target.region, ingress, egress, confirmed
+      frozen.listId, frozen.accountId, frozen.region, ingress, egress, confirmed, frozen.etag, frozen.rulesVersion
     )
-    target.item = { ...updated, allowAllRules: updated.allowAllRules ?? null }
+    const row = props.ws.securityLists.value.find(l => listKey(l) === frozen.key)
+    if (row && isCurrent(frozen)) row.item = { ...updated, allowAllRules: updated.allowAllRules ?? null }
     toast({ tone: 'success', title: successText })
     return true
   } catch (err) {
     if (!confirmed && err instanceof ApiError && err.needsConfirm) {
       ask({
         level: 2,
+        target: frozen.target,
         title: egress.length === 0 ? t.networkPage.noInternet : t.networkPage.allowAllTitle,
         body: err.message || t.networkPage.allowAllBody,
         okLabel: t.common.ok,
-        onConfirm: () => { void saveRules(ingress, egress, successText, true) }
+        onConfirm: () => { void saveRules(frozen, ingress, egress, successText, true) }
       })
       return false
     }
     toastError(t.networkPage.saveFailed, err)
-    await props.ws.loadNetwork()
+    if (isCurrent(frozen)) await props.ws.loadNetwork()
     return false
   } finally {
     savingRules.value = false
@@ -106,45 +126,40 @@ async function saveRules(
 }
 
 function addTemplate(tpl: RuleTemplateDTO) {
-  const list = selectedList.value?.item
-  if (!list) {
+  const frozen = freezeList()
+  if (!frozen) {
     toast({ tone: 'warning', title: t.networkPage.selectListFirst })
     return
   }
 
-  const commit = (confirmed: boolean) => {
-    const ingress = [...(list.ingressSecurityRules ?? [])]
-    const egress = [...(list.egressSecurityRules ?? [])]
-    const range = tpl.port > 0 ? { min: tpl.port, max: tpl.port } : undefined
-    if (tpl.direction === 'egress') {
-      egress.push(buildEgress(tpl.protocol, '0.0.0.0/0', tpl.description, range))
-    } else {
-      ingress.push(buildIngress(tpl.protocol, '0.0.0.0/0', tpl.description, range))
-    }
-    void saveRules(ingress, egress, t.networkPage.templateAdded(tpl.label), confirmed)
+  const ingress = [...frozen.ingress]
+  const egress = [...frozen.egress]
+  const range = tpl.port > 0 ? { min: tpl.port, max: tpl.port } : undefined
+  if (tpl.direction === 'egress') {
+    egress.push(buildEgress(tpl.protocol, '0.0.0.0/0', tpl.description, range))
+  } else {
+    ingress.push(buildIngress(tpl.protocol, '0.0.0.0/0', tpl.description, range))
   }
-
+  const success = t.networkPage.templateAdded(tpl.label)
   if (tpl.dangerous) {
     ask({
       level: 2,
+      target: frozen.target,
       title: t.networkPage.allowAllTitle,
       body: t.networkPage.allowAllBody,
       okLabel: t.networkPage.addAnyway,
-      onConfirm: () => commit(true)
+      onConfirm: () => { void saveRules(frozen, ingress, egress, success, true) }
     })
     return
   }
-  commit(false)
+  void saveRules(frozen, ingress, egress, success)
 }
 
 function restoreEgress() {
-  const list = selectedList.value?.item
-  if (!list) return
-  const egress = [
-    ...(list.egressSecurityRules ?? []),
-    buildEgress('all', '0.0.0.0/0', t.networkPage.defaultEgressDesc)
-  ]
-  void saveRules(list.ingressSecurityRules ?? [], egress, t.networkPage.egressRestored)
+  const frozen = freezeList()
+  if (!frozen) return
+  const egress = [...frozen.egress, buildEgress('all', '0.0.0.0/0', t.networkPage.defaultEgressDesc)]
+  void saveRules(frozen, frozen.ingress, egress, t.networkPage.egressRestored)
 }
 
 const manual = reactive({
@@ -179,8 +194,8 @@ const manualPreview = computed(() => {
 })
 
 function addManualRule() {
-  const list = selectedList.value?.item
-  if (!list) {
+  const frozen = freezeList()
+  if (!frozen) {
     toast({ tone: 'warning', title: t.networkPage.selectListFirst })
     return
   }
@@ -194,22 +209,22 @@ function addManualRule() {
   const range = typeof parsed === 'string' ? null : parsed
   const desc = manual.description.trim()
 
-  const commit = (confirmed: boolean) => {
-    const ingress = [...(list.ingressSecurityRules ?? [])]
-    const egress = [...(list.egressSecurityRules ?? [])]
-    if (manual.direction === 'egress') {
-      egress.push(buildEgress(manual.protocol, cidr, desc, range ?? undefined))
-    } else {
-      ingress.push(buildIngress(manual.protocol, cidr, desc, range ?? undefined))
-    }
-    void saveRules(ingress, egress, t.networkPage.customAdded, confirmed).then(ok => {
-      if (ok) manual.description = ''
-    })
+  const ingress = [...frozen.ingress]
+  const egress = [...frozen.egress]
+  if (manual.direction === 'egress') {
+    egress.push(buildEgress(manual.protocol, cidr, desc, range ?? undefined))
+  } else {
+    ingress.push(buildIngress(manual.protocol, cidr, desc, range ?? undefined))
+  }
+  const commit = async (confirmed: boolean) => {
+    const ok = await saveRules(frozen, ingress, egress, t.networkPage.customAdded, confirmed)
+    if (ok && isCurrent(frozen) && manual.description.trim() === desc) manual.description = ''
   }
 
   if (isWideOpenIngress(manual.direction, manual.protocol, cidr, range)) {
     ask({
       level: 2,
+      target: frozen.target,
       title: t.networkPage.wideOpenTitle,
       body: t.networkPage.wideOpenBody(manualPreview.value, cidr),
       okLabel: t.networkPage.addAnyway,
@@ -221,27 +236,26 @@ function addManualRule() {
 }
 
 function removeRule(row: RuleRow) {
-  const list = selectedList.value?.item
-  if (!list) return
+  const frozen = freezeList()
+  if (!frozen) return
 
-  const lastEgress = row.dir === 'egress' && (list.egressSecurityRules?.length ?? 0) <= 1
+  const lastEgress = row.dir === 'egress' && frozen.egress.length <= 1
   const ruleLabel = `${t.networkPage.dir[row.dir]} ${row.proto} ${row.cidr} ${row.ports}`
   const body = lastEgress
     ? `${t.networkPage.deleteRuleBody(ruleLabel)}\n\n${t.networkPage.noEgressWarn}${t.networkPage.noInternet}${t.networkPage.noEgressTail}`
     : t.networkPage.deleteRuleBody(ruleLabel)
 
+  const ingress = [...frozen.ingress]
+  const egress = [...frozen.egress]
+  if (row.dir === 'ingress') ingress.splice(row.index, 1)
+  else egress.splice(row.index, 1)
   ask({
     level: 2,
+    target: frozen.target,
     title: t.networkPage.deleteRuleTitle,
     body,
     okLabel: t.networkPage.deleteRule,
-    onConfirm: () => {
-      const ingress = [...(list.ingressSecurityRules ?? [])]
-      const egress = [...(list.egressSecurityRules ?? [])]
-      if (row.dir === 'ingress') ingress.splice(row.index, 1)
-      else egress.splice(row.index, 1)
-      void saveRules(ingress, egress, t.networkPage.ruleDeleted, true)
-    }
+    onConfirm: () => { void saveRules(frozen, ingress, egress, t.networkPage.ruleDeleted, true) }
   })
 }
 </script>

@@ -1,11 +1,12 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { t } from '@/i18n'
+import { getDefaultScopedRegion, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
+import { snapshot, targetLabel } from '@/lib/confirmation'
 import { useStore } from '@/store'
 import { baselineOptions } from '@/lib/adapt'
 import { ALWAYS_FREE } from '@/lib/freetier'
 import {
-  adaptContextOption,
   applySafeFormTemplate,
   clearFormTemplate,
   loadFormTemplate,
@@ -29,7 +30,7 @@ const SLIDER_MAX_BOOT_GB = 1024
 const FREE_SHAPES = new Set(['VM.Standard.A1.Flex', 'VM.Standard.E2.1.Micro'])
 
 export function useLaunchDraft() {
-  const { state, accountById, closeDrawer, launchInstance, ask, toast, toastError } = useStore()
+  const { state, accountById, closeDrawer, closeDrawerIf, launchInstance, ask, toast, toastError } = useStore()
   const router = useRouter()
 
   const STEPS = computed(() => t.createInst.steps)
@@ -86,15 +87,8 @@ export function useLaunchDraft() {
   )
 
   function buildDefaultForm() {
-    const validIds = usableAccounts.value.map(a => a.id)
-    const filteredIds = [...state.accountFilter].filter(id => validIds.includes(id))
-    const defaultAccountId = filteredIds.length === 1
-      ? (filteredIds[0] ?? '')
-      : (usableAccounts.value[0]?.id ?? '')
-    const acc = accountById(defaultAccountId)
     return {
-      accountId: defaultAccountId,
-      region: acc.regions[0] ?? '',
+      ...resolveDefaultAccountScope(usableAccounts.value, state),
       ad: '',
       shape: 'VM.Standard.A1.Flex',
       ocpu: ALWAYS_FREE.armOcpus as number,
@@ -118,7 +112,6 @@ export function useLaunchDraft() {
   function applySavedLaunchTemplate() {
     const defaults = buildDefaultForm()
     const stored = loadFormTemplate<Record<string, unknown>>('create_instance')
-    const validAccountIds = usableAccounts.value.map(a => a.id)
     const { values, applied } = applySafeFormTemplate({
       defaults,
       saved: stored?.data as Partial<typeof defaults> | undefined,
@@ -131,12 +124,8 @@ export function useLaunchDraft() {
         publicIp: true
       },
       adaptContext: (merged) => {
-        const nextAccountId = adaptContextOption(merged.accountId, validAccountIds, defaults.accountId)
-        const targetRegions = accountById(nextAccountId).regions
-        const nextRegion = adaptContextOption(merged.region, targetRegions, targetRegions[0] ?? '')
         return {
-          accountId: nextAccountId,
-          region: nextRegion,
+          ...resolveDefaultAccountScope(usableAccounts.value, state, merged),
           ad: '',
           imageId: '',
           subnetId: ''
@@ -155,23 +144,19 @@ export function useLaunchDraft() {
     templateApplied.value = applied
   }
 
-  function persistLaunchTemplate() {
-    saveFormTemplate(
-      'create_instance',
-      {
-        accountId: form.accountId,
-        region: region.value,
-        shape: form.shape,
-        ocpu: form.ocpu,
-        memGb: form.memGb,
-        baseline: form.baseline,
-        bootGb: form.bootGb,
-        huntIntervalSeconds: Math.max(WARN_INTERVAL, Math.round(huntForm.intervalSeconds)),
-        huntExpiresInHours: huntForm.expiresInHours,
-        huntMaxAttempts: huntForm.maxAttempts
-      },
-      { excludeKeys: ['name', 'sshKey', 'cloudInit', 'ad', 'imageId', 'subnetId', 'ipv6', 'publicIp', 'autoVcn', 'precheckCapacity'] }
-    )
+  function templateSnapshot() {
+    return snapshot({
+      accountId: form.accountId,
+      region: region.value,
+      shape: form.shape,
+      ocpu: form.ocpu,
+      memGb: form.memGb,
+      baseline: form.baseline,
+      bootGb: form.bootGb,
+      huntIntervalSeconds: Math.max(WARN_INTERVAL, Math.round(huntForm.intervalSeconds)),
+      huntExpiresInHours: huntForm.expiresInHours,
+      huntMaxAttempts: huntForm.maxAttempts
+    })
   }
 
   function resetTemplate() {
@@ -205,7 +190,7 @@ export function useLaunchDraft() {
   const optionError = ref('')
 
   const account = computed(() => accountById(form.accountId))
-  const region = computed(() => form.region || account.value.regions[0] || '')
+  const region = computed(() => form.region || getDefaultScopedRegion(account.value.regions, state))
   const selectedShape = computed(() => shapes.value.find(s => s.shape === form.shape))
   const availableShapes = computed(() => new Set(shapes.value.map(s => s.shape)))
 
@@ -302,9 +287,11 @@ export function useLaunchDraft() {
   }
 
   async function loadQuota() {
-    if (!form.accountId) return
+    const accountId = form.accountId
+    if (!accountId) return
     try {
-      const { quotas } = await insights.quota(form.accountId)
+      const { quotas } = await insights.quota(accountId)
+      if (form.accountId !== accountId) return
       const items = quotas[0]?.items ?? []
       const find = (key: string) => items.find(i => i.key === key && i.known)
       const cores = find('ocpu')
@@ -317,6 +304,7 @@ export function useLaunchDraft() {
       quota.blockUsed = block?.used ?? 0
       quota.blockLimit = block?.unlimited ? 0 : (block?.limit ?? 0)
     } catch {
+      if (form.accountId !== accountId) return
       quota.ocpuLimit = 0
       quota.memLimit = 0
       quota.blockLimit = 0
@@ -491,55 +479,6 @@ export function useLaunchDraft() {
 
   const selectedImage = computed(() => images.value.find(i => i.id === form.imageId))
 
-  async function submitHunt() {
-    const risk = intervalTooFast.value
-      ? t.createInst.riskBody(huntForm.intervalSeconds, WARN_INTERVAL)
-      : ''
-
-    ask({
-      level: 2,
-      title: t.createInst.huntTitle,
-      body: t.createInst.huntBody(huntForm.intervalSeconds, form.shape, durationText(huntForm.expiresInHours), risk),
-      okLabel: risk ? t.createInst.huntRiskOk : t.createInst.huntCreate,
-      onConfirm: async () => {
-        submitting.value = true
-        try {
-          const res = await huntApi.create({
-            accountId: form.accountId,
-            region: region.value,
-            name: form.name.trim(),
-            availabilityDomains: form.ad ? [form.ad] : undefined,
-            intervalSeconds: huntForm.intervalSeconds,
-            precheckCapacity: huntForm.precheckCapacity,
-            maxAttempts: huntForm.maxAttempts || undefined,
-            expiresInHours: huntForm.expiresInHours,
-            displayName: form.name.trim(),
-            shape: form.shape,
-            ocpus: form.ocpu,
-            memoryInGbs: form.memGb,
-            baselineOcpuUtilization: canBurst.value && form.baseline ? form.baseline : undefined,
-            imageId: form.imageId,
-            bootVolumeGb: form.bootGb,
-            subnetId: form.subnetId || undefined,
-            autoCreateNetwork: form.autoVcn,
-            assignPublicIp: form.publicIp,
-            enableIpv6: form.ipv6,
-            sshPublicKey: form.sshKey.trim() || undefined,
-            cloudInit: form.cloudInit.trim() || undefined
-          })
-          persistLaunchTemplate()
-          closeDrawer()
-          toast({ tone: 'accent', title: t.createInst.huntStarted, body: res.notice }, 9000)
-          void router.push('/hunt')
-        } catch (err) {
-          toastError(t.createInst.huntFailed, err)
-        } finally {
-          submitting.value = false
-        }
-      }
-    })
-  }
-
   async function next() {
     if (!canNext.value || submitting.value) return
     if (step.value < STEPS.value.length - 1) {
@@ -548,35 +487,70 @@ export function useLaunchDraft() {
       return
     }
 
-    if (mode.value === 'hunt') {
-      await submitHunt()
-      return
+    const drawer = state.drawer
+    const template = templateSnapshot()
+    const hunt = mode.value === 'hunt'
+    const common = {
+      accountId: form.accountId,
+      region: region.value,
+      displayName: form.name.trim(),
+      shape: form.shape,
+      ocpus: form.ocpu,
+      memoryInGbs: form.memGb,
+      baselineOcpuUtilization: canBurst.value && form.baseline ? form.baseline : undefined,
+      imageId: form.imageId,
+      bootVolumeGb: form.bootGb,
+      subnetId: form.subnetId || undefined,
+      autoCreateNetwork: form.autoVcn,
+      assignPublicIp: form.publicIp,
+      enableIpv6: form.ipv6,
+      sshPublicKey: form.sshKey.trim() || undefined,
+      cloudInit: form.cloudInit.trim() || undefined
     }
-
-    submitting.value = true
-    try {
-      const jobId = await launchInstance({
-        accountId: form.accountId,
-        region: region.value,
-        availabilityDomain: form.ad,
-        displayName: form.name.trim(),
-        shape: form.shape,
-        ocpus: form.ocpu,
-        memoryInGbs: form.memGb,
-        baselineOcpuUtilization: canBurst.value && form.baseline ? form.baseline : undefined,
-        imageId: form.imageId,
-        bootVolumeGb: form.bootGb,
-        subnetId: form.subnetId || undefined,
-        autoCreateNetwork: form.autoVcn,
-        assignPublicIp: form.publicIp,
-        enableIpv6: form.ipv6,
-        sshPublicKey: form.sshKey.trim() || undefined,
-        cloudInit: form.cloudInit.trim() || undefined
-      })
-      if (jobId) persistLaunchTemplate()
-    } finally {
-      submitting.value = false
-    }
+    const request = snapshot(hunt ? {
+      mode: 'hunt' as const,
+      body: {
+        ...common,
+        name: common.displayName,
+        availabilityDomains: form.ad ? [form.ad] : undefined,
+        intervalSeconds: huntForm.intervalSeconds,
+        precheckCapacity: huntForm.precheckCapacity,
+        maxAttempts: huntForm.maxAttempts || undefined,
+        expiresInHours: huntForm.expiresInHours
+      }
+    } : {
+      mode: 'now' as const,
+      body: { ...common, availabilityDomain: form.ad }
+    })
+    const risk = intervalTooFast.value
+      ? t.createInst.riskBody(huntForm.intervalSeconds, WARN_INTERVAL)
+      : ''
+    ask({
+      level: 2,
+      target: targetLabel(account.value.code, common.region, common.displayName),
+      title: hunt ? t.createInst.huntTitle : t.createInst.title,
+      body: hunt
+        ? t.createInst.huntBody(huntForm.intervalSeconds, common.shape, durationText(huntForm.expiresInHours), risk)
+        : `${common.shape} · ${common.ocpus} OCPU / ${common.memoryInGbs} GB · ${common.bootVolumeGb} GB · ${t.createInst.nowSub}`,
+      okLabel: hunt ? (risk ? t.createInst.huntRiskOk : t.createInst.huntCreate) : t.createInst.title,
+      onConfirm: async () => {
+        submitting.value = true
+        try {
+          if (request.mode === 'hunt') {
+            const res = await huntApi.create(request.body)
+            toast({ tone: 'accent', title: t.createInst.huntStarted, body: res.notice }, 9000)
+          } else if (!await launchInstance(request.body)) return
+          saveFormTemplate('create_instance', template)
+          if (drawer?.kind !== 'create-instance' || form.accountId !== common.accountId ||
+              region.value !== common.region || form.name.trim() !== common.displayName) return
+          if (closeDrawerIf(drawer) && hunt) void router.push('/hunt')
+        } catch (err) {
+          toastError(hunt ? t.createInst.huntFailed : t.store.launchFailed, err)
+        } finally {
+          submitting.value = false
+        }
+      }
+    })
   }
 
   function autoName(r: string): string {
@@ -596,7 +570,9 @@ export function useLaunchDraft() {
   onMounted(async () => {
     applySavedLaunchTemplate()
     const probe = state.drawer?.kind === 'create-instance' && state.drawer.hunt
-    if (probe && usableAccounts.value.some(a => a.id === probe.accountId)) {
+    if (probe && usableAccounts.value.some(a => a.id === probe.accountId) &&
+        (!state.accountFilter.size || state.accountFilter.has(probe.accountId)) &&
+        (!state.regionFilter.size || state.regionFilter.has(probe.region))) {
       Object.assign(form, {
         accountId: probe.accountId, region: probe.region, ad: probe.ad, shape: probe.shape,
         ocpu: probe.ocpus ?? 1, memGb: probe.memoryGb ?? 1
@@ -604,17 +580,29 @@ export function useLaunchDraft() {
       mode.value = 'hunt'
     }
     await Promise.all([loadPresets(), loadHuntLimits()])
-    if (!form.region) form.region = account.value.regions[0] ?? ''
+    if (!form.region) form.region = getDefaultScopedRegion(account.value.regions, state)
     await Promise.all([loadRegionOptions(), loadQuota()])
     if (!form.name) refreshAutoName()
   })
 
-  watch(() => form.accountId, async () => {
-    const regions = accountById(form.accountId).regions
-    if (!regions.includes(form.region)) form.region = regions[0] ?? ''
-    await Promise.all([loadRegionOptions(), loadQuota()])
+  watch(() => scopeKey(usableAccounts.value, state), () => {
+    Object.assign(form, resolveDefaultAccountScope(usableAccounts.value, state, form))
   })
-  watch(() => form.region, () => void loadRegionOptions())
+  watch(() => form.accountId, () => {
+    form.region = getDefaultScopedRegion(accountById(form.accountId).regions, state, form.region)
+    void loadQuota()
+  })
+  watch([() => form.accountId, () => form.region], () => {
+    optionSeq++
+    step.value = 0
+    ads.value = []
+    images.value = []
+    subnets.value = []
+    form.imageId = ''
+    form.subnetId = ''
+    form.autoVcn = true
+    void loadRegionOptions()
+  })
   watch(region, refreshAutoName)
   watch(() => form.ad, () => void loadShapes())
   watch(() => form.shape, () => {

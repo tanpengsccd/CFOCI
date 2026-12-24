@@ -112,8 +112,9 @@ function copySsh() {
 
 function changeIp() {
   const i = props.instance
+  const { id, name } = i
   ask({
-    level: 2, title: t.rowActions.changeIpTitle(i.name),
+    level: 2, title: t.rowActions.changeIpTitle(name),
     body: t.rowActions.changeIpBody(shownIp(i.publicIp)),
     okLabel: t.rowActions.changeIp,
     onConfirm: async () => {
@@ -121,7 +122,7 @@ function changeIp() {
         const { instances } = await import('@/api')
         // 换 IP 要删旧地址、等释放、申请新地址，在后台任务里跑；
         // 新 IP 由任务收尾时的提示给出。
-        const { job } = await instances.changeIp(i.id)
+        const { job } = await instances.changeIp(id)
         trackJob(job)
       } catch (err) {
         toastError(t.rowActions.changeIpFailed, err)
@@ -141,6 +142,7 @@ function detachBoot() {
 
 function askTerminate() {
   const i = props.instance
+  const { id, name } = i
   ask({
     level: 3, title: t.rowActions.terminateTitle(i.name),
     body: t.rowActions.terminateBody,
@@ -151,7 +153,7 @@ function askTerminate() {
       t.rowActions.lossIp(shownIp(i.publicIp))
     ],
     okLabel: t.rowActions.terminatePermanently,
-    onConfirm: () => terminate(i.id)
+    onConfirm: () => terminate(id, name)
   })
 }
 </script>

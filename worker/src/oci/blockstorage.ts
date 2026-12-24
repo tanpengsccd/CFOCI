@@ -3,6 +3,7 @@ import { OCI_SERVICES } from './endpoints';
 
 export interface OciBootVolume {
   id: string;
+  etag?: string;
   compartmentId: string;
   displayName: string;
   availabilityDomain: string;
@@ -38,6 +39,7 @@ export interface OciBootVolumeBackup {
 
 export interface OciVolume {
   id: string;
+  etag?: string;
   compartmentId: string;
   displayName: string;
   availabilityDomain: string;
@@ -103,7 +105,7 @@ export async function getBootVolume(
     path: `/bootVolumes/${encodeURIComponent(bootVolumeId)}`,
     region: resolvedRegion,
   });
-  return { ...resp.data, region: resolvedRegion };
+  return { ...resp.data, etag: resp.etag, region: resolvedRegion };
 }
 
 export async function createBootVolume(
@@ -152,12 +154,15 @@ export async function deleteBootVolume(
   client: OciClient,
   region: string | undefined,
   bootVolumeId: string,
+  ifMatch?: string,
 ): Promise<void> {
   await client.request<void>({
     method: 'DELETE',
     service: OCI_SERVICES.core,
     path: `/bootVolumes/${encodeURIComponent(bootVolumeId)}`,
     region,
+    noConflictRetry: Boolean(ifMatch),
+    headers: ifMatch ? { 'If-Match': ifMatch } : undefined,
   });
 }
 
@@ -167,6 +172,7 @@ export async function listBootVolumeAttachments(
   compartmentId?: string,
   availabilityDomain?: string,
   instanceId?: string,
+  bootVolumeId?: string,
 ): Promise<OciBootVolumeAttachment[]> {
   return client.listPages<OciBootVolumeAttachment>(
     {
@@ -179,6 +185,7 @@ export async function listBootVolumeAttachments(
         limit: 100,
         availabilityDomain,
         instanceId,
+        bootVolumeId,
       },
     },
     { maxPages: 20 },
@@ -334,7 +341,7 @@ export async function getVolume(
     path: `/volumes/${encodeURIComponent(volumeId)}`,
     region: resolvedRegion,
   });
-  return { ...resp.data, region: resolvedRegion };
+  return { ...resp.data, etag: resp.etag, region: resolvedRegion };
 }
 
 export async function updateVolume(
@@ -358,12 +365,15 @@ export async function deleteVolume(
   client: OciClient,
   region: string | undefined,
   volumeId: string,
+  ifMatch?: string,
 ): Promise<void> {
   await client.request<void>({
     method: 'DELETE',
     service: OCI_SERVICES.core,
     path: `/volumes/${encodeURIComponent(volumeId)}`,
     region,
+    noConflictRetry: Boolean(ifMatch),
+    headers: ifMatch ? { 'If-Match': ifMatch } : undefined,
   });
 }
 
@@ -372,6 +382,7 @@ export async function listVolumeAttachments(
   region?: string,
   compartmentId?: string,
   instanceId?: string,
+  volumeId?: string,
 ): Promise<OciVolumeAttachment[]> {
   return client.listPages<OciVolumeAttachment>(
     {
@@ -383,6 +394,7 @@ export async function listVolumeAttachments(
         compartmentId: compartmentId || client.tenancyOcid,
         limit: 100,
         instanceId,
+        volumeId,
       },
     },
     { maxPages: 20 },

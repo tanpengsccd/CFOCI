@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import { generateRescuePassword } from '../crypto';
+import { assertOwned, guardedOci, writeRegion } from './resourceGuard';
 import { writeAudit } from '../db';
 import {
   ApiHttpError,
@@ -25,6 +26,10 @@ import {
   deleteConsoleConnection,
   deletePublicIp,
   deleteVolume,
+  getBootVolume,
+  getConsoleConnection,
+  getPublicIp,
+  getVolume,
   getDomainEndpoint,
   getNotificationSetting,
   getPrimaryEmail,
@@ -710,17 +715,30 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
     const client = await buildOciClientForAccount(c.env, box, acc);
-    const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
-    const kind = c.req.query('kind') === 'boot' ? 'boot' : 'block';
+    const region = writeRegion(acc, c.req.query('region'));
+    const kind = c.req.query('kind');
+    if (kind !== 'boot' && kind !== 'block') {
+      throw new ApiHttpError(422, 'invalid_volume_kind', '请指定引导卷或块存储卷');
+    }
     const volumeId = c.req.param('volumeId').trim();
     if (!c.req.query('confirm')?.trim()) {
       throw new ApiHttpError(400, 'confirm_required', '请回传卷名称以确认删除');
     }
-    if (kind === 'boot') {
-      await deleteBootVolume(client, region, volumeId);
-    } else {
-      await deleteVolume(client, region, volumeId);
+    const boot = kind === 'boot';
+    const volume = await guardedOci((boot ? getBootVolume : getVolume)(client, region, volumeId));
+    assertOwned(acc, volumeId, volume);
+    if (c.req.query('confirm') !== (volume.displayName || volume.id)) {
+      throw new ApiHttpError(409, 'volume_name_mismatch', '卷名称与确认词不符，请刷新后重新确认');
     }
+    const attached = boot
+      ? (await guardedOci(listBootVolumeAttachments(client, region, volume.compartmentId, volume.availabilityDomain, undefined, volumeId)))
+          .some(a => a.bootVolumeId === volumeId && a.lifecycleState !== 'DETACHED')
+      : (await guardedOci(listVolumeAttachments(client, region, volume.compartmentId, undefined, volumeId)))
+          .some(a => a.volumeId === volumeId && a.lifecycleState !== 'DETACHED');
+    if (attached || volume.lifecycleState !== 'AVAILABLE') {
+      throw new ApiHttpError(409, 'volume_in_use', '卷已挂载或状态已变化，无法删除，请刷新后核对');
+    }
+    await guardedOci((boot ? deleteBootVolume : deleteVolume)(client, region, volumeId, volume.etag));
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -739,12 +757,18 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
     const client = await buildOciClientForAccount(c.env, box, acc);
-    const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
+    const region = writeRegion(acc, c.req.query('region'));
     const ipId = c.req.param('ipId').trim();
     if (!c.req.query('confirm')?.trim()) {
       throw new ApiHttpError(400, 'confirm_required', '请回传 IP 地址以确认释放');
     }
-    await deletePublicIp(client, region, ipId);
+    const ip = await guardedOci(getPublicIp(client, region, ipId));
+    assertOwned(acc, ipId, ip);
+    if (ip.ipAddress !== c.req.query('confirm') || ip.lifetime !== 'RESERVED' ||
+        ip.privateIpId || ip.assignedEntityId || ip.lifecycleState !== 'AVAILABLE') {
+      throw new ApiHttpError(409, 'ip_not_idle', '地址不符或该 IP 已不再是闲置预留地址，请刷新后核对');
+    }
+    await guardedOci(deletePublicIp(client, region, ipId, ip.etag));
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -762,9 +786,11 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
     const client = await buildOciClientForAccount(c.env, box, acc);
-    const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
+    const region = writeRegion(acc, c.req.query('region'));
     const connId = c.req.param('connId').trim();
-    await deleteConsoleConnection(client, region, connId);
+    const connection = await guardedOci(getConsoleConnection(client, region, connId));
+    assertOwned(acc, connId, connection);
+    await guardedOci(deleteConsoleConnection(client, region, connId, connection.etag));
     return c.json({ ok: true });
   });
 

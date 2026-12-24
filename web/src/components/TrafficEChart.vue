@@ -36,6 +36,7 @@ type TrafficChartOption = ComposeOption<
 
 const props = withDefaults(defineProps<{
   accountId?: string
+  accountIds?: string
   region?: string
   instanceId?: string
   title?: string
@@ -89,6 +90,7 @@ async function loadSeries() {
   try {
     const res = await trafficApi.series({
       accountId: props.accountId || undefined,
+      accountIds: props.accountIds,
       region: props.region || undefined,
       instanceId: props.instanceId || undefined,
       granularity: granularity.value,
@@ -243,7 +245,8 @@ const chartOption = computed<TrafficChartOption>(() => {
   }
 })
 
-watch([() => props.accountId, () => props.region, () => props.instanceId, granularity, windowRange], () => {
+watch([() => props.accountIds, () => props.accountId, () => props.region, () => props.instanceId, granularity, windowRange], () => {
+  data.value = null
   void loadSeries()
 })
 

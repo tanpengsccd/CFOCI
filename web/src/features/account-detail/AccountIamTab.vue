@@ -98,6 +98,8 @@ function askUserAction(user: IamUserDTO, action: 'enable' | 'disable' | 'reset_p
   if (guard.value.locked) return
   const region = selectedRegion.value || props.account.regions[0] || ''
 
+  const accountId = props.account.id
+  const { id, userName } = user
   const meta = {
     enable: {
       title: isEn.value ? `Enable IAM user ${user.userName}` : `启用身份域用户 ${user.userName}`,
@@ -129,12 +131,13 @@ function askUserAction(user: IamUserDTO, action: 'enable' | 'disable' | 'reset_p
     target: `${props.account.code} · ${region} · ${user.userName}`,
     okLabel: meta.okLabel,
     onConfirm: async () => {
-      actingUserId.value = user.id
+      actingUserId.value = id
       try {
-        const res = await iamApi.userAction(props.account.id, user.id, { region, action })
+        const res = await iamApi.userAction(accountId, id, { region, action })
+        if (props.account.id !== accountId || (selectedRegion.value || props.account.regions[0] || '') !== region) return
         const tempPw = res.temporaryPassword || res.password
         if (action === 'reset_password' && tempPw) {
-          resetResult.value = { userName: user.userName, tempPassword: tempPw }
+          resetResult.value = { userName, tempPassword: tempPw }
         }
         toast({
           tone: 'success',

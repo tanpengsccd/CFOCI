@@ -182,6 +182,8 @@
     background: var(--danger-soft);
   }
   .btn--danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--destructive-hover);
     border-color: var(--destructive);
   }
   .btn--danger-solid {
@@ -190,10 +192,21 @@
     color: var(--destructive-foreground);
     font-weight: 600;
   }
+  .btn--danger-solid:hover:not(:disabled),
+  .btn--danger-solid:active:not(:disabled) {
+    background: var(--destructive-hover);
+    border-color: var(--destructive-hover);
+    color: var(--destructive-foreground);
+  }
   .btn--warning {
     border-color: color-mix(in oklch, var(--warning) 55%, var(--border));
     color: var(--warning);
     background: var(--warning-soft);
+  }
+  .btn--warning:hover:not(:disabled) {
+    background: var(--warning-soft);
+    border-color: var(--warning);
+    color: var(--warning);
   }
   .btn--ghost {
     border-color: transparent;

@@ -407,8 +407,10 @@ export const network = {
   updateSecurityList: (
     id: string, accountId: string, region: string,
     ingress: D.IngressRuleDTO[], egress: D.EgressRuleDTO[],
-    confirm = false
-  ) => http.put<D.SecurityListDTO>(`/api/network/security-lists/${id}`, { ingress, egress }, {
+    confirm = false, expectedEtag?: string, expectedRulesVersion?: string
+  ) => http.put<D.SecurityListDTO>(`/api/network/security-lists/${encodeURIComponent(id)}`, {
+    ingress, egress, expectedEtag, expectedRulesVersion
+  }, {
     query: { accountId, region, confirm: confirm ? 'true' : undefined }
   }),
 
@@ -804,6 +806,7 @@ export const terminal = {
 export const traffic = {
   series: (query: {
     accountId?: string
+    accountIds?: string
     region?: string
     instanceId?: string
     granularity?: D.TrafficGranularity
@@ -813,6 +816,7 @@ export const traffic = {
 
   summary: (query: {
     accountId?: string
+    accountIds?: string
     window?: D.TrafficSummaryWindow
   } = {}) =>
     http.get<D.TrafficSummaryDTO>('/api/traffic/summary', { query })

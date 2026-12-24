@@ -54,6 +54,10 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+export function utf8ToBase64(text: string): string {
+  return bytesToBase64(encoder.encode(text));
+}
+
 export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const clean = b64.replace(/\s+/g, '');
   const binary = atob(clean);

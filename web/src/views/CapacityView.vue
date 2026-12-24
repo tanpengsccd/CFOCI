@@ -13,6 +13,7 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
  */
 import { locale, t } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { getDefaultScopedRegion, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { relativeTime } from '@/lib/adapt'
@@ -77,17 +78,18 @@ const usableAccounts = computed(() =>
   state.accounts.filter(a => a.status === 'ok'))
 
 const form = ref({
-  accountId: usableAccounts.value[0]?.id ?? '',
+  accountId: resolveDefaultAccountScope(usableAccounts.value, state).accountId,
   shape: 'VM.Standard.A1.Flex',
   ocpus: 2,
   memoryGb: 12
 })
 
-watch(usableAccounts, (accs) => {
-  if (!form.value.accountId || !accs.some(a => a.id === form.value.accountId)) {
-    form.value.accountId = accs[0]?.id ?? ''
-  }
-}, { immediate: true })
+watch(() => scopeKey(usableAccounts.value, state), () => {
+  form.value.accountId = resolveDefaultAccountScope(usableAccounts.value, state).accountId
+})
+
+const probeRegion = computed(() =>
+  getDefaultScopedRegion(usableAccounts.value.find(a => a.id === form.value.accountId)?.regions ?? [], state))
 
 const accountGroups = computed(() => [{
   label: t.capNotify.cap.account,
@@ -128,6 +130,7 @@ async function probe() {
   if (!form.value.accountId) return
   const params = {
     accountId: form.value.accountId,
+    region: probeRegion.value || undefined,
     shape: form.value.shape,
     ocpus: isFlexible.value ? form.value.ocpus : undefined,
     memoryGb: isFlexible.value ? form.value.memoryGb : undefined
@@ -151,7 +154,7 @@ async function probe() {
 
 // 换了账号或规格，旧结果就不再对应表单：收起它，在途的查询也作废，
 // 避免误点「加入监控」。
-watch(() => [form.value.accountId, form.value.shape], () => {
+watch(() => [form.value.accountId, probeRegion.value, form.value.shape], () => {
   probeSeq++
   probing.value = false
   probeResult.value = null

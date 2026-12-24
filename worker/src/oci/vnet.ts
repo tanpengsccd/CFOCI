@@ -141,6 +141,7 @@ export interface OciPrivateIp {
 
 export interface OciPublicIp {
   id: string;
+  etag?: string;
   compartmentId: string;
   displayName?: string;
   ipAddress: string;
@@ -624,7 +625,7 @@ export async function getPublicIp(
     path: `/publicIps/${encodeURIComponent(publicIpId)}`,
     region,
   });
-  return resp.data;
+  return { ...resp.data, etag: resp.etag };
 }
 
 export async function createPublicIp(
@@ -675,12 +676,14 @@ export async function deletePublicIp(
   client: OciClient,
   region: string | undefined,
   publicIpId: string,
+  ifMatch?: string,
 ): Promise<void> {
   await client.request<void>({
     method: 'DELETE',
     service: OCI_SERVICES.core,
     path: `/publicIps/${encodeURIComponent(publicIpId)}`,
     region,
+    headers: ifMatch ? { 'If-Match': ifMatch } : undefined,
     noConflictRetry: true,
   });
 }

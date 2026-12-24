@@ -27,6 +27,7 @@
   --accent-foreground: oklch(0.26 0.065 162);
 
   --destructive: oklch(0.54 0.21 25);
+  --destructive-hover: oklch(0.46 0.21 25);
   --destructive-foreground: oklch(0.99 0 0);
   --warning: oklch(0.62 0.155 68);
   --success: oklch(0.50 0.145 162);
@@ -147,6 +148,7 @@
   --accent-foreground: oklch(0.86 0.12 162);
 
   --destructive: oklch(0.70 0.19 24);
+  --destructive-hover: oklch(0.76 0.18 24);
   --destructive-foreground: oklch(0.14 0.02 24);
   --warning: oklch(0.80 0.155 75);
   --success: oklch(0.74 0.16 162);
