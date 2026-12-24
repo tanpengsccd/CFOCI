@@ -485,21 +485,10 @@ const FLATTABLE_COLS: ResizableColumnDef[] = [
 ]
 const flatWidths = ref<Record<string, number>>(loadPersistedWidths(FLATTABLE_KEY, FLATTABLE_COLS))
 
-/* 平铺表分体吸顶表头：动态测量顶部翻页停靠条高度，并双向钳位同步横滚 scrollLeft（免疫 WebKit 负回弹） */
-const flatTopDockRef = ref<{ $el?: HTMLElement } | null>(null)
+/* 平铺表分体吸顶表头：双向钳位同步横滚 scrollLeft（免疫 WebKit 负回弹） */
 const flatHeadScrollRef = ref<HTMLElement | null>(null)
 const flatBodyScrollRef = ref<HTMLElement | null>(null)
-const flatTopDockHeight = ref(48)
-const flatStickyTop = computed(() => 8 + flatTopDockHeight.value + 8)
-let topDockResizeObserver: ResizeObserver | null = null
 let flatSyncingFrom: 'head' | 'body' | null = null
-
-function measureTopDock() {
-  const el = flatTopDockRef.value?.$el
-  if (!el || typeof el.getBoundingClientRect !== 'function') return
-  const h = Math.ceil(el.getBoundingClientRect().height)
-  if (h > 0) flatTopDockHeight.value = h
-}
 
 function syncFlatScroll(source: 'head' | 'body') {
   if (flatSyncingFrom && flatSyncingFrom !== source) return
@@ -517,22 +506,6 @@ function syncFlatScroll(source: 'head' | 'body') {
     if (flatSyncingFrom === source) flatSyncingFrom = null
   })
 }
-
-watch(
-  () => [viewMode.value, flatTopDockRef.value?.$el] as const,
-  ([mode, el]) => {
-    topDockResizeObserver?.disconnect()
-    topDockResizeObserver = null
-    if (mode === 'flat' && el) {
-      measureTopDock()
-      if (typeof ResizeObserver !== 'undefined') {
-        topDockResizeObserver = new ResizeObserver(measureTopDock)
-        topDockResizeObserver.observe(el)
-      }
-    }
-  },
-  { flush: 'post' }
-)
 
 /* 平铺表列设置 & 按需批量操作 */
 const FLAT_HIDDEN_KEY = 'cfoci-cols.v3.flat-hidden'
@@ -673,8 +646,6 @@ function resetColWidth(table: 'sub' | 'flat', key: string) {
 
 onBeforeUnmount(() => {
   stopResize()
-  topDockResizeObserver?.disconnect()
-  topDockResizeObserver = null
   if (batchMode.value) state.selection.clear()
 })
 
@@ -1433,9 +1404,9 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 
       <!-- ==================== 模式 B：跨账号实例平铺多维排序表（对齐 03 R2 设计标杆） ==================== -->
       <div v-else data-flat-view>
-        <!-- 顶部视窗固定毛玻璃翻页停靠条（留 8px 呼吸缝 + 行内 Radio 每页条数 10/20/50） -->
+        <!-- 空态或移动端：独立顶部吸顶翻页停靠条 -->
         <StickyPaginationBar
-          ref="flatTopDockRef"
+          v-if="flatSlice.items.length === 0 || isMobile"
           position="top"
           :page="flatSlice.page"
           :total-pages="flatSlice.totalPages"
@@ -1458,64 +1429,79 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
           />
         </div>
 
-        <!-- 桌面端平铺表：分体吸顶锁表头（紧贴顶部翻页停靠条下缘）+ 双向同步横滚 + 全列拖拽调宽 -->
-        <div v-else-if="!isMobile" class="card wb-flat-card" data-flat-table>
-          <div
-            ref="flatHeadScrollRef"
-            class="wb-thead--sticky wb-thead-shell"
-            :style="{ top: `${flatStickyTop}px` }"
-            @scroll="syncFlatScroll('head')"
-          >
-            <div class="wb-thead wb-thead--in-shell" :style="{ minWidth: `${flatMinWidth}px`, gridTemplateColumns: flatGridTemplate }">
-              <div v-if="batchMode && state.options.allowBulk" class="wb-th wb-th--center">
-                <Checkbox
-                  :checked="allFlatPageSelected"
-                  :aria-label="t.instancesPage.selectAll"
-                  @change="toggleSelectFlatPage"
-                />
-              </div>
-              <div
-                v-for="col in visibleFlatCols"
-                :key="col.key"
-                :data-col="col.key"
-                class="wb-th"
-                :class="col.align === 'right' ? 'wb-th--end' : 'wb-th--start'"
-              >
-                <button
-                  v-if="col.sortKey"
-                  type="button"
-                  class="wb-th__sort"
-                  :class="{ 'is-on': sortKey === col.sortKey }"
-                  @click="pickSort(col.sortKey)"
-                >
-                  <span>{{ isEn ? col.labelEn : col.labelZh }}</span>
-                  <Icon
-                    v-if="sortKey === col.sortKey"
-                    :icon="sortDir === 'desc' ? 'tabler:arrow-down' : 'tabler:arrow-up'"
-                    width="13"
-                    height="13"
+        <!-- 桌面端平铺表：统一不透明吸顶槽包住翻页条与锁定表头（保留两条 8px 视觉呼吸缝且 0 滚行透字） -->
+        <div v-else-if="!isMobile" class="wb-flat-wrap" data-flat-table>
+          <div class="wb-flat-sticky-band" data-flat-sticky-band>
+            <StickyPaginationBar
+              position="top"
+              :sticky="false"
+              :page="flatSlice.page"
+              :total-pages="flatSlice.totalPages"
+              :total-count="flatSlice.totalCount"
+              :page-size="flatSlice.pageSize"
+              :start-index="flatSlice.startIndex"
+              :end-index="flatSlice.endIndex"
+              :loading="summaryLoading"
+              :hint="isEn ? 'Sticky header · Drag column edges to resize' : '表头已锁定 · 拖拽列边调宽'"
+              @update:page="p => flatPage = p"
+              @update:page-size="onPageSizeChange"
+            />
+            <div
+              ref="flatHeadScrollRef"
+              class="wb-thead--sticky wb-thead-shell"
+              @scroll="syncFlatScroll('head')"
+            >
+              <div class="wb-thead wb-thead--in-shell" :style="{ minWidth: `${flatMinWidth}px`, gridTemplateColumns: flatGridTemplate }">
+                <div v-if="batchMode && state.options.allowBulk" class="wb-th wb-th--center">
+                  <Checkbox
+                    :checked="allFlatPageSelected"
+                    :aria-label="t.instancesPage.selectAll"
+                    @change="toggleSelectFlatPage"
                   />
-                </button>
-                <span v-else class="whitespace-nowrap">{{ isEn ? col.labelEn : col.labelZh }}</span>
-
+                </div>
                 <div
-                  v-if="col.resizable"
-                  role="separator"
-                  aria-orientation="vertical"
-                  :data-resize-handle="col.key"
-                  :title="isEn ? 'Drag to resize, double-click to reset' : '拖拽调整列宽，双击复位默认宽度'"
-                  class="cf-resize-handle"
-                  :class="{ 'is-active': resizingCol === `flat:${col.key}` }"
-                  @pointerdown="startColResize('flat', col, $event)"
-                  @dblclick.stop="resetColWidth('flat', col.key)"
-                />
+                  v-for="col in visibleFlatCols"
+                  :key="col.key"
+                  :data-col="col.key"
+                  class="wb-th"
+                  :class="col.align === 'right' ? 'wb-th--end' : 'wb-th--start'"
+                >
+                  <button
+                    v-if="col.sortKey"
+                    type="button"
+                    class="wb-th__sort"
+                    :class="{ 'is-on': sortKey === col.sortKey }"
+                    @click="pickSort(col.sortKey)"
+                  >
+                    <span>{{ isEn ? col.labelEn : col.labelZh }}</span>
+                    <Icon
+                      v-if="sortKey === col.sortKey"
+                      :icon="sortDir === 'desc' ? 'tabler:arrow-down' : 'tabler:arrow-up'"
+                      width="13"
+                      height="13"
+                    />
+                  </button>
+                  <span v-else class="whitespace-nowrap">{{ isEn ? col.labelEn : col.labelZh }}</span>
+
+                  <div
+                    v-if="col.resizable"
+                    role="separator"
+                    aria-orientation="vertical"
+                    :data-resize-handle="col.key"
+                    :title="isEn ? 'Drag to resize, double-click to reset' : '拖拽调整列宽，双击复位默认宽度'"
+                    class="cf-resize-handle"
+                    :class="{ 'is-active': resizingCol === `flat:${col.key}` }"
+                    @pointerdown="startColResize('flat', col, $event)"
+                    @dblclick.stop="resetColWidth('flat', col.key)"
+                  />
+                </div>
               </div>
             </div>
           </div>
 
           <div
             ref="flatBodyScrollRef"
-            class="wb-tbody-scroll"
+            class="wb-tbody-scroll wb-flat-body-card"
             @scroll="syncFlatScroll('body')"
           >
             <div :style="{ minWidth: `${flatMinWidth}px` }">
@@ -1677,19 +1663,22 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
           </article>
         </div>
 
-        <!-- 底部独立毛玻璃圆角翻页停靠条（视窗底端悬浮，与表格主体留 8px 分离） -->
-        <StickyPaginationBar
-          position="bottom"
-          :page="flatSlice.page"
-          :total-pages="flatSlice.totalPages"
-          :total-count="flatSlice.totalCount"
-          :page-size="flatSlice.pageSize"
-          :start-index="flatSlice.startIndex"
-          :end-index="flatSlice.endIndex"
-          :loading="summaryLoading"
-          @update:page="p => flatPage = p"
-          @update:page-size="onPageSizeChange"
-        />
+        <!-- 底部独立毛玻璃圆角翻页停靠条（视窗底端不透明画布遮罩槽，保留 8px 分离且 0 滚行透字） -->
+        <div class="wb-flat-bottom-band" data-flat-bottom-band>
+          <StickyPaginationBar
+            position="bottom"
+            :sticky="false"
+            :page="flatSlice.page"
+            :total-pages="flatSlice.totalPages"
+            :total-count="flatSlice.totalCount"
+            :page-size="flatSlice.pageSize"
+            :start-index="flatSlice.startIndex"
+            :end-index="flatSlice.endIndex"
+            :loading="summaryLoading"
+            @update:page="p => flatPage = p"
+            @update:page-size="onPageSizeChange"
+          />
+        </div>
 
         <!-- 批量操作浮条（仅批量模式开启且有勾选时显示） -->
         <Transition name="scrim">
@@ -2046,8 +2035,39 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 }
 
 /* 锁表头 & 固定列轨网格表格 */
-.wb-flat-card {
+.wb-flat-wrap {
   overflow: visible;
+}
+.wb-flat-sticky-band {
+  position: sticky;
+  top: 0;
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: -8px;
+  margin-inline: -2px;
+  padding-inline: 2px;
+  background: var(--background);
+}
+.wb-flat-bottom-band {
+  position: sticky;
+  bottom: 0;
+  z-index: 18;
+  padding-top: 8px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  margin-inline: -2px;
+  padding-inline: 2px;
+  background: var(--background);
+}
+.wb-flat-body-card {
+  background: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  box-shadow: var(--shadow-1);
 }
 .wb-subtable-scroll {
   max-height: min(540px, 65dvh);
@@ -2055,16 +2075,17 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 }
 .wb-thead-shell {
   position: sticky;
+  top: 0;
   z-index: 14;
   overflow-x: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--sticky-head-bg);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
-  box-shadow: 0 -1px 0 var(--border), 0 2px 8px rgba(11, 14, 20, 0.06);
+  box-shadow: 0 2px 8px rgba(11, 14, 20, 0.06);
 }
 .wb-thead-shell::-webkit-scrollbar {
   display: none;
@@ -2073,7 +2094,6 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
 }
 .wb-thead {
   display: grid;

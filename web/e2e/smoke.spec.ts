@@ -1936,6 +1936,7 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
     await page.route('**/api/accounts/*/iam/**', r => r.fulfill({ json: { supported: false, users: [], groups: [], policies: [] } }))
     await page.route('**/api/accounts/*/permissions*', r => r.fulfill({ json: { report: null } }))
     await page.route('**/api/accounts/*/regions*', r => r.fulfill({ json: { regions: [{ regionName: 'ap-tokyo-1', isHomeRegion: true }] } }))
+    await page.route('**/console-connections*', r => r.fulfill({ json: { connections: [] } }))
 
     await ensureSignedIn(page)
 
@@ -2061,10 +2062,17 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
       const stickyCheck = await page.evaluate((y) => {
         const scroller = document.querySelector<HTMLElement>('.shell__content')!
         scroller.scrollTop = y
+        const band = document.querySelector<HTMLElement>('[data-flat-sticky-band]')!
+        const bandRect = band.getBoundingClientRect()
+        const bandBg = getComputedStyle(band).backgroundColor
         const topDock = document.querySelector<HTMLElement>('[data-pagination-dock="top"]')!.getBoundingClientRect()
         const thead = document.querySelector<HTMLElement>('[data-flat-table] .wb-thead--sticky')!.getBoundingClientRect()
         return {
           actualScrollTop: Math.round(scroller.scrollTop),
+          bandTop: Math.round(bandRect.top),
+          bandBottom: Math.round(bandRect.bottom),
+          bandOpaque: bandBg !== 'transparent' && !bandBg.includes('rgba(0, 0, 0, 0)'),
+          topDockTop: Math.round(topDock.top),
           topDockBottom: Math.round(topDock.bottom),
           theadTop: Math.round(thead.top),
           theadBottom: Math.round(thead.bottom),
@@ -2072,6 +2080,9 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
         }
       }, scrollTop)
       expect(stickyCheck.actualScrollTop).toBeGreaterThanOrEqual(scrollTop - 40)
+      expect(stickyCheck.bandOpaque, 'Sticky band must mask 8px breathing gaps with opaque canvas background').toBe(true)
+      expect(stickyCheck.bandTop, 'Sticky band must shield 8px gap above topDock').toBeLessThanOrEqual(stickyCheck.topDockTop - 6)
+      expect(stickyCheck.bandBottom, 'Sticky band must cover gap through thead').toBeGreaterThanOrEqual(stickyCheck.theadBottom - 1)
       expect(stickyCheck.theadTop, `thead must stay below topDock + 4px at scrollTop=${scrollTop}`).toBeGreaterThanOrEqual(stickyCheck.topDockBottom + 4)
       expect(stickyCheck.theadBottom, `thead must stay inside viewport at scrollTop=${scrollTop}`).toBeLessThanOrEqual(stickyCheck.vh)
     }

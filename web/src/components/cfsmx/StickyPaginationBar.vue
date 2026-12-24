@@ -21,11 +21,13 @@ const props = withDefaults(defineProps<{
   endIndex?: number
   loading?: boolean
   hint?: string
+  sticky?: boolean
 }>(), {
   startIndex: 0,
   endIndex: 0,
   loading: false,
-  hint: ''
+  hint: '',
+  sticky: true
 })
 
 const emit = defineEmits<{
@@ -62,7 +64,7 @@ function go(next: number) {
   <div
     :data-pagination-dock="position"
     class="cf-dock cf-pager flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 text-xs"
-    :class="position === 'top' ? 'cf-pager--top' : 'cf-pager--bottom'"
+    :class="sticky ? (position === 'top' ? 'cf-pager--top' : 'cf-pager--bottom') : ''"
   >
     <div class="flex min-w-0 flex-wrap items-center gap-2 text-muted-foreground tabular-nums">
       <span class="font-medium text-foreground">

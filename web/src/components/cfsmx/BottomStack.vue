@@ -103,7 +103,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
             <strong class="min-w-0 flex-1 text-xs leading-5 font-semibold break-words">{{ state.toast.title }}</strong>
             <button
               type="button"
-              class="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
+              class="toast-close inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
               :aria-label="t.common.close"
               @click="dismissToast()"
             >
@@ -277,6 +277,22 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   .toast-stack.has-modal .toast-card {
     padding: 6px 10px;
     border-radius: 10px;
+  }
+}
+
+.toast-close {
+  position: relative;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  /* 保持关闭图标视觉紧凑，同时用 44×44px 透明伪元素扩展触控热区 */
+  .toast-close::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
   }
 }
 

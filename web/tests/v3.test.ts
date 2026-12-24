@@ -589,7 +589,7 @@ describe('CFOCI v3: 静态规范门禁（零原生 <select>、零裸 Unicode UI 
       }
       return out
     }
-    const rawUnicodeUiPattern = /[✓✔✕✗○›↗ℹ⬡⚠▾▸▼▶⌃⌄🔒◉◡⧉⋯▤▣◷¤]/
+    const rawUnicodeUiPattern = /[✓✔✕✗○●›↗ℹ⬡⚠▾▸▼▶⌃⌄🔒◉◡⧉⋯▤▣◷¤]/
     for (const file of walkVue('src')) {
       const lines = readFileSync(file, 'utf8').split('\n')
       for (let i = 0; i < lines.length; i++) {

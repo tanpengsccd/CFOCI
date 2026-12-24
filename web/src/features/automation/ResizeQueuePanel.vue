@@ -351,8 +351,9 @@ defineExpose({
 
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-semibold" :style="{ color: STATE_TONE[tk.state] }">
-                ● {{ stateLabel(tk.state) }}
+              <span class="inline-flex items-center gap-1.5 text-xs font-semibold" :style="{ color: STATE_TONE[tk.state] }">
+                <span class="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+                <span>{{ stateLabel(tk.state) }}</span>
               </span>
               <span class="text-sm font-semibold">{{ tk.instanceName || tk.instanceId }}</span>
               <AccountChip :account="accountById(tk.accountId)" />

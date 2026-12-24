@@ -620,8 +620,9 @@ async function submitTask() {
 
               <div v-for="tk in visibleTasks" :key="tk.id" class="rot-row">
                 <span class="acct-bar" :style="{ background: acctColor(accountById(tk.accountId).colorIndex) }" />
-                <span class="text-xs font-semibold whitespace-nowrap" :style="{ color: STATE_TONE[tk.state] }">
-                  ● {{ stateLabel(tk.state) }}
+                <span class="inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap" :style="{ color: STATE_TONE[tk.state] }">
+                  <span class="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+                  <span>{{ stateLabel(tk.state) }}</span>
                 </span>
 
                 <div class="min-w-0 space-y-0.5">
@@ -693,8 +694,9 @@ async function submitTask() {
           <div v-for="tk in visibleTasks" :key="tk.id" class="relative space-y-2.5 p-3.5 pl-4">
             <span class="acct-bar" :style="{ background: acctColor(accountById(tk.accountId).colorIndex) }" />
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-semibold" :style="{ color: STATE_TONE[tk.state] }">
-                ● {{ stateLabel(tk.state) }}
+              <span class="inline-flex items-center gap-1.5 text-xs font-semibold" :style="{ color: STATE_TONE[tk.state] }">
+                <span class="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+                <span>{{ stateLabel(tk.state) }}</span>
               </span>
               <span class="mono text-xs text-muted-foreground tabular-nums">
                 {{ isEn ? 'Tries' : '尝试' }} {{ tk.attempts }} · {{ nextRunCountdown(tk.nextRunAt, tk.state) }}
