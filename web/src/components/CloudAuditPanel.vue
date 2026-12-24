@@ -569,7 +569,7 @@ onMounted(() => {
     <!-- 365 天保留期与主区域醒目提示 -->
     <div class="ca-banners">
       <div class="ca-banner ca-banner--info">
-        <span class="ca-banner__icon" aria-hidden="true">ℹ</span>
+        <span class="ca-banner__icon" aria-hidden="true"><Icon icon="tabler:info-circle" width="15" height="15" /></span>
         <div class="ca-banner__body">
           <strong>{{ t.cloudAudit.retentionBanner(retentionDays) }}</strong>
           <span class="ca-banner__sub">{{ t.cloudAudit.homeRegionHint }}</span>
@@ -742,7 +742,9 @@ onMounted(() => {
 
       <!-- 本地筛选无匹配空态（若仍有后续分页未加载，同时提供继续加载更多入口） -->
       <div v-else-if="filteredEvents.length === 0 && hasMore" class="ca-empty-more">
-        <div class="ca-empty-more__icon" aria-hidden="true">▤</div>
+        <div class="ca-empty-more__icon" aria-hidden="true">
+        <Icon icon="tabler:inbox" width="20" height="20" />
+      </div>
         <p class="ca-empty-more__title">{{ t.cloudAudit.emptyFilteredTitle }}</p>
         <p class="ca-empty-more__sub">{{ t.cloudAudit.emptyFilteredMoreSub }}</p>
         <div class="ca-empty-more__actions">
@@ -784,7 +786,9 @@ onMounted(() => {
                @keydown.enter.prevent="toggleExpand(ev.eventId)"
                @keydown.space.prevent="toggleExpand(ev.eventId)">
             <span class="acct-bar" :style="{ background: selectedAccount ? acctColor(selectedAccount.colorIndex) : 'var(--border)' }" />
-            <span class="ca-chev" :class="{ 'is-open': expanded.has(ev.eventId) }" aria-hidden="true">›</span>
+            <span class="ca-chev" :class="{ 'is-open': expanded.has(ev.eventId) }" aria-hidden="true">
+              <Icon icon="tabler:chevron-right" width="14" height="14" />
+            </span>
             <span class="mono t-xs dim">{{ formatTime(ev.eventTime) }}</span>
             <span class="ca-event">
               <span class="ca-event__main">
@@ -1172,6 +1176,9 @@ onMounted(() => {
 .ca-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 .ca-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text-tertiary);
   font-size: 13px;
   text-align: center;

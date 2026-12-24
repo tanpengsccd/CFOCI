@@ -97,7 +97,8 @@ onMounted(() => {
             class="btn btn--sm btn--primary"
           >
             <Icon icon="tabler:cloud-computing" width="15" height="15" />
-            <span>{{ isEn ? 'Open Cloud Shell ↗' : '打开 Cloud Shell ↗' }}</span>
+            <span>{{ isEn ? 'Open Cloud Shell' : '打开 Cloud Shell' }}</span>
+            <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
           </a>
           <button type="button" class="btn btn--sm" @click="openConsoleRescueCenter">
             <Icon icon="tabler:terminal-2" width="15" height="15" />

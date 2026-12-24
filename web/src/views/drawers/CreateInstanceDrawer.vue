@@ -658,7 +658,7 @@ const advancedSectionOpen = ref(false)
               @update:model-value="d.form.vpu = Number($event)"
             />
             <p class="field-help">
-              {{ isEn ? '10 VPU Balanced fits Always Free; 20 VPU boosts IOPS on upgraded accounts.' : '永久免费推荐 10 平衡；升级号可选 20 高性能提升磁盘 IOPS。' }}
+              {{ isEn ? '0 Lower Cost / 10 Balanced (Always Free default) / 20 Higher Performance — passed directly as OCI bootVolumeVpusPerGB.' : '0 低成本 / 10 平衡（永久免费推荐）/ 20 高性能（升级号提速），均原样透传至 OCI bootVolumeVpusPerGB。' }}
             </p>
           </div>
 

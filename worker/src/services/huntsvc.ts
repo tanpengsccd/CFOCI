@@ -236,8 +236,8 @@ export async function createHuntTaskRow(
     throw new ApiHttpError(422, 'invalid_hunt', '建机参数不完整，请核对名称、规格与镜像');
   }
   const vpu = input.spec.vpu;
-  if (vpu !== undefined && (!Number.isInteger(vpu) || vpu < 0 || vpu > 120 || vpu % 10 !== 0)) {
-    throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 10–120 的整十数，0 表示使用默认值');
+  if (vpu !== undefined && vpu !== null && (typeof vpu !== 'number' || !Number.isInteger(vpu) || vpu < 0 || vpu > 120 || vpu % 10 !== 0)) {
+    throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 0–120 的整十数（0=低成本，10=平衡，20+=高性能）');
   }
   await ensureSchema(db);
   const id = newId();
@@ -442,7 +442,7 @@ export async function runClaimedHunt(
       sourceDetails: {
         sourceType: 'image', imageId: spec.imageId,
         bootVolumeSizeInGBs: spec.bootVolumeGb && spec.bootVolumeGb > 0 ? spec.bootVolumeGb : undefined,
-        bootVolumeVpusPerGB: spec.vpu || undefined,
+        bootVolumeVpusPerGB: spec.vpu !== undefined && spec.vpu !== null ? spec.vpu : undefined,
       },
       createVnicDetails: spec.subnetId ? {
         subnetId: spec.subnetId, assignPublicIp: spec.assignPublicIp !== false,

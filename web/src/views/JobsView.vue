@@ -6,6 +6,7 @@
  * 界面不再干等。这里集中看它们的进度、每一步做了什么、失败原因。
  * 数据全部来自 store：首屏加载一次，之后靠 SSE 的 job.updated 实时更新。
  */
+import { Icon } from '@iconify/vue'
 import { t, intlLocale } from '@/i18n'
 import { computed, ref } from 'vue'
 import { useStore } from '@/store'
@@ -34,11 +35,12 @@ const STATUS_TONE: Record<JobStatus, string> = {
   failed: 'var(--destructive)', canceled: 'var(--text-tertiary)', interrupted: 'var(--warning)'
 }
 const KIND_ICON: Record<string, string> = {
-  'instance.launch': '＋', 'instance.change_ip': '⇄', 'instance.reshape': '⇕',
-  'instance.bind_ip': '⇄', 'instance.switch_ephemeral_ip': '⇄',
-  'instance.terminate': '✕', 'instance.replace_boot_volume': '⟲','instance.enable_ipv6': '⁶', 'instance.add_ipv6': '⁶','instance.remove_ipv6': '⁶', 'instance.attach_vnic': '⌁',
-  'instance.detach_vnic': '⌁', 'instance.bulk': '▤', 'instance.sync': '↻',
-  'network.ensure': '⌗', 'storage.boot_volume': '◱', 'storage.volume': '◱'
+  'instance.launch': 'tabler:plus', 'instance.change_ip': 'tabler:arrows-exchange', 'instance.reshape': 'tabler:arrows-vertical',
+  'instance.bind_ip': 'tabler:arrows-exchange', 'instance.switch_ephemeral_ip': 'tabler:arrows-exchange',
+  'instance.terminate': 'tabler:x', 'instance.replace_boot_volume': 'tabler:refresh', 'instance.enable_ipv6': 'tabler:world',
+  'instance.add_ipv6': 'tabler:world', 'instance.remove_ipv6': 'tabler:world', 'instance.attach_vnic': 'tabler:network',
+  'instance.detach_vnic': 'tabler:network', 'instance.bulk': 'tabler:list-check', 'instance.sync': 'tabler:refresh',
+  'network.ensure': 'tabler:shield-lock', 'storage.boot_volume': 'tabler:database', 'storage.volume': 'tabler:database'
 }
 
 const isActive = (j: JobDTO) => j.status === 'queued' || j.status === 'running'
@@ -136,7 +138,7 @@ function askClear() {
 
     <SectionCard :title="t.jobsPage.listTitle" :note="t.jobsPage.listNote">
       <SkeletonRows v-if="!state.jobsLoaded" :rows="4" :height="52" />
-      <EmptyState v-else-if="list.length === 0" icon="◷"
+      <EmptyState v-else-if="list.length === 0" icon="tabler:clock"
                   :title="state.jobs.length === 0 ? t.jobsPage.emptyNone : t.jobsPage.emptyFiltered"
                   :sub="t.jobsPage.emptySub" />
 
@@ -145,7 +147,7 @@ function askClear() {
         <button class="job__head" :aria-expanded="isOpen(j)" @click="toggle(j)">
           <span class="job__icon" :style="{ color: STATUS_TONE[j.status] }">
             <span v-if="j.status === 'running'" class="job__spin" />
-            <template v-else>{{ KIND_ICON[j.kind] ?? '◷' }}</template>
+            <Icon v-else :icon="KIND_ICON[j.kind] ?? 'tabler:clock'" width="14" height="14" aria-hidden="true" />
           </span>
 
           <span class="job__main">
@@ -154,8 +156,9 @@ function askClear() {
               <AccountChip v-if="j.accountId" :account="accountById(j.accountId)" />
             </span>
             <span class="job__line2">
-              <span class="t-2xs job__status" :style="{ color: STATUS_TONE[j.status] }">
-                ● {{ t.jobsPage.status[j.status] }}
+              <span class="t-2xs job__status inline-flex items-center gap-1" :style="{ color: STATUS_TONE[j.status] }">
+                <span class="inline-block size-1.5 rounded-full bg-current" aria-hidden="true" />
+                <span>{{ t.jobsPage.status[j.status] }}</span>
               </span>
               <span class="mono t-2xs dim-3">{{ t.jobsPage.submitted(relativeTime(j.createdAt)) }}</span>
               <span v-if="j.startedAt" class="mono t-2xs dim-3">{{ t.jobsPage.took(duration(j)) }}</span>
@@ -166,7 +169,7 @@ function askClear() {
 
           <span class="job__right">
             <span v-if="isActive(j)" class="mono t-2xs dim">{{ j.progress }}%</span>
-            <span class="job__chev" :class="{ 'is-open': isOpen(j) }">›</span>
+            <Icon icon="tabler:chevron-right" width="14" height="14" class="job__chev cf-chevron" :class="{ 'is-open': isOpen(j) }" aria-hidden="true" />
           </span>
         </button>
 

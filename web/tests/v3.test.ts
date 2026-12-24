@@ -1,7 +1,8 @@
 import './setup-env'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 import { FakeElement } from './setup-env'
 import {
@@ -310,7 +311,7 @@ describe('CFOCI v3: 防火墙顶部一键全通（dry-run + 二次确认 + 409 E
     let failWith409 = false
     const addMock = ctx.mock.method(networkApi, 'addSecurityRule', async () => {
       if (failWith409) {
-        throw new ApiError(409, 'version_conflict', 'ETag mismatch on server')
+        throw new ApiError(409, { code: 'version_conflict', message: 'ETag mismatch on server' })
       }
       return {
         ...initialList,
@@ -570,21 +571,90 @@ describe('CFOCI v3: 静态规范门禁（零原生 <select>、零裸 Unicode UI 
     'src/components/BootVolumeEditor.vue'
   ]
 
-  it('v3 核心页面与弹窗零原生 <select>、零 <details>、零裸 Unicode UI 图标', () => {
+  it('v3 核心页面与弹窗零原生 <select>、零 <details>、零裸 Unicode UI 图标（全站 .vue 静态防回流门禁）', () => {
     for (const rel of v3Files) {
       const code = readFileSync(rel, 'utf8')
       const tpl = (code.match(/<template>([\s\S]*)<\/template>/)?.[1] ?? '').replace(/<!--[\s\S]*?-->/g, '')
       assert.equal(/<select[\s>]/i.test(tpl), false, `${rel} must not contain native <select>`)
       assert.equal(/<details[\s>]/i.test(tpl), false, `${rel} must not contain native <details>`)
-      assert.equal(/[⚠▾▸▼▶✕]/.test(tpl), false, `${rel} must use Tabler SVG instead of raw Unicode UI symbols`)
+    }
+
+    // 全站递归扫描所有 .vue 文件，拦截裸 Unicode UI 图标回流（P2-04）
+    const walkVue = (dir: string): string[] => {
+      const out: string[] = []
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name)
+        if (statSync(full).isDirectory()) out.push(...walkVue(full))
+        else if (name.endsWith('.vue')) out.push(full)
+      }
+      return out
+    }
+    const rawUnicodeUiPattern = /[✓✔✕✗○›↗ℹ⬡⚠▾▸▼▶⌃⌄🔒◉◡⧉⋯▤▣◷¤]/
+    for (const file of walkVue('src')) {
+      const lines = readFileSync(file, 'utf8').split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i]!.trim()
+        if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*') || trimmed.startsWith('<!--')) continue
+        assert.equal(
+          rawUnicodeUiPattern.test(trimmed),
+          false,
+          `${file}:${i + 1} must use @iconify/vue Tabler SVG instead of raw Unicode UI symbol: ${trimmed}`
+        )
+      }
     }
   })
 
-  it('AccountWorkbenchView 使用 CSS Grid 0fr->1fr 平滑折叠与单行 flex-nowrap 账号标题栏', () => {
+  it('QA Round 1 静态规范与代码健壮性防回流（P1-01/03、P2-02/03/06、P3-01/02/03/04）', () => {
+    // P3-02: ApiError 安全解析嵌套 { error: { code, message } }，绝不输出 [object Object]
+    const nestedErr = new ApiError(409, {
+      error: { code: 'version_conflict', message: 'ETag 已变更，请先刷新' }
+    })
+    assert.equal(nestedErr.code, 'version_conflict')
+    assert.equal(nestedErr.message, 'ETag 已变更，请先刷新')
+    assert.equal(nestedErr.message.includes('[object Object]'), false)
+
+    // P2-02: FirewallRulesModal 不得引用未定义 --row-hover 且必须有 -webkit-backdrop-filter
+    const fwCode = readFileSync('src/components/modals/FirewallRulesModal.vue', 'utf8')
+    assert.equal(fwCode.includes('--row-hover'), false, 'FirewallRulesModal must not reference undefined --row-hover')
+    assert.match(fwCode, /-webkit-backdrop-filter:\s*blur\(8px\)/)
+    assert.match(fwCode, /btn--warning[\s\S]*data-firewall-allow-all/)
+
+    // P2-03: 浅色 --info 对比度升级至 #0369a1 (>= 5.32:1 on #eff6ff)
+    const tokensCode = readFileSync('src/styles/tokens.css', 'utf8')
+    assert.match(tokensCode, /--info:\s*#0369a1/i)
+
+    // P2-06: LoginView 零紫光 --acct-6
+    const loginCode = readFileSync('src/views/LoginView.vue', 'utf8')
+    assert.equal(loginCode.includes('--acct-6'), false, 'LoginView must not use purple glow --acct-6')
+
+    // P3-01: CollapsibleSection 外框补齐 overflow-clip bg-clip-padding
+    const csCode = readFileSync('src/components/cfsmx/CollapsibleSection.vue', 'utf8')
+    assert.match(csCode, /overflow-clip/)
+    assert.match(csCode, /bg-clip-padding/)
+
+    // P3-03: InstanceMoreMenu 接入统一 useOverlayStack 栈
+    const moreCode = readFileSync('src/components/modals/InstanceMoreMenu.vue', 'utf8')
+    assert.match(moreCode, /useOverlayStack/)
+
+    // P3-04: 旧版 4 步向导死代码已彻底清除
+    for (const dead of [
+      'src/features/launch/StepAccountRegion.vue',
+      'src/features/launch/StepShapeQuota.vue',
+      'src/features/launch/StepImageNetwork.vue',
+      'src/features/launch/StepInitConfirm.vue',
+      'src/features/launch/launch.css'
+    ]) {
+      assert.equal(existsSync(dead), false, `Dead v2 launch file should be removed: ${dead}`)
+    }
+  })
+
+  it('AccountWorkbenchView 使用 CSS Grid 0fr->1fr 平滑折叠、单行 flex-nowrap 与收敛列宽', () => {
     const code = readFileSync('src/views/AccountWorkbenchView.vue', 'utf8')
     assert.match(code, /grid-template-rows:\s*0fr/)
     assert.match(code, /grid-template-rows:\s*1fr/)
     assert.match(code, /flex-wrap:\s*nowrap/)
     assert.match(code, /data-resize-handle/)
+    assert.match(code, /wb-td--col/)
+    assert.match(code, /wb-td--col-end/)
   })
 })

@@ -178,7 +178,8 @@ function goJobs() {
           <span>{{ isEn ? `Auto-Rescue Job running (${lastJobId})` : `9 步自动救砖作业运行中（${lastJobId}）` }}</span>
         </div>
         <button type="button" class="btn btn--xs" @click="goJobs">
-          {{ isEn ? 'Open Job Progress ↗' : '查看实时步骤进度 ↗' }}
+          <span>{{ isEn ? 'Open Job Progress' : '查看实时步骤进度' }}</span>
+          <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
         </button>
       </div>
 

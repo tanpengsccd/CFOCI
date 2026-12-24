@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
 import { buildCloudShellUrl } from '@/lib/wave3'
 /** §4.4.2 行内操作安全分级：L1 直接 / L2 确认 / L3 输名确认（藏在 ⋯ 底部） */
 import { locale, t } from '@/i18n'
@@ -191,14 +192,19 @@ function askTerminate() {
       <ActionIcon name="terminal" />
     </button>
 
-    <button ref="dotsEl" class="icon-btn" aria-haspopup="menu" :aria-label="t.rowActions.moreActions"
-            :aria-expanded="menuOpen" @click="toggleMenu()">⋯</button>
+    <button ref="dotsEl" type="button" class="icon-btn" aria-haspopup="menu" :aria-label="t.rowActions.moreActions"
+            :aria-expanded="menuOpen" @click="toggleMenu()">
+      <Icon icon="tabler:dots" width="15" height="15" aria-hidden="true" />
+    </button>
 
     <Teleport to="body">
     <div v-if="menuOpen" class="acts__scrim" @click="menuOpen = false" />
     <div v-if="menuOpen" ref="menuEl" class="acts__menu" role="menu"
          :style="{ top: `${pos.top}px`, right: `${pos.right}px`, transformOrigin: pos.origin }">
-      <a role="menuitem" class="flex min-h-11 items-center px-3" :href="buildCloudShellUrl(instance.region)" target="_blank" rel="noopener noreferrer" @click="menuOpen = false">Cloud Shell ↗</a>
+      <a role="menuitem" class="flex min-h-11 items-center gap-1.5 px-3" :href="buildCloudShellUrl(instance.region)" target="_blank" rel="noopener noreferrer" @click="menuOpen = false">
+        <span>Cloud Shell</span>
+        <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
+      </a>
       <button role="menuitem" @click="menuOpen = false; openDrawer({ kind: 'instance', id: instance.id, tab: 'overview' })">
         {{ t.rowActions.viewDetails }}
       </button>

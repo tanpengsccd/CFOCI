@@ -462,12 +462,12 @@ function toggleAccountCard(id: string) {
 
 const SUBTABLE_KEY = 'cfoci-cols.v3.account-subtable'
 const SUBTABLE_COLS: ResizableColumnDef[] = [
-  { key: 'instance', labelZh: '实例与区域', labelEn: 'Instance & AD', defaultWidth: 210, minWidth: 150, maxWidth: 420, resizable: true, fixed: true },
-  { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 108, minWidth: 92, maxWidth: 170, resizable: true, fixed: true },
-  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 172, minWidth: 130, maxWidth: 280, resizable: true },
-  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 162, minWidth: 128, maxWidth: 260, resizable: true },
-  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 112, minWidth: 88, maxWidth: 200, align: 'right', resizable: true, sortKey: 'egress' },
-  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 252, minWidth: 236, maxWidth: 320, align: 'right', resizable: false, fixed: true }
+  { key: 'instance', labelZh: '实例与区域', labelEn: 'Instance & AD', defaultWidth: 220, minWidth: 150, maxWidth: 420, resizable: true, fixed: true },
+  { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 94, minWidth: 84, maxWidth: 160, resizable: true, fixed: true },
+  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 150, minWidth: 124, maxWidth: 260, resizable: true },
+  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 148, minWidth: 124, maxWidth: 240, resizable: true },
+  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 98, minWidth: 84, maxWidth: 190, align: 'right', resizable: true, sortKey: 'egress' },
+  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 244, minWidth: 232, maxWidth: 320, align: 'right', resizable: false, fixed: true }
 ]
 const subWidths = ref<Record<string, number>>(loadPersistedWidths(SUBTABLE_KEY, SUBTABLE_COLS))
 const subGridTemplate = computed(() => buildGridTemplate(SUBTABLE_COLS, subWidths.value, new Set(['instance'])))
@@ -475,15 +475,64 @@ const subMinWidth = computed(() => computeTotalMinWidth(SUBTABLE_COLS, subWidths
 
 const FLATTABLE_KEY = 'cfoci-cols.v3.flat-table'
 const FLATTABLE_COLS: ResizableColumnDef[] = [
-  { key: 'accountInstance', labelZh: '账号与实例', labelEn: 'Account & Instance', defaultWidth: 280, minWidth: 200, maxWidth: 460, resizable: true, fixed: true },
-  { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 108, minWidth: 92, maxWidth: 170, resizable: true, fixed: true },
-  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 168, minWidth: 130, maxWidth: 260, resizable: true, sortKey: 'shape' },
-  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 158, minWidth: 128, maxWidth: 240, resizable: true },
-  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 118, minWidth: 90, maxWidth: 200, align: 'right', resizable: true, sortKey: 'egress' },
-  { key: 'accountQuota', labelZh: '账号剩余额度', labelEn: 'Account Quota Left', defaultWidth: 186, minWidth: 140, maxWidth: 280, align: 'right', resizable: true, sortKey: 'remainingDisk' },
-  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 252, minWidth: 236, maxWidth: 320, align: 'right', resizable: false, fixed: true }
+  { key: 'accountInstance', labelZh: '账号与实例', labelEn: 'Account & Instance', defaultWidth: 226, minWidth: 180, maxWidth: 460, resizable: true, fixed: true },
+  { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 94, minWidth: 84, maxWidth: 160, resizable: true, fixed: true },
+  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 134, minWidth: 118, maxWidth: 240, resizable: true, sortKey: 'shape' },
+  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 146, minWidth: 124, maxWidth: 240, resizable: true },
+  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 96, minWidth: 82, maxWidth: 180, align: 'right', resizable: true, sortKey: 'egress' },
+  { key: 'accountQuota', labelZh: '账号剩余额度', labelEn: 'Account Quota Left', defaultWidth: 148, minWidth: 132, maxWidth: 260, align: 'right', resizable: true, sortKey: 'remainingDisk' },
+  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 244, minWidth: 232, maxWidth: 320, align: 'right', resizable: false, fixed: true }
 ]
 const flatWidths = ref<Record<string, number>>(loadPersistedWidths(FLATTABLE_KEY, FLATTABLE_COLS))
+
+/* 平铺表分体吸顶表头：动态测量顶部翻页停靠条高度，并双向钳位同步横滚 scrollLeft（免疫 WebKit 负回弹） */
+const flatTopDockRef = ref<{ $el?: HTMLElement } | null>(null)
+const flatHeadScrollRef = ref<HTMLElement | null>(null)
+const flatBodyScrollRef = ref<HTMLElement | null>(null)
+const flatTopDockHeight = ref(48)
+const flatStickyTop = computed(() => 8 + flatTopDockHeight.value + 8)
+let topDockResizeObserver: ResizeObserver | null = null
+let flatSyncingFrom: 'head' | 'body' | null = null
+
+function measureTopDock() {
+  const el = flatTopDockRef.value?.$el
+  if (!el || typeof el.getBoundingClientRect !== 'function') return
+  const h = Math.ceil(el.getBoundingClientRect().height)
+  if (h > 0) flatTopDockHeight.value = h
+}
+
+function syncFlatScroll(source: 'head' | 'body') {
+  if (flatSyncingFrom && flatSyncingFrom !== source) return
+  const src = source === 'head' ? flatHeadScrollRef.value : flatBodyScrollRef.value
+  const dst = source === 'head' ? flatBodyScrollRef.value : flatHeadScrollRef.value
+  if (!src || !dst) return
+  const maxSrc = Math.max(0, src.scrollWidth - src.clientWidth)
+  const clamped = Math.max(0, Math.min(src.scrollLeft, maxSrc))
+  const maxDst = Math.max(0, dst.scrollWidth - dst.clientWidth)
+  const target = Math.max(0, Math.min(clamped, maxDst))
+  if (Math.abs(dst.scrollLeft - target) < 1) return
+  flatSyncingFrom = source
+  dst.scrollLeft = target
+  requestAnimationFrame(() => {
+    if (flatSyncingFrom === source) flatSyncingFrom = null
+  })
+}
+
+watch(
+  () => [viewMode.value, flatTopDockRef.value?.$el] as const,
+  ([mode, el]) => {
+    topDockResizeObserver?.disconnect()
+    topDockResizeObserver = null
+    if (mode === 'flat' && el) {
+      measureTopDock()
+      if (typeof ResizeObserver !== 'undefined') {
+        topDockResizeObserver = new ResizeObserver(measureTopDock)
+        topDockResizeObserver.observe(el)
+      }
+    }
+  },
+  { flush: 'post' }
+)
 
 /* 平铺表列设置 & 按需批量操作 */
 const FLAT_HIDDEN_KEY = 'cfoci-cols.v3.flat-hidden'
@@ -624,6 +673,8 @@ function resetColWidth(table: 'sub' | 'flat', key: string) {
 
 onBeforeUnmount(() => {
   stopResize()
+  topDockResizeObserver?.disconnect()
+  topDockResizeObserver = null
   if (batchMode.value) state.selection.clear()
 })
 
@@ -792,19 +843,19 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 
       <!-- 1. 可折叠「全局配额与资源总览」大容器（CSS Grid 0fr -> 1fr 平滑折叠） -->
       <section data-global-overview class="card overflow-clip bg-clip-padding">
-        <div class="flex flex-nowrap items-center justify-between gap-2 px-4 py-3">
+        <div class="flex flex-nowrap items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-3">
           <button
             type="button"
-            class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-foreground"
+            class="wb-overview-trigger flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden border-0 bg-transparent p-0 text-left text-foreground"
             :aria-expanded="overviewOpen"
             aria-controls="wb-overview-body"
             @click="toggleOverview"
           >
             <Icon icon="tabler:layout-grid" width="16" height="16" class="shrink-0 text-primary" />
-            <span class="shrink-0 text-sm font-semibold">
+            <span class="min-w-0 truncate text-sm font-semibold">
               {{ isEn ? 'Global Quota & Resource Overview' : '全局配额与资源总览' }}
             </span>
-            <span class="mono shrink-0 rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+            <span class="wb-overview-count mono shrink-0 rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
               {{ isEn ? `${kpiStats.accountCount} accts` : `${kpiStats.accountCount} 账号` }}
             </span>
             <span
@@ -931,7 +982,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
             <button
               v-if="searchQuery"
               type="button"
-              class="absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
+              class="wb-search-clear absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
               :aria-label="t.common.close"
               @click="searchQuery = ''"
             >
@@ -1102,8 +1153,9 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                 v-if="!isAccountExpanded(bucket.account.id) && collapsedQuotaText(bucket.account)"
                 data-collapsed-quota
                 class="acct-chip acct-chip--summary mono hidden md:inline-flex"
+                :title="collapsedQuotaText(bucket.account)"
               >
-                {{ collapsedQuotaText(bucket.account) }}
+                <span class="block min-w-0 truncate">{{ collapsedQuotaText(bucket.account) }}</span>
               </span>
             </button>
 
@@ -1203,15 +1255,15 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
               </div>
 
               <!-- 桌面端：严格 6 列固定网格子表 + 锁表头 + 列宽拖拽 -->
-              <div v-else-if="!isMobile" class="table-scroll" data-account-subtable>
+              <div v-else-if="!isMobile" class="table-scroll wb-subtable-scroll" data-account-subtable>
                 <div :style="{ minWidth: `${subMinWidth}px` }">
-                  <div class="wb-thead" :style="{ gridTemplateColumns: subGridTemplate }">
+                  <div class="wb-thead wb-thead--sub-sticky" :style="{ gridTemplateColumns: subGridTemplate }">
                     <div
                       v-for="col in SUBTABLE_COLS"
                       :key="col.key"
                       :data-col="col.key"
                       class="wb-th"
-                      :class="col.align === 'right' ? 'justify-end' : 'justify-start'"
+                      :class="col.align === 'right' ? 'wb-th--end' : 'wb-th--start'"
                     >
                       <button
                         v-if="col.sortKey"
@@ -1253,15 +1305,15 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                     :style="{ gridTemplateColumns: subGridTemplate }"
                   >
                     <!-- 1. 实例与区域 -->
-                    <div class="wb-td flex-col items-start justify-center gap-0.5">
+                    <div class="wb-td wb-td--col">
                       <button
                         type="button"
-                        class="wb-inst-name truncate"
+                        class="wb-inst-name block w-full max-w-full min-w-0 truncate text-left"
                         @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'overview' })"
                       >
                         {{ inst.name }}
                       </button>
-                      <span class="mono truncate text-xs text-muted-foreground">
+                      <span class="mono block w-full max-w-full min-w-0 truncate text-left text-xs text-muted-foreground">
                         {{ inst.ad || inst.region }}<template v-if="portsPreview(inst)"> · {{ isEn ? 'Ports' : '端口' }} {{ portsPreview(inst) }}</template>
                       </span>
                     </div>
@@ -1275,11 +1327,11 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                     </div>
 
                     <!-- 3. 规格与磁盘 -->
-                    <div class="wb-td flex-col items-start justify-center gap-0.5 mono tabular-nums">
-                      <span class="truncate text-xs font-medium text-foreground" :class="{ 'text-primary': sortKey === 'shape' }">
+                    <div class="wb-td wb-td--col mono tabular-nums">
+                      <span class="block w-full max-w-full min-w-0 truncate text-left text-xs font-medium text-foreground" :class="{ 'text-primary': sortKey === 'shape' }">
                         {{ shortShapeName(inst.shape) }} {{ inst.ocpu }}C·{{ inst.memGb }}G
                       </span>
-                      <span class="truncate text-xs text-muted-foreground" :class="{ 'text-primary font-semibold': sortKey === 'disk' }">
+                      <span class="block w-full max-w-full min-w-0 truncate text-left text-xs text-muted-foreground" :class="{ 'text-primary font-semibold': sortKey === 'disk' }">
                         {{ inst.bootGb > 0 ? `${inst.bootGb}GB · VPU${inst.vpu}` : '—' }}
                       </span>
                     </div>
@@ -1293,21 +1345,21 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                         :title="isEn ? 'Click to copy IP' : '点击复制公网 IP'"
                         @click="copyIp(inst.publicIp)"
                       >
-                        <span class="truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
+                        <span class="min-w-0 truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
                         <Icon icon="tabler:copy" width="12" height="12" class="shrink-0 opacity-60" />
                       </button>
                       <span v-else class="mono text-xs text-muted-foreground">—</span>
                     </div>
 
                     <!-- 5. 本月流量（右对齐 tabular-nums） -->
-                    <div class="wb-td justify-end mono tabular-nums">
+                    <div class="wb-td wb-td--end mono tabular-nums">
                       <span class="text-xs font-medium" :class="sortKey === 'egress' ? 'font-semibold text-primary' : 'text-foreground'">
                         {{ formatEgressGb(inst.monthlyEgressGb) }}
                       </span>
                     </div>
 
                     <!-- 6. 操作列（固定宽度、严格单行不折行零跳动） -->
-                    <div class="wb-td justify-end" data-row-actions>
+                    <div class="wb-td wb-td--end" data-row-actions>
                       <div class="wb-acts">
                         <button type="button" class="wb-act-btn" data-btn-firewall @click="openFirewall(inst)">
                           {{ isEn ? 'Firewall' : '防火墙' }}<span v-if="firewallCountText(inst)" class="mono">({{ firewallCountText(inst) }})</span>
@@ -1383,6 +1435,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
       <div v-else data-flat-view>
         <!-- 顶部视窗固定毛玻璃翻页停靠条（留 8px 呼吸缝 + 行内 Radio 每页条数 10/20/50） -->
         <StickyPaginationBar
+          ref="flatTopDockRef"
           position="top"
           :page="flatSlice.page"
           :total-pages="flatSlice.totalPages"
@@ -1405,11 +1458,16 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
           />
         </div>
 
-        <!-- 桌面端平铺表：锁表头 + 全列拖拽调宽 + 严格单行不折行 -->
-        <div v-else-if="!isMobile" class="card overflow-x-auto" data-flat-table>
-          <div :style="{ minWidth: `${flatMinWidth}px` }">
-            <div class="wb-thead wb-thead--sticky" :style="{ gridTemplateColumns: flatGridTemplate }">
-              <div v-if="batchMode && state.options.allowBulk" class="wb-th justify-center">
+        <!-- 桌面端平铺表：分体吸顶锁表头（紧贴顶部翻页停靠条下缘）+ 双向同步横滚 + 全列拖拽调宽 -->
+        <div v-else-if="!isMobile" class="card wb-flat-card" data-flat-table>
+          <div
+            ref="flatHeadScrollRef"
+            class="wb-thead--sticky wb-thead-shell"
+            :style="{ top: `${flatStickyTop}px` }"
+            @scroll="syncFlatScroll('head')"
+          >
+            <div class="wb-thead wb-thead--in-shell" :style="{ minWidth: `${flatMinWidth}px`, gridTemplateColumns: flatGridTemplate }">
+              <div v-if="batchMode && state.options.allowBulk" class="wb-th wb-th--center">
                 <Checkbox
                   :checked="allFlatPageSelected"
                   :aria-label="t.instancesPage.selectAll"
@@ -1421,7 +1479,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                 :key="col.key"
                 :data-col="col.key"
                 class="wb-th"
-                :class="col.align === 'right' ? 'justify-end' : 'justify-start'"
+                :class="col.align === 'right' ? 'wb-th--end' : 'wb-th--start'"
               >
                 <button
                   v-if="col.sortKey"
@@ -1453,114 +1511,122 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                 />
               </div>
             </div>
+          </div>
 
-            <div
-              v-for="inst in flatSlice.items"
-              :key="inst.id"
-              data-flat-row
-              class="wb-trow"
-              :class="{ 'bg-accent/50': batchMode && state.selection.has(inst.id) }"
-              :style="{ gridTemplateColumns: flatGridTemplate }"
-            >
-              <div v-if="batchMode && state.options.allowBulk" class="wb-td justify-center">
-                <Checkbox
-                  :checked="state.selection.has(inst.id)"
-                  :aria-label="inst.name"
-                  @change="toggleSelection(inst.id)"
-                />
-              </div>
-
-              <!-- 账号与实例（带 + 建机快捷入口） -->
-              <div class="wb-td flex-col items-start justify-center gap-0.5">
-                <div class="flex w-full min-w-0 items-center gap-1.5">
-                  <span class="acct-code mono shrink-0" :style="{ '--ac': acctColor(inst.accountColorIndex) }">
-                    <span class="acct-code__dot" />
-                    {{ inst.accountCode }}
-                  </span>
-                  <span class="truncate text-xs text-muted-foreground">{{ inst.accountAlias }}</span>
-                  <span class="text-muted-foreground/50">·</span>
-                  <button
-                    type="button"
-                    class="wb-inst-name truncate"
-                    @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'overview' })"
-                  >
-                    {{ inst.name }}
-                  </button>
-                  <button
-                    type="button"
-                    class="ml-auto shrink-0 cursor-pointer rounded border-0 bg-transparent px-1 py-0.5 text-xs font-medium text-primary hover:bg-accent whitespace-nowrap"
-                    @click="openCreateForInstanceAccount(inst)"
-                  >
-                    + {{ isEn ? 'Launch' : '建机' }}
-                  </button>
+          <div
+            ref="flatBodyScrollRef"
+            class="wb-tbody-scroll"
+            @scroll="syncFlatScroll('body')"
+          >
+            <div :style="{ minWidth: `${flatMinWidth}px` }">
+              <div
+                v-for="inst in flatSlice.items"
+                :key="inst.id"
+                data-flat-row
+                class="wb-trow"
+                :class="{ 'bg-accent/50': batchMode && state.selection.has(inst.id) }"
+                :style="{ gridTemplateColumns: flatGridTemplate }"
+              >
+                <div v-if="batchMode && state.options.allowBulk" class="wb-td wb-td--center">
+                  <Checkbox
+                    :checked="state.selection.has(inst.id)"
+                    :aria-label="inst.name"
+                    @change="toggleSelection(inst.id)"
+                  />
                 </div>
-                <span class="mono truncate text-xs text-muted-foreground">
-                  {{ inst.region }}<template v-if="inst.ad"> · {{ inst.ad }}</template><template v-if="portsPreview(inst)"> · {{ isEn ? 'Ports' : '端口' }} {{ portsPreview(inst) }}</template>
-                </span>
-              </div>
 
-              <!-- 状态 -->
-              <div class="wb-td">
-                <span class="status-pill" :class="`is-${stateBadgeInfo(inst.state).tone}`">
-                  <span class="status-pill__dot" />
-                  <span>{{ stateBadgeInfo(inst.state).label }}</span>
-                </span>
-              </div>
+                <!-- 账号与实例（带 + 建机快捷入口） -->
+                <div class="wb-td wb-td--col">
+                  <div class="flex w-full min-w-0 items-center gap-1.5">
+                    <span class="acct-code mono shrink-0" :style="{ '--ac': acctColor(inst.accountColorIndex) }">
+                      <span class="acct-code__dot" />
+                      {{ inst.accountCode }}
+                    </span>
+                    <span class="max-w-[74px] shrink truncate text-xs text-muted-foreground">{{ inst.accountAlias }}</span>
+                    <span class="shrink-0 text-muted-foreground/50">·</span>
+                    <button
+                      type="button"
+                      class="wb-inst-name min-w-0 flex-1 truncate text-left"
+                      @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'overview' })"
+                    >
+                      {{ inst.name }}
+                    </button>
+                    <button
+                      type="button"
+                      class="ml-auto shrink-0 cursor-pointer rounded border-0 bg-transparent px-1 py-0.5 text-xs font-medium text-primary hover:bg-accent whitespace-nowrap"
+                      @click="openCreateForInstanceAccount(inst)"
+                    >
+                      + {{ isEn ? 'Launch' : '建机' }}
+                    </button>
+                  </div>
+                  <span class="mono block w-full max-w-full min-w-0 truncate text-left text-xs text-muted-foreground">
+                    {{ inst.region }}<template v-if="inst.ad"> · {{ inst.ad }}</template><template v-if="portsPreview(inst)"> · {{ isEn ? 'Ports' : '端口' }} {{ portsPreview(inst) }}</template>
+                  </span>
+                </div>
 
-              <!-- 规格与磁盘 -->
-              <div v-if="!hiddenFlatCols.has('spec')" class="wb-td flex-col items-start justify-center gap-0.5 mono tabular-nums">
-                <span class="truncate text-xs font-medium" :class="sortKey === 'shape' ? 'font-semibold text-primary' : 'text-foreground'">
-                  {{ inst.ocpu }}C · {{ inst.memGb }}G
-                </span>
-                <span class="truncate text-xs text-muted-foreground" :class="{ 'font-semibold text-primary': sortKey === 'disk' }">
-                  {{ inst.bootGb > 0 ? `${inst.bootGb} GB · VPU${inst.vpu}` : shortShapeName(inst.shape) }}
-                </span>
-              </div>
+                <!-- 状态 -->
+                <div class="wb-td">
+                  <span class="status-pill" :class="`is-${stateBadgeInfo(inst.state).tone}`">
+                    <span class="status-pill__dot" />
+                    <span>{{ stateBadgeInfo(inst.state).label }}</span>
+                  </span>
+                </div>
 
-              <!-- 公网 IP -->
-              <div v-if="!hiddenFlatCols.has('ip')" class="wb-td">
-                <button
-                  v-if="inst.publicIp"
-                  type="button"
-                  class="wb-ip-chip mono"
-                  @click="copyIp(inst.publicIp)"
-                >
-                  <span class="truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
-                  <Icon icon="tabler:copy" width="12" height="12" class="shrink-0 opacity-60" />
-                </button>
-                <span v-else class="mono text-xs text-muted-foreground">—</span>
-              </div>
+                <!-- 规格与磁盘 -->
+                <div v-if="!hiddenFlatCols.has('spec')" class="wb-td wb-td--col mono tabular-nums">
+                  <span class="block w-full max-w-full min-w-0 truncate text-left text-xs font-medium" :class="sortKey === 'shape' ? 'font-semibold text-primary' : 'text-foreground'">
+                    {{ inst.ocpu }}C · {{ inst.memGb }}G
+                  </span>
+                  <span class="block w-full max-w-full min-w-0 truncate text-left text-xs text-muted-foreground" :class="{ 'font-semibold text-primary': sortKey === 'disk' }">
+                    {{ inst.bootGb > 0 ? `${inst.bootGb} GB · VPU${inst.vpu}` : shortShapeName(inst.shape) }}
+                  </span>
+                </div>
 
-              <!-- 本月流量 -->
-              <div v-if="!hiddenFlatCols.has('egress')" class="wb-td justify-end mono tabular-nums">
-                <span class="text-xs font-medium" :class="sortKey === 'egress' ? 'font-semibold text-primary' : 'text-foreground'">
-                  {{ formatEgressGb(inst.monthlyEgressGb) }}
-                </span>
-              </div>
-
-              <!-- 账号剩余额度 -->
-              <div v-if="!hiddenFlatCols.has('accountQuota')" class="wb-td flex-col items-end justify-center gap-0.5 mono tabular-nums">
-                <span class="text-xs" :class="sortKey === 'remainingCores' ? 'font-semibold text-primary' : 'text-foreground'">
-                  {{ scopedAccountMap.get(inst.accountId)?.remainingArmOcpu ?? '—' }} ARM · {{ scopedAccountMap.get(inst.accountId)?.remainingAmdMicro ?? '—' }} AMD
-                </span>
-                <span class="text-xs text-muted-foreground" :class="{ 'font-semibold text-primary': sortKey === 'remainingDisk' }">
-                  {{ isEn ? 'Disk left' : '剩余盘' }} {{ scopedAccountMap.get(inst.accountId)?.remainingFreeDiskGb ?? '—' }} GB
-                </span>
-              </div>
-
-              <!-- 操作 -->
-              <div class="wb-td justify-end" data-row-actions>
-                <div class="wb-acts">
-                  <button type="button" class="wb-act-btn" data-btn-firewall @click="openFirewall(inst)">
-                    {{ isEn ? 'Firewall' : '防火墙' }}<span v-if="firewallCountText(inst)" class="mono">({{ firewallCountText(inst) }})</span>
+                <!-- 公网 IP -->
+                <div v-if="!hiddenFlatCols.has('ip')" class="wb-td">
+                  <button
+                    v-if="inst.publicIp"
+                    type="button"
+                    class="wb-ip-chip mono"
+                    @click="copyIp(inst.publicIp)"
+                  >
+                    <span class="min-w-0 truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
+                    <Icon icon="tabler:copy" width="12" height="12" class="shrink-0 opacity-60" />
                   </button>
-                  <button type="button" class="wb-act-btn" @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'storage' })">
-                    {{ isEn ? 'Resize' : '改配' }}
-                  </button>
-                  <button type="button" class="wb-act-btn" @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'network' })">
-                    {{ isEn ? 'IP' : '换 IP' }}
-                  </button>
-                  <InstanceMoreMenu :instance="inst" />
+                  <span v-else class="mono text-xs text-muted-foreground">—</span>
+                </div>
+
+                <!-- 本月流量 -->
+                <div v-if="!hiddenFlatCols.has('egress')" class="wb-td wb-td--end mono tabular-nums">
+                  <span class="text-xs font-medium" :class="sortKey === 'egress' ? 'font-semibold text-primary' : 'text-foreground'">
+                    {{ formatEgressGb(inst.monthlyEgressGb) }}
+                  </span>
+                </div>
+
+                <!-- 账号剩余额度 -->
+                <div v-if="!hiddenFlatCols.has('accountQuota')" class="wb-td wb-td--col-end mono tabular-nums">
+                  <span class="block w-full max-w-full min-w-0 truncate text-right text-xs" :class="sortKey === 'remainingCores' ? 'font-semibold text-primary' : 'text-foreground'">
+                    {{ scopedAccountMap.get(inst.accountId)?.remainingArmOcpu ?? '—' }} ARM · {{ scopedAccountMap.get(inst.accountId)?.remainingAmdMicro ?? '—' }} AMD
+                  </span>
+                  <span class="block w-full max-w-full min-w-0 truncate text-right text-xs text-muted-foreground" :class="{ 'font-semibold text-primary': sortKey === 'remainingDisk' }">
+                    {{ isEn ? 'Disk left' : '剩余盘' }} {{ scopedAccountMap.get(inst.accountId)?.remainingFreeDiskGb ?? '—' }} GB
+                  </span>
+                </div>
+
+                <!-- 操作 -->
+                <div class="wb-td wb-td--end" data-row-actions>
+                  <div class="wb-acts">
+                    <button type="button" class="wb-act-btn" data-btn-firewall @click="openFirewall(inst)">
+                      {{ isEn ? 'Firewall' : '防火墙' }}<span v-if="firewallCountText(inst)" class="mono">({{ firewallCountText(inst) }})</span>
+                    </button>
+                    <button type="button" class="wb-act-btn" @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'storage' })">
+                      {{ isEn ? 'Resize' : '改配' }}
+                    </button>
+                    <button type="button" class="wb-act-btn" @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'network' })">
+                      {{ isEn ? 'IP' : '换 IP' }}
+                    </button>
+                    <InstanceMoreMenu :instance="inst" />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1910,9 +1976,11 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   color: var(--info);
 }
 .acct-chip--summary {
-  max-width: 340px;
+  min-width: 0;
+  flex: 0 1 360px;
+  max-width: 360px;
+  padding: 2px 10px;
   overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--foreground);
 }
 .wb-create-btn {
@@ -1978,6 +2046,35 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 }
 
 /* 锁表头 & 固定列轨网格表格 */
+.wb-flat-card {
+  overflow: visible;
+}
+.wb-subtable-scroll {
+  max-height: min(540px, 65dvh);
+  overflow: auto;
+}
+.wb-thead-shell {
+  position: sticky;
+  z-index: 14;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+  background: var(--sticky-head-bg);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 -1px 0 var(--border), 0 2px 8px rgba(11, 14, 20, 0.06);
+}
+.wb-thead-shell::-webkit-scrollbar {
+  display: none;
+}
+.wb-tbody-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+}
 .wb-thead {
   display: grid;
   align-items: stretch;
@@ -1992,10 +2089,17 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   color: var(--muted-foreground);
   user-select: none;
 }
-.wb-thead--sticky {
+.wb-thead--in-shell {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-top: 0;
+  border-bottom: 0;
+}
+.wb-thead--sub-sticky {
   position: sticky;
   top: 0;
-  z-index: 12;
+  z-index: 10;
   border-top: 0;
   box-shadow: 0 1px 0 var(--border);
 }
@@ -2003,11 +2107,14 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   position: relative;
   display: flex;
   align-items: center;
-  padding: 0 12px;
+  padding: 0 10px;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
 }
+.wb-th--start { justify-content: flex-start; }
+.wb-th--end { justify-content: flex-end; }
+.wb-th--center { justify-content: center; }
 .wb-th__sort {
   display: inline-flex;
   align-items: center;
@@ -2038,12 +2145,32 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 .wb-td {
   display: flex;
   align-items: center;
-  padding: 8px 12px;
+  padding: 8px 10px;
   min-width: 0;
   overflow: hidden;
 }
+.wb-td--end {
+  justify-content: flex-end;
+}
+.wb-td--center {
+  justify-content: center;
+}
+.wb-td--col {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+.wb-td--col-end {
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  text-align: right;
+}
 
 .wb-inst-name {
+  display: block;
   border: 0;
   background: transparent;
   padding: 0;
@@ -2119,7 +2246,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   display: inline-flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
 }
 .wb-act-btn {
@@ -2128,7 +2255,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   justify-content: center;
   gap: 2px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--card);
@@ -2144,15 +2271,49 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   border-color: var(--border-control);
 }
 
+@media (max-width: 359px) {
+  .wb-overview-count { display: none; }
+}
 @media (max-width: 767px) {
   .onboard { padding: 14px 16px; gap: 14px; }
   .onboard__cta, .onboard__btn { width: 100%; min-height: 44px; justify-content: center; }
   .onboard__steps { grid-template-columns: 1fr; padding-top: 12px; gap: 8px; }
   .acct-head { flex-wrap: wrap; gap: 8px; }
   .acct-head__actions { width: 100%; justify-content: flex-end; }
-  .acct-head__actions .btn { min-height: 40px; }
-  .wb-act-btn { min-height: 44px; padding: 0 12px; }
-  .sort-pill { min-height: 36px; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .wb-overview-trigger,
+  .acct-head__left {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .wb-search-clear {
+    width: 44px;
+    height: 44px;
+    right: 0;
+  }
+  .wb-inst-name {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .wb-ip-chip {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .wb-act-btn {
+    height: auto;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+  }
+  .sort-pill {
+    height: auto;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+  }
 }
 @media (max-height: 480px) {
   .onboard { padding: 12px 16px; gap: 10px; }

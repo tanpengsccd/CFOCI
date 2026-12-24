@@ -1510,11 +1510,14 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
     await page.locator('.top__pop .top__pop-all').click()
     await page.keyboard.press('Escape')
 
-    // 4. P3-02: 0 账号态签发只读 API 令牌显示范围提醒
+    // 4. P3-02: 0 账号态签发只读 API 令牌显示范围提醒（P1-06：等待异步路由视图与锚点就绪再点击）
     activeMockAccounts = []
     await page.goto('/#/accounts')
     await page.reload()
+    await waitForAppShell(page)
     await page.goto('/#/api-mcp')
+    await expect(page.locator('[data-quick-connect-guide]')).toBeVisible()
+    await expect(page.locator('header.page-head h1.page-title')).toContainText(/API \/ MCP/)
     await page.locator('header.page-head button.btn--primary').click()
     await expect(page.locator('[data-zero-account-scope-notice]')).toBeVisible()
     await page.keyboard.press('Escape')
@@ -1961,5 +1964,220 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 })
     guard.assertClean('v3-legacy-routes-and-landscape')
+  })
+
+  test('V3-6: QA Round 1 专项防回流（平铺锁表头+1440无裁切+列左对齐+防火墙无重叠单Primary+横屏>=65%+320/390热区+Toast避让）', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    const summary = buildWorkspaceSummary()
+    // 扩充到 24 台实例以完整验证 scrollTop=420 / 650 锁表头与长区域名零左侧裁字
+    for (let i = 13; i <= 22; i++) {
+      summary.instances.push({
+        id: `v3-inst-extra-${i}`, accountId: 'v3-osa', accountName: 'Osaka Lab', accountColor: 2,
+        displayName: `osa-long-worker-node-${String(i).padStart(2, '0')}`, region: 'ap-singapore-1',
+        availabilityDomain: 'xxxx:AP-SINGAPORE-1-AD-1', lifecycleState: 'RUNNING',
+        shape: 'VM.Standard.A1.Flex', ocpus: 2, memoryGb: 12, memoryInGBs: 12,
+        bootVolumeGb: 100, vpu: 10, publicIp: `198.51.100.${50 + i}`, privateIp: `10.0.1.${50 + i}`, ipv6: '',
+        monthlyEgressGb: 20 + i * 3, openPorts: ['22', '80', '443', '8443'], openPortsKnown: true,
+        securityListId: 'sl-tyo-1', securityListName: 'Default SL TYO', securityListIds: ['sl-tyo-1'],
+        sharedSubnetInstanceCount: 3, lastError: '', timeCreated: nowIso, createdAt: nowIso
+      })
+    }
+    await page.route('**/api/workspace/summary*', r => r.fulfill({ json: summary }))
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: summary.accounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: summary.instances, sync: {} } }))
+    await page.route('**/api/network/security-lists*', r => r.fulfill({
+      json: {
+        securityLists: [{
+          id: 'sl-tyo-1', displayName: 'Default SL TYO', vcnId: 'vcn-1', etag: 'etag-r1', rulesVersion: 'rv-1',
+          noEgress: false, allowAllRules: [],
+          ingressSecurityRules: [
+            { protocol: '6', source: '0.0.0.0/0', tcpOptions: { destinationPortRange: { min: 443, max: 443 } }, description: 'HTTPS 入口' },
+            { protocol: '6', source: '0.0.0.0/0', tcpOptions: { destinationPortRange: { min: 22, max: 22 } }, description: 'SSH 管理' }
+          ],
+          egressSecurityRules: [{ protocol: 'all', destination: '0.0.0.0/0', description: 'Egress' }]
+        }]
+      }
+    }))
+    await page.route('**/api/launch/**', r => r.fulfill({
+      json: {
+        presets: [],
+        availabilityDomains: [{ id: 'ad-1', name: 'xxxx:AP-TOKYO-1-AD-1' }],
+        shapes: [{ shape: 'VM.Standard.A1.Flex', isFlexible: true, ocpus: 4, memoryInGBs: 24, ocpuOptions: { min: 1, max: 4 }, memoryOptions: { minInGBs: 1, maxInGBs: 24, maxPerOcpuInGBs: 6 } }],
+        images: [{ id: 'img-ub-24', displayName: 'Canonical-Ubuntu-24.04-aarch64', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04', timeCreated: nowIso }]
+      }
+    }))
+    await page.route('**/api/network/subnets*', r => r.fulfill({ json: { subnets: [] } }))
+    await page.route('**/api/quota**', r => r.fulfill({ json: { quotas: [] } }))
+
+    await ensureSignedIn(page)
+
+    // 1. P1-02: 分组表第 1 / 3 列严格左对齐（非居中漂移）
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-account-subtable]').first()).toBeVisible()
+    const groupedAlign = await page.evaluate(() => {
+      const sub = document.querySelector<HTMLElement>('[data-account-subtable]')!
+      const th0 = sub.querySelector<HTMLElement>('.wb-th[data-col="instance"]')!.getBoundingClientRect()
+      const row = sub.querySelector<HTMLElement>('[data-instance-row]')!
+      const td0Btn = row.querySelector<HTMLElement>('.wb-inst-name')!.getBoundingClientRect()
+      const th2 = sub.querySelector<HTMLElement>('.wb-th[data-col="spec"]')!.getBoundingClientRect()
+      const td2Span = row.querySelectorAll<HTMLElement>('.wb-td')[2]!.querySelector<HTMLElement>('span')!.getBoundingClientRect()
+      return {
+        col0Diff: Math.abs(td0Btn.left - (th0.left + 10)),
+        col2Diff: Math.abs(td2Span.left - (th2.left + 10))
+      }
+    })
+    expect(groupedAlign.col0Diff, 'Grouped col 0 must be left-aligned with header').toBeLessThanOrEqual(4)
+    expect(groupedAlign.col2Diff, 'Grouped col 2 must be left-aligned with header').toBeLessThanOrEqual(4)
+
+    // 2. P1-01 & P1-02: 平铺表 1440px 零横向裁切 + 纵滚 420/650 锁表头不滑入 topDock 下且不滚出视口 + 首列零左裁字
+    await page.goto('/#/?view=flat', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-flat-table]')).toBeVisible()
+    await expect(page.locator('[data-flat-row]')).toHaveCount(20)
+
+    const flatMetrics = await page.evaluate(() => {
+      const table = document.querySelector<HTMLElement>('[data-flat-table]')!
+      const bodyScroll = table.querySelector<HTMLElement>('.wb-tbody-scroll')!
+      const tableRect = table.getBoundingClientRect()
+      const firstRow = table.querySelector<HTMLElement>('[data-flat-row]')!
+      const actionBtns = Array.from(firstRow.querySelectorAll<HTMLElement>('[data-row-actions] button'))
+      const maxActionRight = Math.max(...actionBtns.map(b => b.getBoundingClientRect().right))
+      const th0 = table.querySelector<HTMLElement>('.wb-th[data-col="accountInstance"]')!.getBoundingClientRect()
+      const subline = firstRow.querySelector<HTMLElement>('.wb-td--col > span.mono')!.getBoundingClientRect()
+      return {
+        horizontalOverflow: bodyScroll.scrollWidth - bodyScroll.clientWidth,
+        actionBtnCount: actionBtns.length,
+        actionsClipped: maxActionRight > Math.min(window.innerWidth, tableRect.right) + 1,
+        sublineLeftDiff: Math.abs(subline.left - (th0.left + 10))
+      }
+    })
+    expect(flatMetrics.horizontalOverflow, 'Flat table default widths must fit 1440px without horizontal scroll').toBeLessThanOrEqual(1)
+    expect(flatMetrics.actionBtnCount).toBe(4)
+    expect(flatMetrics.actionsClipped, 'All 4 action buttons must be visible at 1440px').toBe(false)
+    expect(flatMetrics.sublineLeftDiff, 'Flat table first column subline must align flush left').toBeLessThanOrEqual(4)
+
+    for (const scrollTop of [420, 650]) {
+      const stickyCheck = await page.evaluate((y) => {
+        const scroller = document.querySelector<HTMLElement>('.shell__content')!
+        scroller.scrollTop = y
+        const topDock = document.querySelector<HTMLElement>('[data-pagination-dock="top"]')!.getBoundingClientRect()
+        const thead = document.querySelector<HTMLElement>('[data-flat-table] .wb-thead--sticky')!.getBoundingClientRect()
+        return {
+          actualScrollTop: Math.round(scroller.scrollTop),
+          topDockBottom: Math.round(topDock.bottom),
+          theadTop: Math.round(thead.top),
+          theadBottom: Math.round(thead.bottom),
+          vh: window.innerHeight
+        }
+      }, scrollTop)
+      expect(stickyCheck.actualScrollTop).toBeGreaterThanOrEqual(scrollTop - 40)
+      expect(stickyCheck.theadTop, `thead must stay below topDock + 4px at scrollTop=${scrollTop}`).toBeGreaterThanOrEqual(stickyCheck.topDockBottom + 4)
+      expect(stickyCheck.theadBottom, `thead must stay inside viewport at scrollTop=${scrollTop}`).toBeLessThanOrEqual(stickyCheck.vh)
+    }
+
+    // 3. P1-03: 防火墙弹窗行内编辑无输入重叠 + 同屏 Primary <= 1
+    await page.locator('[data-flat-row]').first().locator('[data-btn-firewall]').click()
+    const fwModal = page.locator('[data-firewall-modal]')
+    await expect(fwModal).toBeVisible()
+    await expect(fwModal.locator('[data-firewall-allow-all]')).toHaveClass(/btn--warning/)
+    expect(await fwModal.locator('.btn--primary:visible').count()).toBeLessThanOrEqual(1)
+
+    await fwModal.locator('.fw-row button', { hasText: /编辑|Edit/ }).first().click()
+    const editRow = fwModal.locator('[data-firewall-inline-edit]')
+    await expect(editRow).toBeVisible()
+    expect(await fwModal.locator('.btn--primary:visible').count()).toBeLessThanOrEqual(1)
+
+    const editOverlap = await editRow.evaluate((el) => {
+      const portInput = el.querySelector<HTMLElement>('.fw-port-input-row input')!.getBoundingClientRect()
+      const allCheck = el.querySelector<HTMLElement>('.fw-port-input-row label')!.getBoundingClientRect()
+      const noteInput = el.querySelectorAll<HTMLElement>('.fw-edit-grid > .field:last-child input')[0]!.getBoundingClientRect()
+      const overlaps = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1
+      return {
+        portVsCheck: overlaps(portInput, allCheck),
+        checkVsNote: overlaps(allCheck, noteInput),
+        portVsNote: overlaps(portInput, noteInput)
+      }
+    })
+    expect(editOverlap.portVsCheck, 'Port input must not overlap All checkbox').toBe(false)
+    expect(editOverlap.checkVsNote, 'All checkbox must not overlap Note input').toBe(false)
+    expect(editOverlap.portVsNote, 'Port input must not overlap Note input').toBe(false)
+
+    // 4. P1-04: 844×390 横屏防火墙弹窗正文高度占比 >= 65%（含 MaskedText 小眼睛）
+    await page.setViewportSize({ width: 844, height: 390 })
+    const landscapeRatio = await page.evaluate(() => {
+      const body = document.querySelector<HTMLElement>('.modal-panel .db')!.getBoundingClientRect()
+      return body.height / window.innerHeight
+    })
+    expect(landscapeRatio, 'Landscape firewall modal body ratio must be >= 0.65').toBeGreaterThanOrEqual(0.65)
+    await page.keyboard.press('Escape')
+
+    // 5. P2-05: 桌面端打开创建实例 Modal 时，可见 Toast 自动锚定右上角绝不遮挡底栏左侧「探测实时库存」按钮
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-instance-row] .wb-ip-chip').first().click()
+    await expect(page.locator('[data-toast-stack] [role="status"]')).toBeVisible()
+    await page.locator('[data-account-card][data-account-id="v3-tyo"]').getByRole('button', { name: /循环抢机/ }).click()
+    await expect(page.locator('[data-create-instance-modal]')).toBeVisible()
+    const toastCheck = await page.evaluate(() => {
+      const probe = document.querySelector<HTMLElement>('[data-launch-probe]')!.getBoundingClientRect()
+      const modal = document.querySelector<HTMLElement>('.modal-panel')!.getBoundingClientRect()
+      const stack = document.querySelector<HTMLElement>('[data-toast-stack]')!
+      const toastCard = stack.querySelector<HTMLElement>('[role="status"]')!.getBoundingClientRect()
+      const anchor = stack.getAttribute('data-toast-anchor')
+      const overlaps = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+      return {
+        anchor,
+        overlapsProbe: overlaps(toastCard, probe),
+        overlapsModal: overlaps(toastCard, modal),
+        toastTop: Math.round(toastCard.top),
+        toastLeft: Math.round(toastCard.left)
+      }
+    })
+    expect(toastCheck.anchor).toBe('top-right')
+    expect(toastCheck.overlapsProbe, 'Visible Toast must not overlap Probe Live Capacity button').toBe(false)
+    expect(toastCheck.overlapsModal, 'Visible Toast at 1440px must sit cleanly outside modal').toBe(false)
+    expect(toastCheck.toastTop).toBeGreaterThanOrEqual(60)
+    await page.keyboard.press('Escape')
+
+    // 6. P1-05: 320×568 概览折叠头零重叠；390×844 全部可见非开关非 .mk__btn 控件热区 >= 44×44px
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    const narrow320 = await page.evaluate(() => {
+      const trigger = document.querySelector<HTMLElement>('.wb-overview-trigger')!.getBoundingClientRect()
+      const toggle = document.querySelector<HTMLElement>('[data-overview-toggle]')!.getBoundingClientRect()
+      const countHidden = getComputedStyle(document.querySelector<HTMLElement>('.wb-overview-count')!).display === 'none'
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        overlap: trigger.right > toggle.left + 1,
+        countHidden
+      }
+    })
+    expect(narrow320.overflow).toBeLessThanOrEqual(0)
+    expect(narrow320.overlap, '320px overview header must not overlap toggle button').toBe(false)
+    expect(narrow320.countHidden).toBe(true)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    const touchViolations = await page.evaluate(() => {
+      const bad: Array<{ text: string; cls: string; w: number; h: number }> = []
+      const btns = Array.from(document.querySelectorAll<HTMLElement>('.page button, header.top button'))
+      for (const b of btns) {
+        if (b.getAttribute('role') === 'switch' || b.classList.contains('mk__btn')) continue
+        if (b.closest('[inert]')) continue
+        const st = getComputedStyle(b)
+        const r = b.getBoundingClientRect()
+        if (st.display === 'none' || st.visibility === 'hidden' || r.width === 0 || r.height === 0) continue
+        if (Math.round(r.width) < 44 || Math.round(r.height) < 44) {
+          bad.push({ text: (b.textContent || '').trim().slice(0, 24), cls: b.className.slice(0, 40), w: Math.round(r.width), h: Math.round(r.height) })
+        }
+      }
+      return bad
+    })
+    expect(touchViolations, `390px mobile touch target violations: ${JSON.stringify(touchViolations)}`).toEqual([])
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    guard.assertClean('v3-qa-round1-regression')
   })
 })

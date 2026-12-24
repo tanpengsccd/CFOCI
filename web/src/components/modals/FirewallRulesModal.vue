@@ -903,7 +903,7 @@ async function submitCustomRule() {
           </div>
           <button
             type="button"
-            class="btn btn--primary shrink-0 whitespace-nowrap"
+            class="btn btn--warning fw-allow-all-btn shrink-0 whitespace-nowrap"
             data-firewall-allow-all
             :disabled="busy || hasAllowAllIngress"
             @click="triggerAllowAllIngress()"
@@ -1009,7 +1009,7 @@ async function submitCustomRule() {
                   data-firewall-inline-edit
                 >
                   <div class="fw-edit-grid">
-                    <div class="field">
+                    <div class="field field--full">
                       <span class="fw-lbl">{{ isEn ? 'Protocol' : '协议' }}</span>
                       <SegmentedControl
                         :model-value="editForm.protocol"
@@ -1022,14 +1022,14 @@ async function submitCustomRule() {
                     </div>
                     <div class="field">
                       <label class="fw-lbl">CIDR</label>
-                      <input v-model="editForm.cidr" class="input mono" placeholder="0.0.0.0/0" />
+                      <input v-model="editForm.cidr" class="input mono min-w-0 w-full" placeholder="0.0.0.0/0" />
                     </div>
                     <div v-if="editHasPorts" class="field">
                       <label class="fw-lbl">{{ isEn ? 'Port / Range' : '目标端口' }}</label>
-                      <div class="flex items-center gap-2">
+                      <div class="fw-port-input-row">
                         <input
                           v-model="editForm.ports"
-                          class="input mono flex-1"
+                          class="input mono min-w-0"
                           :disabled="editForm.allowAllPorts"
                           :placeholder="editForm.allowAllPorts ? t.networkPage.allPorts : '443 / 8000-8080'"
                         />
@@ -1040,7 +1040,7 @@ async function submitCustomRule() {
                     </div>
                     <div class="field">
                       <label class="fw-lbl">{{ isEn ? 'Note' : '备注' }}</label>
-                      <input v-model="editForm.desc" class="input" :placeholder="t.networkPage.descPlaceholder" />
+                      <input v-model="editForm.desc" class="input min-w-0 w-full" :placeholder="t.networkPage.descPlaceholder" />
                     </div>
                   </div>
                   <div class="fw-edit-foot">
@@ -1296,7 +1296,7 @@ async function submitCustomRule() {
   color: var(--destructive);
 }
 
-/* 顶部高亮一键放行全通卡 */
+/* 顶部高亮一键放行全通卡（琥珀高危警示风格，对齐 04-emerald-firewall-modal.png，不抢主 CTA） */
 .allow-all-card {
   display: flex;
   align-items: center;
@@ -1304,15 +1304,15 @@ async function submitCustomRule() {
   gap: 14px;
   padding: 14px 16px;
   border-radius: var(--radius-lg);
-  border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--border));
-  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border));
+  background: color-mix(in srgb, var(--warning-soft) 55%, var(--card));
 }
 .allow-all-card__main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
 .allow-all-card__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .allow-all-card__icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; border-radius: var(--radius-md);
-  background: var(--card); color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  background: var(--card); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
   flex-shrink: 0;
 }
 .allow-all-card__title {
@@ -1328,8 +1328,8 @@ async function submitCustomRule() {
   font-size: 11px;
   font-weight: 600;
   background: var(--card);
-  color: var(--primary);
-  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
   white-space: nowrap;
 }
 .allow-all-card__desc {
@@ -1337,6 +1337,9 @@ async function submitCustomRule() {
   font-size: 12px;
   line-height: 18px;
   color: var(--muted-foreground);
+}
+.fw-allow-all-btn {
+  font-weight: 600;
 }
 
 .fw-toolbar {
@@ -1392,6 +1395,7 @@ async function submitCustomRule() {
   align-items: center;
   background: var(--sticky-head-bg);
   border-bottom: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 .fw-th {
@@ -1416,7 +1420,7 @@ async function submitCustomRule() {
   transition: background var(--dur-fast);
 }
 .fw-row:last-child { border-bottom: 0; }
-.fw-row:hover { background: var(--row-hover); }
+.fw-row:hover { background: var(--bg-hover); }
 .fw-row--danger { background: color-mix(in srgb, var(--danger-soft) 55%, transparent); }
 
 .fw-cell {
@@ -1472,8 +1476,33 @@ async function submitCustomRule() {
 }
 .fw-edit-grid {
   display: grid;
-  gap: 10px;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+}
+.fw-edit-grid > .field {
+  min-width: 0;
+}
+.fw-edit-grid > .field--full {
+  grid-column: 1 / -1;
+}
+.fw-edit-grid .input {
+  min-width: 0;
+  width: 100%;
+}
+.fw-port-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+.fw-port-input-row > .input {
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 0;
+}
+.fw-port-input-row > :last-child {
+  flex: 0 0 auto;
 }
 .fw-edit-foot {
   display: flex;

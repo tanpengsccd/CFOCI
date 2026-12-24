@@ -435,7 +435,8 @@ onMounted(() => { void loadAll() })
           </div>
           <button type="button" class="btn btn--sm btn--primary" @click="goCfSettings">
             <Icon icon="tabler:cloud-lock" width="15" height="15" />
-            <span>{{ isEn ? 'Go to Cloudflare Credentials ↗' : '前往 Cloudflare 凭据设置 ↗' }}</span>
+            <span>{{ isEn ? 'Go to Cloudflare Credentials' : '前往 Cloudflare 凭据设置' }}</span>
+            <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
           </button>
         </div>
       </div>

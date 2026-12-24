@@ -540,8 +540,8 @@ function onTotpPaste(e: ClipboardEvent) {
   animation: drift 60s ease-in-out infinite;
 }
 .login__glow--b {
-  bottom: -200px; right: 10%; width: 560px; height: 560px; opacity: 0.12;
-  background: radial-gradient(circle, var(--acct-6) 0%, transparent 62%);
+  bottom: -200px; right: 10%; width: 560px; height: 560px; opacity: 0.10;
+  background: radial-gradient(circle, var(--info) 0%, transparent 62%);
   animation: drift 74s ease-in-out infinite reverse;
 }
 .login__card {

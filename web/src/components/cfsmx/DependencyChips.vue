@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
+
 export interface DepChipItem {
   key?: string
   label: string
@@ -20,10 +22,11 @@ function chipState(item: DepChipItem): 'ok' | 'warning' | 'danger' | 'neutral' {
   return item.ok === false ? 'danger' : 'neutral'
 }
 
-function symbolOf(state: 'ok' | 'warning' | 'danger' | 'neutral'): string {
-  if (state === 'ok') return '✓'
-  if (state === 'danger') return '✗'
-  return '○'
+function iconOf(state: 'ok' | 'warning' | 'danger' | 'neutral'): string {
+  if (state === 'ok') return 'tabler:check'
+  if (state === 'danger') return 'tabler:x'
+  if (state === 'warning') return 'tabler:alert-triangle'
+  return 'tabler:circle'
 }
 
 function clsOf(state: 'ok' | 'warning' | 'danger' | 'neutral'): string {
@@ -49,7 +52,7 @@ function clsOf(state: 'ok' | 'warning' | 'danger' | 'neutral'): string {
       class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 break-words"
       :class="clsOf(chipState(item))"
     >
-      <span aria-hidden="true">{{ symbolOf(chipState(item)) }}</span>
+      <Icon :icon="iconOf(chipState(item))" width="13" height="13" class="shrink-0" aria-hidden="true" />
       <span>{{ item.label }}</span>
     </span>
   </span>

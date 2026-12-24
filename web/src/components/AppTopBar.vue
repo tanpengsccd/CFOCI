@@ -362,7 +362,9 @@ async function doLogout() {
         :aria-selected="state.accountFilter.has(a.id)"
         @click="toggleAccountFilter(a.id)"
       >
-        <span class="top__check" :class="{ 'is-on': state.accountFilter.has(a.id) }">✓</span>
+        <span class="top__check" :class="{ 'is-on': state.accountFilter.has(a.id) }">
+          <Icon icon="tabler:check" width="13" height="13" aria-hidden="true" />
+        </span>
         <AccountChip :account="a" variant="full" />
       </button>
     </div>
@@ -386,7 +388,9 @@ async function doLogout() {
         :aria-selected="state.regionFilter.has(r)"
         @click="toggleRegionFilter(r)"
       >
-        <span class="top__check" :class="{ 'is-on': state.regionFilter.has(r) }">✓</span>
+        <span class="top__check" :class="{ 'is-on': state.regionFilter.has(r) }">
+          <Icon icon="tabler:check" width="13" height="13" aria-hidden="true" />
+        </span>
         <span class="mono t-xs">{{ r }}</span>
       </button>
     </div>
@@ -412,7 +416,9 @@ async function doLogout() {
         :aria-selected="state.accountFilter.has(a.id)"
         @click="toggleAccountFilter(a.id)"
       >
-        <span class="top__check" :class="{ 'is-on': state.accountFilter.has(a.id) }">✓</span>
+        <span class="top__check" :class="{ 'is-on': state.accountFilter.has(a.id) }">
+          <Icon icon="tabler:check" width="13" height="13" aria-hidden="true" />
+        </span>
         <AccountChip :account="a" variant="full" />
       </button>
       <hr>
@@ -429,7 +435,9 @@ async function doLogout() {
         :aria-selected="state.regionFilter.has(r)"
         @click="toggleRegionFilter(r)"
       >
-        <span class="top__check" :class="{ 'is-on': state.regionFilter.has(r) }">✓</span>
+        <span class="top__check" :class="{ 'is-on': state.regionFilter.has(r) }">
+          <Icon icon="tabler:check" width="13" height="13" aria-hidden="true" />
+        </span>
         <span class="mono t-xs">{{ r }}</span>
       </button>
     </div>

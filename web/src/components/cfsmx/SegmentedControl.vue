@@ -71,10 +71,10 @@ function onKeydown(event: KeyboardEvent, index: number) {
       :aria-checked="modelValue === opt.value"
       :disabled="disabled || opt.disabled"
       :tabindex="modelValue === opt.value || (!index && !options.some(item => item.value === modelValue)) ? 0 : -1"
-      class="shrink-0 cursor-pointer font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45"
+      class="seg-opt shrink-0 cursor-pointer font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45"
       :class="[
         block ? 'flex-1' : '',
-        size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-xs',
+        size === 'sm' ? 'seg-opt--sm h-7 px-2.5 text-xs' : 'h-8 px-3 text-xs',
         variant === 'pills'
           ? (modelValue === opt.value
             ? 'rounded-lg border border-primary bg-accent font-semibold text-accent-foreground'
@@ -90,3 +90,17 @@ function onKeydown(event: KeyboardEvent, index: number) {
     </button>
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 767px), (pointer: coarse) {
+  .seg-opt {
+    height: auto;
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: 12px;
+  }
+  .seg-opt--sm {
+    padding-inline: 10px;
+  }
+}
+</style>

@@ -7,6 +7,7 @@ import { Icon } from '@iconify/vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
+import { useOverlayStack } from '@/composables/useOverlayStack'
 import { buildCloudShellUrl } from '@/lib/wave3'
 import { isTransitional } from '@/lib/lifecycle'
 import { targetLabel } from '@/lib/confirmation'
@@ -60,23 +61,26 @@ async function toggle() {
 function onViewport() {
   if (open.value) place()
 }
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+
+useOverlayStack({
+  active: open,
+  getContainer: () => menuRef.value,
+  onEscape: () => {
     open.value = false
-    triggerRef.value?.focus()
-  }
-}
+  },
+  trapFocus: false,
+  restoreFocus: true,
+  lockBackground: false
+})
 
 watch(open, (v) => {
   const fn = v ? window.addEventListener : window.removeEventListener
   fn('scroll', onViewport, true)
   fn('resize', onViewport)
-  fn('keydown', onKey)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onViewport, true)
   window.removeEventListener('resize', onViewport)
-  window.removeEventListener('keydown', onKey)
 })
 
 function shownIp(ip: string) {
@@ -280,13 +284,15 @@ function askTerminate() {
   opacity: 0.45;
   cursor: not-allowed;
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) {
   .wb-act-btn {
+    height: auto;
     min-height: 44px;
+    min-width: 44px;
     padding: 0 12px;
   }
   .wb-menu-item {
-    min-height: 42px;
+    min-height: 44px;
     font-size: 13px;
   }
 }

@@ -163,7 +163,7 @@ onBeforeUnmount(() => {
                 @click="pick(o.value)" @mouseenter="activeIndex = flat.indexOf(o)">
           <span v-if="o.dot" class="sm__dot" :style="{ background: o.dot }" />
           <span class="sm__option-label">{{ o.label }}</span>
-          <span v-if="o.value === modelValue" class="sm__check">✓</span>
+          <Icon v-if="o.value === modelValue" icon="tabler:check" width="14" height="14" class="sm__check" aria-hidden="true" />
         </button>
       </template>
       <p v-if="flat.length === 0" class="sm__empty">{{ t.ui.noOptions }}</p>
@@ -217,8 +217,8 @@ onBeforeUnmount(() => {
 .sm__check { flex: 0 0 auto; font-size: 12px; }
 .sm__empty { padding: 12px 10px; font-size: 12px; color: var(--text-tertiary); }
 
-@media (max-width: 767px) {
-  .sm__trigger { height: 36px; font-size: 13px; }
-  .sm__option { min-height: 40px; font-size: 13px; }
+@media (max-width: 767px), (pointer: coarse) {
+  .sm__trigger { min-height: 44px; font-size: 13px; }
+  .sm__option { min-height: 44px; font-size: 13px; }
 }
 </style>

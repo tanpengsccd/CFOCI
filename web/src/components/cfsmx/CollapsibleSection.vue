@@ -46,7 +46,7 @@ defineExpose({ expand: () => setOpen(true), collapse: () => setOpen(false) })
   <section
     :data-setting-id="id"
     :data-locked="locked ? 'true' : undefined"
-    class="min-w-0 scroll-my-24 rounded-xl border border-border bg-card text-foreground shadow-xs"
+    class="min-w-0 scroll-my-24 overflow-clip rounded-xl border border-border bg-card bg-clip-padding text-foreground shadow-xs"
     @reveal-setting="setOpen(true)"
     @invalid.capture="setOpen(true)"
   >

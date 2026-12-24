@@ -133,6 +133,42 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     expect(launches[4].displayName).toBe('reborn');
   });
 
+  it('P2-01: 立即创建 POST /api/launch 与抢机均准确透传 vpu=0（低成本）与 vpu=20（高性能）并拒绝非法 VPU', async () => {
+    const launches = launchMock();
+
+    // 1. 立即创建：vpu=0 必须显式下发 bootVolumeVpusPerGB: 0，vpu=20 下发 20
+    const res0 = await call('launch', 'POST', {
+      accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-vpu0',
+      shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 50, vpu: 0,
+    });
+    expect(res0.status).toBe(202);
+    const res20 = await call('launch', 'POST', {
+      accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-vpu20',
+      shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 60, vpu: 20,
+    });
+    expect(res20.status).toBe(202);
+    // 非法 VPU 必须拦截 422
+    for (const badVpu of [-10, 5, 15, 130]) {
+      const bad = await call('launch', 'POST', {
+        accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-bad',
+        shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 50, vpu: badVpu,
+      });
+      expect(bad.status).toBe(422);
+    }
+
+    // 2. 抢机任务：vpu=0 不得被 || undefined 吞掉，vpu=20 准确透传
+    const hunt0 = await create({ displayName: 'hunt-vpu0', vpu: 0 });
+    const hunt20 = await create({ displayName: 'hunt-vpu20', vpu: 20 });
+    expect((await call('hunt/' + hunt0.id + '/run', 'POST')).status).toBe(200);
+    expect((await call('hunt/' + hunt20.id + '/run', 'POST')).status).toBe(200);
+
+    const byName = new Map(launches.map((l) => [l.displayName, l as { sourceDetails?: { bootVolumeSizeInGBs?: number; bootVolumeVpusPerGB?: number } }]));
+    expect(byName.get('launch-vpu0')?.sourceDetails?.bootVolumeVpusPerGB).toBe(0);
+    expect(byName.get('launch-vpu20')?.sourceDetails?.bootVolumeVpusPerGB).toBe(20);
+    expect(byName.get('hunt-vpu0')?.sourceDetails?.bootVolumeVpusPerGB).toBe(0);
+    expect(byName.get('hunt-vpu20')?.sourceDetails?.bootVolumeVpusPerGB).toBe(20);
+  });
+
   it('同账号同配置批量与单条共存，手动并发只能认领一次，名称互斥', async () => {
     const launches = launchMock();
     const first = await create();

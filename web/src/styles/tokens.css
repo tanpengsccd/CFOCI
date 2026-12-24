@@ -34,7 +34,8 @@
   --destructive-foreground: #ffffff;
   --warning: #92400e;
   --success: #047857;
-  --info: #027dbc;
+  /* 在 --info-soft (#eff6ff) 上对比度 5.32:1 >= 4.5:1 WCAG AA */
+  --info: #0369a1;
 
   /* 边界与控件边框（--border-control 对画布与卡片均 >= 3.2:1，满足 WCAG 非文本对比度） */
   --border: #e2e5eb;

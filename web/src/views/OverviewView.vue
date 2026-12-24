@@ -369,7 +369,7 @@ const timeline = computed(() =>
         </span>
         <span class="alerts__text">{{ a.text }}</span>
         <span class="alerts__detail mono">{{ a.detail }}</span>
-        <span class="dim-3">›</span>
+        <Icon icon="tabler:chevron-right" width="14" height="14" class="dim-3 shrink-0" aria-hidden="true" />
       </button>
     </section>
 

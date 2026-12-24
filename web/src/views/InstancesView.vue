@@ -630,10 +630,10 @@ function selectInstanceTab(val: unknown) {
       </template>
 
       <template v-if="!showSkeleton && !filteredInstances.length">
-        <EmptyState v-if="!hasUsableAccount" icon="⬡"
+        <EmptyState v-if="!hasUsableAccount" icon="tabler:cloud"
                     :title="t.instancesPage.emptyNoAccounts" :sub="t.instancesPage.emptyNoAccountsSub"
                     :action-label="t.instancesPage.addAccount" @action="openDrawer({ kind: 'add-account' })" />
-        <EmptyState v-else-if="state.instances.length === 0" icon="▣"
+        <EmptyState v-else-if="state.instances.length === 0" icon="tabler:server-2"
                     :title="t.instancesPage.emptyNoInstances" :sub="t.instancesPage.emptyNoInstancesSub"
                     :action-label="t.instancesPage.create" @action="openDrawer({ kind: 'create-instance' })" />
         <EmptyState v-else :title="t.instancesPage.emptyFiltered"
@@ -761,10 +761,10 @@ function selectInstanceTab(val: unknown) {
       </template>
 
       <div v-if="!showSkeleton && !filteredInstances.length" class="card">
-        <EmptyState v-if="!hasUsableAccount" icon="⬡"
+        <EmptyState v-if="!hasUsableAccount" icon="tabler:cloud"
                     :title="t.instancesPage.emptyNoAccounts" :sub="t.instancesPage.emptyNoAccountsSub"
                     :action-label="t.instancesPage.addAccount" @action="openDrawer({ kind: 'add-account' })" />
-        <EmptyState v-else-if="state.instances.length === 0" icon="▣"
+        <EmptyState v-else-if="state.instances.length === 0" icon="tabler:server-2"
                     :title="t.instancesPage.emptyNoInstances" :sub="t.instancesPage.emptyNoInstancesSub"
                     :action-label="t.instancesPage.create" @action="openDrawer({ kind: 'create-instance' })" />
         <EmptyState v-else :title="t.instancesPage.emptyFiltered"

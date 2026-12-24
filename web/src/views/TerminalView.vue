@@ -361,7 +361,8 @@ onBeforeUnmount(() => {
                 class="btn btn--xs shrink-0"
               >
                 <Icon icon="tabler:cloud-computing" width="14" height="14" />
-                <span>{{ isEn ? 'Cloud Shell ↗' : '打开 Cloud Shell ↗' }}</span>
+                <span>{{ isEn ? 'Cloud Shell' : '打开 Cloud Shell' }}</span>
+                <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
               </a>
             </div>
           </div>
@@ -452,7 +453,7 @@ onBeforeUnmount(() => {
             class="btn btn--sm"
           >
             <Icon icon="tabler:external-link" width="14" height="14" />
-            <span>{{ isEn ? `Cloud Shell (${selectedRegion}) ↗` : `打开 ${selectedRegion} Cloud Shell ↗` }}</span>
+            <span>{{ isEn ? `Cloud Shell (${selectedRegion})` : `打开 ${selectedRegion} Cloud Shell` }}</span>
           </a>
         </div>
 

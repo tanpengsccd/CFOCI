@@ -416,12 +416,14 @@ body.is-col-resizing {
   .page-head { flex-direction: column; align-items: stretch; gap: 12px; margin-bottom: 16px; }
   .page-title { font-size: 20px; line-height: 26px; }
   .card-pad { padding: 16px; }
-  .icon-btn { min-width: 44px; min-height: 44px; font-size: 13px; }
-  .pill { min-height: 44px; padding: 0 14px; }
-  .btn { min-height: 44px; }
-  .btn--sm { min-height: 44px; }
-  .btn--xs { min-height: 40px; }
   .input, .textarea, select.input { font-size: 16px; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .icon-btn { min-width: 44px; min-height: 44px; font-size: 13px; }
+  .pill { min-width: 44px; min-height: 44px; padding: 0 14px; }
+  .btn:not([role='switch']) { min-width: 44px; min-height: 44px; }
+  .btn--sm:not([role='switch']) { min-width: 44px; min-height: 44px; }
+  .btn--xs:not([role='switch']) { min-width: 44px; min-height: 44px; }
 }
 
 /* 动画关键帧（仅 transform / opacity） */

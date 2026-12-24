@@ -576,7 +576,8 @@ async function submitTask() {
           class="btn btn--xs btn--ghost text-primary"
           @click="goCfSettings"
         >
-          {{ isEn ? 'Configure Cloudflare DNS:Write ↗' : '前往补齐 Cloudflare DNS 写入权限 ↗' }}
+          <span>{{ isEn ? 'Configure Cloudflare DNS:Write' : '前往补齐 Cloudflare DNS 写入权限' }}</span>
+          <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
         </button>
       </div>
       <DependencyChips :items="depChips" />

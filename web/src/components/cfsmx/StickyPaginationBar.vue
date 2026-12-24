@@ -226,10 +226,12 @@ function go(next: number) {
   color: var(--accent-foreground);
   font-weight: 600;
 }
-@media (max-width: 767px) {
-  .pager-btn {
-    min-height: 36px;
-    min-width: 36px;
+@media (max-width: 767px), (pointer: coarse) {
+  .pager-btn,
+  .pager-num {
+    height: auto;
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 </style>

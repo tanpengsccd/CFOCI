@@ -38,8 +38,9 @@ async function onCopy() {
         <span class="mono">{{ state.toast.commandDisplay ?? state.toast.command }}</span>
         <span class="toast__cmd-action">{{ copied ? t.ui.copied : t.common.copy }}</span>
       </button>
-      <RouterLink v-if="state.toast.link" :to="state.toast.link.to" class="toast__link" @click="dismissToast()">
-        {{ state.toast.link.label }} →
+      <RouterLink v-if="state.toast.link" :to="state.toast.link.to" class="toast__link inline-flex items-center gap-1" @click="dismissToast()">
+        <span>{{ state.toast.link.label }}</span>
+        <Icon icon="tabler:arrow-right" width="13" height="13" aria-hidden="true" />
       </RouterLink>
     </div>
   </Transition>

@@ -84,7 +84,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   <Teleport to="body">
     <div
       data-toast-stack
-      data-toast-anchor="bottom"
+      :data-toast-anchor="overlayLockCount > 0 ? 'top-right' : 'bottom'"
       class="toast-stack isolate"
       :class="{ 'has-modal': overlayLockCount > 0, 'has-undo': tasks.length > 0 }"
       :style="toastStackStyle"
@@ -95,7 +95,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
           role="status"
           aria-live="polite"
           :style="overlayLockCount ? { maxHeight: 'min(calc(25dvh - 16px), 122px)' } : undefined"
-          class="pointer-events-auto max-h-[30dvh] w-full overflow-y-auto rounded-2xl border bg-popover p-4 text-popover-foreground shadow-2xl"
+          class="toast-card pointer-events-auto max-h-[30dvh] w-full overflow-y-auto rounded-2xl border bg-popover p-4 text-popover-foreground shadow-2xl"
           :class="toastToneClass"
         >
           <div class="flex items-center gap-2.5">
@@ -129,7 +129,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
             @click="dismissToast()"
           >
             <span>{{ state.toast.link.label }}</span>
-            <span aria-hidden="true">→</span>
+            <Icon icon="tabler:arrow-right" width="13" height="13" aria-hidden="true" />
           </RouterLink>
         </div>
       </Transition>
@@ -205,8 +205,10 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
 </template>
 
 <style scoped>
-/* Toast 锚定底部安全区（宽屏与横屏锚定底部左侧，窄屏底部居中并在 UndoBar 上方错开），
-   外层保持 pointer-events: none，绝不遮挡 Modal 顶栏操作栏或页面右上角主按钮。 */
+/* Toast 常规状态锚定底部安全区（宽屏底部左侧，窄屏底部居中并在 UndoBar 上方错开）；
+   居中 Modal 打开时，桌面端自动切换至右上角（top: 64px; right: 20px; width <= 272px，
+   完全落于 1440px 居中 Modal 右侧外缘空隙内，绝不遮挡底栏左侧「探测实时库存」或顶栏操作钮）；
+   横屏矮视口（<=500px）Modal 开态则紧凑锚定底栏中空区，避让正文、左右底栏钮与顶栏钮。 */
 .toast-stack {
   position: fixed;
   z-index: 85;
@@ -231,10 +233,23 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   .toast-stack.has-undo {
     max-width: min(340px, calc(50vw - 24px));
   }
+  .toast-stack.has-modal {
+    top: 64px;
+    bottom: auto;
+    left: auto;
+    right: max(20px, env(safe-area-inset-right, 0px));
+    width: min(272px, calc(100vw - 40px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-width: 272px;
+    align-items: flex-end;
+  }
+  .toast-stack.has-modal .toast-card {
+    padding: 12px 14px;
+  }
 }
 
 @media (max-height: 500px) {
   .toast-stack {
+    top: auto;
     left: max(12px, env(safe-area-inset-left, 0px));
     right: auto;
     width: min(320px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
@@ -243,6 +258,25 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   }
   .toast-stack.has-undo {
     max-width: min(320px, calc(50vw - 20px));
+  }
+  .toast-stack.has-modal {
+    top: auto;
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(280px, calc(100vw - 380px));
+    min-width: 180px;
+    max-width: calc(100vw - 24px);
+    align-items: center;
+  }
+  .toast-stack.has-modal.has-undo {
+    top: 6px;
+    bottom: auto;
+  }
+  .toast-stack.has-modal .toast-card {
+    padding: 6px 10px;
+    border-radius: 10px;
   }
 }
 

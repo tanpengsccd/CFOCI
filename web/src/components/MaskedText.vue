@@ -8,6 +8,7 @@
  * 复制永远复制**原文**。打码只是显示层的事；复制出来是星号的话，
  * 这功能就从隐私保护变成了故意添堵。
  */
+import { Icon } from '@iconify/vue'
 import { locale, t } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import { useStore } from '@/store'
@@ -61,13 +62,17 @@ async function onCopy() {
   <span class="mk">
     <span class="mk__v" :class="{ 'is-hidden': hidden }">{{ shown }}</span>
 
-    <button v-if="maskable && state.privacyMode" class="mk__btn"
+    <button v-if="maskable && state.privacyMode" type="button" class="mk__btn"
             :title="revealed ? t.ui.hideAgain : t.ui.reveal"
             :aria-label="revealed ? t.ui.hideAgain : t.ui.reveal"
-            @click.stop="revealed = !revealed">{{ revealed ? '◡' : '◉' }}</button>
+            @click.stop="revealed = !revealed">
+      <Icon :icon="revealed ? 'tabler:eye-off' : 'tabler:eye'" width="13" height="13" aria-hidden="true" />
+    </button>
 
-    <button v-if="copyable" class="mk__btn" :title="t.ui.copyRaw" :aria-label="t.ui.copyRaw"
-            @click.stop="onCopy()">⧉</button>
+    <button v-if="copyable" type="button" class="mk__btn" :title="t.ui.copyRaw" :aria-label="t.ui.copyRaw"
+            @click.stop="onCopy()">
+      <Icon icon="tabler:copy" width="13" height="13" aria-hidden="true" />
+    </button>
   </span>
 </template>
 
@@ -78,10 +83,26 @@ async function onCopy() {
 .mk__v.is-hidden { color: var(--muted-foreground); letter-spacing: 0.02em; }
 
 .mk__btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto; border: 0; background: transparent; cursor: pointer;
-  padding: 0 2px; line-height: 1; font-size: 12px;
-  color: var(--text-tertiary); opacity: 0.55;
+  padding: 2px; line-height: 1; font-size: 12px;
+  color: var(--text-tertiary); opacity: 0.65;
   transition: opacity var(--dur-fast), color var(--dur-fast);
+}
+@media (max-width: 767px), (pointer: coarse) {
+  /* 透明伪元素扩展触控热区至 44×44px，不撑大行高或弹窗顶栏高度 */
+  .mk__btn::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
 }
 .mk__btn:hover { opacity: 1; color: var(--primary); }
 .mk__btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; opacity: 1; }

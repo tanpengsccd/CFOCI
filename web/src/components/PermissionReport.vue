@@ -5,6 +5,7 @@
  * 缺失项直接展开修复所需的策略语句——这是用户唯一需要动手的地方；
  * 每项所需的权限明细与依据收在「详情」里，供核对。
  */
+import { Icon } from '@iconify/vue'
 import { t, locale } from '@/i18n'
 import { computed, ref } from 'vue'
 import { relativeTime } from '@/lib/adapt'
@@ -21,7 +22,11 @@ const props = defineProps<{
   emptyText: string
 }>()
 
-const ICON: Record<PermStatusDTO, string> = { ok: '✔', missing: '✕', unknown: '?' }
+const STATUS_ICON: Record<PermStatusDTO, string> = {
+  ok: 'tabler:check',
+  missing: 'tabler:x',
+  unknown: 'tabler:question-mark'
+}
 const CATEGORIES = ['compute', 'network', 'storage', 'account'] as const
 
 const open = ref<Set<string>>(new Set())
@@ -110,7 +115,9 @@ function basis(n: PermItemDTO['needs'][number]): string {
       <h4 class="perm__cat">{{ t.perm.category[g.key] }}</h4>
       <div v-for="item in g.items" :key="item.key" class="perm__item" :class="`is-${item.status}`">
         <div class="perm__row">
-          <span class="perm__icon" aria-hidden="true">{{ ICON[item.status] }}</span>
+          <span class="perm__icon" aria-hidden="true">
+            <Icon :icon="STATUS_ICON[item.status]" width="13" height="13" />
+          </span>
           <span class="perm__label">{{ item.label }}</span>
           <span class="perm__status">{{ t.perm.status[item.status] }}</span>
           <button class="btn btn--sm perm__toggle" :aria-expanded="open.has(item.key)"
@@ -129,7 +136,10 @@ function basis(n: PermItemDTO['needs'][number]): string {
           </thead>
           <tbody>
             <tr v-for="n in item.needs" :key="n.perm" :class="`is-${n.status}`">
-              <td class="mono"><span class="perm__icon">{{ ICON[n.status] }}</span> {{ n.perm }}</td>
+              <td class="mono">
+                <span class="perm__icon" aria-hidden="true"><Icon :icon="STATUS_ICON[n.status]" width="12" height="12" /></span>
+                {{ n.perm }}
+              </td>
               <td class="mono">{{ n.verb }} {{ n.type }}</td>
               <td class="perm__basis" :class="{ mono: n.source === 'policy' && n.via }">{{ basis(n) }}</td>
             </tr>
@@ -157,7 +167,7 @@ function basis(n: PermItemDTO['needs'][number]): string {
 .perm__cat { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: 0.04em; }
 .perm__item { border-top: 1px solid var(--border-subtle); padding: 7px 0; }
 .perm__row { display: flex; align-items: center; gap: 9px; font-size: 12px; }
-.perm__icon { flex: 0 0 auto; width: 12px; text-align: center; color: var(--c); font-weight: 600; }
+.perm__icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 14px; color: var(--c); font-weight: 600; vertical-align: -2px; }
 .perm__label { flex: 1 1 auto; min-width: 0; color: var(--foreground); }
 .perm__status { flex: 0 0 auto; font-size: 12px; color: var(--c); }
 .perm__toggle { flex: 0 0 auto; }

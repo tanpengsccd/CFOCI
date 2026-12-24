@@ -294,8 +294,9 @@ onMounted(() => { void loadStatus() })
             </div>
             <div>
               <a :href="guard.createTokenUrl" target="_blank" rel="noopener noreferrer" data-token-wizard
-                 class="inline-flex min-h-11 items-center font-semibold text-primary hover:underline">
-                {{ isEn ? '2. Create Token in Cloudflare ↗' : '2. 前往 Cloudflare 创建 Token ↗' }}
+                 class="inline-flex min-h-11 items-center gap-1 font-semibold text-primary hover:underline">
+                <span>{{ isEn ? '2. Create Token in Cloudflare' : '2. 前往 Cloudflare 创建 Token' }}</span>
+                <Icon icon="tabler:arrow-up-right" width="14" height="14" aria-hidden="true" />
               </a>
               <p class="m-0 text-muted-foreground">{{ isEn ? 'Restrict Zone Resources to the domains you manage.' : '在 Zone Resources 中仅选择需要管理的域名。' }}</p>
             </div>
@@ -396,7 +397,8 @@ onMounted(() => { void loadStatus() })
               @click="router.push({ path: '/network', query: { tab: 'cloudflareDns' } })"
             >
               <Icon icon="tabler:world" width="14" height="14" />
-              <span>{{ isEn ? 'Open Cloudflare DNS ↗' : '前往 Cloudflare DNS 管理 ↗' }}</span>
+              <span>{{ isEn ? 'Open Cloudflare DNS' : '前往 Cloudflare DNS 管理' }}</span>
+              <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
             </button>
           </div>
           </LockedControlGuard>

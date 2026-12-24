@@ -441,8 +441,9 @@ async function executeRestore() {
               class="input py-1.5 text-xs"
               @change="onBackupFileChange"
             >
-            <p v-if="restoreFileName && !restoreFileError" class="mono m-0 mt-1 text-xs text-success">
-              ✓ {{ restoreFileName }} ({{ formatBytes(restoreFileSize) }})
+            <p v-if="restoreFileName && !restoreFileError" class="mono m-0 mt-1 inline-flex items-center gap-1 text-xs text-success">
+              <Icon icon="tabler:check" width="13" height="13" class="shrink-0" aria-hidden="true" />
+              <span>{{ restoreFileName }} ({{ formatBytes(restoreFileSize) }})</span>
             </p>
             <p v-if="restoreFileError" role="alert" class="m-0 mt-1 text-xs text-destructive">
               {{ restoreFileError }}

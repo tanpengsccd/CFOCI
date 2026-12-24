@@ -53,10 +53,17 @@ export function setDangerCodeProvider(fn: DangerCodeProvider): void {
   dangerCodeProvider = fn
 }
 
+export interface ApiErrorNested {
+  code?: string
+  message?: string
+  ociCode?: string
+  advice?: string
+}
+
 export interface ApiErrorBody {
   code?: string
   message?: string
-  error?: string
+  error?: string | ApiErrorNested
   ociCode?: string
   advice?: string
 }
@@ -105,14 +112,20 @@ export class ApiError extends Error {
   readonly advice?: string
 
   constructor(status: number, body: ApiErrorBody) {
-    const rawMsg = body.message || body.error
-    const secMsg = resolveSecurityErrorMessage(body.code, rawMsg)
+    const nested = typeof body?.error === 'object' && body.error !== null ? body.error : undefined
+    const resolvedCode = body?.code || nested?.code
+    const rawMsg =
+      (typeof body?.message === 'string' && body.message) ||
+      (typeof body?.error === 'string' && body.error) ||
+      (typeof nested?.message === 'string' && nested.message) ||
+      undefined
+    const secMsg = resolveSecurityErrorMessage(resolvedCode, rawMsg)
     super(secMsg || rawMsg || t.http.failed(status))
     this.name = 'ApiError'
     this.status = status
-    this.code = body.code || 'unknown'
-    this.ociCode = body.ociCode
-    this.advice = body.advice
+    this.code = resolvedCode || 'unknown'
+    this.ociCode = body?.ociCode || nested?.ociCode
+    this.advice = body?.advice || nested?.advice
   }
 
   /** 供 Toast 直接显示的一行说明。 */
@@ -226,8 +239,9 @@ async function send<T>(method: Method, path: string, opts: RequestOptions, dange
 
   if (!response.ok) {
     const body = (payload ?? {}) as ApiErrorBody
+    const nestedErr = typeof body.error === 'object' && body.error !== null ? body.error : undefined
     if (response.status === 401) {
-      const authCode = body.code ?? 'unauthenticated'
+      const authCode = body.code ?? nestedErr?.code ?? 'unauthenticated'
       if (isSessionAuthCode(authCode)) {
         // 广播而不是直接跳转：路由不该被 HTTP 层硬编码。
         window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT, {

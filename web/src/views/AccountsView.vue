@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue'
 import { buildCloudShellUrl } from '@/lib/wave3'
 /** §4.3 账号管理：卡片网格 + 四种连通性状态 */
 import { t, locale } from '@/i18n'
@@ -49,7 +50,12 @@ function trialTone(a: Account): string {
 const lampTone: Record<Account['status'], string> = {
   ok: 'var(--success)', checking: 'var(--info)', error: 'var(--destructive)', disabled: 'var(--neutral)'
 }
-const checkIcon: Record<Account['status'], string> = { ok: '✔', checking: '◍', error: '✕', disabled: '○' }
+const statusIcon: Record<Account['status'], string> = {
+  ok: 'tabler:check',
+  checking: 'tabler:loader-2',
+  error: 'tabler:x',
+  disabled: 'tabler:circle'
+}
 
 const summary = computed(() => {
   const err = visibleAccounts.value.filter(a => a.status === 'error').length
@@ -175,7 +181,7 @@ function accountDepChips(a: Account): DepChipItem[] {
       <div v-else class="card"><SkeletonRows :rows="3" /></div>
     </template>
 
-    <EmptyState v-else-if="!state.accounts.length" icon="⬡" :title="t.accountsPage.emptyTitle"
+    <EmptyState v-else-if="!state.accounts.length" icon="tabler:cloud" :title="t.accountsPage.emptyTitle"
                 :sub="t.accountsPage.emptySub" :action-label="t.accountsPage.addFirst"
                 @action="openDrawer({ kind: 'add-account' })" />
 
@@ -193,10 +199,15 @@ function accountDepChips(a: Account): DepChipItem[] {
             <span class="acct__lamp" :style="{ '--l': lampTone[a.status] }"
                   :class="{ 'is-solid': a.status !== 'disabled', 'is-pulsing': a.status === 'checking' }" />
             <h2 class="acct__alias">{{ a.alias }}</h2>
-            <a class="text-xs underline" :href="buildCloudShellUrl(a.regions[0])" target="_blank" rel="noopener noreferrer" @click.stop @keydown.stop>Cloud Shell ↗</a>
+            <a class="inline-flex items-center gap-0.5 text-xs underline" :href="buildCloudShellUrl(a.regions[0])" target="_blank" rel="noopener noreferrer" @click.stop @keydown.stop>
+              <span>Cloud Shell</span>
+              <Icon icon="tabler:arrow-up-right" width="12" height="12" aria-hidden="true" />
+            </a>
             <span class="acct__code mono">{{ a.code }}</span>
-            <button class="acct__menu" :aria-label="t.accountsPage.accountMenu"
-                    @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'keys' })">⋯</button>
+            <button type="button" class="acct__menu" :aria-label="t.accountsPage.accountMenu"
+                    @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'keys' })">
+              <Icon icon="tabler:dots" width="15" height="15" aria-hidden="true" />
+            </button>
           </header>
 
           <p class="acct__mail"><MaskedText :value="a.email" kind="email" /></p>
@@ -252,7 +263,8 @@ function accountDepChips(a: Account): DepChipItem[] {
 
           <footer class="acct__foot">
             <span class="acct__foot-status" :style="{ color: lampTone[a.status] }">
-              <span>{{ checkIcon[a.status] }}</span><span>{{ cardFooterStatusText(a) }}</span>
+              <Icon :icon="statusIcon[a.status]" width="13" height="13" :class="a.status === 'checking' ? 'animate-spin' : ''" aria-hidden="true" />
+              <span>{{ cardFooterStatusText(a) }}</span>
             </span>
             <button class="perm-badge" :class="`is-${permBadge(a).tone}`" :title="permBadge(a).title"
                     @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'permissions' })">
@@ -281,7 +293,10 @@ function accountDepChips(a: Account): DepChipItem[] {
             <span class="acct__lamp" :style="{ '--l': lampTone[a.status] }"
                   :class="{ 'is-solid': a.status !== 'disabled', 'is-pulsing': a.status === 'checking' }" />
             <span class="lcell__alias">{{ a.alias }}</span>
-            <a class="text-xs underline" :href="buildCloudShellUrl(a.regions[0])" target="_blank" rel="noopener noreferrer" @click.stop @keydown.stop>Cloud Shell ↗</a>
+            <a class="inline-flex items-center gap-0.5 text-xs underline" :href="buildCloudShellUrl(a.regions[0])" target="_blank" rel="noopener noreferrer" @click.stop @keydown.stop>
+              <span>Cloud Shell</span>
+              <Icon icon="tabler:arrow-up-right" width="12" height="12" aria-hidden="true" />
+            </a>
             <span class="acct__code mono">{{ a.code }}</span>
           </span>
           <span class="lcell__sub"><MaskedText :value="a.email" kind="email" /></span>
@@ -319,7 +334,10 @@ function accountDepChips(a: Account): DepChipItem[] {
         </span>
 
         <span class="cell lcell">
-          <span class="t-xs" :style="{ color: lampTone[a.status] }">{{ checkIcon[a.status] }} {{ accountStatusText(a) }}</span>
+          <span class="inline-flex items-center gap-1 t-xs" :style="{ color: lampTone[a.status] }">
+            <Icon :icon="statusIcon[a.status]" width="13" height="13" :class="a.status === 'checking' ? 'animate-spin' : ''" aria-hidden="true" />
+            <span>{{ accountStatusText(a) }}</span>
+          </span>
           <button class="perm-badge perm-badge--inline" :class="`is-${permBadge(a).tone}`" :title="permBadge(a).title"
                   @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'permissions' })">
             {{ permBadge(a).text }}
@@ -327,8 +345,10 @@ function accountDepChips(a: Account): DepChipItem[] {
         </span>
 
         <span class="cell">
-          <button class="acct__menu" :aria-label="t.accountsPage.accountMenu"
-                  @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'keys' })">⋯</button>
+          <button type="button" class="acct__menu" :aria-label="t.accountsPage.accountMenu"
+                  @click.stop="openDrawer({ kind: 'account', id: a.id, tab: 'keys' })">
+            <Icon icon="tabler:dots" width="15" height="15" aria-hidden="true" />
+          </button>
         </span>
       </div>
     </div>

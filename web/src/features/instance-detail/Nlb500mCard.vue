@@ -231,7 +231,8 @@ watch(() => props.ctx.inst.value?.id, () => {
           <span>{{ isEn ? `Background job submitted (${lastJobId})` : `后台编排作业已提交（${lastJobId}）` }}</span>
         </div>
         <button type="button" class="btn btn--xs" @click="goJobs">
-          {{ isEn ? 'Track Job Progress ↗' : '查看作业进度 ↗' }}
+          <span>{{ isEn ? 'Track Job Progress' : '查看作业进度' }}</span>
+          <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
         </button>
       </div>
 

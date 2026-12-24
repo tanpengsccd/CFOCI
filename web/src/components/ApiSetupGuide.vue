@@ -3,6 +3,7 @@
  * 添加账号页的「如何创建 API 密钥并配置权限」说明，默认折叠。
  * 策略语句与 internal/permsvc/catalog.go 中各功能所需的权限一致；组名可改，语句随之更新。
  */
+import { Icon } from '@iconify/vue'
 import { t } from '@/i18n'
 import { computed, ref } from 'vue'
 import CheckList from '@/components/CheckList.vue'
@@ -43,8 +44,8 @@ const notes = computed(() => t.perm.setup.notes.map(text => ({ tone: 'warn' as c
 
 <template>
   <section class="card guide">
-    <button class="guide__head" :aria-expanded="open" @click="open = !open">
-      <span class="guide__chev" :class="{ 'is-open': open }" aria-hidden="true">›</span>
+    <button type="button" class="guide__head" :aria-expanded="open" @click="open = !open">
+      <Icon icon="tabler:chevron-right" width="14" height="14" class="guide__chev cf-chevron" :class="{ 'is-open': open }" aria-hidden="true" />
       <span class="guide__title">{{ t.perm.setup.title }}</span>
       <span class="guide__note">{{ t.perm.setup.note }}</span>
       <span class="guide__toggle">{{ open ? t.perm.setup.hide : t.perm.setup.show }}</span>
@@ -91,7 +92,7 @@ const notes = computed(() => t.perm.setup.notes.map(text => ({ tone: 'warn' as c
   border: 0; background: none; cursor: pointer; text-align: left; color: inherit; font: inherit;
 }
 .guide__head:hover .guide__toggle { color: var(--primary); }
-.guide__chev { flex: 0 0 auto; width: 10px; color: var(--text-tertiary); transition: transform 0.15s; }
+.guide__chev { flex: 0 0 auto; color: var(--text-tertiary); }
 .guide__chev.is-open { transform: rotate(90deg); }
 .guide__title { flex: 0 1 auto; font-size: 13px; font-weight: 600; }
 .guide__note { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--text-tertiary); }

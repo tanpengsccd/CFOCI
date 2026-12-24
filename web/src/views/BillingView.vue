@@ -448,7 +448,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
                  :class="{ 'is-stale': loading && summaries.length > 0 }">
       <SkeletonRows v-if="loading && summaries.length === 0" :rows="4" />
 
-      <EmptyState v-else-if="summaries.length === 0" icon="¤" :title="t.billing.noAccounts"
+      <EmptyState v-else-if="summaries.length === 0" icon="tabler:currency-dollar" :title="t.billing.noAccounts"
                   :sub="t.billing.noAccountsSub" />
 
       <template v-else>

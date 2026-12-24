@@ -208,6 +208,8 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       baselineOcpuUtilization?: string;
       imageId?: string;
       bootVolumeGb?: number;
+      vpu?: number;
+      bootVolumeVpusPerGB?: number;
       subnetId?: string;
       assignPublicIp?: boolean;
       enableIpv6?: boolean;
@@ -217,6 +219,12 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
 
     if (!body.accountId || !body.displayName?.trim() || !body.shape || !body.imageId) {
       throw new ApiHttpError(400, 'missing_fields', 'accountId、displayName、shape 与 imageId 为必填项');
+    }
+    const rawVpu = body.vpu !== undefined ? body.vpu : body.bootVolumeVpusPerGB;
+    if (rawVpu !== undefined && rawVpu !== null) {
+      if (typeof rawVpu !== 'number' || !Number.isInteger(rawVpu) || rawVpu < 0 || rawVpu > 120 || rawVpu % 10 !== 0) {
+        throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 0–120 的整十数（0=低成本，10=平衡，20+=高性能）');
+      }
     }
     const acc = await getAccountRow(c.env.DB, body.accountId.trim());
     if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
@@ -262,6 +270,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
           sourceType: 'image',
           imageId: body.imageId,
           ...(body.bootVolumeGb ? { bootVolumeSizeInGBs: body.bootVolumeGb } : {}),
+          ...(rawVpu !== undefined && rawVpu !== null ? { bootVolumeVpusPerGB: rawVpu } : {}),
         },
         ...(body.subnetId
           ? {
@@ -275,7 +284,11 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
         ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
       });
 
-      await upsertInstanceFromOci(c.env.DB, acc.id, created, { subnetId: body.subnetId ?? '' });
+      await upsertInstanceFromOci(c.env.DB, acc.id, created, {
+        subnetId: body.subnetId ?? '',
+        ...(body.bootVolumeGb ? { bootVolumeGb: body.bootVolumeGb } : {}),
+        ...(rawVpu !== undefined && rawVpu !== null ? { bootVolumeVpus: rawVpu } : {}),
+      });
       invalidateWorkspace(c.env.DB);
       await publishEvent(c.env, {
         type: 'instance.updated',

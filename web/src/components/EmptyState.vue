@@ -1,15 +1,24 @@
 <script setup lang="ts">
 /** §10.1 空态：图标 + 一句话 + 明确主行动 */
-defineProps<{ icon?: string; title: string; sub?: string; actionLabel?: string }>()
+import { Icon } from '@iconify/vue'
+import { computed } from 'vue'
+
+const props = defineProps<{ icon?: string; title: string; sub?: string; actionLabel?: string }>()
 const emit = defineEmits<{ action: [] }>()
+
+const iconName = computed(() =>
+  props.icon && props.icon.includes(':') ? props.icon : 'tabler:inbox'
+)
 </script>
 
 <template>
   <div class="empty">
-    <div class="empty__icon">{{ icon ?? '▤' }}</div>
+    <div class="empty__icon" aria-hidden="true">
+      <Icon :icon="iconName" width="20" height="20" />
+    </div>
     <p class="empty__title">{{ title }}</p>
     <p v-if="sub" class="empty__sub">{{ sub }}</p>
-    <button v-if="actionLabel" class="btn" @click="emit('action')">{{ actionLabel }}</button>
+    <button v-if="actionLabel" type="button" class="btn" @click="emit('action')">{{ actionLabel }}</button>
   </div>
 </template>
 
