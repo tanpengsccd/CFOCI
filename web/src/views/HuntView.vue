@@ -11,6 +11,13 @@ import { acctColor } from '@/lib/format'
 import { shortAd } from '@/lib/adapt'
 import { useSecondTicker } from '@/lib/clock'
 import { hunt as huntApi, errorText, type HuntTaskDTO, type HuntLimitsDTO } from '@/api'
+import {
+  DEFAULT_PAGE_CACHE_TTL_MS,
+  PAGE_CACHE_KEYS,
+  getPageCache,
+  isPageCacheFresh,
+  setPageCache
+} from '@/composables/usePageCache'
 import SectionCard from '@/components/SectionCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
@@ -50,8 +57,13 @@ const pageSubtitle = computed(() => {
   return t.overviewHunt.hunt.subtitle(visibleTasks.value.length, running.value)
 })
 
-const tasks = ref<HuntTaskDTO[]>([])
-const limits = ref<HuntLimitsDTO | null>(null)
+interface HuntListCache {
+  tasks: HuntTaskDTO[]
+  limits: HuntLimitsDTO | null
+}
+const initialHuntCache = getPageCache<HuntListCache>(PAGE_CACHE_KEYS.huntList)
+const tasks = ref<HuntTaskDTO[]>(initialHuntCache?.data.tasks ?? [])
+const limits = ref<HuntLimitsDTO | null>(initialHuntCache?.data.limits ?? null)
 const loading = ref(false)
 const loadError = ref('')
 const busyTaskId = ref('')
@@ -63,20 +75,30 @@ async function refresh() {
     if (activeQueue.value === 'resize') {
       await resizeRef.value?.refresh()
     } else {
-      await load()
+      await load(true)
     }
   } finally {
     refreshing.value = false
   }
 }
 
-async function load() {
+async function load(force = false) {
+  if (!force) {
+    const cached = getPageCache<HuntListCache>(PAGE_CACHE_KEYS.huntList)
+    if (cached) {
+      tasks.value = cached.data.tasks
+      limits.value = cached.data.limits
+      state.activeHuntCount = cached.data.tasks.filter(tk => tk.state === 'running').length
+      if (isPageCacheFresh(cached, DEFAULT_PAGE_CACHE_TTL_MS)) return
+    }
+  }
   loading.value = true
   loadError.value = ''
   try {
     const res = await huntApi.list()
     tasks.value = res.tasks
     limits.value = res.limits
+    setPageCache<HuntListCache>(PAGE_CACHE_KEYS.huntList, { tasks: res.tasks, limits: res.limits })
     state.activeHuntCount = res.tasks.filter(tk => tk.state === 'running').length
   } catch (err) {
     loadError.value = errorText(err)
@@ -87,15 +109,18 @@ async function load() {
 
 let timer = 0
 onMounted(() => {
-  void load()
+  void load(false)
   timer = window.setInterval(() => {
-    if (!document.hidden) void load()
+    if (!document.hidden && tasks.value.some(tk => tk.state === 'running' || tk.state === 'pending')) {
+      void load(true)
+    }
   }, 15_000)
 })
 onUnmounted(() => window.clearInterval(timer))
 
 watch(tasks, (list) => {
   state.activeHuntCount = list.filter(tk => tk.state === 'running').length
+  setPageCache<HuntListCache>(PAGE_CACHE_KEYS.huntList, { tasks: list, limits: limits.value })
 }, { deep: true })
 
 /* ---------- 展示 ---------- */
@@ -177,7 +202,7 @@ async function cloneOneMore(task: HuntTaskDTO) {
     if (res.task) {
       tasks.value = [res.task, ...tasks.value]
     } else {
-      await load()
+      await load(true)
     }
     toast({
       tone: 'success',
@@ -446,7 +471,7 @@ function openInstance(id: string) {
       </SectionCard>
     </template>
 
-    <BatchHuntDrawer v-if="batchOpen" :existing-names="tasks.map(tk => tk.name)" @close="batchOpen = false" @created="load()" />
+    <BatchHuntDrawer v-if="batchOpen" :existing-names="tasks.map(tk => tk.name)" @close="batchOpen = false" @created="load(true)" />
   </div>
 </template>
 

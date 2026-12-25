@@ -1513,9 +1513,9 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
     // 4. P3-02: 0 账号态签发只读 API 令牌显示范围提醒（P1-06：等待异步路由视图与锚点就绪再点击）
     activeMockAccounts = []
     await page.goto('/#/accounts')
-    await page.reload()
+    await page.reload({ waitUntil: 'networkidle' })
     await waitForAppShell(page)
-    await page.goto('/#/api-mcp')
+    await page.locator('[data-nav-id="api-mcp"]').click()
     await expect(page.locator('[data-quick-connect-guide]')).toBeVisible()
     await expect(page.locator('header.page-head h1.page-title')).toContainText(/API \/ MCP/)
     await page.locator('header.page-head button.btn--primary').click()
@@ -1634,7 +1634,7 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
         overflow: head.scrollWidth > head.clientWidth + 1
       }
     })
-    expect(headerCheck.btnCount).toBe(3)
+    expect(headerCheck.btnCount).toBe(4)
     expect(headerCheck.sameRow, 'Account header action buttons must stay on one line').toBe(true)
     expect(headerCheck.wraps, 'Account header action buttons must not wrap text').toBe(false)
 
@@ -2190,5 +2190,167 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 })
     guard.assertClean('v3-qa-round1-regression')
+  })
+
+  test('V3-7: L1 页面缓存切页零重查、OCI 友好手动刷新+冷却倒计时、配额超时温和提示不报红与 390px 账号头零擦边', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => {
+      localStorage.setItem('cfoci-locale', 'zh-CN')
+      // 模拟老浏览器存过的旧高频 60s 档位，验证启动时自动降级迁移回 0（手动）
+      localStorage.setItem('cfoci-wb-refresh-sec', '60')
+    })
+
+    const baseSummary = buildWorkspaceSummary()
+    const cleanAccounts = baseSummary.accounts.filter(a => a.id !== 'v3-bad').map(a => {
+      if (a.id === 'v3-osa') {
+        return {
+          ...a,
+          status: 'ok',
+          statusMessage: '',
+          lastError: '',
+          syncState: 'partial' as const,
+          syncWarning: 'ap-osaka-1 配额查询超时，已沿用上次缓存',
+          syncedAt: Date.now(),
+          quotaSyncedAt: Date.now() - 120_000,
+          cooldownUntil: null as number | null,
+          cooldownRemainingSec: 0,
+          rateLimited: false
+        }
+      }
+      return {
+        ...a,
+        syncState: 'cached' as const,
+        syncWarning: '',
+        syncedAt: Date.now(),
+        quotaSyncedAt: Date.now(),
+        cooldownUntil: null as number | null,
+        cooldownRemainingSec: 0,
+        rateLimited: false
+      }
+    })
+    const cleanInstances = baseSummary.instances.filter(i => i.accountId !== 'v3-bad')
+
+    const summaryRequests: Array<{ refresh: string | null; accountId: string | null }> = []
+    await page.route('**/api/workspace/summary*', r => {
+      const url = new URL(r.request().url())
+      const refresh = url.searchParams.get('refresh')
+      const accountId = url.searchParams.get('accountId')
+      summaryRequests.push({ refresh, accountId })
+      const isForce = refresh === 'true'
+      const accountsPayload = cleanAccounts.map(a => {
+        if (isForce && (!accountId || accountId === a.id)) {
+          return {
+            ...a,
+            syncState: a.id === 'v3-osa' ? 'partial' : 'fresh',
+            cooldownUntil: Date.now() + 45_000,
+            cooldownRemainingSec: 45
+          }
+        }
+        return a
+      })
+      return r.fulfill({
+        json: {
+          accounts: accountsPayload,
+          instances: cleanInstances,
+          meta: {
+            cached: !isForce,
+            syncedAt: Date.now(),
+            cooldownRemainingSec: isForce ? 45 : 0,
+            rateLimited: false,
+            warnings: ['ap-osaka-1 配额查询超时，已沿用上次缓存'],
+            ...(accountId ? { refreshedAccountId: accountId } : {})
+          }
+        }
+      })
+    })
+    await page.route('**/api/accounts', r => r.fulfill({ json: { accounts: cleanAccounts } }))
+    await page.route(/\/api\/instances(\?.*)?$/, r => r.fulfill({ json: { instances: cleanInstances, sync: {} } }))
+    await page.route('**/api/hunt**', r => r.fulfill({ json: { tasks: [], limits: { minIntervalSeconds: 60 } } }))
+
+    await ensureSignedIn(page)
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-account-card][data-account-id="v3-osa"]')).toBeVisible()
+    expect(summaryRequests).toHaveLength(1)
+    expect(summaryRequests[0]).toEqual({ refresh: null, accountId: null })
+
+    // 1. RefreshControlBar 旧 60s 自动降级为 手动(0)，档位仅 手动/5分/15分/30分，状态胶囊为部分缓存
+    const migrated = await page.evaluate(() => localStorage.getItem('cfoci-wb-refresh-sec'))
+    expect(migrated).toBe('0')
+    const intervalRadios = page.locator('[data-refresh-interval-radio] [role="radio"]')
+    await expect(intervalRadios).toHaveCount(4)
+    await expect(intervalRadios.nth(0)).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('[data-refresh-status-pill]')).toContainText('部分缓存（配额超时已沿用缓存）')
+
+    // 2. 配额超时绝不误判为账号异常：顶部 KPI 显示「全部在线」，Osaka 卡温和胶囊展示缓存提示且无红底告警
+    await expect(page.locator('[data-global-overview]')).toContainText('全部在线')
+    await expect(page.locator('[data-global-overview]')).not.toContainText('1 异常')
+    const osaCard = page.locator('[data-account-card][data-account-id="v3-osa"]')
+    await expect(osaCard.locator('[data-account-sync-warning]')).toContainText('ap-osaka-1 配额查询超时，已沿用上次缓存')
+    await expect(osaCard.locator('[role="alert"]')).toHaveCount(0)
+
+    // 3. 切路由到任务队列再切回工作台 → 命中 L1 前端缓存，0 次多余远端 summary 请求
+    await page.goto('/#/tasks', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-app-shell]')).toBeVisible()
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    await expect(osaCard).toBeVisible()
+    expect(summaryRequests, 'Returning from /tasks within 60s must hit L1 cache with 0 extra fetches').toHaveLength(1)
+
+    // 4. 点击 Osaka 专属「重试刷新」→ 精准发 ?refresh=true&accountId=v3-osa 并进入冷却倒计时
+    await osaCard.locator('[data-account-retry-btn]').click()
+    await expect.poll(() => summaryRequests.length).toBe(2)
+    expect(summaryRequests[1]).toEqual({ refresh: 'true', accountId: 'v3-osa' })
+    await expect(osaCard.locator('[data-account-retry-btn]')).toBeDisabled()
+    await expect(osaCard.locator('[data-account-retry-btn]')).toContainText(/冷却 \d+s/)
+    await expect(page.locator('[data-refresh-btn]')).toBeDisabled()
+    await expect(page.locator('[data-refresh-btn]')).toContainText(/冷却 \d+s/)
+
+    // 5. Round 3 P3 验收：1440px 权限徽标可见；390px 窄屏隐藏次要权限徽标，账号头零裁切零擦边（浅/深双主题）
+    await expect(page.locator('[data-account-card][data-account-id="v3-tyo"] [data-account-perm-chip]')).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.waitForTimeout(300)
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((t) => {
+        document.documentElement.classList.toggle('dark', t === 'dark')
+        document.documentElement.setAttribute('data-theme', t)
+      }, theme)
+      const headAudit = await page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-account-card]'))
+        const permHidden = cards.every(c => {
+          const chip = c.querySelector<HTMLElement>('[data-account-perm-chip]')
+          return !chip || getComputedStyle(chip).display === 'none'
+        })
+        const clipIssues: string[] = []
+        for (const c of cards) {
+          const id = c.getAttribute('data-account-id') || ''
+          const header = c.querySelector<HTMLElement>('header')!
+          const hr = header.getBoundingClientRect()
+          if (header.scrollWidth > header.clientWidth + 1) {
+            clipIssues.push(`${id}:header-overflow(${header.scrollWidth}>${header.clientWidth})`)
+          }
+          const visibleChildren = Array.from(header.querySelectorAll<HTMLElement>('.acct-head__left > *'))
+          for (const ch of visibleChildren) {
+            const st = getComputedStyle(ch)
+            if (st.display === 'none' || st.visibility === 'hidden') continue
+            const r = ch.getBoundingClientRect()
+            if (r.width === 0) continue
+            if (r.right > hr.right + 0.5) {
+              clipIssues.push(`${id}:child-clipped(${ch.textContent?.trim()}:${Math.round(r.right)}>${Math.round(hr.right)})`)
+            }
+          }
+        }
+        return {
+          permHidden,
+          clipIssues,
+          docOverflow: document.documentElement.scrollWidth - window.innerWidth
+        }
+      })
+      expect(headAudit.permHidden, `390px (${theme}): permScore chip must be hidden`).toBe(true)
+      expect(headAudit.clipIssues, `390px (${theme}): zero account header clipping/graze`).toEqual([])
+      expect(headAudit.docOverflow, `390px (${theme}): zero horizontal overflow`).toBeLessThanOrEqual(0)
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    guard.assertClean('v3-cache-throttle-timeout-and-390px-p3')
   })
 })

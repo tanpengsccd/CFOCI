@@ -205,7 +205,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         : '出站规则为空将导致子网实例无法访问外网，请确认后提交');
     }
     const updated = await guardedOci(updateSecurityList(client, region, id, ingress, egress, current.etag));
-    invalidateWorkspace(c.env.DB);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -340,7 +340,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     const nextEgress = dir === 'egress' ? [...curEgress, body.egressRule!] : curEgress;
     const updated = await guardedOci(updateSecurityList(client, region, listId, nextIngress, nextEgress, cur.etag));
 
-    invalidateWorkspace(c.env.DB);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -451,7 +451,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     }
 
     const updated = await guardedOci(updateSecurityList(client, region, listId, ingress, egress, cur.etag));
-    invalidateWorkspace(c.env.DB);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',

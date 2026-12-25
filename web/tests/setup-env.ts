@@ -274,10 +274,22 @@ class FakeKeyboardEvent {
 
 const storageMap = new Map<string, string>()
 const localStorageShim = {
+  get length() { return storageMap.size },
+  key: (i: number) => Array.from(storageMap.keys())[i] ?? null,
   getItem: (k: string) => storageMap.get(k) ?? null,
   setItem: (k: string, v: string) => { storageMap.set(k, String(v)) },
   removeItem: (k: string) => { storageMap.delete(k) },
   clear: () => { storageMap.clear() }
+}
+
+const sessionStorageMap = new Map<string, string>()
+const sessionStorageShim = {
+  get length() { return sessionStorageMap.size },
+  key: (i: number) => Array.from(sessionStorageMap.keys())[i] ?? null,
+  getItem: (k: string) => sessionStorageMap.get(k) ?? null,
+  setItem: (k: string, v: string) => { sessionStorageMap.set(k, String(v)) },
+  removeItem: (k: string) => { sessionStorageMap.delete(k) },
+  clear: () => { sessionStorageMap.clear() }
 }
 
 const windowListeners = new Map<string, ListenerEntry[]>()
@@ -286,6 +298,7 @@ const windowShim = {
   innerWidth: 1440,
   innerHeight: 900,
   localStorage: localStorageShim,
+  sessionStorage: sessionStorageShim,
   matchMedia: () => ({
     matches: false,
     addEventListener: () => {},
@@ -369,6 +382,7 @@ Object.assign(globalThis, {
   Document: FakeDocument,
   ShadowRoot: FakeShadowRoot,
   localStorage: localStorageShim,
+  sessionStorage: sessionStorageShim,
   Node: FakeElement,
   Element: FakeElement,
   HTMLElement: FakeElement,

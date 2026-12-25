@@ -79,7 +79,10 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
         (id,account_id,region,name,spec,state,instance_id,created_at,updated_at)
         VALUES ('old','a','region','demo','{}','succeeded','vm',1,1)`).run();
     }
-    if (name !== 'RUNTIME_DB') await migrate(target, '0002_hunt_repeat.sql');
+    if (name !== 'RUNTIME_DB') {
+      await migrate(target, '0002_hunt_repeat.sql');
+      await migrate(target, '0003_workspace_cache.sql');
+    }
     await ensureSchema(target);
     if (name !== 'MIGRATION_TEST_DB') {
       expect(await target.prepare("SELECT * FROM hunt_tasks WHERE id='old'").first()).toMatchObject({
@@ -95,12 +98,21 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     await expect(target.prepare("UPDATE hunt_tasks SET target_count = 21 WHERE id='one'").run()).rejects.toThrow();
     await target.prepare(`UPDATE hunt_tasks SET target_count=3, succeeded_count=1,
       created_instance_ids='[{"id":"new","displayName":"node"}]' WHERE id='one'`).run();
+    await target.prepare(`INSERT OR REPLACE INTO workspace_snapshots
+      (account_id, payload_json, synced_at, quota_synced_at, last_attempt_at, cooldown_until, sync_warning, sync_state)
+      VALUES ('a', '{"v":1}', 1000, 1000, 1000, 46000, '', 'fresh')`).run();
+    await expect(
+      target.prepare("UPDATE workspace_snapshots SET sync_state = 'invalid' WHERE account_id = 'a'").run(),
+    ).rejects.toThrow();
     const before = await target.prepare('SELECT * FROM hunt_tasks ORDER BY id').all();
+    const snapBefore = await target.prepare('SELECT * FROM workspace_snapshots ORDER BY account_id').all();
     await migrate(target, '0001_init.sql');
     await migrate(target, '0002_hunt_repeat.sql');
+    await migrate(target, '0003_workspace_cache.sql');
     resetSchemaCacheForTesting(target);
     await ensureSchema(target);
     expect((await target.prepare('SELECT * FROM hunt_tasks ORDER BY id').all()).results).toEqual(before.results);
+    expect((await target.prepare('SELECT * FROM workspace_snapshots ORDER BY account_id').all()).results).toEqual(snapBefore.results);
     const tables = await target.prepare("SELECT name FROM sqlite_master WHERE type='table'").all<{name: string}>();
     expect(tables.results.map(row => row.name)).toEqual(expect.arrayContaining([...EXPECTED_TABLES]));
   });

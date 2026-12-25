@@ -108,7 +108,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     });
     try {
       const report = await syncAllInstances(c.env, box, accountId);
-      invalidateWorkspace(c.env.DB);
+      await invalidateWorkspace(c.env.DB, accountId);
       const done = (await updateJob(c.env, job.id, {
         status: 'succeeded',
         progress: 100,
@@ -289,7 +289,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
         ...(body.bootVolumeGb ? { bootVolumeGb: body.bootVolumeGb } : {}),
         ...(rawVpu !== undefined && rawVpu !== null ? { bootVolumeVpus: rawVpu } : {}),
       });
-      invalidateWorkspace(c.env.DB);
+      await invalidateWorkspace(c.env.DB, acc.id);
       await publishEvent(c.env, {
         type: 'instance.updated',
         accountId: acc.id,
@@ -513,6 +513,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
         },
       });
       await upsertInstanceFromOci(c.env.DB, acc.id, updated);
+      await invalidateWorkspace(c.env.DB, acc.id);
       const done = (await updateJob(c.env, job.id, {
         status: 'succeeded',
         progress: 100,
@@ -579,6 +580,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
     });
     await upsertInstanceFromOci(c.env.DB, acc.id, updated);
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
@@ -623,7 +625,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     await c.env.DB.prepare("UPDATE instances SET lifecycle_state = 'TERMINATING' WHERE id = ?")
       .bind(inst.id)
       .run();
-    invalidateWorkspace(c.env.DB);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await publishEvent(c.env, {
       type: 'instance.removed',
       accountId: acc.id,

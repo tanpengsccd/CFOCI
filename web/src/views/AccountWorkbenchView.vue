@@ -12,7 +12,15 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
-import { workspace as workspaceApi, errorText, type WorkspaceSummaryDTO } from '@/api'
+import { workspace as workspaceApi, errorText, type WorkspaceSummaryDTO, type WorkspaceSyncStateDTO } from '@/api'
+import {
+  DEFAULT_PAGE_CACHE_TTL_MS,
+  PAGE_CACHE_KEYS,
+  getPageCache,
+  invalidatePageCache,
+  isPageCacheFresh,
+  setPageCache
+} from '@/composables/usePageCache'
 import { acctColor, copy } from '@/lib/format'
 import { isMobile } from '@/lib/columns'
 import { isTransitional } from '@/lib/lifecycle'
@@ -52,40 +60,142 @@ const router = useRouter()
 const { state, openDrawer, bulk, toggleSelection, toast } = useStore()
 const isEn = computed(() => locale.value === 'en')
 
-/* ---------- 1. 数据源：GET /api/workspace/summary + store 实时回退 ---------- */
+/* ---------- 1. 数据源：L1 前端页级缓存（0ms 秒开）+ 后端 L2 D1 快照优先 ---------- */
 
-const summary = ref<WorkspaceSummaryDTO | null>(null)
+const initialL1 = getPageCache<WorkspaceSummaryDTO>(PAGE_CACHE_KEYS.workspaceSummary)
+const summary = ref<WorkspaceSummaryDTO | null>(initialL1?.data ?? null)
 const summaryLoading = ref(false)
+const refreshingAccountId = ref('')
 const summaryError = ref('')
 const summaryUpdatedAt = ref<string | null>(null)
-const summaryCached = ref(false)
+const summaryCached = ref<boolean>(Boolean(initialL1))
+const summarySyncState = ref<WorkspaceSyncStateDTO>(initialL1 ? 'cached' : 'cached')
+const summaryCooldownSec = ref<number>(0)
+const summaryCooldownUntil = ref<number | null>(null)
+const summaryRateLimited = ref<boolean>(false)
+const summaryWarningText = ref<string>('')
 
-async function fetchSummary(forceRefresh = false) {
+const nowTick = ref<number>(Date.now())
+const accountCooldownDeadlines = reactive<Record<string, number>>({})
+let cooldownTickTimer = 0
+
+function applySummary(res: WorkspaceSummaryDTO, fromL1 = false) {
+  const now = Date.now()
+  summary.value = res
+  const meta = res.meta
+  summaryUpdatedAt.value = meta?.syncedAt
+    ? new Date(meta.syncedAt).toISOString()
+    : (res.accounts.find(a => a.resourcesAt)?.resourcesAt ?? new Date(now).toISOString())
+  summaryCached.value = fromL1 ? true : (meta ? meta.cached : true)
+  summaryRateLimited.value = Boolean(meta?.rateLimited || res.accounts.some(a => a.rateLimited))
+  summaryWarningText.value = meta?.warnings?.[0] ?? res.accounts.find(a => a.syncWarning)?.syncWarning ?? ''
+
+  if (res.accounts.some(a => a.syncState === 'partial')) {
+    summarySyncState.value = 'partial'
+  } else if (summaryRateLimited.value) {
+    summarySyncState.value = 'cooldown'
+  } else if (summaryCached.value) {
+    summarySyncState.value = 'cached'
+  } else {
+    summarySyncState.value = 'fresh'
+  }
+
+  for (const a of res.accounts) {
+    if (a.cooldownRemainingSec && a.cooldownRemainingSec > 0) {
+      accountCooldownDeadlines[a.id] = now + a.cooldownRemainingSec * 1000
+    } else if (a.cooldownUntil && a.cooldownUntil > now) {
+      accountCooldownDeadlines[a.id] = a.cooldownUntil
+    } else {
+      accountCooldownDeadlines[a.id] = 0
+    }
+  }
+
+  const maxAcctDeadline = res.accounts.reduce((max, a) => {
+    const dl = accountCooldownDeadlines[a.id] || 0
+    return dl > max ? dl : max
+  }, 0)
+  if (meta?.cooldownRemainingSec && meta.cooldownRemainingSec > 0) {
+    summaryCooldownSec.value = meta.cooldownRemainingSec
+    summaryCooldownUntil.value = now + meta.cooldownRemainingSec * 1000
+  } else if (maxAcctDeadline > now) {
+    summaryCooldownSec.value = Math.max(1, Math.ceil((maxAcctDeadline - now) / 1000))
+    summaryCooldownUntil.value = maxAcctDeadline
+  } else {
+    summaryCooldownSec.value = 0
+    summaryCooldownUntil.value = null
+  }
+
+  state.activeHuntCount = res.accounts.reduce((sum, a) => sum + (a.activeHuntCount || 0), 0)
+}
+
+if (initialL1) {
+  applySummary(initialL1.data, true)
+}
+
+function accountCooldownSec(acc: WorkspaceAccountModel): number {
+  const deadline = accountCooldownDeadlines[acc.id] || acc.cooldownUntil || 0
+  const diff = deadline - nowTick.value
+  return diff > 0 ? Math.max(1, Math.ceil(diff / 1000)) : 0
+}
+
+async function fetchSummary(forceRefresh = false, accountId?: string) {
   summaryLoading.value = true
+  refreshingAccountId.value = accountId ?? ''
   summaryError.value = ''
   try {
-    const res = await workspaceApi.summary(forceRefresh)
-    summary.value = res
-    summaryUpdatedAt.value = res.accounts.find(a => a.resourcesAt)?.resourcesAt ?? new Date().toISOString()
-    summaryCached.value = !forceRefresh
-    state.activeHuntCount = res.accounts.reduce((sum, a) => sum + (a.activeHuntCount || 0), 0)
+    const res = await workspaceApi.summary(forceRefresh, accountId)
+    setPageCache(PAGE_CACHE_KEYS.workspaceSummary, res)
+    applySummary(res, false)
+    if (forceRefresh && res.meta?.cached && (res.meta.cooldownRemainingSec ?? 0) > 0) {
+      toast({
+        tone: 'info',
+        title: isEn.value
+          ? `Cooldown active (${res.meta.cooldownRemainingSec}s left)`
+          : `同步冷却中（还剩 ${res.meta.cooldownRemainingSec}s）`,
+        body: res.meta.warnings?.[0] || (isEn.value
+          ? 'Showing cached snapshot to avoid OCI API rate limits.'
+          : '为防止触发 OCI API 限流，当前展示上次缓存快照。')
+      })
+    }
   } catch (err) {
     summaryError.value = errorText(err)
   } finally {
     summaryLoading.value = false
+    refreshingAccountId.value = ''
   }
 }
 
+function refreshSingleAccount(accountId: string) {
+  if (summaryLoading.value) return
+  const acc = allAccounts.value.find(a => a.id === accountId)
+  if (acc && accountCooldownSec(acc) > 0) return
+  void fetchSummary(true, accountId)
+}
+
 function onWorkspaceDirty() {
-  void fetchSummary(true)
+  invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
+  // 后端已按受影响的单个账号精准标脏并解除该账号冷却，此处不带 refresh=true 即可只刷新受影响账号
+  void fetchSummary(false)
 }
 
 onMounted(() => {
-  void fetchSummary(false)
+  cooldownTickTimer = window.setInterval(() => {
+    nowTick.value = Date.now()
+  }, 1000)
+  const cached = getPageCache<WorkspaceSummaryDTO>(PAGE_CACHE_KEYS.workspaceSummary)
+  if (cached) {
+    applySummary(cached.data, true)
+    if (!isPageCacheFresh(cached, DEFAULT_PAGE_CACHE_TTL_MS)) {
+      void fetchSummary(false)
+    }
+  } else {
+    void fetchSummary(false)
+  }
   window.addEventListener('cfoci:workspace-dirty', onWorkspaceDirty)
 })
 
 onBeforeUnmount(() => {
+  window.clearInterval(cooldownTickTimer)
   window.removeEventListener('cfoci:workspace-dirty', onWorkspaceDirty)
 })
 
@@ -127,7 +237,14 @@ const allAccounts = computed<WorkspaceAccountModel[]>(() => {
       monthlyEgressLimitGb: a.monthlyEgressLimitGb ?? 10240,
       creatableSummary: a.creatableSummary || '',
       quotaEstimated: a.quotaEstimated,
-      resourcesAt: a.resourcesAt
+      resourcesAt: a.resourcesAt,
+      syncState: a.syncState,
+      syncWarning: a.syncWarning ?? '',
+      syncedAt: a.syncedAt ?? null,
+      quotaSyncedAt: a.quotaSyncedAt ?? null,
+      cooldownUntil: a.cooldownUntil ?? null,
+      cooldownRemainingSec: a.cooldownRemainingSec ?? 0,
+      rateLimited: a.rateLimited ?? false
     }))
   }
   return state.accounts.map(a => {
@@ -921,9 +1038,14 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 
               <RefreshControlBar
                 storage-key="cfoci-wb-refresh-sec"
-                :default-interval-sec="60"
+                :default-interval-sec="0"
                 :updated-at="summaryUpdatedAt"
                 :cached="summaryCached"
+                :sync-state="summarySyncState"
+                :cooldown-sec="summaryCooldownSec"
+                :cooldown-until="summaryCooldownUntil"
+                :rate-limited="summaryRateLimited"
+                :warning-text="summaryWarningText"
                 :loading="summaryLoading"
                 @refresh="force => fetchSummary(force)"
               />
@@ -1113,7 +1235,11 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                   ? (isEn ? '0 VMs' : '0 台机器')
                   : (isEn ? `${bucket.runningCount}/${bucket.instances.length} running` : `${bucket.runningCount} 台运行中`) }}
               </span>
-              <span v-if="permChipText(bucket.account)" class="acct-chip acct-chip--ok hidden xl:inline-flex">
+              <span
+                v-if="permChipText(bucket.account)"
+                data-account-perm-chip
+                class="acct-chip acct-chip--ok acct-chip--perm hidden xl:inline-flex"
+              >
                 {{ permChipText(bucket.account) }}
               </span>
               <span v-if="bucket.account.activeHuntCount > 0" class="acct-chip acct-chip--hunt">
@@ -1131,6 +1257,26 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
             </button>
 
             <div class="acct-head__actions" data-account-header-actions>
+              <button
+                type="button"
+                data-account-refresh-btn
+                class="btn btn--xs acct-refresh-btn whitespace-nowrap"
+                :disabled="summaryLoading || accountCooldownSec(bucket.account) > 0"
+                :aria-label="accountCooldownSec(bucket.account) > 0
+                  ? (isEn ? `Refresh ${bucket.account.alias} (cooldown ${accountCooldownSec(bucket.account)}s)` : `刷新 ${bucket.account.alias}（冷却 ${accountCooldownSec(bucket.account)}s）`)
+                  : (isEn ? `Refresh ${bucket.account.alias}` : `刷新账号 ${bucket.account.alias}`)"
+                :title="accountCooldownSec(bucket.account) > 0
+                  ? (isEn ? `Cooldown ${accountCooldownSec(bucket.account)}s remaining to avoid OCI rate limits` : `冷却 ${accountCooldownSec(bucket.account)}s · 为防止触发 OCI API 限流，两次主动刷新需间隔 45 秒`)
+                  : (isEn ? 'Refresh this account only' : '仅刷新此账号（不影响其他账号）')"
+                @click="refreshSingleAccount(bucket.account.id)"
+              >
+                <Icon
+                  :icon="accountCooldownSec(bucket.account) > 0 ? 'tabler:clock-pause' : 'tabler:refresh'"
+                  width="13"
+                  height="13"
+                  :class="refreshingAccountId === bucket.account.id ? 'animate-spin text-primary' : ''"
+                />
+              </button>
               <button
                 type="button"
                 class="btn btn--xs whitespace-nowrap"
@@ -1156,7 +1302,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
             </div>
           </header>
 
-          <!-- 单账号 401 / 失效告警条（不拖垮其他账号） -->
+          <!-- 单账号 401 / 失效告警条（仅硬鉴权/凭据失效才标红，不拖垮其他账号） -->
           <div
             v-if="bucket.account.status === 'error' || bucket.account.lastError"
             role="alert"
@@ -1176,6 +1322,41 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
               @click="openDrawer({ kind: 'account', id: bucket.account.id, tab: 'overview' })"
             >
               {{ isEn ? 'Check Credentials' : '检查凭据' }}
+            </button>
+          </div>
+
+          <!-- 非鉴权类瞬时超时/限流温和提示（绝不标红为账号异常，附带该账号专属重试刷新） -->
+          <div
+            v-else-if="bucket.account.syncWarning"
+            data-account-sync-warning
+            role="status"
+            class="acct-warn-bar"
+          >
+            <span class="acct-warn-pill" :title="bucket.account.syncWarning">
+              <Icon icon="tabler:clock-exclamation" width="14" height="14" class="shrink-0" />
+              <span class="min-w-0 truncate">{{ bucket.account.syncWarning }}</span>
+            </span>
+            <button
+              type="button"
+              data-account-retry-btn
+              class="btn btn--xs shrink-0 whitespace-nowrap"
+              :disabled="summaryLoading || accountCooldownSec(bucket.account) > 0"
+              :title="accountCooldownSec(bucket.account) > 0
+                ? (isEn ? `Cooldown ${accountCooldownSec(bucket.account)}s remaining` : `冷却 ${accountCooldownSec(bucket.account)}s · 为防止触发 OCI API 限流，请稍后再试`)
+                : (isEn ? 'Retry refreshing this account only' : '仅重试刷新该账号')"
+              @click="refreshSingleAccount(bucket.account.id)"
+            >
+              <Icon
+                :icon="accountCooldownSec(bucket.account) > 0 ? 'tabler:clock-pause' : 'tabler:refresh'"
+                width="13"
+                height="13"
+                :class="refreshingAccountId === bucket.account.id ? 'animate-spin text-primary' : ''"
+              />
+              <span class="tabular-nums">
+                {{ accountCooldownSec(bucket.account) > 0
+                  ? (isEn ? `Cooldown ${accountCooldownSec(bucket.account)}s` : `冷却 ${accountCooldownSec(bucket.account)}s`)
+                  : (isEn ? 'Retry Refresh' : '重试刷新') }}
+              </span>
             </button>
           </div>
 
@@ -1941,18 +2122,20 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   border-radius: 9999px;
   background: var(--ac, var(--primary));
 }
-.acct-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-inset);
-  color: var(--muted-foreground);
-  font-size: 12px;
-  white-space: nowrap;
-  flex-shrink: 0;
+@layer components {
+  .acct-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-inset);
+    color: var(--muted-foreground);
+    font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
 }
 .acct-chip--ok {
   border-color: color-mix(in srgb, var(--primary) 30%, transparent);
@@ -1971,6 +2154,47 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   padding: 2px 10px;
   overflow: hidden;
   color: var(--foreground);
+}
+.acct-refresh-btn {
+  padding: 0 7px;
+  min-width: 28px;
+}
+.acct-warn-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--warning) 26%, var(--border));
+  background: color-mix(in srgb, var(--warning-soft) 55%, var(--card));
+}
+.acct-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 500;
+}
+@media (max-width: 1279px) {
+  .acct-chip--perm { display: none; }
+}
+@media (max-width: 767px) {
+  .acct-chip--summary { display: none; }
+}
+@media (max-width: 639px) {
+  .acct-head__left {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .acct-chip--perm { display: none; }
 }
 .wb-create-btn {
   border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
@@ -2299,9 +2523,14 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   .onboard__cta, .onboard__btn { width: 100%; min-height: 44px; justify-content: center; }
   .onboard__steps { grid-template-columns: 1fr; padding-top: 12px; gap: 8px; }
   .acct-head { flex-wrap: wrap; gap: 8px; }
-  .acct-head__actions { width: 100%; justify-content: flex-end; }
+  .acct-head__actions { width: 100%; flex-wrap: wrap; justify-content: flex-end; }
 }
 @media (max-width: 767px), (pointer: coarse) {
+  .acct-refresh-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
   .wb-overview-trigger,
   .acct-head__left {
     min-height: 44px;

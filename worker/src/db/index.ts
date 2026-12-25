@@ -392,3 +392,145 @@ export async function purgeExpiredRateLimits(
     .run();
   return Number(res.meta.changes ?? 0);
 }
+
+/* ---------- Workspace L2 Persistent Snapshot Cache ---------- */
+
+export type WorkspaceSyncState = 'fresh' | 'cached' | 'partial' | 'cooldown';
+
+export interface WorkspaceSnapshotRow {
+  account_id: string;
+  payload_json: string;
+  synced_at: number;
+  quota_synced_at: number;
+  last_attempt_at: number;
+  cooldown_until: number;
+  sync_warning: string;
+  sync_state: WorkspaceSyncState;
+}
+
+export async function getWorkspaceSnapshot(
+  db: D1Database,
+  accountId: string,
+): Promise<WorkspaceSnapshotRow | null> {
+  await ensureSchema(db);
+  return db
+    .prepare('SELECT * FROM workspace_snapshots WHERE account_id = ?')
+    .bind(accountId)
+    .first<WorkspaceSnapshotRow>();
+}
+
+export async function listWorkspaceSnapshots(
+  db: D1Database,
+): Promise<WorkspaceSnapshotRow[]> {
+  await ensureSchema(db);
+  const res = await db
+    .prepare("SELECT * FROM workspace_snapshots WHERE account_id > ''")
+    .all<WorkspaceSnapshotRow>();
+  return res.results;
+}
+
+/**
+ * 原子抢占某账号的远端探测冷却槽，防止多个 Workers Isolate 并发穿透向 OCI 重复发请求。
+ * 返回 true 表示本请求赢得探测权并已先写入 last_attempt_at / cooldown_until 占位；
+ * 返回 false 表示该账号当前仍处于冷却期或刚被另一实例抢占。
+ */
+export async function claimWorkspaceProbeSlot(
+  db: D1Database,
+  accountId: string,
+  nowMs: number,
+  cooldownUntilMs: number,
+): Promise<boolean> {
+  await ensureSchema(db);
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO workspace_snapshots
+       (account_id, payload_json, synced_at, quota_synced_at, last_attempt_at, cooldown_until, sync_warning, sync_state)
+       VALUES (?, '{}', 0, 0, 0, 0, '', 'cached')`,
+    )
+    .bind(accountId)
+    .run();
+
+  const res = await db
+    .prepare(
+      `UPDATE workspace_snapshots
+       SET last_attempt_at = ?, cooldown_until = ?
+       WHERE account_id = ? AND cooldown_until <= ?`,
+    )
+    .bind(nowMs, cooldownUntilMs, accountId, nowMs)
+    .run();
+  return Number(res.meta.changes ?? 0) === 1;
+}
+
+export async function saveWorkspaceSnapshot(
+  db: D1Database,
+  row: WorkspaceSnapshotRow,
+): Promise<void> {
+  await ensureSchema(db);
+  await db
+    .prepare(
+      `INSERT INTO workspace_snapshots
+       (account_id, payload_json, synced_at, quota_synced_at, last_attempt_at, cooldown_until, sync_warning, sync_state)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(account_id) DO UPDATE SET
+         payload_json = excluded.payload_json,
+         synced_at = excluded.synced_at,
+         quota_synced_at = excluded.quota_synced_at,
+         last_attempt_at = excluded.last_attempt_at,
+         cooldown_until = excluded.cooldown_until,
+         sync_warning = excluded.sync_warning,
+         sync_state = excluded.sync_state`,
+    )
+    .bind(
+      row.account_id,
+      row.payload_json,
+      row.synced_at,
+      row.quota_synced_at,
+      row.last_attempt_at,
+      row.cooldown_until,
+      row.sync_warning,
+      row.sync_state,
+    )
+    .run();
+}
+
+/**
+ * 精准标记单个（或全部）账号的工作台快照待轻量刷新，保留已有 payload_json 供超时保底合并并解除冷却。
+ */
+export async function markWorkspaceSnapshotDirty(
+  db: D1Database,
+  accountId?: string,
+): Promise<void> {
+  await ensureSchema(db);
+  if (accountId) {
+    await db
+      .prepare(
+        `UPDATE workspace_snapshots
+         SET payload_json = CASE WHEN json_valid(payload_json) THEN json_set(payload_json, '$.dirty', json('true')) ELSE '{"dirty":true}' END,
+             cooldown_until = 0
+         WHERE account_id = ?`,
+      )
+      .bind(accountId)
+      .run();
+    return;
+  }
+  await db
+    .prepare(
+      `UPDATE workspace_snapshots
+       SET payload_json = CASE WHEN json_valid(payload_json) THEN json_set(payload_json, '$.dirty', json('true')) ELSE '{"dirty":true}' END,
+           cooldown_until = 0
+       WHERE account_id > ''`,
+    )
+    .run();
+}
+
+export async function deleteWorkspaceSnapshot(
+  db: D1Database,
+  accountId?: string,
+): Promise<void> {
+  await ensureSchema(db);
+  if (accountId) {
+    await db.prepare('DELETE FROM workspace_snapshots WHERE account_id = ?').bind(accountId).run();
+    return;
+  }
+  await db.prepare("DELETE FROM workspace_snapshots WHERE account_id > ''").run();
+}

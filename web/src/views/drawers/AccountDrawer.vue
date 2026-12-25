@@ -53,6 +53,7 @@ async function recheck(id = props.id) {
     checkSteps.value = result.steps
     checkAdvice.value = result.accountMayBeInvalid ? t.ui.invalidAccount : result.advice ?? ''
     await loadAccounts()
+    window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: id } }))
     toast({
       tone: result.ok ? 'success' : 'danger',
       title: result.ok ? t.acctDrawer.checkOk(account.value?.alias ?? '') : result.accountMayBeInvalid ? t.ui.invalidAccount : t.acctDrawer.checkFailed,
@@ -330,6 +331,7 @@ function toggleDisabled() {
       try {
         await accountsApi.update(id, { enabled: !disabling })
         await loadAccounts()
+        window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: id } }))
         toast({
           tone: 'warning',
           title: t.acctDrawer.toggled(alias, disabling),
@@ -366,6 +368,7 @@ function askDelete() {
         state.accountFilter.delete(id)
         state.instances = state.instances.filter(i => i.accountId !== id)
         await loadAccounts()
+        window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: id } }))
         if (drawer?.kind === 'account' && drawer.id === id) closeDrawerIf(drawer)
         toast({ tone: 'danger', title: t.acctDrawer.removed(alias), body: t.acctDrawer.cloudUntouched })
       } catch (err) {

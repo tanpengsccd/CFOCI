@@ -48,11 +48,40 @@ export class SubrequestBudget {
   }
 }
 
+export class ConcurrencySemaphore {
+  private active = 0;
+  private readonly queue: Array<() => void> = [];
+  readonly limit: number;
+
+  constructor(limit: number) {
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new RangeError(`ConcurrencySemaphore: limit 必须为正整数，实际为 ${limit}`);
+    }
+    this.limit = limit;
+  }
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= this.limit) {
+      await new Promise<void>((resolve) => this.queue.push(resolve));
+    }
+    this.active++;
+    try {
+      return await fn();
+    } finally {
+      this.active--;
+      const next = this.queue.shift();
+      if (next) next();
+    }
+  }
+}
+
 export interface OciClientOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   maxRetries?: number;
   subrequestBudget?: SubrequestBudget;
+  maxConcurrency?: number;
+  semaphore?: ConcurrencySemaphore;
   skipOfflineValidation?: boolean;
   nowFn?: () => Date;
 }
@@ -123,6 +152,7 @@ export class OciClient {
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly budget?: SubrequestBudget;
+  private readonly semaphore?: ConcurrencySemaphore;
 
   constructor(creds: OciCredentials, options: OciClientOptions = {}) {
     this.signer = new OciSigner(creds, options.nowFn);
@@ -133,6 +163,9 @@ export class OciClient {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.budget = options.subrequestBudget;
+    this.semaphore =
+      options.semaphore ??
+      (options.maxConcurrency ? new ConcurrencySemaphore(options.maxConcurrency) : undefined);
   }
 
   get tenancyOcid(): string {
@@ -160,6 +193,25 @@ export class OciClient {
       timeoutMs: this.timeoutMs,
       maxRetries,
       subrequestBudget: budget,
+      semaphore: this.semaphore,
+      skipOfflineValidation: true,
+    });
+  }
+
+  /**
+   * 派生共享同一并发信号量与预算、但调整单步超时/重试策略的子客户端（如配额独立 7s 超时）。
+   */
+  withOptions(opts: {
+    timeoutMs?: number;
+    maxRetries?: number;
+    subrequestBudget?: SubrequestBudget;
+  }): OciClient {
+    return new OciClient(this.signer.creds, {
+      fetchImpl: this.fetchImpl,
+      timeoutMs: opts.timeoutMs ?? this.timeoutMs,
+      maxRetries: opts.maxRetries ?? this.maxRetries,
+      subrequestBudget: opts.subrequestBudget ?? this.budget,
+      semaphore: this.semaphore,
       skipOfflineValidation: true,
     });
   }
@@ -200,7 +252,8 @@ export class OciClient {
 
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.executeOnce<T>(req, targetUrl, bodyBytes, retryToken);
+        const exec = () => this.executeOnce<T>(req, targetUrl, bodyBytes, retryToken);
+        return await (this.semaphore ? this.semaphore.run(exec) : exec());
       } catch (err) {
         if (attempt >= this.maxRetries || !isRetryableOciError(err)) {
           throw err;
@@ -261,16 +314,27 @@ export class OciClient {
 
     const timeout = req.timeoutMs ?? this.timeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const abortPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        const abortErr = new Error(`OCI request timed out after ${timeout}ms`);
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      }, timeout);
+    });
 
     let resp: Response;
     try {
-      resp = await this.fetchImpl(targetUrl, {
-        method: req.method,
-        headers: fetchHeaders,
-        body: bodyBytes !== null ? (bodyBytes as unknown as BodyInit) : undefined,
-        signal: controller.signal,
-      });
+      resp = await Promise.race([
+        this.fetchImpl(targetUrl, {
+          method: req.method,
+          headers: fetchHeaders,
+          body: bodyBytes !== null ? (bodyBytes as unknown as BodyInit) : undefined,
+          signal: controller.signal,
+        }),
+        abortPromise,
+      ]);
     } catch (err) {
       const isAbort = err instanceof Error && err.name === 'AbortError';
       throw new OciApiError({

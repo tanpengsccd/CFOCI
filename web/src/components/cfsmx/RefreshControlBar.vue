@@ -1,67 +1,108 @@
 <script setup lang="ts">
 /**
- * 前台可见自动刷新控制条（对标 115 RefreshControlBar + CFOCI v3 Radio 规范）：
+ * 前台可见自动刷新控制条（OCI 友好防限流重构）：
+ * - 默认策略改为「手动（0）」，彻底移除 30s / 60s 高频档，提供 手动 / 5分 / 15分 / 30分 行内 Radio
+ * - 老浏览器 localStorage 中残留的 15 / 30 / 60 / 180 自动温和迁移回 0（手动）
+ * - 接入后端 cooldownRemainingSec 实时冷却倒计时（冷却期禁用按钮并提示防 OCI 限流）
+ * - 状态胶囊清晰区分：缓存 / 部分缓存（配额超时已沿用缓存） / 限流冷却缓存 / 实时
  * - 监听 document visibilitychange，切后台自动暂停倒计时，回前台恢复
- * - 自动刷新档位使用行内 Radio（SegmentedControl），零 <select> 下拉框
- * - 展示更新时间、缓存/实时状态标记与立即刷新按钮
  */
 import { Icon } from '@iconify/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { locale } from '@/i18n'
+import type { WorkspaceSyncStateDTO } from '@/api'
+import {
+  normalizeRefreshInterval,
+  type RefreshIntervalPreset
+} from '@/lib/workspaceTable'
 import SegmentedControl from './SegmentedControl.vue'
 
 const props = withDefaults(defineProps<{
   storageKey: string
-  defaultIntervalSec?: number
+  defaultIntervalSec?: RefreshIntervalPreset
   updatedAt?: string | null
   cached?: boolean
   loading?: boolean
+  cooldownSec?: number
+  cooldownUntil?: number | null
+  syncState?: WorkspaceSyncStateDTO
+  rateLimited?: boolean
+  warningText?: string
 }>(), {
-  defaultIntervalSec: 60,
+  defaultIntervalSec: 0,
   updatedAt: null,
   cached: false,
-  loading: false
+  loading: false,
+  cooldownSec: 0,
+  cooldownUntil: null,
+  syncState: undefined,
+  rateLimited: false,
+  warningText: ''
 })
 
 const emit = defineEmits<{ refresh: [force: boolean] }>()
 const isEn = computed(() => locale.value === 'en')
 
-const PRESETS = [0, 30, 60, 180, 300] as const
-
-function readStored(): number {
+function readStored(): RefreshIntervalPreset {
   try {
     const raw = localStorage.getItem(props.storageKey)
     if (raw !== null) {
-      const n = Number(raw)
-      if (Number.isFinite(n) && (n === 0 || n >= 15)) return Math.trunc(n)
+      const normalized = normalizeRefreshInterval(raw, props.defaultIntervalSec)
+      if (String(normalized) !== raw.trim()) {
+        localStorage.setItem(props.storageKey, String(normalized))
+      }
+      return normalized
     }
   } catch {
-    // ignore
+    // ignore storage errors
   }
   return props.defaultIntervalSec
 }
 
-const intervalSec = ref<number>(readStored())
+const intervalSec = ref<RefreshIntervalPreset>(readStored())
 const remaining = ref<number>(intervalSec.value)
 const isVisible = ref<boolean>(typeof document === 'undefined' || document.visibilityState === 'visible')
+
+const cooldownDeadlineMs = ref<number>(0)
+function syncCooldownDeadline() {
+  const now = Date.now()
+  if (props.cooldownUntil && props.cooldownUntil > now) {
+    cooldownDeadlineMs.value = props.cooldownUntil
+  } else if (props.cooldownSec && props.cooldownSec > 0) {
+    cooldownDeadlineMs.value = now + props.cooldownSec * 1000
+  } else {
+    cooldownDeadlineMs.value = 0
+  }
+}
+function computeCooldownLeft(): number {
+  const diff = cooldownDeadlineMs.value - Date.now()
+  return diff > 0 ? Math.max(1, Math.ceil(diff / 1000)) : 0
+}
+
+syncCooldownDeadline()
+const cooldownLeft = ref<number>(computeCooldownLeft())
+
+watch(
+  () => [props.cooldownSec, props.cooldownUntil],
+  () => {
+    syncCooldownDeadline()
+    cooldownLeft.value = computeCooldownLeft()
+  }
+)
+
 let tickTimer = 0
 
 const presetOptions = computed(() => [
-  { value: 0, label: isEn.value ? 'Off' : '手动' },
-  { value: 30, label: '30s' },
-  { value: 60, label: '60s' },
-  { value: 180, label: isEn.value ? '3m' : '3分' },
-  { value: 300, label: isEn.value ? '5m' : '5分' }
+  { value: 0, label: isEn.value ? 'Manual' : '手动' },
+  { value: 300, label: isEn.value ? '5m' : '5分' },
+  { value: 900, label: isEn.value ? '15m' : '15分' },
+  { value: 1800, label: isEn.value ? '30m' : '30分' }
 ])
 
-const activePreset = computed(() =>
-  PRESETS.includes(intervalSec.value as (typeof PRESETS)[number]) ? intervalSec.value : 60
-)
+const activePreset = computed(() => normalizeRefreshInterval(intervalSec.value, 0))
 
 function setIntervalSec(val: string | number | boolean) {
-  const n = Number(val)
-  if (!Number.isFinite(n)) return
-  intervalSec.value = n
+  intervalSec.value = normalizeRefreshInterval(Number(val), 0)
 }
 
 watch(intervalSec, (sec) => {
@@ -75,9 +116,13 @@ watch(intervalSec, (sec) => {
 
 function handleVisibility() {
   isVisible.value = document.visibilityState === 'visible'
+  if (isVisible.value) {
+    cooldownLeft.value = computeCooldownLeft()
+  }
 }
 
 function triggerManual() {
+  if (props.loading || cooldownLeft.value > 0) return
   remaining.value = intervalSec.value
   emit('refresh', true)
 }
@@ -87,10 +132,13 @@ onMounted(() => {
     document.addEventListener('visibilitychange', handleVisibility)
   }
   tickTimer = window.setInterval(() => {
+    cooldownLeft.value = computeCooldownLeft()
     if (intervalSec.value <= 0 || !isVisible.value || props.loading) return
     if (remaining.value <= 1) {
       remaining.value = intervalSec.value
-      emit('refresh', false)
+      if (cooldownLeft.value <= 0) {
+        emit('refresh', true)
+      }
     } else {
       remaining.value -= 1
     }
@@ -114,10 +162,66 @@ const shortTime = computed(() => {
   return `${hh}:${mm}:${ss}`
 })
 
+function formatAutoCountdown(sec: number): string {
+  if (sec >= 60) {
+    const m = Math.floor(sec / 60)
+    const s = sec % 60
+    return isEn.value
+      ? (s > 0 ? `${m}m ${s}s` : `${m}m`)
+      : (s > 0 ? `${m}分${s}秒` : `${m}分`)
+  }
+  return `${sec}s`
+}
+
 const countdownLabel = computed(() => {
   if (intervalSec.value <= 0) return isEn.value ? 'Manual refresh' : '手动更新'
   if (!isVisible.value) return isEn.value ? 'Paused in background' : '后台已暂停'
-  return isEn.value ? `Auto in ${remaining.value}s` : `前台 ${remaining.value}s 后更新`
+  return isEn.value
+    ? `Auto in ${formatAutoCountdown(remaining.value)}`
+    : `前台 ${formatAutoCountdown(remaining.value)}后更新`
+})
+
+const statusPill = computed<{ tone: 'fresh' | 'cached' | 'partial'; label: string }>(() => {
+  const st = props.syncState ?? (props.cached ? 'cached' : 'fresh')
+  if (props.rateLimited) {
+    return {
+      tone: 'partial',
+      label: isEn.value ? 'Rate-limit Cache' : '限流冷却缓存'
+    }
+  }
+  if (st === 'partial') {
+    const quotaHint = props.warningText?.includes('配额')
+    return {
+      tone: 'partial',
+      label: isEn.value
+        ? (quotaHint ? 'Partial Cache (using last quota)' : 'Partial Cache (using snapshot)')
+        : (quotaHint ? '部分缓存（配额超时已沿用缓存）' : '部分缓存（已沿用上次缓存）')
+    }
+  }
+  if (st === 'cached' || st === 'cooldown' || props.cached) {
+    return {
+      tone: 'cached',
+      label: isEn.value ? 'Cached' : '缓存'
+    }
+  }
+  return {
+    tone: 'fresh',
+    label: isEn.value ? 'Live' : '实时'
+  }
+})
+
+const refreshButtonTitle = computed(() => {
+  if (cooldownLeft.value > 0) {
+    if (props.rateLimited) {
+      return isEn.value
+        ? `OCI API rate limit protection active (${cooldownLeft.value}s left).`
+        : `OCI API 已触发限流保护，冷却结束后可再次主动刷新（剩余 ${cooldownLeft.value} 秒）`
+    }
+    return isEn.value
+      ? `To avoid OCI API rate limits, manual refreshes require a 45s cooldown (${cooldownLeft.value}s left).`
+      : '为防止触发 OCI API 限流，两次主动刷新需间隔 45 秒'
+  }
+  return isEn.value ? 'Sync latest status from OCI' : '主动从 OCI 同步最新状态'
 })
 </script>
 
@@ -134,12 +238,13 @@ const countdownLabel = computed(() => {
       </span>
       <span
         v-if="updatedAt"
-        class="rounded-full border px-2 py-0.5 text-xs font-medium"
-        :class="cached
-          ? 'border-border bg-muted text-muted-foreground'
-          : 'border-primary/30 bg-accent text-accent-foreground'"
+        data-refresh-status-pill
+        :data-sync-tone="statusPill.tone"
+        class="refresh-pill rounded-full border px-2 py-0.5 text-xs font-medium"
+        :class="`refresh-pill--${statusPill.tone}`"
+        :title="warningText || undefined"
       >
-        {{ cached ? (isEn ? 'Cached' : '缓存') : (isEn ? 'Live' : '实时') }}
+        {{ statusPill.label }}
       </span>
       <span class="mono text-xs text-muted-foreground tabular-nums">
         {{ countdownLabel }}
@@ -149,6 +254,7 @@ const countdownLabel = computed(() => {
     <div class="flex flex-wrap items-center gap-2">
       <SegmentedControl
         size="sm"
+        data-refresh-interval-radio
         :model-value="activePreset"
         :options="presetOptions"
         :aria-label="isEn ? 'Auto-refresh interval' : '自动刷新间隔'"
@@ -156,13 +262,43 @@ const countdownLabel = computed(() => {
       />
       <button
         type="button"
+        data-refresh-btn
+        :data-refresh-cooldown="cooldownLeft"
         class="btn btn--sm whitespace-nowrap"
-        :disabled="loading"
+        :disabled="loading || cooldownLeft > 0"
+        :title="refreshButtonTitle"
         @click="triggerManual"
       >
-        <Icon icon="tabler:refresh" width="14" height="14" :class="loading ? 'animate-spin text-primary' : 'text-primary'" />
-        <span>{{ isEn ? 'Refresh' : '立即刷新' }}</span>
+        <Icon
+          :icon="cooldownLeft > 0 ? 'tabler:clock-pause' : 'tabler:refresh'"
+          width="14"
+          height="14"
+          :class="loading ? 'animate-spin text-primary' : (cooldownLeft > 0 ? 'text-muted-foreground' : 'text-primary')"
+        />
+        <span class="tabular-nums">
+          {{ cooldownLeft > 0
+            ? (isEn ? `Cooldown ${cooldownLeft}s` : `冷却 ${cooldownLeft}s`)
+            : (isEn ? 'Refresh' : '立即刷新') }}
+        </span>
       </button>
     </div>
   </div>
 </template>
+
+<style scoped>
+.refresh-pill--cached {
+  border-color: var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.refresh-pill--fresh {
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+}
+.refresh-pill--partial {
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+</style>

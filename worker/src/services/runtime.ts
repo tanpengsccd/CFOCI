@@ -2,12 +2,20 @@
  * 运行时外部依赖注入点（生产默认使用原生 globalThis.fetch 与官方端点；测试可按需覆盖以隔离外网）。
  */
 
+export interface WorkspaceTimeoutOverrides {
+  coreMs?: number;
+  quotaMs?: number;
+  monitoringMs?: number;
+  regionStaggerMs?: number;
+}
+
 export interface OpsRuntimeOverrides {
   fetchImpl?: typeof fetch;
   cfBaseUrl?: string;
   tgApiBaseUrl?: string;
   ociCidrsUrl?: string;
   nowMs?: () => number;
+  workspaceTimeouts?: WorkspaceTimeoutOverrides;
 }
 
 let overrides: OpsRuntimeOverrides = {};
@@ -34,6 +42,10 @@ export function getRuntimeTgApiBaseUrl(): string {
 
 export function getRuntimeOciCidrsUrl(): string {
   return overrides.ociCidrsUrl ?? 'https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json';
+}
+
+export function getRuntimeWorkspaceTimeouts(): WorkspaceTimeoutOverrides | undefined {
+  return overrides.workspaceTimeouts;
 }
 
 export function runtimeNowMs(): number {

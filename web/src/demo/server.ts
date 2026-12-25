@@ -1685,7 +1685,14 @@ on('GET', '/api/workspace/summary', () => {
       monthlyEgressLimitGb: 10240,
       creatableSummary: `ARM ${ocpu ?? '—'} 核 / ${mem ?? '—'} GB · AMD Micro ${micro ?? '—'} 台 · 磁盘 ${disk ?? '—'} GB`,
       quotaEstimated: a.status === 'error',
-      resourcesAt: iso(Date.now())
+      resourcesAt: iso(Date.now()),
+      syncState: 'cached' as const,
+      syncWarning: '',
+      syncedAt: Date.now(),
+      quotaSyncedAt: Date.now(),
+      cooldownUntil: null,
+      cooldownRemainingSec: 0,
+      rateLimited: false
     }
   })
   const instList = liveInstances().map((inst, idx) => {
@@ -1716,7 +1723,17 @@ on('GET', '/api/workspace/summary', () => {
       sharedSubnetInstanceCount: shared
     }
   })
-  return { accounts: accList, instances: instList }
+  return {
+    accounts: accList,
+    instances: instList,
+    meta: {
+      cached: true,
+      syncedAt: Date.now(),
+      cooldownRemainingSec: 0,
+      rateLimited: false,
+      warnings: []
+    }
+  }
 })
 
 on('POST', '/api/hunt/{id}/clone', (p, _, b) => {

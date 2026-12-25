@@ -301,5 +301,16 @@ CREATE TABLE IF NOT EXISTS tgbot_confirmations (
 CREATE INDEX IF NOT EXISTS idx_tgbot_conf_expires ON tgbot_confirmations(expires_at);
 CREATE INDEX IF NOT EXISTS idx_tgbot_conf_chat    ON tgbot_confirmations(chat_id, status);
 
+CREATE TABLE IF NOT EXISTS workspace_snapshots (
+    account_id      TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    synced_at       INTEGER NOT NULL DEFAULT 0,
+    quota_synced_at INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at INTEGER NOT NULL DEFAULT 0,
+    cooldown_until  INTEGER NOT NULL DEFAULT 0,
+    sync_warning    TEXT NOT NULL DEFAULT '',
+    sync_state      TEXT NOT NULL DEFAULT 'fresh' CHECK (sync_state IN ('fresh', 'cached', 'partial', 'cooldown'))
+);
+
 INSERT OR IGNORE INTO settings (key, value, updated_at)
 VALUES ('security.admin_action_delay_secs', '10', CAST(strftime('%s', 'now') AS INTEGER));

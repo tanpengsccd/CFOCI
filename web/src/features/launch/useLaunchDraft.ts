@@ -12,6 +12,7 @@ import {
   loadFormTemplate,
   saveFormTemplate
 } from '@/lib/formTemplate'
+import { invalidatePageCache, PAGE_CACHE_KEYS } from '@/composables/usePageCache'
 import {
   capacity as capacityApi,
   errorText,
@@ -666,12 +667,15 @@ export function useLaunchDraft() {
         try {
           if (request.mode === 'hunt') {
             const res = await huntApi.create(request.body)
+            invalidatePageCache(PAGE_CACHE_KEYS.huntList)
             toast({ tone: 'accent', title: t.createInst.huntStarted, body: res.notice }, 9000)
           } else if (!await launchInstance(request.body)) {
             return
           }
           saveFormTemplate('create_instance', template)
-          window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty'))
+          window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', {
+            detail: { accountId: common.accountId }
+          }))
           if (drawer?.kind !== 'create-instance' || form.accountId !== common.accountId ||
               region.value !== common.region || form.name.trim() !== common.displayName) return
           if (closeDrawerIf(drawer) && isHunt) void router.push('/tasks')

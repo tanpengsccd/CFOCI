@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { generateRescuePassword } from '../crypto';
 import { assertOwned, guardedOci, writeRegion } from './resourceGuard';
-import { invalidateWorkspace } from './workspace';
+import { clearWorkspaceSnapshot, invalidateWorkspace } from './workspace';
 import { writeAudit } from '../db';
 import {
   ApiHttpError,
@@ -313,6 +313,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
       result: 'ok',
     });
 
+    await invalidateWorkspace(c.env.DB, acc.id);
     const fresh = (await getAccountRow(c.env.DB, acc.id))!;
     return c.json(rowToAccountDto(fresh));
   });
@@ -324,6 +325,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     if (confirm !== acc.alias) {
       throw new ApiHttpError(400, 'confirm_required', `请回传账号别名 "${acc.alias}" 以确认删除`);
     }
+    await clearWorkspaceSnapshot(c.env.DB, acc.id);
     await c.env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(acc.id).run();
     await writeAudit(c.env.DB, {
       userId: user.id,
@@ -343,6 +345,9 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     const client = await buildOciClientForAccount(c.env, box, acc);
     const result = await runCredentialCheck(client, acc.default_region);
     await saveAccountCheckResult(c.env.DB, acc.id, result);
+    if (result.ok) {
+      await invalidateWorkspace(c.env.DB, acc.id);
+    }
     return c.json(result);
   });
 
@@ -740,7 +745,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(409, 'volume_in_use', '卷已挂载或状态已变化，无法删除，请刷新后核对');
     }
     await guardedOci((boot ? deleteBootVolume : deleteVolume)(client, region, volumeId, volume.etag));
-    invalidateWorkspace(c.env.DB);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -1018,10 +1023,16 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
   });
 }
 
+export interface FetchQuotaOptions {
+  onError?: (err: unknown) => void;
+  shouldStop?: () => boolean;
+}
+
 export async function fetchAccountQuotaItems(
   client: Awaited<ReturnType<typeof buildOciClientForAccount>>,
   acc: Pick<AccountRow, 'tenancy_ocid' | 'compartment_ocid'>,
   region: string,
+  opts?: FetchQuotaOptions,
 ) {
   const comp = acc.compartment_ocid || acc.tenancy_ocid;
   const specs = [
@@ -1031,30 +1042,60 @@ export async function fetchAccountQuotaItems(
     { key: 'block', service: LIMIT_SERVICE_BLOCK_STORAGE, name: LIMIT_STORAGE_GB, label: '免费存储 (GB)' },
   ];
 
-  const items = await Promise.all(
-    specs.map(async (s) => {
-      try {
-        const { used, limit } = await getScopedQuota(client, region, comp, s.service, s.name);
-        const unlimited = limit >= 100_000_000;
-        return {
-          key: s.key,
-          name: s.name,
-          label: s.label,
-          used,
-          limit,
-          known: true,
-          ...(unlimited ? { unlimited: true } : {}),
-        };
-      } catch (err) {
-        return {
-          key: s.key,
-          name: s.name,
-          label: s.label,
-          used: 0,
-          limit: 0,
-          known: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
+  const items = new Array<{
+    key: string;
+    name: string;
+    label: string;
+    used: number;
+    limit: number;
+    known: boolean;
+    unlimited?: boolean;
+    error?: string;
+  }>(specs.length);
+
+  let cursor = 0;
+  const workerCount = Math.min(2, specs.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < specs.length) {
+        const idx = cursor++;
+        const s = specs[idx]!;
+        if (opts?.shouldStop?.()) {
+          items[idx] = {
+            key: s.key,
+            name: s.name,
+            label: s.label,
+            used: 0,
+            limit: 0,
+            known: false,
+            error: 'skipped_stopped',
+          };
+          continue;
+        }
+        try {
+          const { used, limit } = await getScopedQuota(client, region, comp, s.service, s.name);
+          const unlimited = limit >= 100_000_000;
+          items[idx] = {
+            key: s.key,
+            name: s.name,
+            label: s.label,
+            used,
+            limit,
+            known: true,
+            ...(unlimited ? { unlimited: true } : {}),
+          };
+        } catch (err) {
+          opts?.onError?.(err);
+          items[idx] = {
+            key: s.key,
+            name: s.name,
+            label: s.label,
+            used: 0,
+            limit: 0,
+            known: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
       }
     }),
   );

@@ -361,9 +361,12 @@ export interface LaunchInput {
 }
 
 export const workspace = {
-  summary: (refresh = false) =>
+  summary: (refresh = false, accountId?: string) =>
     http.get<D.WorkspaceSummaryDTO>('/api/workspace/summary', {
-      query: { refresh: refresh ? 'true' : undefined }
+      query: {
+        refresh: refresh ? 'true' : undefined,
+        accountId: accountId?.trim() || undefined
+      }
     })
 }
 

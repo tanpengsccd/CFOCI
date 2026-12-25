@@ -256,6 +256,7 @@ async function save() {
 
     await loadAccounts()
     state.accountFilter.add(account.id)
+    window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: account.id } }))
     closeDrawer()
     if (check && !check.ok) {
       toast({ tone: 'danger', title: check.accountMayBeInvalid ? t.ui.invalidAccount : t.acctDrawer.checkFailed,

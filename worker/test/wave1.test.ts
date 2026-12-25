@@ -5,7 +5,7 @@ import { CryptoBox, sha256Hex, utf8ToBase64 } from '../src/crypto';
 import { runScheduledTick } from '../src/cron/scheduler';
 import { ensureSchema } from '../src/db';
 import { createOpsApp } from '../src/routes/registerOpsRoutes';
-import { invalidateWorkspace, WORKSPACE_SQL } from '../src/routes/workspace';
+import { clearWorkspaceSnapshot, WORKSPACE_SQL } from '../src/routes/workspace';
 import { exportEncryptedBackup, restoreEncryptedBackup } from '../src/services/backupsvc';
 import { accountKeyAad } from '../src/services/accountsvc';
 import { getHuntTaskRow, type HuntTaskDTO } from '../src/services/huntsvc';
@@ -59,8 +59,8 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     }
   });
   beforeEach(async () => {
-    await db.batch(['hunt_launch_names', 'hunt_tasks', 'instances', 'audit_logs'].map(t => db.prepare('DELETE FROM ' + t)));
-    invalidateWorkspace(db);
+    await db.batch(['workspace_snapshots', 'hunt_launch_names', 'hunt_tasks', 'instances', 'audit_logs'].map(t => db.prepare('DELETE FROM ' + t)));
+    await clearWorkspaceSnapshot(db);
     setOpsRuntimeOverrides({ nowMs: () => now, fetchImpl: async () => { throw new Error('不应请求 OCI'); } });
   });
   afterEach(resetOpsRuntimeOverrides);
@@ -327,14 +327,18 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     expect(writes).toHaveLength(5);
   });
 
-  it('超时的账号无法阻塞其他账号，未收到的数据保留未知态', async () => {
-    setOpsRuntimeOverrides({ nowMs: () => now, fetchImpl: async input => {
-      if (new URL(String(input)).searchParams.get('compartmentId') === 'b') return new Promise<Response>(() => {});
-      return Response.json([]);
-    } });
+  it('超时的账号无法阻塞其他账号，不误判账号异常，未收到的数据保留未知态', async () => {
+    setOpsRuntimeOverrides({
+      nowMs: () => now,
+      workspaceTimeouts: { coreMs: 250, quotaMs: 250, monitoringMs: 250, regionStaggerMs: 0 },
+      fetchImpl: async input => {
+        if (new URL(String(input)).searchParams.get('compartmentId') === 'b') return new Promise<Response>(() => {});
+        return Response.json([]);
+      },
+    });
     const data = await (await call('workspace/summary')).json() as { accounts: Array<{ id: string }> };
     expect(data.accounts.find(a => a.id === 'b')).toMatchObject({
-      status: 'error', lastError: expect.stringContaining('超时'), monthlyEgressGb: null,
+      status: 'ok', lastError: '', syncState: 'partial', syncWarning: expect.stringContaining('超时'), monthlyEgressGb: null,
     });
     expect(data.accounts.find(a => a.id === 'a')).toMatchObject({ idleVolumeCount: 0, monthlyEgressGb: 0, lastError: '' });
   });
@@ -406,10 +410,21 @@ describe('多台抢机、全通规则与工作台聚合', () => {
       accountName: 'a', memoryInGBs: 6, publicIp: '192.0.2.1', bootVolumeGb: 50, vpu: 10, openPorts: ['443'],
       monthlyEgressGb: 1, securityListId: 'list', securityListName: 'shared', sharedSubnetInstanceCount: 2,
     });
-    await call(path);
+    // 第 2 次默认请求直接读 D1 缓存，0 次 OCI 请求
+    const cachedRes = await (await call(path)).json() as { meta: { cached: boolean } };
+    expect(cachedRes.meta.cached).toBe(true);
     for (const part of ['securityLists', 'subnets', 'AD-1', 'AD-2', 'summarizeMetricsData', 'vnicAttachments']) {
       expect(calls.filter(p => p === part)).toHaveLength(1);
     }
+    // 45 秒冷却期内 ?refresh=true 被拦截，不重复调 OCI
+    const blockedRes = await (await call(path + '?refresh=true')).json() as { meta: { cached: boolean; cooldownRemainingSec: number } };
+    expect(blockedRes.meta.cached).toBe(true);
+    expect(blockedRes.meta.cooldownRemainingSec).toBeGreaterThan(0);
+    for (const part of ['securityLists', 'subnets', 'AD-1', 'AD-2', 'summarizeMetricsData', 'vnicAttachments']) {
+      expect(calls.filter(p => p === part)).toHaveLength(1);
+    }
+    // 超过 45 秒冷却期后 ?refresh=true 正常再次拉取
+    now += 46_000;
     await call(path + '?refresh=true');
     for (const part of ['securityLists', 'subnets', 'AD-1', 'AD-2', 'summarizeMetricsData', 'vnicAttachments']) {
       expect(calls.filter(p => p === part)).toHaveLength(2);

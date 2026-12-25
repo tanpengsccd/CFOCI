@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { writeAudit } from '../db';
+import { getWorkspaceSnapshot, listWorkspaceSnapshots, writeAudit } from '../db';
 import {
   ApiHttpError,
   getClientIp,
@@ -48,6 +48,12 @@ import {
 } from '../services/instancesvc';
 import { createJob, updateJob } from '../services/jobsvc';
 import { fetchAccountQuotaItems } from './accounts';
+import {
+  WORKSPACE_OCI_CONCURRENCY,
+  WORKSPACE_QUOTA_TIMEOUT_MS,
+  invalidateWorkspace,
+  parsePersistedPayload,
+} from './workspace';
 
 const TRAFFIC_WINDOW_SEC: Record<string, number> = {
   '1h': 3600,
@@ -163,6 +169,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
       sizeInGBs: body.sizeInGbs,
       vpusPerGB: body.vpusPerGb,
     });
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
@@ -212,6 +219,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
       sizeInGBs: body.sizeInGbs,
       vpusPerGB: body.vpusPerGb,
     });
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
@@ -222,29 +230,32 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
   });
 
   app.delete('/api/storage/volumes/:id', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+    const { acc, client, region } = await resolveStorageTarget(c);
     const id = c.req.param('id').trim();
     if (c.req.query('kind') === 'boot') {
       await deleteBootVolume(client, region, id);
     } else {
       await deleteVolume(client, region, id);
     }
+    await invalidateWorkspace(c.env.DB, acc.id);
     return c.json({ ok: true });
   });
 
   app.post('/api/storage/volumes/:id/detach', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+    const { acc, client, region } = await resolveStorageTarget(c);
     const attachmentId = c.req.query('attachmentId')?.trim() || c.req.param('id').trim();
     await detachVolume(client, region, attachmentId);
+    await invalidateWorkspace(c.env.DB, acc.id);
     return c.json({ ok: true, notice: '数据盘已分离' });
   });
 
   app.post('/api/storage/volumes/:id/attach', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+    const { acc, client, region } = await resolveStorageTarget(c);
     const body = await parseJsonBody<{ instanceId?: string; displayName?: string }>(c, true);
     const instanceId = body.instanceId?.trim() || c.req.query('instanceId')?.trim() || '';
     if (!instanceId) throw new ApiHttpError(400, 'missing_params', '缺少 instanceId');
     const att = await attachVolume(client, region, instanceId, c.req.param('id').trim(), body.displayName);
+    await invalidateWorkspace(c.env.DB, acc.id);
     return c.json({ ok: true, attachment: att, notice: '已挂载为数据盘' });
   });
 
@@ -321,28 +332,70 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     });
   });
 
-  // 跨账号配额（/api/quota）
+  // 跨账号配额（/api/quota，默认 D1 工作台快照缓存优先，避免与 /api/workspace/summary 重复撞 OCI 限流）
   app.get('/api/quota', requireAuth, async (c) => {
     const accountId = c.req.query('accountId')?.trim();
-    const box = await resolveCryptoBox(c.env);
+    const refreshRaw = (c.req.query('refresh') ?? '').trim().toLowerCase();
+    const refresh = refreshRaw === 'true' || refreshRaw === '1';
     const all = await listAccounts(c.env.DB);
     const targets = all.filter((a) => a.enabled !== 0 && (!accountId || a.id === accountId));
 
+    const snapMap = new Map<string, Awaited<ReturnType<typeof getWorkspaceSnapshot>>>();
+    if (!refresh) {
+      if (accountId) {
+        const snap = await getWorkspaceSnapshot(c.env.DB, accountId);
+        if (snap) snapMap.set(accountId, snap);
+      } else {
+        const snaps = await listWorkspaceSnapshots(c.env.DB);
+        for (const s of snaps) snapMap.set(s.account_id, s);
+      }
+    }
+
+    const box = await resolveCryptoBox(c.env);
     const quotas = await Promise.all(
       targets.map(async (acc) => {
+        const home = acc.home_region || acc.default_region;
+        if (!refresh) {
+          const snap = snapMap.get(acc.id);
+          const payload = parsePersistedPayload(snap?.payload_json);
+          if (payload?.quota?.some((q) => q.known)) {
+            return {
+              accountId: acc.id,
+              region: payload.homeRegion || home,
+              items: payload.quota,
+              cached: true,
+              fetchedAt: new Date(snap!.quota_synced_at || snap!.synced_at || Date.now()).toISOString(),
+            };
+          }
+          // 全量后台预加载（未传 accountId 且未显式 refresh）若无快照，交由工作台主流程按节流策略拉取，绝不双倍轰炸 OCI
+          if (!accountId) {
+            return {
+              accountId: acc.id,
+              region: home,
+              items: null,
+              cached: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          }
+        }
         try {
-          const client = await buildOciClientForAccount(c.env, box, acc);
-          const items = await fetchAccountQuotaItems(client, acc, acc.default_region);
+          const client = await buildOciClientForAccount(c.env, box, acc, {
+            maxConcurrency: WORKSPACE_OCI_CONCURRENCY,
+            timeoutMs: WORKSPACE_QUOTA_TIMEOUT_MS,
+            maxRetries: 0,
+          });
+          const items = await fetchAccountQuotaItems(client, acc, home);
           return {
             accountId: acc.id,
-            region: acc.default_region,
+            region: home,
             items,
+            cached: false,
             fetchedAt: new Date().toISOString(),
           };
         } catch (err) {
           return {
             accountId: acc.id,
-            region: acc.default_region,
+            region: home,
             items: null,
             error: err instanceof Error ? err.message : String(err),
             fetchedAt: new Date().toISOString(),

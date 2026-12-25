@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 import { FakeElement } from './setup-env'
 import {
+  REFRESH_INTERVAL_PRESETS,
   buildGridTemplate,
   clampColWidth,
   computeTotalMinWidth,
@@ -15,6 +16,7 @@ import {
   matchesAccountSearch,
   matchesStatusFilter,
   matchesWorkspaceSearch,
+  normalizeRefreshInterval,
   paginateItems,
   portMatchesQuery,
   resolveCreatableBadge,
@@ -24,13 +26,25 @@ import {
   type WorkspaceAccountModel,
   type WorkspaceInstanceModel
 } from '@/lib/workspaceTable'
+import {
+  PAGE_CACHE_KEYS,
+  clearAllPageCaches,
+  getPageCache,
+  isPageCacheFresh,
+  resetPageCacheMemoryForTesting,
+  setPageCache
+} from '@/composables/usePageCache'
 import StickyPaginationBar from '@/components/cfsmx/StickyPaginationBar.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
+import RefreshControlBar from '@/components/cfsmx/RefreshControlBar.vue'
 import FirewallRulesModal from '@/components/modals/FirewallRulesModal.vue'
 import CreateInstanceDrawer from '@/views/drawers/CreateInstanceDrawer.vue'
+import AccountWorkbenchView from '@/views/AccountWorkbenchView.vue'
 import HuntView from '@/views/HuntView.vue'
-import { ApiError, hunt as huntApi, insights as insightsApi, launch as launchApi, network as networkApi } from '@/api'
+import { ApiError, hunt as huntApi, insights as insightsApi, launch as launchApi, network as networkApi, workspace as workspaceApi } from '@/api'
 import { state } from '@/store/state'
+import { resetSessionState } from '@/store/events'
+import { locale } from '@/i18n'
 import { routeLocationKey, routerKey } from 'vue-router'
 
 function makeAccount(over: Partial<WorkspaceAccountModel> = {}): WorkspaceAccountModel {
@@ -648,7 +662,7 @@ describe('CFOCI v3: 静态规范门禁（零原生 <select>、零裸 Unicode UI 
     }
   })
 
-  it('AccountWorkbenchView 使用 CSS Grid 0fr->1fr 平滑折叠、单行 flex-nowrap 与收敛列宽', () => {
+  it('AccountWorkbenchView 使用 CSS Grid 0fr->1fr 平滑折叠、单行 flex-nowrap、收敛列宽与分层 .acct-chip 防 390px 擦边', () => {
     const code = readFileSync('src/views/AccountWorkbenchView.vue', 'utf8')
     assert.match(code, /grid-template-rows:\s*0fr/)
     assert.match(code, /grid-template-rows:\s*1fr/)
@@ -656,5 +670,214 @@ describe('CFOCI v3: 静态规范门禁（零原生 <select>、零裸 Unicode UI 
     assert.match(code, /data-resize-handle/)
     assert.match(code, /wb-td--col/)
     assert.match(code, /wb-td--col-end/)
+    assert.match(code, /@layer components\s*\{\s*\.acct-chip\b/)
+    assert.match(code, /@media\s*\(max-width:\s*639px\)\s*\{[\s\S]*?\.acct-chip--perm\s*\{\s*display:\s*none;\s*\}/)
+  })
+})
+
+describe('CFOCI v3 缓存与限流优化：L1 页面缓存、OCI 友好 RefreshControlBar 与配额超时温和降级', () => {
+  it('L1 页面缓存支持内存 + sessionStorage 持久化、60s 新鲜度判定与登出/401 全量清空', () => {
+    clearAllPageCaches()
+    const t0 = 1_700_000_000_000
+    setPageCache(PAGE_CACHE_KEYS.workspaceSummary, { ok: true, seq: 1 }, t0)
+    const memHit = getPageCache<{ ok: boolean; seq: number }>(PAGE_CACHE_KEYS.workspaceSummary)
+    assert.ok(memHit)
+    assert.equal(memHit.data.seq, 1)
+    assert.equal(isPageCacheFresh(memHit, 60_000, t0 + 30_000), true)
+    assert.equal(isPageCacheFresh(memHit, 60_000, t0 + 60_000), false)
+
+    // 模拟 F5 刷新浏览器：清空内存 Map，仍可从 sessionStorage 0ms 瞬时恢复
+    resetPageCacheMemoryForTesting()
+    const sessionHit = getPageCache<{ ok: boolean; seq: number }>(PAGE_CACHE_KEYS.workspaceSummary)
+    assert.ok(sessionHit)
+    assert.equal(sessionHit.data.seq, 1)
+
+    // 会话重置（登出 / 401）必须彻底清空所有 L1 缓存，不泄露跨会话信息
+    resetSessionState()
+    assert.equal(getPageCache(PAGE_CACHE_KEYS.workspaceSummary), null)
+  })
+
+  it('RefreshControlBar 默认手动(0)、迁移旧 15/30/60s 至 0、仅暴露 手动/5分/15分/30分 并支持冷却倒计时与部分缓存态', async (ctx) => {
+    const prevLocale = locale.value
+    locale.value = 'zh-CN'
+    ctx.after(() => { locale.value = prevLocale })
+    assert.deepEqual([...REFRESH_INTERVAL_PRESETS], [0, 300, 900, 1800])
+    assert.equal(normalizeRefreshInterval(null), 0)
+    assert.equal(normalizeRefreshInterval('15'), 0)
+    assert.equal(normalizeRefreshInterval('30'), 0)
+    assert.equal(normalizeRefreshInterval('60'), 0)
+    assert.equal(normalizeRefreshInterval('180'), 0)
+    assert.equal(normalizeRefreshInterval('300'), 300)
+    assert.equal(normalizeRefreshInterval('900'), 900)
+    assert.equal(normalizeRefreshInterval('1800'), 1800)
+
+    // 模拟老浏览器遗留 60s 配置 → 挂载时自动降级迁移回 0（手动）
+    const key = 'cfoci-test-refresh-migrate'
+    localStorage.setItem(key, '60')
+
+    const refreshed: boolean[] = []
+    const target = new FakeElement('DIV')
+    const app = createApp(defineComponent({
+      setup() {
+        return () => h(RefreshControlBar, {
+          storageKey: key,
+          updatedAt: new Date().toISOString(),
+          cached: true,
+          syncState: 'partial',
+          cooldownSec: 38,
+          warningText: 'ap-osaka-1 配额查询超时，已沿用上次缓存',
+          onRefresh: (force: boolean) => { refreshed.push(force) }
+        })
+      }
+    }))
+    app.mount(target as unknown as Element)
+    await nextTick()
+
+    // 1. 老 60s 已被写回 0，且默认选中「手动」
+    assert.equal(localStorage.getItem(key), '0')
+    const radios = target.querySelectorAll('[role="radio"]')
+    assert.equal(radios.length, 4, 'Must only offer Manual / 5m / 15m / 30m')
+    assert.deepEqual(radios.map(r => r.textContent.trim()), ['手动', '5分', '15分', '30分'])
+    assert.equal(radios[0]?.getAttribute('aria-checked'), 'true')
+
+    // 2. 冷却期按钮禁用并展示「冷却 38s」+ 防限流 Hover 说明
+    const btn = target.querySelector('[data-refresh-btn]')
+    assert.ok(btn)
+    assert.equal(btn.disabled, true)
+    assert.match(btn.textContent, /冷却\s*38s/)
+    assert.match(btn.getAttribute('title') || '', /45 秒/)
+
+    // 冷却期内点击不会触发 refresh 事件
+    btn.dispatchEvent({ type: 'click', stopPropagation() {}, preventDefault() {} } as unknown as Event)
+    assert.equal(refreshed.length, 0)
+
+    // 3. 状态胶囊准确展示「部分缓存（配额超时已沿用缓存）」
+    const pill = target.querySelector('[data-refresh-status-pill]')
+    assert.ok(pill)
+    assert.equal(pill.getAttribute('data-sync-tone'), 'partial')
+    assert.match(pill.textContent, /部分缓存（配额超时已沿用缓存）/)
+
+    app.unmount()
+    localStorage.removeItem(key)
+  })
+
+  it('AccountWorkbenchView 切页复用 L1 缓存不重复请求，且配额超时不计入顶部异常、温和展示缓存胶囊与单号重试', async (ctx) => {
+    const prevLocale = locale.value
+    locale.value = 'zh-CN'
+    clearAllPageCaches()
+    const prevLoading = state.loading
+    const prevAccounts = state.accounts
+    const prevInstances = state.instances
+    state.loading = false
+    state.accounts = []
+    state.instances = []
+    ctx.after(() => {
+      locale.value = prevLocale
+      clearAllPageCaches()
+      state.loading = prevLoading
+      state.accounts = prevAccounts
+      state.instances = prevInstances
+    })
+
+    const mockSummary = {
+      accounts: [{
+        id: 'acct-osa',
+        alias: 'Osaka Prod',
+        name: 'Osaka Prod',
+        code: 'OSA',
+        colorIndex: 2,
+        color: 2,
+        tenancyOcid: 'ocid1.tenancy.oc1..osa',
+        userOcid: 'ocid1.user.oc1..osa',
+        fingerprint: 'aa:bb',
+        defaultRegion: 'ap-osaka-1',
+        compartmentOcid: 'ocid1.tenancy.oc1..osa',
+        enabled: true,
+        status: 'ok' as const,
+        statusMessage: '',
+        lastError: '',
+        lastCheckedAt: new Date().toISOString(),
+        subscribedRegions: ['ap-osaka-1'],
+        homeRegion: 'ap-osaka-1',
+        regions: ['ap-osaka-1'],
+        email: '',
+        tenancyName: 'osa',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        activeHuntCount: 0,
+        permScore: 100,
+        remainingArmOcpu: 2,
+        remainingArmMemGb: 12,
+        remainingAmdMicro: 2,
+        remainingFreeDiskGb: 150,
+        idleVolumeGb: 0,
+        idleVolumeCount: 0,
+        monthlyEgressGb: 12.5,
+        monthlyEgressLimitGb: 10240,
+        creatableSummary: 'ARM 2 核 / 12 GB · AMD Micro 2 台 · 磁盘 150 GB',
+        quotaEstimated: false,
+        resourcesAt: new Date().toISOString(),
+        syncState: 'partial' as const,
+        syncWarning: 'ap-osaka-1 配额查询超时，已沿用上次缓存',
+        syncedAt: Date.now(),
+        quotaSyncedAt: Date.now() - 120_000,
+        cooldownUntil: null,
+        cooldownRemainingSec: 0,
+        rateLimited: false
+      }],
+      instances: [],
+      meta: {
+        cached: true,
+        syncedAt: Date.now(),
+        cooldownRemainingSec: 0,
+        rateLimited: false,
+        warnings: ['ap-osaka-1 配额查询超时，已沿用上次缓存']
+      }
+    }
+
+    const summaryMock = ctx.mock.method(workspaceApi, 'summary', async () => mockSummary)
+
+    const mountWorkbench = async () => {
+      const target = new FakeElement('DIV')
+      const app = createApp(AccountWorkbenchView)
+      app.provide(routeLocationKey, { path: '/', query: {}, params: {}, meta: {} } as never)
+      app.provide(routerKey, { push: async () => {}, replace: async () => {} } as never)
+      app.mount(target as unknown as Element)
+      await nextTick()
+      await new Promise(r => setTimeout(r, 15))
+      await nextTick()
+      return { target, app }
+    }
+
+    // 第 1 次进入工作台：请求 1 次 GET /api/workspace/summary（不带 refresh=true）
+    const first = await mountWorkbench()
+    assert.equal(summaryMock.mock.calls.length, 1)
+    assert.equal(summaryMock.mock.calls[0]?.arguments[0], false)
+
+    // 顶部 KPI 显示「全部在线」，绝不报红「1 异常」
+    assert.match(first.target.textContent, /全部在线/)
+    assert.equal(first.target.textContent.includes('1 异常'), false)
+
+    // 账号卡片内展示温和琥珀提示胶囊与单账号「重试刷新」按钮，绝无红底 role="alert"
+    const warnEl = first.target.querySelector('[data-account-sync-warning]')
+    assert.ok(warnEl, 'Must render mild amber sync warning capsule')
+    assert.match(warnEl.textContent, /ap-osaka-1 配额查询超时，已沿用上次缓存/)
+    assert.equal(first.target.querySelector('[data-account-card] [role="alert"]'), null, 'Must NOT render red destructive error alert on quota timeout')
+
+    // 卸载再重新挂载（模拟切换路由后再切回工作台）：60s 内直接复用 L1 缓存，0 次多余请求！
+    first.app.unmount()
+    const second = await mountWorkbench()
+    assert.equal(summaryMock.mock.calls.length, 1, 'Returning to workbench within 60s must reuse L1 cache without refetching')
+
+    // 点击该账号专属「重试刷新」按钮 → 精准触发 summary(true, 'acct-osa')
+    const retryBtn = second.target.querySelector('[data-account-retry-btn]')
+    assert.ok(retryBtn, 'Must expose per-account retry refresh button')
+    retryBtn.dispatchEvent({ type: 'click', stopPropagation() {}, preventDefault() {} } as unknown as Event)
+    await new Promise(r => setTimeout(r, 15))
+    assert.equal(summaryMock.mock.calls.length, 2)
+    assert.equal(summaryMock.mock.calls[1]?.arguments[0], true)
+    assert.equal(summaryMock.mock.calls[1]?.arguments[1], 'acct-osa')
+
+    second.app.unmount()
   })
 })

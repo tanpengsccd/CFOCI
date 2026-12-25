@@ -4,6 +4,7 @@ import { getLifecycleMeta, isTransitional } from '@/lib/lifecycle'
 import { auth as authApi } from '@/api'
 import type { JobDTO } from '@/api/types'
 import { connectEvents, type ServerEvent } from '@/api/events'
+import { clearAllPageCaches, invalidatePageCache, PAGE_CACHE_KEYS } from '@/composables/usePageCache'
 import { locale, t } from '@/i18n'
 import { state } from './state'
 import { toast } from './ui'
@@ -56,10 +57,12 @@ function applyEvent(event: ServerEvent): void {
     case 'sync.finished':
       state.syncing = false
       state.lastSync = event.at
+      invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
       void refreshInstances()
       break
 
     case 'account.status':
+      invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
       void loadAccounts().catch(() => undefined)
       if (event.message) {
         const acct = state.accounts.find(a => a.id === event.accountId)
@@ -72,6 +75,7 @@ function applyEvent(event: ServerEvent): void {
       break
 
     case 'instance.removed': {
+      invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
       if (event.instanceId) state.selection.delete(event.instanceId)
       const idx = state.instances.findIndex(i => i.id === event.instanceId)
       if (idx >= 0) {
@@ -93,6 +97,7 @@ function applyEvent(event: ServerEvent): void {
     }
 
     case 'instance.network': {
+      invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
       void refreshInstances()
       state.networkChanged = { id: event.instanceId ?? '', at: Date.now() }
       const inst = state.instances.find(i => i.id === event.instanceId)
@@ -165,6 +170,7 @@ watch(locale, () => {
 })
 
 export function resetSessionState(): void {
+  clearAllPageCaches()
   stopLiveUpdates()
   window.clearTimeout(refreshSoonTimer)
   refreshSoonTimer = 0

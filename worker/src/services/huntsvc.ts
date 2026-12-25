@@ -496,7 +496,7 @@ export async function runClaimedHunt(
       .bind(userId ?? '', userId ? 'session' : 'cron', acc.id, task.id, `${progress} ${instance}`, now),
   ]);
   if (saved.meta.changes === 1) {
-    invalidateWorkspace(db);
+    await invalidateWorkspace(db, acc.id);
     await Promise.allSettled([
       upsertInstanceFromOci(db, acc.id, launched, {
         subnetId: spec.subnetId, bootVolumeGb: spec.bootVolumeGb, bootVolumeVpus: spec.vpu,

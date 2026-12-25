@@ -17,6 +17,24 @@ export type WorkspaceSortKey =
 export type WorkspaceSortDir = 'desc' | 'asc'
 export type WorkspaceStatusFilter = 'all' | 'running' | 'stopped'
 
+/** OCI 友好的长周期自动刷新档位（0=手动默认，5分/15分/30分；彻底移除 30s/60s 伤号高频档） */
+export const REFRESH_INTERVAL_PRESETS = [0, 300, 900, 1800] as const
+export type RefreshIntervalPreset = (typeof REFRESH_INTERVAL_PRESETS)[number]
+
+/**
+ * 归一化并迁移老浏览器存储的旧高频自动刷新值（15/30/60/180 等 < 300s 均降级归位为 0 手动）。
+ */
+export function normalizeRefreshInterval(raw: string | number | null | undefined, fallback: RefreshIntervalPreset = 0): RefreshIntervalPreset {
+  if (raw === null || raw === undefined || raw === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  if (n < 300) return 0
+  if (REFRESH_INTERVAL_PRESETS.includes(n as RefreshIntervalPreset)) {
+    return n as RefreshIntervalPreset
+  }
+  return fallback
+}
+
 export interface WorkspaceAccountModel {
   id: string
   alias: string
@@ -43,6 +61,13 @@ export interface WorkspaceAccountModel {
   creatableSummary: string
   quotaEstimated?: boolean
   resourcesAt: string | null
+  syncState?: 'fresh' | 'cached' | 'partial' | 'cooldown'
+  syncWarning?: string
+  syncedAt?: number | null
+  quotaSyncedAt?: number | null
+  cooldownUntil?: number | null
+  cooldownRemainingSec?: number
+  rateLimited?: boolean
 }
 
 export interface WorkspaceInstanceModel {

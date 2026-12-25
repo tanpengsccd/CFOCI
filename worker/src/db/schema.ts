@@ -4,6 +4,16 @@ const HUNT_COLUMNS = [
   `created_instance_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(created_instance_ids) AND json_type(created_instance_ids) = 'array')`,
 ] as const;
 
+const WORKSPACE_SNAPSHOT_COLUMNS = [
+  `payload_json TEXT NOT NULL DEFAULT '{}'`,
+  `synced_at INTEGER NOT NULL DEFAULT 0`,
+  `quota_synced_at INTEGER NOT NULL DEFAULT 0`,
+  `last_attempt_at INTEGER NOT NULL DEFAULT 0`,
+  `cooldown_until INTEGER NOT NULL DEFAULT 0`,
+  `sync_warning TEXT NOT NULL DEFAULT ''`,
+  `sync_state TEXT NOT NULL DEFAULT 'fresh' CHECK (sync_state IN ('fresh', 'cached', 'partial', 'cooldown'))`,
+] as const;
+
 /**
  * D1 初始化与增量迁移同步，已有库仅补缺列。
  * 每个 Isolate 生命周期内通过 WeakMap 缓存 ensureSchema Promise，仅初始化一次。
@@ -325,6 +335,11 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_tgbot_conf_expires ON tgbot_confirmations(expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_tgbot_conf_chat ON tgbot_confirmations(chat_id, status)`,
 
+  `CREATE TABLE IF NOT EXISTS workspace_snapshots (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    ${WORKSPACE_SNAPSHOT_COLUMNS.join(',\n    ')}
+  )`,
+
   `INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES ('security.admin_action_delay_secs', '10', CAST(strftime('%s', 'now') AS INTEGER))`,
 ];
 
@@ -348,6 +363,7 @@ export const EXPECTED_TABLES = [
   'oci_cidr_cache',
   'rate_limits',
   'tgbot_confirmations',
+  'workspace_snapshots',
 ] as const;
 
 const BACKFILL_HUNTS = `UPDATE hunt_tasks
@@ -378,13 +394,17 @@ export function ensureSchema(db: D1Database): Promise<void> {
 
   const initPromise = (async () => {
     const batch = SCHEMA_STATEMENTS.map((sql) => db.prepare(sql));
-    const results = await db.batch<{ name: string }>([...batch, db.prepare('PRAGMA table_info(hunt_tasks)')]);
-    const columns = new Set(results.at(-1)!.results.map(row => row.name));
-    const missing = HUNT_COLUMNS.filter(def => !columns.has(def.split(' ')[0]));
-    if (missing.length) {
+    const results = await db.batch<{ name: string }>([
+      ...batch,
+      db.prepare('PRAGMA table_info(hunt_tasks)'),
+      db.prepare('PRAGMA table_info(workspace_snapshots)'),
+    ]);
+    const huntCols = new Set(results.at(-2)!.results.map(row => row.name));
+    const missingHunt = HUNT_COLUMNS.filter(def => !huntCols.has(def.split(' ')[0]));
+    if (missingHunt.length) {
       try {
         await db.batch([
-          ...missing.map(def => db.prepare(`ALTER TABLE hunt_tasks ADD COLUMN ${def}`)),
+          ...missingHunt.map(def => db.prepare(`ALTER TABLE hunt_tasks ADD COLUMN ${def}`)),
           db.prepare(BACKFILL_HUNTS),
           db.prepare(RESTORE_HUNT_NAMES),
         ]);
@@ -392,7 +412,21 @@ export function ensureSchema(db: D1Database): Promise<void> {
         // 并发冷启动时，仅当另一事务已补齐所有列才接受重复列错误。
         if (!/duplicate column/i.test(String(err))) throw err;
         const current = await db.prepare('PRAGMA table_info(hunt_tasks)').all<{ name: string }>();
-        if (missing.some(def => !current.results.some(r => r.name === def.split(' ')[0]))) throw err;
+        if (missingHunt.some(def => !current.results.some(r => r.name === def.split(' ')[0]))) throw err;
+      }
+    }
+
+    const snapCols = new Set(results.at(-1)!.results.map(row => row.name));
+    const missingSnap = WORKSPACE_SNAPSHOT_COLUMNS.filter(def => !snapCols.has(def.split(' ')[0]));
+    if (missingSnap.length) {
+      try {
+        await db.batch(
+          missingSnap.map(def => db.prepare(`ALTER TABLE workspace_snapshots ADD COLUMN ${def}`)),
+        );
+      } catch (err) {
+        if (!/duplicate column/i.test(String(err))) throw err;
+        const current = await db.prepare('PRAGMA table_info(workspace_snapshots)').all<{ name: string }>();
+        if (missingSnap.some(def => !current.results.some(r => r.name === def.split(' ')[0]))) throw err;
       }
     }
   })().catch((err) => {

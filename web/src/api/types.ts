@@ -660,6 +660,17 @@ export interface SecurityRuleMutationDTO extends SecurityListDTO {
   unchanged?: boolean
 }
 
+export type WorkspaceSyncStateDTO = 'fresh' | 'cached' | 'partial' | 'cooldown'
+
+export interface WorkspaceSummaryMetaDTO {
+  cached: boolean
+  syncedAt: number | null
+  cooldownRemainingSec: number
+  rateLimited: boolean
+  warnings: string[]
+  refreshedAccountId?: string | null
+}
+
 export interface WorkspaceAccountSummaryDTO extends AccountDTO {
   name: string
   color: number
@@ -678,6 +689,13 @@ export interface WorkspaceAccountSummaryDTO extends AccountDTO {
   creatableSummary: string
   quotaEstimated?: boolean
   resourcesAt: string | null
+  syncState?: WorkspaceSyncStateDTO
+  syncWarning?: string
+  syncedAt?: number | null
+  quotaSyncedAt?: number | null
+  cooldownUntil?: number | null
+  cooldownRemainingSec?: number
+  rateLimited?: boolean
 }
 
 export interface WorkspaceInstanceSummaryDTO extends InstanceDTO {
@@ -698,6 +716,7 @@ export interface WorkspaceInstanceSummaryDTO extends InstanceDTO {
 export interface WorkspaceSummaryDTO {
   accounts: WorkspaceAccountSummaryDTO[]
   instances: WorkspaceInstanceSummaryDTO[]
+  meta?: WorkspaceSummaryMetaDTO
 }
 
 export type RuleDirection = 'ingress' | 'egress'

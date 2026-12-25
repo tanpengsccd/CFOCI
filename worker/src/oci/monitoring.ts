@@ -42,6 +42,7 @@ export interface SummarizeMetricsQuery {
   startTime: Date | string;
   endTime: Date | string;
   resolution?: TrafficGranularity | string;
+  timeoutMs?: number;
 }
 
 const MQL_IDENT_RE = /^[a-zA-Z0-9_]{1,128}$/;
@@ -144,6 +145,7 @@ export async function summarizeMetrics(
       compartmentId: q.compartmentId || client.tenancyOcid,
     },
     body,
+    ...(q.timeoutMs !== undefined ? { timeoutMs: q.timeoutMs } : {}),
   });
   return Array.isArray(resp.data) ? resp.data : [];
 }

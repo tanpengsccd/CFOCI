@@ -382,6 +382,7 @@ export async function restoreEncryptedBackup(
   if (mode === 'replace') {
     // 严格只清业务表，绝对不触碰 users / sessions / passkey_credentials / api_tokens！
     stmts.push(
+      db.prepare('DELETE FROM workspace_snapshots'),
       db.prepare('DELETE FROM automation_tasks'),
       db.prepare('DELETE FROM hunt_tasks'),
       db.prepare('DELETE FROM notification_channels'),

@@ -92,7 +92,9 @@ const listGroups = computed<SelectGroup[]>(() => [{
 const sharedCount = computed(() => props.request.sharedSubnetInstanceCount ?? 0)
 
 function notifyWorkspaceDirty() {
-  window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty'))
+  window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', {
+    detail: { accountId: props.request.accountId }
+  }))
 }
 
 async function loadSecurityLists() {

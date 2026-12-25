@@ -937,7 +937,7 @@ export class ApiV1Handlers {
         return v1Ok(c, { dryRun: true, valid: true, expectedEtag: current.etag, ingressCount: ingress.length, egressCount: egress.length });
       }
       const updated = await guardedOci(ociUpdateSecurityList(client, ctx.region, listId, ingress, egress, current.etag));
-      invalidateWorkspace(c.env.DB);
+      await invalidateWorkspace(c.env.DB, ctx.account.id);
       await auditV1(
         c,
         p,
