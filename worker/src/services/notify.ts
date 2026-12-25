@@ -1,7 +1,49 @@
-import { hmacSha256Sign, newId } from '../crypto';
+import { CryptoBox, hmacSha256Sign, newId } from '../crypto';
 import { ensureSchema } from '../db';
 import { ApiHttpError } from '../middleware/errors';
+import type { SubrequestBudget } from '../oci';
+import type { Env } from '../types/env';
 import { getRuntimeFetch, runtimeNowMs, runtimeNowSec } from './runtime';
+
+export const NOTIFY_DEFAULT_TIMEOUT_MS = 6_000;
+
+export function notifyChannelConfigAad(channelId: string): string {
+  return `notify_channel:${channelId}:config`;
+}
+
+export async function encryptChannelConfig(
+  box: CryptoBox,
+  channelId: string,
+  config: Record<string, string>,
+): Promise<string> {
+  return box.encrypt(JSON.stringify(config), notifyChannelConfigAad(channelId));
+}
+
+export async function decryptChannelConfig(
+  box: CryptoBox | undefined,
+  channelId: string,
+  raw: string,
+): Promise<Record<string, string>> {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith('v2.')) {
+    if (!box) {
+      throw new Error('notify: 解密通知渠道加密配置需要 CryptoBox');
+    }
+    const plain = await box.decrypt(trimmed, notifyChannelConfigAad(channelId));
+    return parseJsonRecord(plain);
+  }
+  // 透明兼容历史明文 JSON 配置
+  return parseJsonRecord(trimmed);
+}
+
+async function hydrateChannelRow(row: ChannelRow, box?: CryptoBox): Promise<ChannelRow> {
+  if (!box || !row.config.trim().startsWith('v2.')) {
+    return row;
+  }
+  const plain = await box.decrypt(row.config.trim(), notifyChannelConfigAad(row.id));
+  return { ...row, config: plain };
+}
 
 export const NOTIFY_EVENTS = {
   accountAuthFail: 'account.auth',
@@ -233,25 +275,33 @@ export function rowToChannelDto(row: ChannelRow, mask = true): ChannelDTO {
   };
 }
 
-export async function listChannels(db: D1Database): Promise<ChannelRow[]> {
+export async function listChannels(db: D1Database, box?: CryptoBox): Promise<ChannelRow[]> {
   await ensureSchema(db);
   const res = await db
-    .prepare('SELECT * FROM notification_channels ORDER BY created_at ASC')
+    .prepare('SELECT * FROM notification_channels WHERE created_at >= 0 ORDER BY created_at ASC')
     .all<ChannelRow>();
-  return res.results;
+  if (!box) return res.results;
+  return Promise.all(res.results.map((r) => hydrateChannelRow(r, box)));
 }
 
-export async function getChannelRow(db: D1Database, id: string): Promise<ChannelRow | null> {
+export async function getChannelRow(
+  db: D1Database,
+  id: string,
+  box?: CryptoBox,
+): Promise<ChannelRow | null> {
   await ensureSchema(db);
-  return db
+  const row = await db
     .prepare('SELECT * FROM notification_channels WHERE id = ?')
     .bind(id)
     .first<ChannelRow>();
+  if (!row) return null;
+  return hydrateChannelRow(row, box);
 }
 
 export async function createChannel(
   db: D1Database,
   input: { kind: string; name: string; config: Record<string, string>; events: string[] },
+  box?: CryptoBox,
 ): Promise<ChannelRow> {
   await ensureSchema(db);
   const name = input.name.trim();
@@ -260,22 +310,26 @@ export async function createChannel(
 
   const id = newId();
   const now = runtimeNowSec();
+  const resolvedBox = box ?? (await CryptoBox.resolve({}, db));
+  const sealedConfig = await encryptChannelConfig(resolvedBox, id, input.config);
   await db
     .prepare(
       `INSERT INTO notification_channels (id, kind, name, config, events, enabled, last_error, last_sent_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 1, '', NULL, ?, ?)`,
     )
-    .bind(id, input.kind, name, JSON.stringify(input.config), JSON.stringify(input.events ?? []), now, now)
+    .bind(id, input.kind, name, sealedConfig, JSON.stringify(input.events ?? []), now, now)
     .run();
-  return (await getChannelRow(db, id))!;
+  return (await getChannelRow(db, id, resolvedBox))!;
 }
 
 export async function updateChannel(
   db: D1Database,
   id: string,
   patch: { name?: string; config?: Record<string, string>; events?: string[]; enabled?: boolean },
+  box?: CryptoBox,
 ): Promise<ChannelRow> {
-  const existing = await getChannelRow(db, id);
+  const resolvedBox = box ?? (await CryptoBox.resolve({}, db));
+  const existing = await getChannelRow(db, id, resolvedBox);
   if (!existing) throw new ApiHttpError(404, 'not_found', '通知渠道不存在');
 
   const curConfig = parseJsonRecord(existing.config);
@@ -294,6 +348,7 @@ export async function updateChannel(
   const nextEvents = patch.events !== undefined ? patch.events : parseJsonArray(existing.events);
   const nextEnabled = patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled;
   const now = runtimeNowSec();
+  const sealedConfig = await encryptChannelConfig(resolvedBox, id, nextConfig);
 
   await db
     .prepare(
@@ -301,10 +356,10 @@ export async function updateChannel(
        SET name = ?, config = ?, events = ?, enabled = ?, updated_at = ?
        WHERE id = ?`,
     )
-    .bind(nextName, JSON.stringify(nextConfig), JSON.stringify(nextEvents), nextEnabled, now, id)
+    .bind(nextName, sealedConfig, JSON.stringify(nextEvents), nextEnabled, now, id)
     .run();
 
-  return (await getChannelRow(db, id))!;
+  return (await getChannelRow(db, id, resolvedBox))!;
 }
 
 export async function deleteChannel(db: D1Database, id: string): Promise<boolean> {
@@ -328,22 +383,72 @@ function formatTextBody(msg: NotifyMessage): string {
   return lines.join('\n');
 }
 
+export interface NotifySendOptions {
+  fetchImpl?: typeof fetch;
+  budget?: SubrequestBudget;
+  timeoutMs?: number;
+}
+
+export interface NotifyDispatchOptions extends NotifySendOptions {
+  box?: CryptoBox;
+  env?: Partial<Env>;
+}
+
+async function fetchWithBudgetAndTimeout(
+  url: string,
+  init: RequestInit,
+  opts: NotifySendOptions,
+): Promise<Response> {
+  if (opts.budget) {
+    opts.budget.consume(1);
+  }
+  const fetchImpl = opts.fetchImpl ?? getRuntimeFetch();
+  const timeoutMs = opts.timeoutMs ?? NOTIFY_DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      const err = new Error(`通知推送请求超时 (${timeoutMs}ms)`);
+      err.name = 'TimeoutError';
+      reject(err);
+    }, timeoutMs);
+  });
+  timeoutPromise.catch(() => undefined);
+  try {
+    return await Promise.race([
+      fetchImpl(url, { ...init, signal: controller.signal }),
+      timeoutPromise,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function sendViaChannelConfig(
   kind: string,
   config: Record<string, string>,
   msg: NotifyMessage,
-  fetchImpl = getRuntimeFetch(),
+  fetchImplOrOpts?: typeof fetch | NotifySendOptions,
 ): Promise<void> {
+  const opts: NotifySendOptions =
+    typeof fetchImplOrOpts === 'function'
+      ? { fetchImpl: fetchImplOrOpts }
+      : (fetchImplOrOpts ?? {});
   const text = formatTextBody(msg);
 
   if (kind === 'telegram') {
     const token = (config.token ?? '').trim();
     const chatId = (config.chatId ?? '').trim();
-    const resp = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
-    });
+    const resp = await fetchWithBudgetAndTimeout(
+      `https://api.telegram.org/bot${token}/sendMessage`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+      },
+      opts,
+    );
     if (!resp.ok) {
       throw new Error(`Telegram 推送失败: HTTP ${resp.status}`);
     }
@@ -351,11 +456,15 @@ export async function sendViaChannelConfig(
   }
 
   if (kind === 'wecom') {
-    const resp = await fetchImpl(config.webhook!, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ msgtype: 'text', text: { content: text } }),
-    });
+    const resp = await fetchWithBudgetAndTimeout(
+      config.webhook!,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ msgtype: 'text', text: { content: text } }),
+      },
+      opts,
+    );
     if (!resp.ok) throw new Error(`企业微信推送失败: HTTP ${resp.status}`);
     return;
   }
@@ -372,11 +481,15 @@ export async function sendViaChannelConfig(
       u.searchParams.set('sign', `${sigB64}${pad}`);
       target = u.toString();
     }
-    const resp = await fetchImpl(target, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ msgtype: 'text', text: { content: text } }),
-    });
+    const resp = await fetchWithBudgetAndTimeout(
+      target,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ msgtype: 'text', text: { content: text } }),
+      },
+      opts,
+    );
     if (!resp.ok) throw new Error(`钉钉推送失败: HTTP ${resp.status}`);
     return;
   }
@@ -394,43 +507,55 @@ export async function sendViaChannelConfig(
       payload.timestamp = ts;
       payload.sign = `${sigB64}${pad}`;
     }
-    const resp = await fetchImpl(config.webhook!, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    const resp = await fetchWithBudgetAndTimeout(
+      config.webhook!,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      opts,
+    );
     if (!resp.ok) throw new Error(`飞书推送失败: HTTP ${resp.status}`);
     return;
   }
 
   if (kind === 'bark') {
     const base = config.url!.replace(/\/+$/, '');
-    const resp = await fetchImpl(base, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: msg.title,
-        body: msg.body || text,
-        group: config.group?.trim() || 'CFOCI',
-      }),
-    });
+    const resp = await fetchWithBudgetAndTimeout(
+      base,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: msg.title,
+          body: msg.body || text,
+          group: config.group?.trim() || 'CFOCI',
+        }),
+      },
+      opts,
+    );
     if (!resp.ok) throw new Error(`Bark 推送失败: HTTP ${resp.status}`);
     return;
   }
 
   if (kind === 'webhook') {
     const method = (config.method || 'POST').toUpperCase();
-    const resp = await fetchImpl(config.url!, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: msg.event,
-        title: msg.title,
-        body: msg.body,
-        fields: msg.fields ?? {},
-        timestamp: new Date(runtimeNowMs()).toISOString(),
-      }),
-    });
+    const resp = await fetchWithBudgetAndTimeout(
+      config.url!,
+      {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: msg.event,
+          title: msg.title,
+          body: msg.body,
+          fields: msg.fields ?? {},
+          timestamp: new Date(runtimeNowMs()).toISOString(),
+        }),
+      },
+      opts,
+    );
     if (!resp.ok) throw new Error(`Webhook 推送失败: HTTP ${resp.status}`);
     return;
   }
@@ -441,18 +566,29 @@ export async function sendViaChannelConfig(
 export async function dispatchNotification(
   db: D1Database,
   msg: NotifyMessage,
-  fetchImpl = getRuntimeFetch(),
+  fetchImplOrOpts?: typeof fetch | NotifyDispatchOptions,
 ): Promise<void> {
-  const channels = await listChannels(db);
+  const opts: NotifyDispatchOptions =
+    typeof fetchImplOrOpts === 'function'
+      ? { fetchImpl: fetchImplOrOpts }
+      : (fetchImplOrOpts ?? {});
+  const rawChannels = await listChannels(db);
   const now = runtimeNowSec();
+  let resolvedBox: CryptoBox | undefined = opts.box;
 
-  for (const ch of channels) {
+  for (const ch of rawChannels) {
     if (ch.enabled === 0) continue;
     const events = parseJsonArray(ch.events);
     if (!events.includes(msg.event) && !events.includes('*')) continue;
-    const config = parseJsonRecord(ch.config);
+    if (opts.budget && !opts.budget.canSpend(1)) break;
+
+    let config: Record<string, string> = {};
     try {
-      await sendViaChannelConfig(ch.kind, config, msg, fetchImpl);
+      if (ch.config.trim().startsWith('v2.') && !resolvedBox) {
+        resolvedBox = await CryptoBox.resolve(opts.env ?? {}, db);
+      }
+      config = await decryptChannelConfig(resolvedBox, ch.id, ch.config);
+      await sendViaChannelConfig(ch.kind, config, msg, opts);
       await db
         .prepare('UPDATE notification_channels SET last_error = ?, last_sent_at = ?, updated_at = ? WHERE id = ?')
         .bind('', now, now, ch.id)

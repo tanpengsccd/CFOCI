@@ -1,9 +1,12 @@
 import { newId } from '../crypto';
 import { ensureSchema } from '../db';
+import type { SubrequestBudget } from '../oci';
 import type { Env } from '../types/env';
 import { runtimeNowSec } from './runtime';
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'interrupted';
+
+export const PUBLISH_EVENT_TIMEOUT_MS = 6_000;
 
 export interface JobStepDTO {
   at: string;
@@ -39,6 +42,7 @@ interface JobRow {
   summary: string;
   error: string;
   result: string | null;
+  locked_until?: number;
   created_at: number;
   started_at: number | null;
   finished_at: number | null;
@@ -62,12 +66,60 @@ export interface ServerEventPayload {
   data?: unknown;
 }
 
+const SECRET_JOB_RESULT_KEYS = new Set(['encryptedPassword', 'generatedPassword']);
+
+/**
+ * 剥离任意作业结果对象中的救砖密文与明文密码字段，确保列表/详情/REST v1/MCP/SSE 广播零泄露。
+ */
+export function sanitizeJobResult(result: unknown): unknown {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return result;
+  }
+  const src = result as Record<string, unknown>;
+  let hasSecret = false;
+  for (const key of SECRET_JOB_RESULT_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(src, key)) {
+      hasSecret = true;
+      break;
+    }
+  }
+  if (!hasSecret) return result;
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (!SECRET_JOB_RESULT_KEYS.has(k)) {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
+export function sanitizeJobDto(job: JobDTO): JobDTO {
+  if (job.result === undefined) return job;
+  const sanitized = sanitizeJobResult(job.result);
+  if (sanitized === job.result) return job;
+  return { ...job, result: sanitized };
+}
+
+function sanitizeEventData(data: unknown): unknown {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return data;
+  }
+  const obj = sanitizeJobResult(data) as Record<string, unknown>;
+  if (obj.result !== undefined) {
+    const cleanResult = sanitizeJobResult(obj.result);
+    if (cleanResult !== obj.result) {
+      return { ...obj, result: cleanResult };
+    }
+  }
+  return obj;
+}
+
 function unixToIso(sec: number | null | undefined): string | undefined {
   if (!sec || sec <= 0) return undefined;
   return new Date(sec * 1000).toISOString();
 }
 
-function rowToJobDto(row: JobRow): JobDTO {
+function rowToJobDto(row: JobRow, includeSecrets = false): JobDTO {
   let steps: JobStepDTO[] = [];
   try {
     const parsed = JSON.parse(row.steps);
@@ -82,6 +134,9 @@ function rowToJobDto(row: JobRow): JobDTO {
     } catch {
       result = row.result;
     }
+  }
+  if (!includeSecrets && result !== undefined) {
+    result = sanitizeJobResult(result);
   }
   return {
     id: row.id,
@@ -101,35 +156,88 @@ function rowToJobDto(row: JobRow): JobDTO {
   };
 }
 
-export async function publishEvent(env: Env, event: ServerEventPayload): Promise<void> {
+async function fetchStubWithTimeout(
+  stub: DurableObjectStub,
+  url: string,
+  init: RequestInit,
+  timeoutMs = PUBLISH_EVENT_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`EventHub 请求超时 (${timeoutMs}ms)`));
+    }, timeoutMs);
+  });
+  timeoutPromise.catch(() => undefined);
+  try {
+    return await Promise.race([
+      stub.fetch(url, { ...init, signal: controller.signal }),
+      timeoutPromise,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function publishEvent(
+  env: Env,
+  event: ServerEventPayload,
+  opts?: { budget?: SubrequestBudget; timeoutMs?: number },
+): Promise<void> {
   if (!env.EVENT_HUB) return;
+  if (opts?.budget) {
+    if (!opts.budget.canSpend(1)) return;
+    opts.budget.consume(1);
+  }
   try {
     const id = env.EVENT_HUB.idFromName('global');
     const stub = env.EVENT_HUB.get(id);
     const payload: ServerEventPayload = {
       ...event,
+      ...(event.data !== undefined ? { data: sanitizeEventData(event.data) } : {}),
       at: event.at ?? new Date().toISOString(),
     };
-    await stub.fetch('https://event-hub.internal/broadcast', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    await fetchStubWithTimeout(
+      stub,
+      'https://event-hub.internal/broadcast',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      opts?.timeoutMs ?? PUBLISH_EVENT_TIMEOUT_MS,
+    );
   } catch {
     // EventHub 广播为旁路通知，不阻塞主链路。
   }
 }
 
-export async function scheduleRescueAlarm(env: Env, jobId: string, delayMs = 15_000): Promise<void> {
+export async function scheduleRescueAlarm(
+  env: Env,
+  jobId: string,
+  delayMs = 15_000,
+  opts?: { budget?: SubrequestBudget; timeoutMs?: number },
+): Promise<void> {
   if (!env.EVENT_HUB) return;
+  if (opts?.budget) {
+    if (!opts.budget.canSpend(1)) return;
+    opts.budget.consume(1);
+  }
   try {
     const id = env.EVENT_HUB.idFromName('global');
     const stub = env.EVENT_HUB.get(id);
-    await stub.fetch('https://event-hub.internal/schedule-rescue', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jobId, delayMs }),
-    });
+    await fetchStubWithTimeout(
+      stub,
+      'https://event-hub.internal/schedule-rescue',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId, delayMs }),
+      },
+      opts?.timeoutMs ?? PUBLISH_EVENT_TIMEOUT_MS,
+    );
   } catch {
     // 即使 DO Alarm 未启用，每分钟 Cron 仍会兜底推进状态机。
   }
@@ -147,6 +255,7 @@ export async function createJob(
     steps?: JobStepDTO[];
     summary?: string;
     result?: unknown;
+    budget?: SubrequestBudget;
   },
 ): Promise<JobDTO> {
   await ensureSchema(env.DB);
@@ -157,8 +266,8 @@ export async function createJob(
   const finishedAt = status === 'succeeded' || status === 'failed' || status === 'canceled' ? now : null;
 
   await env.DB.prepare(
-    `INSERT INTO jobs (id, kind, title, account_id, instance_id, status, progress, steps, summary, error, result, created_at, started_at, finished_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+    `INSERT INTO jobs (id, kind, title, account_id, instance_id, status, progress, steps, summary, error, result, locked_until, created_at, started_at, finished_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -178,13 +287,40 @@ export async function createJob(
     .run();
 
   const job = (await getJob(env.DB, id))!;
-  await publishEvent(env, {
-    type: 'job.updated',
-    accountId: job.accountId,
-    instanceId: job.instanceId,
-    data: job,
-  });
+  await publishEvent(
+    env,
+    {
+      type: 'job.updated',
+      accountId: job.accountId,
+      instanceId: job.instanceId,
+      data: job,
+    },
+    { budget: input.budget },
+  );
   return job;
+}
+
+/**
+ * 内部专用：读取未脱敏的原始作业行（仅供自动救砖状态机与管理员一次性取密接口使用）。
+ */
+export async function getJobRaw(
+  db: D1Database,
+  id: string,
+): Promise<{ job: JobDTO; lockedUntil: number; rawResult: string | null } | null> {
+  await ensureSchema(db);
+  const row = await db
+    .prepare(
+      `SELECT id, kind, title, account_id, instance_id, status, progress, steps, summary, error, result, locked_until, created_at, started_at, finished_at
+       FROM jobs WHERE id = ?`,
+    )
+    .bind(id)
+    .first<JobRow>();
+  if (!row) return null;
+  return {
+    job: rowToJobDto(row, true),
+    lockedUntil: row.locked_until ?? 0,
+    rawResult: row.result,
+  };
 }
 
 export async function getJob(db: D1Database, id: string): Promise<JobDTO | null> {
@@ -196,7 +332,7 @@ export async function getJob(db: D1Database, id: string): Promise<JobDTO | null>
     )
     .bind(id)
     .first<JobRow>();
-  return row ? rowToJobDto(row) : null;
+  return row ? rowToJobDto(row, false) : null;
 }
 
 export async function listJobs(
@@ -224,7 +360,7 @@ export async function listJobs(
     .bind(...params)
     .all<JobRow>();
 
-  return rows.results.map(rowToJobDto);
+  return rows.results.map((r) => rowToJobDto(r, false));
 }
 
 export async function updateJob(
@@ -238,11 +374,15 @@ export async function updateJob(
     summary?: string;
     error?: string;
     result?: unknown;
+    expectedLockedUntil?: number;
+    releaseLock?: boolean;
+    budget?: SubrequestBudget;
   },
 ): Promise<JobDTO | null> {
   await ensureSchema(env.DB);
-  const current = await getJob(env.DB, id);
-  if (!current) return null;
+  const raw = await getJobRaw(env.DB, id);
+  if (!raw) return null;
+  const current = raw.job;
 
   const now = runtimeNowSec();
   const nextStatus = patch.status ?? current.status;
@@ -253,7 +393,7 @@ export async function updateJob(
         ? 100
         : current.progress;
 
-  let nextSteps = patch.steps ?? [...current.steps];
+  const nextSteps = patch.steps ?? [...current.steps];
   if (patch.addStep) {
     nextSteps.push({ at: new Date(now * 1000).toISOString(), text: patch.addStep });
   }
@@ -267,35 +407,74 @@ export async function updateJob(
     nextStatus === 'canceled' ||
     nextStatus === 'interrupted';
 
-  await env.DB.prepare(
-    `UPDATE jobs
-     SET status = ?, progress = ?, steps = ?, summary = ?, error = ?, result = ?,
-         started_at = COALESCE(started_at, CASE WHEN ? = 'running' THEN ? ELSE NULL END),
-         finished_at = CASE WHEN ? = 1 THEN COALESCE(finished_at, ?) ELSE finished_at END
-     WHERE id = ?`,
-  )
-    .bind(
-      nextStatus,
-      nextProgress,
-      JSON.stringify(nextSteps),
-      nextSummary,
-      nextError,
-      nextResult !== undefined ? JSON.stringify(nextResult) : null,
-      nextStatus,
-      now,
-      isTerminal ? 1 : 0,
-      now,
-      id,
+  let res: D1Result;
+  if (patch.expectedLockedUntil !== undefined) {
+    const nextLockedUntil = patch.releaseLock === false ? patch.expectedLockedUntil : 0;
+    res = await env.DB.prepare(
+      `UPDATE jobs
+       SET status = ?, progress = ?, steps = ?, summary = ?, error = ?, result = ?,
+           locked_until = ?,
+           started_at = COALESCE(started_at, CASE WHEN ? = 'running' THEN ? ELSE NULL END),
+           finished_at = CASE WHEN ? = 1 THEN COALESCE(finished_at, ?) ELSE finished_at END
+       WHERE id = ? AND locked_until = ?`,
     )
-    .run();
+      .bind(
+        nextStatus,
+        nextProgress,
+        JSON.stringify(nextSteps),
+        nextSummary,
+        nextError,
+        nextResult !== undefined ? JSON.stringify(nextResult) : null,
+        nextLockedUntil,
+        nextStatus,
+        now,
+        isTerminal ? 1 : 0,
+        now,
+        id,
+        patch.expectedLockedUntil,
+      )
+      .run();
+    if (Number(res.meta.changes ?? 0) !== 1) {
+      return null;
+    }
+  } else {
+    res = await env.DB.prepare(
+      `UPDATE jobs
+       SET status = ?, progress = ?, steps = ?, summary = ?, error = ?, result = ?,
+           started_at = COALESCE(started_at, CASE WHEN ? = 'running' THEN ? ELSE NULL END),
+           finished_at = CASE WHEN ? = 1 THEN COALESCE(finished_at, ?) ELSE finished_at END
+       WHERE id = ?`,
+    )
+      .bind(
+        nextStatus,
+        nextProgress,
+        JSON.stringify(nextSteps),
+        nextSummary,
+        nextError,
+        nextResult !== undefined ? JSON.stringify(nextResult) : null,
+        nextStatus,
+        now,
+        isTerminal ? 1 : 0,
+        now,
+        id,
+      )
+      .run();
+    if (Number(res.meta.changes ?? 0) !== 1) {
+      return null;
+    }
+  }
 
   const updated = (await getJob(env.DB, id))!;
-  await publishEvent(env, {
-    type: 'job.updated',
-    accountId: updated.accountId,
-    instanceId: updated.instanceId,
-    data: updated,
-  });
+  await publishEvent(
+    env,
+    {
+      type: 'job.updated',
+      accountId: updated.accountId,
+      instanceId: updated.instanceId,
+      data: updated,
+    },
+    { budget: patch.budget },
+  );
   return updated;
 }
 

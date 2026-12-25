@@ -4,6 +4,7 @@ import {
   createSessionRecord, csrfGuard, renderError, requireAdmin, requireAuth,
   requireTier2AdminPassword, type OpsAppEnv,
 } from '../middleware';
+import type { Env } from '../types/env';
 
 export {
   SESSION_COOKIE as SESSION_COOKIE_NAME, CSRF_HEADER as CSRF_HEADER_NAME,
@@ -13,32 +14,41 @@ export {
 export type EcoHonoEnv = OpsAppEnv;
 export const requireAdminSession = [csrfGuard, requireAuth, requireAdmin] as const;
 
-export function extractClientIp(req: Request): string {
+export function isProxyHeadersTrusted(env?: Pick<Env, 'TRUST_PROXY_HEADERS'>): boolean {
+  const raw = env?.TRUST_PROXY_HEADERS?.trim().toLowerCase();
+  return raw === 'true' || raw === '1';
+}
+
+export function extractClientIp(req: Request, env?: Pick<Env, 'TRUST_PROXY_HEADERS'>): string {
   const cfIp = req.headers.get('cf-connecting-ip')?.trim();
   if (cfIp) {
     return cfIp;
   }
-  const xff = req.headers.get('x-forwarded-for')?.trim();
-  if (xff) {
-    const first = xff.split(',')[0]?.trim();
-    if (first) {
-      return first;
+  if (isProxyHeadersTrusted(env)) {
+    const xff = req.headers.get('x-forwarded-for')?.trim();
+    if (xff) {
+      const first = xff.split(',')[0]?.trim();
+      if (first) {
+        return first;
+      }
     }
-  }
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) {
-    return realIp;
+    const realIp = req.headers.get('x-real-ip')?.trim();
+    if (realIp) {
+      return realIp;
+    }
   }
   return '127.0.0.1';
 }
 
-export function isSecureRequest(req: Request): boolean {
-  const xfProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-  if (xfProto === 'https') {
-    return true;
-  }
-  if (xfProto === 'http') {
-    return false;
+export function isSecureRequest(req: Request, env?: Pick<Env, 'TRUST_PROXY_HEADERS'>): boolean {
+  if (isProxyHeadersTrusted(env)) {
+    const xfProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    if (xfProto === 'https') {
+      return true;
+    }
+    if (xfProto === 'http') {
+      return false;
+    }
   }
   try {
     return new URL(req.url).protocol === 'https:';
@@ -47,18 +57,35 @@ export function isSecureRequest(req: Request): boolean {
   }
 }
 
-export function deriveCanonicalOrigin(req: Request): string {
+export function deriveCanonicalOrigin(
+  req: Request,
+  env?: Pick<Env, 'PUBLIC_ORIGIN' | 'TRUST_PROXY_HEADERS'>,
+): string {
+  const configured = env?.PUBLIC_ORIGIN?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid PUBLIC_ORIGIN
+    }
+  }
+
   const url = new URL(req.url);
   let proto = url.protocol.replace(/:$/, '').toLowerCase();
-  let host = req.headers.get('host')?.trim() || url.host;
+  let host = url.host || req.headers.get('host')?.trim() || '';
 
-  const xfProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-  if (xfProto === 'https' || xfProto === 'http') {
-    proto = xfProto;
-  }
-  const xfHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
-  if (xfHost) {
-    host = xfHost;
+  if (isProxyHeadersTrusted(env)) {
+    const xfProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    if (xfProto === 'https' || xfProto === 'http') {
+      proto = xfProto;
+    }
+    const xfHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+    if (xfHost) {
+      host = xfHost;
+    }
   }
   if (!host) {
     host = 'localhost';
@@ -68,10 +95,13 @@ export function deriveCanonicalOrigin(req: Request): string {
 
 export async function createSession(
   db: D1Database,
-  params: { userId: string; totpVerified: boolean; ip?: string; userAgent?: string },
+  params: { userId: string; totpVerified: boolean; ip?: string; userAgent?: string; ttlSec?: number },
 ) {
   const { token, tokenHash, expiresAt } = await createSessionRecord(db, params.userId, {
-    totpVerified: params.totpVerified, ip: params.ip ?? '', userAgent: params.userAgent ?? '',
+    totpVerified: params.totpVerified,
+    ip: params.ip ?? '',
+    userAgent: params.userAgent ?? '',
+    ttlSec: params.ttlSec,
   });
   return { rawToken: token, tokenHash, expiresAt };
 }

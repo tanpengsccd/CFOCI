@@ -8,6 +8,8 @@ import { clearAllPageCaches, invalidatePageCache, PAGE_CACHE_KEYS } from '@/comp
 import { locale, t } from '@/i18n'
 import { state } from './state'
 import { toast } from './ui'
+import { clearAllUndoTasks } from './bottomStack'
+import { clearSecondaryAuth } from './secondaryAuth'
 import {
   buildReadyToast,
   loadAccounts,
@@ -40,7 +42,7 @@ function announceSettled(inst: Instance, from: LifecycleState, to: LifecycleStat
   })
 }
 
-function applyEvent(event: ServerEvent): void {
+export function applyEvent(event: ServerEvent): void {
   switch (event.type) {
     case 'job.updated': {
       const job = event.data as JobDTO | undefined
@@ -104,11 +106,14 @@ function applyEvent(event: ServerEvent): void {
       const name = inst?.name ?? t.store.instanceFallback
       if (event.state === 'ATTACHED') toast({ tone: 'success', title: t.store.vnicAttached(name) })
       else if (event.state === 'DETACHED') toast({ tone: 'info', title: t.store.vnicDetached(name) })
-      else toast({ tone: 'danger', title: t.store.vnicFailed(name), body: t.store.vnicFailedBody }, 9000)
+      else if (event.state === 'FAILED' || Boolean(event.message)) {
+        toast({ tone: 'danger', title: t.store.vnicFailed(name), body: event.message || t.store.vnicFailedBody }, 9000)
+      }
       break
     }
 
     case 'instance.updated': {
+      invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
       const inst = state.instances.find(i => i.id === event.instanceId)
       if (!inst) {
         void refreshInstances()
@@ -170,6 +175,8 @@ watch(locale, () => {
 })
 
 export function resetSessionState(): void {
+  clearAllUndoTasks()
+  clearSecondaryAuth()
   clearAllPageCaches()
   stopLiveUpdates()
   window.clearTimeout(refreshSoonTimer)

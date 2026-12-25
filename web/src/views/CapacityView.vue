@@ -27,6 +27,7 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import CheckList from '@/components/CheckList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import AccountChip from '@/components/AccountChip.vue'
 
 const { openDrawer, state, accountById, matchesGlobalFilters, ask, toast, toastError } = useStore()
@@ -98,14 +99,11 @@ const accountGroups = computed(() => [{
   }))
 }])
 
-/** 只给这两个规格的快捷项：其余规格自己填，免费额度里也就这两种值得盯。 */
-const shapeGroups = computed(() => [{
-  label: t.capNotify.cap.shape,
-  options: [
-    { value: 'VM.Standard.A1.Flex', label: 'A1.Flex (ARM)' },
-    { value: 'VM.Standard.E2.1.Micro', label: 'E2.1.Micro (AMD)' }
-  ]
-}])
+/** 只给这两个规格的快捷项：2 项短枚举使用行内 Radio（SegmentedControl），符合控件人体工学规范。 */
+const shapeOptions = [
+  { value: 'VM.Standard.A1.Flex', label: 'A1.Flex (ARM)' },
+  { value: 'VM.Standard.E2.1.Micro', label: 'E2.1.Micro (AMD)' }
+]
 
 /** Micro 是固定规格，带 ShapeConfig 会被 OCI 拒。 */
 const isFlexible = computed(() => form.value.shape.includes('Flex'))
@@ -278,8 +276,13 @@ const availableCount = computed(() =>
         <div class="probe">
           <SelectMenu v-model="form.accountId" :groups="accountGroups"
                       :placeholder="t.capNotify.cap.pickAccount" :aria-label="t.capNotify.cap.account" :min-width="200" />
-          <SelectMenu v-model="form.shape" :groups="shapeGroups"
-                      :placeholder="t.capNotify.cap.pickShape" :aria-label="t.capNotify.cap.shape" :min-width="200" />
+          <SegmentedControl
+            :model-value="form.shape"
+            :options="shapeOptions"
+            :aria-label="t.capNotify.cap.shape"
+            data-capacity-shape-radio
+            @update:model-value="v => form.shape = String(v)"
+          />
           <template v-if="isFlexible">
             <label class="probe__num">
               <span class="t-2xs dim-3">OCPU</span>

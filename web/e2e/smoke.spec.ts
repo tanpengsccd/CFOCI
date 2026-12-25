@@ -1381,13 +1381,26 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
     }))
     await page.route('**/api/traffic/summary*', r => r.fulfill({
       json: {
-        range: '24h', from: new Date(Date.now() - 86400_000).toISOString(), to: new Date().toISOString(),
-        totalTxBytes: 0, totalRxBytes: 0, peakTxBps: 0, peakRxBps: 0,
-        freeQuotaBytes: 10 * 1024 ** 4, accounts: [], topInstances: []
+        window: '30d',
+        totalInBytes: 0,
+        totalOutBytes: 0,
+        freeQuotaBytes: 10 * 1024 ** 4,
+        items: []
       }
     }))
     await page.route('**/api/traffic/series*', r => r.fulfill({
-      json: { range: '24h', granularity: '1h', points: [] }
+      json: {
+        accountId: 'p1b-a',
+        region: 'ap-osaka-1',
+        instanceId: 'i1',
+        granularity: '1h',
+        window: '24h',
+        points: [],
+        totalInBytes: 0,
+        totalOutBytes: 0,
+        peakInBps: 0,
+        peakOutBps: 0
+      }
     }))
     await page.route(/\/api\/billing(\?.*)?$/, r => r.fulfill({
       json: {
@@ -1923,7 +1936,12 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
     await page.route('**/api/storage/**', r => r.fulfill({ json: { bootVolumes: [], volumes: [] } }))
     await page.route('**/api/accounts/*/resources**', r => r.fulfill({ json: { accountId: 'v3-tyo', instances: [], publicIps: [], consoleConnections: [], vcns: [], volumes: [], usage: { armOcpus: 0, armMemoryGb: 0, microInstances: 0, storageGb: 0 }, freeTier: { tier: 'free', armOcpus: 4, armMemoryGb: 24, microInstances: 2, storageGb: 200 }, quota: { region: 'ap-tokyo-1', items: [] }, fetchedAt: nowIso } }))
     await page.route('**/api/billing**', r => r.fulfill({ json: { summaries: [], totals: [], countedAccounts: 0, noPermissionCount: 0, notice: '' } }))
-    await page.route('**/api/traffic/**', r => r.fulfill({ json: { range: '24h', from: nowIso, to: nowIso, totalTxBytes: 0, totalRxBytes: 0, peakTxBps: 0, peakRxBps: 0, freeQuotaBytes: 10 * 1024 ** 4, accounts: [], topInstances: [], granularity: '1h', points: [] } }))
+    await page.route('**/api/traffic/summary*', r => r.fulfill({
+      json: { window: '30d', totalInBytes: 0, totalOutBytes: 0, freeQuotaBytes: 10 * 1024 ** 4, items: [] }
+    }))
+    await page.route('**/api/traffic/series*', r => r.fulfill({
+      json: { accountId: 'v3-tyo', region: 'ap-tokyo-1', instanceId: 'v3-inst-1', granularity: '1h', window: '24h', points: [], totalInBytes: 0, totalOutBytes: 0, peakInBps: 0, peakOutBps: 0 }
+    }))
     await page.route('**/api/hunt**', r => r.fulfill({ json: { tasks: [], limits: { minIntervalSeconds: 60 } } }))
     await page.route('**/api/capacity**', r => r.fulfill({ json: { watches: [], probeIntervalSeconds: 300 } }))
     await page.route('**/api/automation/tasks**', r => r.fulfill({ json: { items: [] } }))
@@ -2249,6 +2267,7 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
         }
         return a
       })
+      const allCooling = accountsPayload.every(a => (a.cooldownRemainingSec ?? 0) > 0)
       return r.fulfill({
         json: {
           accounts: accountsPayload,
@@ -2256,7 +2275,7 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
           meta: {
             cached: !isForce,
             syncedAt: Date.now(),
-            cooldownRemainingSec: isForce ? 45 : 0,
+            cooldownRemainingSec: allCooling ? 45 : 0,
             rateLimited: false,
             warnings: ['ap-osaka-1 配额查询超时，已沿用上次缓存'],
             ...(accountId ? { refreshedAccountId: accountId } : {})
@@ -2296,12 +2315,18 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
     await expect(osaCard).toBeVisible()
     expect(summaryRequests, 'Returning from /tasks within 60s must hit L1 cache with 0 extra fetches').toHaveLength(1)
 
-    // 4. 点击 Osaka 专属「重试刷新」→ 精准发 ?refresh=true&accountId=v3-osa 并进入冷却倒计时
+    // 4. 点击 Osaka 专属「重试刷新」→ 精准发 ?refresh=true&accountId=v3-osa：仅锁定该账号按钮，绝不锁死顶部全局刷新
     await osaCard.locator('[data-account-retry-btn]').click()
     await expect.poll(() => summaryRequests.length).toBe(2)
     expect(summaryRequests[1]).toEqual({ refresh: 'true', accountId: 'v3-osa' })
     await expect(osaCard.locator('[data-account-retry-btn]')).toBeDisabled()
     await expect(osaCard.locator('[data-account-retry-btn]')).toContainText(/冷却 \d+s/)
+    await expect(page.locator('[data-refresh-btn]')).toBeEnabled()
+
+    // 4b. 主动点击顶部全局刷新 → 全部启用账号均进入冷却后，顶部全局按钮才进入冷却禁用态
+    await page.locator('[data-refresh-btn]').click()
+    await expect.poll(() => summaryRequests.length).toBe(3)
+    expect(summaryRequests[2]).toEqual({ refresh: 'true', accountId: null })
     await expect(page.locator('[data-refresh-btn]')).toBeDisabled()
     await expect(page.locator('[data-refresh-btn]')).toContainText(/冷却 \d+s/)
 

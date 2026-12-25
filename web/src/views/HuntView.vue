@@ -9,13 +9,17 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { shortAd } from '@/lib/adapt'
+import { targetLabel } from '@/lib/confirmation'
 import { useSecondTicker } from '@/lib/clock'
 import { hunt as huntApi, errorText, type HuntTaskDTO, type HuntLimitsDTO } from '@/api'
 import {
   DEFAULT_PAGE_CACHE_TTL_MS,
+  HUNT_DIRTY_EVENT,
   PAGE_CACHE_KEYS,
   getPageCache,
+  invalidatePageCache,
   isPageCacheFresh,
+  markWorkspaceDirty,
   setPageCache
 } from '@/composables/usePageCache'
 import SectionCard from '@/components/SectionCard.vue'
@@ -108,15 +112,22 @@ async function load(force = false) {
 }
 
 let timer = 0
+function onHuntDirty() {
+  void load(true)
+}
 onMounted(() => {
   void load(false)
+  window.addEventListener(HUNT_DIRTY_EVENT, onHuntDirty)
   timer = window.setInterval(() => {
     if (!document.hidden && tasks.value.some(tk => tk.state === 'running' || tk.state === 'pending')) {
       void load(true)
     }
   }, 15_000)
 })
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => {
+  window.clearInterval(timer)
+  window.removeEventListener(HUNT_DIRTY_EVENT, onHuntDirty)
+})
 
 watch(tasks, (list) => {
   state.activeHuntCount = list.filter(tk => tk.state === 'running').length
@@ -188,6 +199,8 @@ async function toggle(task: HuntTaskDTO) {
       : await huntApi.resume(task.id)
     const i = tasks.value.findIndex(t => t.id === task.id)
     if (i >= 0) tasks.value[i] = res.task
+    invalidatePageCache(PAGE_CACHE_KEYS.huntList)
+    markWorkspaceDirty(task.accountId)
   } catch (err) {
     toastError(t.overviewHunt.hunt.actionFailed, err)
   } finally {
@@ -204,6 +217,8 @@ async function cloneOneMore(task: HuntTaskDTO) {
     } else {
       await load(true)
     }
+    invalidatePageCache(PAGE_CACHE_KEYS.huntList)
+    markWorkspaceDirty(task.accountId)
     toast({
       tone: 'success',
       title: isEn.value
@@ -223,6 +238,8 @@ async function runNow(task: HuntTaskDTO) {
     const res = await huntApi.runNow(task.id)
     const i = tasks.value.findIndex(t => t.id === task.id)
     if (i >= 0 && res.task) tasks.value[i] = res.task
+    invalidatePageCache(PAGE_CACHE_KEYS.huntList)
+    markWorkspaceDirty(task.accountId)
     toast({ tone: 'info', title: isEn.value ? 'Triggered immediate hunt attempt' : '已触发立即执行一次抢机探测' })
   } catch (err) {
     toastError(isEn.value ? 'Immediate run failed' : '立即执行失败', err)
@@ -232,8 +249,10 @@ async function runNow(task: HuntTaskDTO) {
 }
 
 function remove(task: HuntTaskDTO) {
+  const acc = accountById(task.accountId)
   ask({
     level: 2,
+    target: targetLabel(acc.code, task.region, task.name),
     title: t.overviewHunt.hunt.deleteTitle(task.name),
     body: t.overviewHunt.hunt.deleteBody,
     okLabel: t.overviewHunt.hunt.deleteTask,
@@ -241,6 +260,8 @@ function remove(task: HuntTaskDTO) {
       try {
         const res = await huntApi.remove(task.id)
         tasks.value = tasks.value.filter(t => t.id !== task.id)
+        invalidatePageCache(PAGE_CACHE_KEYS.huntList)
+        markWorkspaceDirty(task.accountId)
         toast({ tone: 'success', title: t.overviewHunt.hunt.deleted, body: res.notice })
       } catch (err) {
         toastError(t.overviewHunt.hunt.deleteFailed, err)

@@ -9,8 +9,11 @@ import {
   setSettingJson,
 } from '../db';
 import { ApiHttpError } from '../middleware/errors';
+import type { SubrequestBudget } from '../oci';
 import { isValidIpv4Address, isValidIpv6Address } from './instancesvc';
 import { getRuntimeCfBaseUrl, getRuntimeFetch } from './runtime';
+
+export const CF_DEFAULT_TIMEOUT_MS = 6_000;
 
 export const CF_CREATE_TOKEN_URL = 'https://dash.cloudflare.com/profile/api-tokens';
 export const SETTING_CF_API_TOKEN_ENC = 'cf.api_token_enc';
@@ -196,12 +199,24 @@ export class CfClient {
   private readonly token: string;
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly budget?: SubrequestBudget;
+  private readonly timeoutMs: number;
 
-  constructor(token: string, opts?: { baseUrl?: string; fetchImpl?: typeof fetch }) {
+  constructor(
+    token: string,
+    opts?: {
+      baseUrl?: string;
+      fetchImpl?: typeof fetch;
+      budget?: SubrequestBudget;
+      timeoutMs?: number;
+    },
+  ) {
     validateCfToken(token);
     this.token = token.trim();
     this.baseUrl = (opts?.baseUrl ?? getRuntimeCfBaseUrl()).replace(/\/+$/, '');
     this.fetchImpl = opts?.fetchImpl ?? getRuntimeFetch();
+    this.budget = opts?.budget;
+    this.timeoutMs = opts?.timeoutMs ?? CF_DEFAULT_TIMEOUT_MS;
   }
 
   private async request<T>(
@@ -210,6 +225,9 @@ export class CfClient {
     query?: Record<string, string | number | undefined>,
     body?: unknown,
   ): Promise<CfEnvelope<T>> {
+    if (this.budget) {
+      this.budget.consume(1);
+    }
     const url = new URL(`${this.baseUrl}${path}`);
     if (query) {
       for (const [k, v] of Object.entries(query)) {
@@ -217,18 +235,42 @@ export class CfClient {
       }
     }
 
-    const resp = await this.fetchImpl(url.toString(), {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      redirect: 'manual',
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let resp: Response | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resp?.body?.cancel?.().catch(() => undefined);
+        const err = new Error(`Cloudflare API 请求超时 (${this.timeoutMs}ms)`);
+        err.name = 'TimeoutError';
+        reject(err);
+      }, this.timeoutMs);
     });
+    timeoutPromise.catch(() => undefined);
 
-    const rawText = await resp.text();
+    let rawText = '';
+    try {
+      const work = (async () => {
+        resp = await this.fetchImpl(url.toString(), {
+          method,
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        rawText = await resp.text();
+        return resp;
+      })();
+      resp = await Promise.race([work, timeoutPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
+
     let env: CfEnvelope<T> = {};
     try {
       env = JSON.parse(rawText) as CfEnvelope<T>;
@@ -699,13 +741,14 @@ export async function saveCfDefaultZoneId(db: D1Database, zoneId: string): Promi
 export async function getSavedCfClient(
   db: D1Database,
   box: CryptoBox,
+  opts?: { budget?: SubrequestBudget; timeoutMs?: number },
 ): Promise<{ client: CfClient; defaultZoneId: string }> {
   const token = await getSavedCfToken(db, box);
   if (!token) {
     throw new ApiHttpError(412, 'cf_not_configured', '尚未配置 Cloudflare API Token');
   }
   const defaultZoneId = ((await getSetting(db, SETTING_CF_DEFAULT_ZONE_ID)) ?? '').trim();
-  return { client: new CfClient(token), defaultZoneId };
+  return { client: new CfClient(token, opts), defaultZoneId };
 }
 
 export function mapCfErrorToHttp(err: unknown): never {

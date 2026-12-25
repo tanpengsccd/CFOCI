@@ -5,6 +5,7 @@ import { buildCloudShellUrl } from '@/lib/wave3'
 import { locale, t } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
+import { useOverlayStack } from '@/composables/useOverlayStack'
 import { isTransitional } from '@/lib/lifecycle'
 import type { Instance } from '@/types'
 import { copy } from '@/lib/format'
@@ -73,26 +74,28 @@ function onViewportChange() {
   if (menuOpen.value) place()
 }
 
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') menuOpen.value = false
-}
+useOverlayStack({
+  active: menuOpen,
+  getContainer: () => menuEl.value,
+  onEscape: () => { menuOpen.value = false },
+  trapFocus: false,
+  restoreFocus: true,
+  lockBackground: false
+})
 
 watch(menuOpen, open => {
   if (open) {
     window.addEventListener('scroll', onViewportChange, true)
     window.addEventListener('resize', onViewportChange)
-    window.addEventListener('keydown', onKeydown)
   } else {
     window.removeEventListener('scroll', onViewportChange, true)
     window.removeEventListener('resize', onViewportChange)
-    window.removeEventListener('keydown', onKeydown)
   }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onViewportChange, true)
   window.removeEventListener('resize', onViewportChange)
-  window.removeEventListener('keydown', onKeydown)
 })
 const busy = computed(() => !!props.instance.busy)
 /** 过渡期间或请求在途时禁用该行所有操作按钮（§6.3 硬规则 2） */

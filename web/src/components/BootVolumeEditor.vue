@@ -176,14 +176,17 @@ const shapeChanged = computed(() =>
   ocpu.value !== props.instance.ocpu || mem.value !== props.instance.memGb || baselineChanged.value
 )
 
-// 实例被外部刷新（同步或 SSE 落定）后，滑块要跟着回到新值。
-watch(() => [props.instance.bootGb, props.instance.vpu, props.instance.ocpu, props.instance.memGb], () => {
-  size.value = props.instance.bootGb
-  vpu.value = props.instance.vpu
-  ocpu.value = props.instance.ocpu
-  mem.value = props.instance.memGb
-  baseline.value = props.instance.baseline
-})
+// 实例切换或被外部刷新（同步或 SSE 落定）后，滑块与突发基线同步复位到当前实例值。
+watch(
+  () => [props.instance.id, props.instance.bootGb, props.instance.vpu, props.instance.ocpu, props.instance.memGb, props.instance.baseline],
+  () => {
+    size.value = props.instance.bootGb
+    vpu.value = props.instance.vpu
+    ocpu.value = props.instance.ocpu
+    mem.value = props.instance.memGb
+    baseline.value = props.instance.baseline
+  }
+)
 
 function onOcpu(v: number) {
   ocpu.value = v

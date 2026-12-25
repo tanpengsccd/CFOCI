@@ -14,6 +14,7 @@ import { computed, ref, watch } from 'vue'
 import type { Account, Instance } from '@/types'
 import type { ResourceVolumeDTO } from '@/api/types'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { accounts as accountsApi, instances as instancesApi, launch as launchApi, type ImageDTO } from '@/api'
 import SectionCard from '@/components/SectionCard.vue'
 import CheckList from '@/components/CheckList.vue'
@@ -136,6 +137,7 @@ function deleteLoose(v: ResourceVolumeDTO) {
       try {
         const { notice } = await accountsApi.deleteVolume(accountId, id, region, 'boot', name)
         if (props.instance.id === instanceId) looseVolumes.value = looseVolumes.value.filter(x => x.id !== id)
+        markWorkspaceDirty(accountId)
         toast({ tone: 'success', title: t.resources.volDeleted(kind, name), body: notice || undefined })
         // 额度条读的是账号上的 blockUsed，删完顺手刷新。
         void loadAccounts().catch(() => undefined)
@@ -265,6 +267,7 @@ function submit() {
         const { job } = await instancesApi.replaceBootVolume(instanceId, payload)
         trackJob(job, {
           onSuccess: done => {
+            markWorkspaceDirty(accountId)
             toast({ tone: 'success', title: t.store.jobDone(done.title), body: done.summary })
             void loadAccounts().catch(() => undefined)
             // 保留了旧盘的话，换完马上把未挂载的盘列出来，提醒清理。

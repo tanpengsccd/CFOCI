@@ -13,6 +13,7 @@ import { computed, ref, watch } from 'vue'
 import { locale, t } from '@/i18n'
 import { acctColor } from '@/lib/format'
 import { shortAd } from '@/lib/adapt'
+import { ALWAYS_FREE, armFreeText } from '@/lib/freetier'
 import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import FormTemplateBanner from '@/components/cfsmx/FormTemplateBanner.vue'
@@ -151,29 +152,31 @@ interface PresetCard {
 
 const QUICK_PRESET_CARDS = computed<PresetCard[]>(() => [
   {
+    key: 'arm-free-max',
+    title: `ARM A1.Flex · ${ALWAYS_FREE.armOcpus}C ${ALWAYS_FREE.armMemoryGB}G`,
+    sub: isEn.value ? 'Always Free Max' : '永久免费满配',
+    shape: 'VM.Standard.A1.Flex',
+    ocpus: ALWAYS_FREE.armOcpus,
+    memoryInGbs: ALWAYS_FREE.armMemoryGB,
+    bootGb: 50,
+    free: true
+  },
+  {
     key: 'arm-4-24',
     title: 'ARM A1.Flex · 4C 24G',
-    sub: isEn.value ? 'Always Free Max' : '永久免费满配',
+    sub: isEn.value ? 'Trial / PAYG High Spec' : '试用号 / 升级号高配',
     shape: 'VM.Standard.A1.Flex',
     ocpus: 4,
     memoryInGbs: 24,
     bootGb: 50,
-    free: true
-  },
-  {
-    key: 'arm-2-12',
-    title: 'ARM A1.Flex · 2C 12G',
-    sub: isEn.value ? 'Always Free Half' : '永久免费半配（可建 2 台）',
-    shape: 'VM.Standard.A1.Flex',
-    ocpus: 2,
-    memoryInGbs: 12,
-    bootGb: 50,
-    free: true
+    free: ALWAYS_FREE.armOcpus >= 4
   },
   {
     key: 'amd-micro',
     title: 'AMD E2.1.Micro · 1C 1G',
-    sub: isEn.value ? 'Always Free x86' : '永久免费 x86（最多 2 台）',
+    sub: isEn.value
+      ? `Always Free x86 (up to ${ALWAYS_FREE.microInstances})`
+      : `永久免费 x86（最多 ${ALWAYS_FREE.microInstances} 台）`,
     shape: 'VM.Standard.E2.1.Micro',
     ocpus: 1,
     memoryInGbs: 1,
@@ -240,6 +243,45 @@ const subnetGroups = computed<SelectGroup[]>(() => [{
     }))
   ]
 }])
+
+const armQuotaDisplay = computed(() => {
+  if (!d.quota.loaded) return isEn.value ? 'Checking…' : '读取中'
+  if (d.quota.unlimited.ocpu || d.quota.unlimited.mem) {
+    return isEn.value
+      ? `Unlimited (${d.quota.ocpuUsed}C / ${d.quota.memUsed}G used)`
+      : `无上限（已用 ${d.quota.ocpuUsed} 核 / ${d.quota.memUsed}G）`
+  }
+  if (d.remainingOcpu.value !== null && d.remainingMem.value !== null) {
+    return `${d.remainingOcpu.value}C / ${d.remainingMem.value}G`
+  }
+  return '—'
+})
+
+const microQuotaDisplay = computed(() => {
+  if (!d.quota.loaded) return isEn.value ? 'Checking…' : '读取中'
+  if (d.quota.unlimited.micro) {
+    return isEn.value
+      ? `Unlimited (${d.quota.microUsed} used)`
+      : `无上限（已用 ${d.quota.microUsed} 台）`
+  }
+  if (d.remainingMicro.value !== null) {
+    return `${d.remainingMicro.value} ${isEn.value ? 'left' : '台'}`
+  }
+  return '—'
+})
+
+const blockQuotaDisplay = computed(() => {
+  if (!d.quota.loaded) return isEn.value ? 'Checking…' : '读取中'
+  if (d.quota.unlimited.block) {
+    return isEn.value
+      ? `Unlimited (${d.quota.blockUsed} GB used)`
+      : `无上限（已用 ${d.quota.blockUsed} GB）`
+  }
+  if (d.remainingBlock.value !== null) {
+    return `${d.remainingBlock.value} GB`
+  }
+  return '—'
+})
 
 const computeSectionOpen = ref(true)
 const advancedSectionOpen = ref(false)
@@ -333,24 +375,20 @@ const advancedSectionOpen = ref(false)
       <!-- 两行零溢出剩余配额与超额提醒条 -->
       <section class="ci-quota-strip" data-launch-quota-strip>
         <div class="ci-quota-line1">
-          <span class="ci-quota-tag">
+          <span class="ci-quota-tag" data-launch-quota-arm>
             <Icon icon="tabler:cpu" width="13" height="13" />
             <span>ARM:</span>
-            <strong class="mono tabular-nums">
-              {{ d.quota.ocpuLimit > 0 ? `${d.remainingOcpu.value}C / ${d.remainingMem.value}G` : (isEn ? 'Checking…' : '读取中') }}
-            </strong>
+            <strong class="mono tabular-nums">{{ armQuotaDisplay }}</strong>
           </span>
-          <span class="ci-quota-tag">
+          <span class="ci-quota-tag" data-launch-quota-micro>
             <Icon icon="tabler:box" width="13" height="13" />
             <span>AMD Micro:</span>
-            <strong class="mono tabular-nums">{{ d.remainingMicro.value }} {{ isEn ? 'left' : '台' }}</strong>
+            <strong class="mono tabular-nums">{{ microQuotaDisplay }}</strong>
           </span>
-          <span class="ci-quota-tag">
+          <span class="ci-quota-tag" data-launch-quota-block>
             <Icon icon="tabler:database" width="13" height="13" />
             <span>{{ isEn ? 'Free Disk:' : '剩余免费盘:' }}</span>
-            <strong class="mono tabular-nums">
-              {{ d.remainingBlock.value !== null ? `${d.remainingBlock.value} GB` : '—' }}
-            </strong>
+            <strong class="mono tabular-nums">{{ blockQuotaDisplay }}</strong>
           </span>
           <span class="ci-quota-tag">
             <Icon icon="tabler:world" width="13" height="13" />
@@ -374,16 +412,16 @@ const advancedSectionOpen = ref(false)
           />
           <span v-if="d.overQuota.value">
             {{ isEn
-              ? `Selected ${d.form.ocpu}C / ${d.form.memGb}G exceeds remaining Always Free ARM quota (${d.remainingOcpu.value}C / ${d.remainingMem.value}G). Reduce spec or switch to Background Hunt.`
-              : `当前规格 ${d.form.ocpu}C / ${d.form.memGb}G 已超出账号剩余永久免费 ARM 配额（剩余 ${d.remainingOcpu.value}C / ${d.remainingMem.value}G），超出部分将产生计费，建议降低规格或改用后台抢机。` }}
+              ? `Selected ${d.form.ocpu}C / ${d.form.memGb}G exceeds remaining Always Free ARM quota (${d.remainingOcpu.value ?? 0}C / ${d.remainingMem.value ?? 0}G). Reduce spec or switch to Background Hunt.`
+              : `当前规格 ${d.form.ocpu}C / ${d.form.memGb}G 已超出账号剩余永久免费 ARM 配额（剩余 ${d.remainingOcpu.value ?? 0}C / ${d.remainingMem.value ?? 0}G），超出部分将产生计费，建议降低规格或改用后台抢机。` }}
           </span>
           <span v-else-if="!d.isFreeShape.value">
             {{ t.createInst.paidCost(d.form.shape) }}
           </span>
           <span v-else>
             {{ isEn
-              ? 'Selected spec fits within OCI Always Free tier (ARM up to 4 OCPU / 24 GB · AMD up to 2 Micro VMs · 200 GB boot+block).'
-              : '当前所选机型属于 OCI 永久免费规格（ARM 合计 4 核 24 GB · AMD 2 台 · 免费卷 200 GB），可安心发起创建或抢机。' }}
+              ? `Selected spec uses an OCI Always Free shape family (Always Free baseline: ARM ${armFreeText} · AMD up to ${ALWAYS_FREE.microInstances} Micro VMs · ${ALWAYS_FREE.blockGB} GB boot+block; actual account limit takes precedence).`
+              : `当前所选机型属于 OCI 永久免费规格族（Always Free 基准：ARM 合计 ${armFreeText} · AMD ${ALWAYS_FREE.microInstances} 台 · 免费卷 ${ALWAYS_FREE.blockGB} GB，以账号实际配额为准）。` }}
           </span>
         </div>
       </section>

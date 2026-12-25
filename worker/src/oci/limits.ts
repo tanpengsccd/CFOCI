@@ -127,9 +127,22 @@ export async function getResourceAvailability(
   return resp.data;
 }
 
+export interface ScopedQuotaOptions {
+  /** 可选复用当前区域已发现的可用域列表，避免同一探测轮次重复调用 listAvailabilityDomains */
+  availabilityDomains?: string[];
+  /** 可选由调用方提供的区域可用域惰性解析器（便于多指标共享同一查询结果） */
+  resolveAvailabilityDomains?: () => Promise<string[]>;
+}
+
 // 每次区域盘点独立发现作用域，禁止跨区域复用 AD 名称。
-export async function getScopedQuota(client: OciClient, region: string, compartment: string,
-  service: string, name: string) {
+export async function getScopedQuota(
+  client: OciClient,
+  region: string,
+  compartment: string,
+  service: string,
+  name: string,
+  opts?: ScopedQuotaOptions,
+) {
   async function read() {
     const values = (await listLimitValues(client, region, compartment, service, name))
       .filter(row => row.name === name);
@@ -137,10 +150,18 @@ export async function getScopedQuota(client: OciClient, region: string, compartm
     if (!scope || !['AD', 'GLOBAL', 'REGION'].includes(scope) || values.some(v => v.scopeType !== scope)) {
       throw new Error('OCI 未返回一致的限额作用域');
     }
-    const domains = scope === 'AD'
-      ? [...new Set((await listAvailabilityDomains(client, region, client.tenancyOcid))
-        .map(ad => ad.name?.trim()).filter(Boolean))]
-      : [undefined];
+    let domains: Array<string | undefined>;
+    if (scope === 'AD') {
+      const provided = (opts?.availabilityDomains ?? []).map(ad => ad.trim()).filter(Boolean);
+      const rawDomains = provided.length > 0
+        ? provided
+        : opts?.resolveAvailabilityDomains
+          ? await opts.resolveAvailabilityDomains()
+          : (await listAvailabilityDomains(client, region, client.tenancyOcid)).map(ad => ad.name?.trim()).filter(Boolean);
+      domains = [...new Set(rawDomains.map(ad => ad.trim()).filter(Boolean))];
+    } else {
+      domains = [undefined];
+    }
     if (!domains.length) throw new Error('OCI 未返回可用域');
     const parts = await Promise.all(domains.map(async domain => {
       const av = await getResourceAvailability(client, region, compartment, service, name, domain);

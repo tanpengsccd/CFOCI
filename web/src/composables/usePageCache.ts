@@ -13,6 +13,37 @@ export const PAGE_CACHE_KEYS = {
   huntList: 'hunt:list'
 } as const
 
+export const WORKSPACE_DIRTY_EVENT = 'cfoci:workspace-dirty'
+export const HUNT_DIRTY_EVENT = 'cfoci:hunt-dirty'
+
+function dispatchWindowEvent(type: string, detail?: Record<string, unknown>): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+  const ev = typeof CustomEvent === 'function'
+    ? new CustomEvent(type, detail ? { detail } : undefined)
+    : ({ type, detail } as unknown as Event)
+  window.dispatchEvent(ev)
+}
+
+/**
+ * 统一工作台写后标脏入口：
+ * 始终先同步清空前端 L1 workspaceSummary 缓存（确保工作台未挂载时切回也不读旧缓存），
+ * 再派发窗口事件通知当前已挂载的工作台静默刷新。
+ */
+export function markWorkspaceDirty(accountId?: string): void {
+  invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
+  dispatchWindowEvent(WORKSPACE_DIRTY_EVENT, accountId ? { accountId } : undefined)
+}
+
+/**
+ * 统一抢机任务写后标脏入口：
+ * 同步清空 huntList 与 workspaceSummary L1 缓存，并通知任务队列与工作台即时刷新。
+ */
+export function markHuntDirty(accountId?: string): void {
+  invalidatePageCache(PAGE_CACHE_KEYS.huntList)
+  markWorkspaceDirty(accountId)
+  dispatchWindowEvent(HUNT_DIRTY_EVENT, accountId ? { accountId } : undefined)
+}
+
 export interface PageCacheEntry<T> {
   data: T
   storedAt: number

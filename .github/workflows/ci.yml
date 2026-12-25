@@ -72,3 +72,34 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/sanitize.py
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 构建 Docker 镜像并冒烟校验 /api/health 与优雅停机
+        run: |
+          set -euo pipefail
+          docker build --build-arg VERSION=ci-smoke -t cfoci:ci-smoke .
+          docker run -d --name cfoci-smoke -p 127.0.0.1:18080:8080 -e CFOCI_DISABLE_CRON=true cfoci:ci-smoke
+          trap 'docker rm -f cfoci-smoke >/dev/null 2>&1 || true' EXIT
+          ok=0
+          for _ in $(seq 1 30); do
+            if body=$(curl -fsS http://127.0.0.1:18080/api/health 2>/dev/null); then
+              echo "health: $body"
+              if echo "$body" | grep -q '"ok":true'; then
+                ok=1
+                break
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$ok" -ne 1 ]; then
+            docker logs cfoci-smoke || true
+            exit 1
+          fi
+          docker stop -t 20 cfoci-smoke
+          code=$(docker inspect -f '{{.State.ExitCode}}' cfoci-smoke)
+          test "$code" = "0"

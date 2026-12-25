@@ -6,7 +6,12 @@ import {
   extractRawApiToken,
 } from '../apiv1/auth';
 import type { EcoHooks } from '../eco/helpers';
-import { ensureRequestId, extractClientIp, type EcoHonoEnv } from '../eco/sessionAuth';
+import {
+  deriveCanonicalOrigin,
+  ensureRequestId,
+  extractClientIp,
+  type EcoHonoEnv,
+} from '../eco/sessionAuth';
 import { buildWwwAuthenticateHeader } from '../oauth21/server';
 import {
   RPC_PARSE_ERROR,
@@ -48,7 +53,7 @@ export function registerMcpRoutes(app: Hono<EcoHonoEnv>, hooks?: EcoHooks): void
 
       const rawToken = extractRawApiToken(c.req.raw);
       if (!rawToken) {
-        c.header('WWW-Authenticate', buildWwwAuthenticateHeader(c.req.raw));
+        c.header('WWW-Authenticate', buildWwwAuthenticateHeader(c.req.raw, '', '', c.env));
         return c.json(
           {
             ok: false,
@@ -59,10 +64,14 @@ export function registerMcpRoutes(app: Hono<EcoHonoEnv>, hooks?: EcoHooks): void
         );
       }
 
-      const clientIp = extractClientIp(c.req.raw);
+      const clientIp = extractClientIp(c.req.raw, c.env);
+      const origin = deriveCanonicalOrigin(c.req.raw, c.env);
       let principal;
       try {
-        principal = await authenticateApiToken(c.env.DB, rawToken, clientIp);
+        principal = await authenticateApiToken(c.env.DB, rawToken, clientIp, undefined, {
+          env: c.env,
+          expectedResources: [origin, `${origin}/mcp`, `${origin}/api/mcp`],
+        });
       } catch (err) {
         const errCode =
           err instanceof TokenAuthError && err.code === 'invalid_token_type'
@@ -76,7 +85,10 @@ export function registerMcpRoutes(app: Hono<EcoHonoEnv>, hooks?: EcoHooks): void
           errCode === 'invalid_token_type'
             ? 'Refresh token cannot be used as a Bearer access token'
             : 'Access token is invalid, expired, or revoked';
-        c.header('WWW-Authenticate', buildWwwAuthenticateHeader(c.req.raw, errCode, headerDesc));
+        c.header(
+          'WWW-Authenticate',
+          buildWwwAuthenticateHeader(c.req.raw, errCode, headerDesc, c.env),
+        );
         return c.json({ ok: false, code: errCode, error: errDesc }, 401);
       }
 

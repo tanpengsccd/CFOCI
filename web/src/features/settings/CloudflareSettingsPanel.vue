@@ -6,6 +6,7 @@ import { cloudflare, errorText, type CloudflareStatusDTO, type CloudflareZoneDTO
 import { fmtDateTime, locale } from '@/i18n'
 import { useStore } from '@/store'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
+import { copy } from '@/lib/format'
 import { CF_SCOPES, evaluateCloudflareGuards } from '@/lib/wave2'
 import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -204,11 +205,14 @@ async function clearCredentials() {
 
 watch(tokenInput, () => { draftStatus.value = null })
 async function copyScopes() {
-  try {
-    await navigator.clipboard.writeText(CF_SCOPES.map(row => row.label).join('\n'))
+  const ok = await copy(CF_SCOPES.map(row => row.label).join('\n'))
+  if (ok) {
     toast({ tone: 'success', title: isEn.value ? 'Copied' : '权限清单已复制' })
-  } catch (err) {
-    toastError(isEn.value ? 'Copy failed' : '复制失败', err)
+  } else {
+    toast({
+      tone: 'warning',
+      title: isEn.value ? 'Copy failed — please copy permissions manually' : '复制失败，请手动复制权限清单'
+    })
   }
 }
 

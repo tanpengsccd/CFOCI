@@ -574,21 +574,52 @@ describe('Ops Cloudflare 4D Check, CIDR/IP-Rotate, Hunt/Resize Cron, 500M NLB Qu
     const resObj = finalJob?.result as {
       backupKept: boolean;
       newBootVolumeId: string;
+      passwordClaimable?: boolean;
       generatedPassword?: string;
+      encryptedPassword?: string;
     };
     expect(resObj.backupKept).toBe(true);
     expect(resObj.newBootVolumeId).toBe('bv-cloned');
-    expect(resObj.generatedPassword).toBeTruthy();
-    expect(resObj.generatedPassword!.length).toBe(20);
+    // Security redline (M-P0-03): plaintext/ciphertext password must NEVER leak in job result
+    expect(resObj.generatedPassword).toBeUndefined();
+    expect(resObj.encryptedPassword).toBeUndefined();
+    expect(resObj.passwordClaimable).toBe(true);
+
+    // Admin claims the one-time password via Tier 2 reveal endpoint, then it is burned
+    const revealResp = await app.request(
+      `/api/jobs/${jobId}/reveal-rescue-password`,
+      {
+        method: 'POST',
+        headers: { Cookie: cookie, 'X-OCI-Tools': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ admin_password: 'AdminPassword123!' }),
+      },
+      env,
+    );
+    expect(revealResp.status).toBe(200);
+    const { password: revealedPassword } = (await revealResp.json()) as { password: string };
+    expect(revealedPassword).toBeTruthy();
+    expect(revealedPassword.length).toBe(20);
+
+    // Second reveal must return 410 (burn-after-read)
+    const revealAgain = await app.request(
+      `/api/jobs/${jobId}/reveal-rescue-password`,
+      {
+        method: 'POST',
+        headers: { Cookie: cookie, 'X-OCI-Tools': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ admin_password: 'AdminPassword123!' }),
+      },
+      env,
+    );
+    expect(revealAgain.status).toBe(410);
 
     // Security redline: generated password must NEVER appear in step logs or audit_logs
     const stepTextAll = (finalJob?.steps ?? []).map((s) => s.text).join('\n');
-    expect(stepTextAll).not.toContain(resObj.generatedPassword!);
+    expect(stepTextAll).not.toContain(revealedPassword);
     const audits = await db
       .prepare('SELECT detail FROM audit_logs')
       .all<{ detail: string }>();
     for (const a of audits.results) {
-      expect(a.detail).not.toContain(resObj.generatedPassword!);
+      expect(a.detail).not.toContain(revealedPassword);
     }
   });
 });

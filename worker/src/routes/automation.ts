@@ -5,6 +5,7 @@ import {
   ApiHttpError,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
   resolveCryptoBox,
@@ -18,6 +19,7 @@ import {
 } from '../oci';
 import { buildOciClientForAccount, getAccountRow } from '../services/accountsvc';
 import {
+  claimAutomationTaskForRun,
   createAutomationTask,
   getAutomationTaskRow,
   getRegionOciCidrs,
@@ -130,7 +132,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ task: rowToHuntDto(row) });
   });
 
-  app.post('/api/hunt/:id/clone', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/hunt/:id/clone', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const source = await getHuntTaskRow(c.env.DB, c.req.param('id'));
     if (!source) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
     const body = await parseJsonBody<{
@@ -142,17 +144,24 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ task: rowToHuntDto(task) }, 201);
   });
 
-  app.post('/api/hunt', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/hunt', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<CreateHuntBody>(c);
     const targetCount = huntTarget(body);
 
-    if (!body.accountId?.trim() || !body.shape?.trim() || !body.displayName?.trim()) {
-      throw new ApiHttpError(400, 'missing_fields', 'accountId、displayName 与 shape 为必填项');
+    if (
+      typeof body.accountId !== 'string' || !body.accountId.trim() ||
+      typeof body.shape !== 'string' || !body.shape.trim() ||
+      typeof body.displayName !== 'string' || !body.displayName.trim() ||
+      (body.name !== undefined && typeof body.name !== 'string') ||
+      (body.imageId !== undefined && typeof body.imageId !== 'string') ||
+      (body.subnetId !== undefined && body.subnetId !== null && typeof body.subnetId !== 'string')
+    ) {
+      throw new ApiHttpError(400, 'missing_fields', 'accountId、displayName 与 shape 为必填字符串项');
     }
     if (!body.subnetId?.trim() && !body.autoCreateNetwork) {
-      throw new ApiHttpError(400, 'missing_subnet', '未指定 subnetId 时必须启用 autoCreateNetwork');
+      throw new ApiHttpError(422, 'missing_subnet', '未指定 subnetId 时必须启用 autoCreateNetwork');
     }
 
     const acc = await getAccountRow(c.env.DB, body.accountId.trim());
@@ -205,7 +214,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // 批量抢机（留空 imageId 自动解析最新 Canonical Ubuntu 镜像，单条错误隔离）
-  app.post('/api/hunt/batch', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/hunt/batch', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{ items?: CreateHuntBody[] }>(c);
@@ -311,7 +320,8 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ created, items: created, tasks: created, errors });
   });
 
-  app.patch('/api/hunt/:id', requireAuth, async (c) => {
+  app.patch('/api/hunt/:id', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const id = c.req.param('id').trim();
     const existing = await getHuntTaskRow(c.env.DB, id);
     if (!existing) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
@@ -321,6 +331,9 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       maxAttempts?: number;
       state?: string;
     }>(c);
+    if (body.state !== undefined && body.state !== 'paused' && body.state !== 'running') {
+      throw new ApiHttpError(422, 'invalid_state', 'state 仅允许修改为 paused 或 running');
+    }
     const now = runtimeNowSec();
     const nextInterval =
       body.intervalSeconds !== undefined
@@ -343,10 +356,20 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       .run();
     if (!changed.meta.changes) throw new ApiHttpError(409, 'invalid_state', '任务执行中、已完成或状态已变化');
     const updated = (await getHuntTaskRow(c.env.DB, id))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'hunt_update',
+      accountId: updated.account_id,
+      target: updated.name,
+      detail: `state=${updated.state} interval=${updated.interval_seconds}s maxAttempts=${updated.max_attempts}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ task: rowToHuntDto(updated) });
   });
 
-  app.post('/api/hunt/:id/:action', requireAuth, async (c) => {
+  app.post('/api/hunt/:id/:action', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const id = c.req.param('id').trim();
     const action = c.req.param('action').trim().toLowerCase();
@@ -382,24 +405,33 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ task: rowToHuntDto(updated) });
   });
 
-  app.delete('/api/hunt/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/hunt/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const id = c.req.param('id').trim();
-    const existing = await getHuntTaskRow(c.env.DB, id);
-    if (!existing) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
-    const removed = await c.env.DB.prepare('DELETE FROM hunt_tasks WHERE id = ? AND locked_until <= ?')
-      .bind(id, runtimeNowSec()).run();
-    if (!removed.meta.changes) throw new ApiHttpError(409, 'invalid_state', '任务执行中，请稍后删除');
-    if (existing.last_class !== 'LaunchUncertain') {
+    const deleted = await c.env.DB.prepare(
+      `DELETE FROM hunt_tasks
+       WHERE id = ? AND locked_until <= ?
+       RETURNING account_id, name, succeeded_count, last_class`,
+    )
+      .bind(id, runtimeNowSec())
+      .first<{ account_id: string; name: string; succeeded_count: number; last_class: string }>();
+
+    if (!deleted) {
+      const stillExists = await getHuntTaskRow(c.env.DB, id);
+      if (!stillExists) throw new ApiHttpError(404, 'not_found', '抢机任务不存在');
+      throw new ApiHttpError(409, 'invalid_state', '任务执行中，请稍后删除');
+    }
+    if (deleted.last_class !== 'LaunchUncertain') {
       await c.env.DB.prepare('DELETE FROM hunt_launch_names WHERE task_id = ? AND ordinal > ?')
-        .bind(id, existing.succeeded_count).run();
+        .bind(id, deleted.succeeded_count)
+        .run();
     }
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
       action: 'hunt_delete',
-      accountId: existing.account_id,
-      target: existing.name,
+      accountId: deleted.account_id,
+      target: deleted.name,
       ip: getClientIp(c),
       result: 'ok',
     });
@@ -416,7 +448,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.post('/api/capacity/probe', requireAuth, async (c) => {
+  app.post('/api/capacity/probe', requireAuth, requireAdmin, async (c) => {
     const body = await parseJsonBody<{
       accountId?: string;
       region?: string;
@@ -480,7 +512,8 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.post('/api/capacity', requireAuth, async (c) => {
+  app.post('/api/capacity', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const body = await parseJsonBody<{
       accountId?: string;
       region?: string;
@@ -512,10 +545,21 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       .bind(id, acc.id, region, ad, body.shape.trim(), body.ocpus ?? 0, body.memoryGb ?? 0, now, now)
       .run();
     const watch = (await c.env.DB.prepare('SELECT * FROM capacity_watches WHERE id = ?').bind(id).first<CapacityWatchRow>())!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'capacity_watch_create',
+      accountId: acc.id,
+      target: watch.shape,
+      detail: `region=${region} ad=${ad}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ watch: rowToCapacityDto(watch), notice: '已添加容量监控' }, 201);
   });
 
-  app.post('/api/capacity/:id/:action', requireAuth, async (c) => {
+  app.post('/api/capacity/:id/:action', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const id = c.req.param('id').trim();
     const action = c.req.param('action').trim().toLowerCase();
     if (action !== 'enable' && action !== 'disable') {
@@ -527,14 +571,40 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       .run();
     if (Number(res.meta.changes ?? 0) === 0) throw new ApiHttpError(404, 'not_found', '监控项不存在');
     const watch = (await c.env.DB.prepare('SELECT * FROM capacity_watches WHERE id = ?').bind(id).first<CapacityWatchRow>())!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: `capacity_watch_${action}`,
+      accountId: watch.account_id,
+      target: watch.shape,
+      detail: `id=${id} region=${watch.region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ watch: rowToCapacityDto(watch) });
   });
 
-  app.delete('/api/capacity/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/capacity/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const id = c.req.param('id').trim();
+    const existing = await c.env.DB.prepare('SELECT * FROM capacity_watches WHERE id = ?')
+      .bind(id)
+      .first<CapacityWatchRow>();
+    if (!existing) throw new ApiHttpError(404, 'not_found', '监控项不存在');
     const res = await c.env.DB.prepare('DELETE FROM capacity_watches WHERE id = ?')
-      .bind(c.req.param('id').trim())
+      .bind(id)
       .run();
     if (Number(res.meta.changes ?? 0) === 0) throw new ApiHttpError(404, 'not_found', '监控项不存在');
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'capacity_watch_delete',
+      accountId: existing.account_id,
+      target: existing.shape,
+      detail: `id=${id} region=${existing.region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true });
   });
 
@@ -554,7 +624,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ items: rows.map(rowToAutomationDto) });
   });
 
-  app.post('/api/automation/tasks', requireAuth, async (c) => {
+  app.post('/api/automation/tasks', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const body = await parseJsonBody<{
       kind?: string;
@@ -613,11 +683,14 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ item: rowToAutomationDto(created) }, 201);
   });
 
-  app.patch('/api/automation/tasks/:id', requireAuth, async (c) => {
+  app.patch('/api/automation/tasks/:id', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const id = c.req.param('id').trim();
     const existing = await getAutomationTaskRow(c.env.DB, id);
     if (!existing) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
+    if (existing.state !== 'running' && existing.state !== 'paused') {
+      throw new ApiHttpError(409, 'invalid_state', '已结束的自动化任务不可修改');
+    }
 
     const body = await parseJsonBody<{
       state?: string;
@@ -648,13 +721,16 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     const nextName =
       body.instanceName !== undefined ? body.instanceName.trim() : existing.instance_name;
 
-    await c.env.DB.prepare(
+    const changed = await c.env.DB.prepare(
       `UPDATE automation_tasks
        SET state = ?, interval_sec = ?, spec_json = ?, instance_name = ?, next_run_at = ?, updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ? AND locked_until <= ? AND state IN ('running', 'paused')`,
     )
-      .bind(nextState, nextInterval, nextSpecJson, nextName, nextRunAt, now, id)
+      .bind(nextState, nextInterval, nextSpecJson, nextName, nextRunAt, now, id, now)
       .run();
+    if (Number(changed.meta.changes ?? 0) !== 1) {
+      throw new ApiHttpError(409, 'task_locked', '该任务正在执行中或已结束，请稍后再试');
+    }
 
     const updated = (await getAutomationTaskRow(c.env.DB, id))!;
     await writeAudit(c.env.DB, {
@@ -670,19 +746,13 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ item: rowToAutomationDto(updated) });
   });
 
-  app.post('/api/automation/tasks/:id/run', requireAuth, async (c) => {
+  app.post('/api/automation/tasks/:id/run', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const id = c.req.param('id').trim();
-    const existing = await getAutomationTaskRow(c.env.DB, id);
-    if (!existing) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
-
-    const now = runtimeNowSec();
-    if (existing.locked_until > now) {
-      throw new ApiHttpError(409, 'task_locked', '该任务正在执行中，请稍后再试');
-    }
+    const claimed = await claimAutomationTaskForRun(c.env.DB, id);
 
     const box = await resolveCryptoBox(c.env);
-    const updated = await runAutomationTaskOnce(c.env, box, existing);
+    const updated = await runAutomationTaskOnce(c.env, box, claimed);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -696,19 +766,28 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ item: rowToAutomationDto(updated) });
   });
 
-  app.delete('/api/automation/tasks/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/automation/tasks/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const id = c.req.param('id').trim();
-    const existing = await getAutomationTaskRow(c.env.DB, id);
-    if (!existing) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
-    await c.env.DB.prepare('DELETE FROM automation_tasks WHERE id = ?').bind(id).run();
+    const deleted = await c.env.DB.prepare(
+      `DELETE FROM automation_tasks
+       WHERE id = ? AND locked_until <= ?
+       RETURNING account_id, kind, instance_id`,
+    )
+      .bind(id, runtimeNowSec())
+      .first<{ account_id: string; kind: string; instance_id: string }>();
+    if (!deleted) {
+      const stillExists = await getAutomationTaskRow(c.env.DB, id);
+      if (!stillExists) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
+      throw new ApiHttpError(409, 'task_locked', '该任务正在执行中，请稍后删除');
+    }
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
       action: 'automation_task_delete',
-      accountId: existing.account_id,
-      target: existing.id,
-      detail: `kind=${existing.kind} instance=${existing.instance_id}`,
+      accountId: deleted.account_id,
+      target: id,
+      detail: `kind=${deleted.kind} instance=${deleted.instance_id}`,
       ip: getClientIp(c),
       result: 'ok',
     });

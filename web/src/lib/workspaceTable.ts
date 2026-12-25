@@ -68,6 +68,7 @@ export interface WorkspaceAccountModel {
   cooldownUntil?: number | null
   cooldownRemainingSec?: number
   rateLimited?: boolean
+  pendingRefresh?: boolean
 }
 
 export interface WorkspaceInstanceModel {

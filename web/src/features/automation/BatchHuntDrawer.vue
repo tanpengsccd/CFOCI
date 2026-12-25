@@ -6,6 +6,7 @@ import { locale, t } from '@/i18n'
 import { getScopedAccounts, getDefaultScopedRegion, scopeKey } from '@/lib/accountScope'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
+import { markHuntDirty } from '@/composables/usePageCache'
 import {
   applySafeFormTemplate,
   clearFormTemplate,
@@ -222,6 +223,7 @@ async function submitBatch() {
     const okCount = createdList.length || Math.max(0, items.length - errList.length)
 
     if (okCount > 0) {
+      markHuntDirty()
       saveFormTemplate(
         'batch_hunt',
         {

@@ -11,6 +11,7 @@ import type {
 import { fmtDateTime, locale } from '@/i18n'
 import { useStore } from '@/store'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
+import { clearAllPageCaches, markWorkspaceDirty } from '@/composables/usePageCache'
 import { formatBytes } from '@/lib/format'
 import {
   BACKUP_MIN_PASSPHRASE_LEN,
@@ -314,6 +315,8 @@ async function executeRestore() {
     confirmPhrase.value = ''
     acknowledged.value = false
     dryRunResult.value = null
+    clearAllPageCaches()
+    markWorkspaceDirty()
     toast({
       tone: 'success',
       title: isEn.value ? 'Backup restored successfully' : '加密备份原子恢复完成',

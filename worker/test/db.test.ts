@@ -82,6 +82,7 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     if (name !== 'RUNTIME_DB') {
       await migrate(target, '0002_hunt_repeat.sql');
       await migrate(target, '0003_workspace_cache.sql');
+      await migrate(target, '0004_audit_hardening.sql');
     }
     await ensureSchema(target);
     if (name !== 'MIGRATION_TEST_DB') {
@@ -89,6 +90,15 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
         target_count: 1, succeeded_count: 1, created_instance_ids: '[{"id":"vm","displayName":"demo"}]',
       });
     }
+    // 校验 0004 增量列在全新建库、v2 升级与仅运行时 ensureSchema 自补三种路径下均完整就位
+    const [jobCols, launchCols, oauthCols] = await Promise.all([
+      target.prepare('PRAGMA table_info(jobs)').all<{ name: string }>(),
+      target.prepare('PRAGMA table_info(hunt_launch_names)').all<{ name: string }>(),
+      target.prepare('PRAGMA table_info(oauth_codes)').all<{ name: string }>(),
+    ]);
+    expect(jobCols.results.map((r) => r.name)).toContain('locked_until');
+    expect(launchCols.results.map((r) => r.name)).toContain('token_minted_at');
+    expect(oauthCols.results.map((r) => r.name)).toContain('resource');
     await target.prepare(`INSERT INTO hunt_tasks
       (id,account_id,region,spec,created_at,updated_at)
       VALUES ('one','a','region','{}',1,1),('two','a','region','{}',1,1)`).run();
@@ -289,5 +299,77 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
 
     const purged = await purgeExpiredRateLimits(db, base + 500);
     expect(purged).toBeGreaterThanOrEqual(1);
+  });
+
+  it('passes EXPLAIN QUERY PLAN zero SCAN/AUTOMATIC gate across all hot queries and cleanup ranges (M-P2-06)', async () => {
+    await ensureSchema(db);
+    const hotQueries: Array<{ sql: string; binds?: unknown[] }> = [
+      {
+        sql: "DELETE FROM settings WHERE key >= 'webauthn.challenge.' AND key < 'webauthn.challenge/' AND updated_at < ?",
+        binds: [1_760_000_000],
+      },
+      {
+        sql: "DELETE FROM settings WHERE key >= 'security.danger_elev:' AND key < 'security.danger_elev;' AND CAST(value AS INTEGER) <= ?",
+        binds: [1_760_000_000],
+      },
+      {
+        sql: 'DELETE FROM oauth_codes WHERE expires_at <= ?',
+        binds: [1_760_000_000],
+      },
+      {
+        sql: 'SELECT * FROM accounts WHERE created_at >= 0 ORDER BY created_at ASC',
+      },
+      {
+        sql: "SELECT * FROM accounts WHERE alias >= '' ORDER BY alias ASC, id ASC",
+      },
+      {
+        sql: 'SELECT * FROM api_tokens WHERE kind = ? ORDER BY created_at DESC',
+        binds: ['static'],
+      },
+      {
+        sql: 'SELECT * FROM api_tokens WHERE created_at >= 0 ORDER BY created_at DESC',
+      },
+      {
+        sql: 'SELECT * FROM hunt_tasks WHERE created_at >= 0 ORDER BY created_at DESC',
+      },
+      {
+        sql: 'SELECT * FROM automation_tasks WHERE created_at >= 0 ORDER BY created_at DESC',
+      },
+      {
+        sql: 'SELECT * FROM notification_channels WHERE created_at >= 0 ORDER BY created_at ASC',
+      },
+      {
+        sql: 'SELECT COUNT(*) AS cnt FROM passkey_credentials p JOIN users u ON u.id = p.user_id WHERE u.disabled = 0',
+      },
+      {
+        sql: "SELECT i.* FROM instances i WHERE i.lifecycle_state != 'TERMINATED' AND i.time_created >= 0 ORDER BY i.time_created DESC, i.display_name ASC",
+      },
+      {
+        sql: "SELECT i.* FROM instances i WHERE i.display_name >= '' AND i.lifecycle_state != 'TERMINATED' ORDER BY i.display_name ASC, i.id ASC",
+      },
+      {
+        sql: "SELECT * FROM jobs WHERE status = 'running' AND locked_until <= ?",
+        binds: [1_760_000_000],
+      },
+      {
+        sql: "SELECT key, value FROM settings WHERE key >= '' ORDER BY key ASC",
+      },
+      {
+        sql: "SELECT * FROM capacity_watches WHERE id > '' ORDER BY created_at ASC",
+      },
+      {
+        sql: "SELECT instance_id, note, updated_at FROM instance_notes WHERE instance_id > '' ORDER BY instance_id ASC",
+      },
+    ];
+
+    for (const q of hotQueries) {
+      const prepared = db.prepare(`EXPLAIN QUERY PLAN ${q.sql}`);
+      const stmt = q.binds ? prepared.bind(...q.binds) : prepared;
+      const plan = await stmt.all<{ detail: string }>();
+      const detail = plan.results.map((r) => r.detail).join(' | ');
+      expect(detail, `Hot query must not SCAN or create AUTOMATIC index: ${q.sql}`).not.toMatch(
+        /\bSCAN\b|\bAUTOMATIC\b/,
+      );
+    }
   });
 });

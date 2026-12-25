@@ -104,7 +104,9 @@ export function renderError(c: Context, err: unknown): Response {
   if (msg.includes('UNIQUE constraint failed')) {
     return jsonError(c, 409, 'conflict', '资源已存在或唯一键冲突');
   }
-  return jsonError(c, 500, 'internal', msg || '服务器内部错误');
+  const requestId = c.get('requestId') ?? '';
+  console.error('[CFOCI internal error]', requestId, err);
+  return jsonError(c, 500, 'internal', '服务器内部错误，请稍后重试');
 }
 
 export function getLang(c: Context): 'zh-CN' | 'en' {
@@ -120,19 +122,29 @@ export function msg(c: Context, zh: string, en: string): string {
   return getLang(c) === 'en' ? en : zh;
 }
 
+function trustsProxyHeaders(c: Context): boolean {
+  const raw = (c.env as Partial<Env> | undefined)?.TRUST_PROXY_HEADERS?.trim().toLowerCase();
+  return raw === 'true' || raw === '1';
+}
+
 export function getClientIp(c: Context): string {
   const cfIp = c.req.header('CF-Connecting-IP')?.trim();
   if (cfIp) return cfIp;
-  const xff = c.req.header('X-Forwarded-For')?.split(',')[0]?.trim();
-  if (xff) return xff;
-  const realIp = c.req.header('X-Real-IP')?.trim();
-  if (realIp) return realIp;
+  if (trustsProxyHeaders(c)) {
+    const xff = c.req.header('X-Forwarded-For')?.split(',')[0]?.trim();
+    if (xff) return xff;
+    const realIp = c.req.header('X-Real-IP')?.trim();
+    if (realIp) return realIp;
+  }
   return '127.0.0.1';
 }
 
 export function isSecureRequest(c: Context): boolean {
-  const proto = c.req.header('X-Forwarded-Proto')?.toLowerCase();
-  if (proto === 'https') return true;
+  if (trustsProxyHeaders(c)) {
+    const proto = c.req.header('X-Forwarded-Proto')?.split(',')[0]?.trim().toLowerCase();
+    if (proto === 'https') return true;
+    if (proto === 'http') return false;
+  }
   try {
     return new URL(c.req.url).protocol === 'https:';
   } catch {

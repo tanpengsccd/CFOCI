@@ -369,7 +369,7 @@ export interface SignedRequestHeaders {
 
 export class OciSigner {
   readonly creds: OciCredentials;
-  private readonly keyPromise: Promise<CryptoKey>;
+  private keyPromise: Promise<CryptoKey> | null = null;
   private readonly nowFn: () => Date;
 
   constructor(creds: OciCredentials, nowFn: () => Date = () => new Date()) {
@@ -379,7 +379,13 @@ export class OciSigner {
       region: normalizeRegion(creds.region),
     };
     this.nowFn = nowFn;
-    this.keyPromise = importOciPrivateKey(creds.privateKeyPem);
+  }
+
+  private getKey(): Promise<CryptoKey> {
+    if (!this.keyPromise) {
+      this.keyPromise = importOciPrivateKey(this.creds.privateKeyPem);
+    }
+    return this.keyPromise;
   }
 
   get keyId(): string {
@@ -476,7 +482,7 @@ export class OciSigner {
     }
 
     const signingString = lines.join('\n');
-    const key = await this.keyPromise;
+    const key = await this.getKey();
     const sigBuf = await crypto.subtle.sign(
       { name: 'RSASSA-PKCS1-v1_5' },
       key,

@@ -7,24 +7,30 @@
  * 数据全部来自 store：首屏加载一次，之后靠 SSE 的 job.updated 实时更新。
  */
 import { Icon } from '@iconify/vue'
-import { t, intlLocale } from '@/i18n'
-import { computed, ref } from 'vue'
+import { t, intlLocale, locale } from '@/i18n'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
+import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { relativeTime } from '@/lib/adapt'
 import { useSecondTicker } from '@/lib/clock'
-import type { JobDTO, JobStatus } from '@/api/types'
+import { copy } from '@/lib/format'
+import { mask } from '@/lib/mask'
+import { jobs as jobsApi } from '@/api'
+import type { JobDTO, JobStatus, RescueJobResultDTO } from '@/api/types'
 import SectionCard from '@/components/SectionCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import AccountChip from '@/components/AccountChip.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), {
   embedded: false
 })
 
 const {
-  state, accountById, matchesGlobalFilters, openDrawer, cancelJob, removeJob, clearFinishedJobs, loadJobs, activeJobCount, ask
+  state, accountById, matchesGlobalFilters, openDrawer, cancelJob, removeJob, clearFinishedJobs, loadJobs, activeJobCount, ask, toast, toastError
 } = useStore()
+const isEn = computed(() => locale.value === 'en')
 const secNow = useSecondTicker()
 
 type Filter = 'all' | 'active' | 'failed' | 'done'
@@ -36,11 +42,92 @@ const STATUS_TONE: Record<JobStatus, string> = {
 }
 const KIND_ICON: Record<string, string> = {
   'instance.launch': 'tabler:plus', 'instance.change_ip': 'tabler:arrows-exchange', 'instance.reshape': 'tabler:arrows-vertical',
-  'instance.bind_ip': 'tabler:arrows-exchange', 'instance.switch_ephemeral_ip': 'tabler:arrows-exchange',
+  'instance.bind_ip': 'tabler:arrows-exchange', 'instance.bind_reserved_ip': 'tabler:arrows-exchange',
+  'instance.switch_ephemeral_ip': 'tabler:arrows-exchange',
   'instance.terminate': 'tabler:x', 'instance.replace_boot_volume': 'tabler:refresh', 'instance.enable_ipv6': 'tabler:world',
   'instance.add_ipv6': 'tabler:world', 'instance.remove_ipv6': 'tabler:world', 'instance.attach_vnic': 'tabler:network',
-  'instance.detach_vnic': 'tabler:network', 'instance.bulk': 'tabler:list-check', 'instance.sync': 'tabler:refresh',
-  'network.ensure': 'tabler:shield-lock', 'storage.boot_volume': 'tabler:database', 'storage.volume': 'tabler:database'
+  'instance.detach_vnic': 'tabler:network', 'instance.bulk': 'tabler:list-check', 'instances.bulk': 'tabler:list-check',
+  'instance.sync': 'tabler:refresh', 'instances.sync': 'tabler:refresh',
+  'instance.auto_rescue': 'tabler:first-aid-kit', 'instance.nlb_500m': 'tabler:bolt',
+  'network.ensure': 'tabler:shield-lock',
+  'storage.boot_volume': 'tabler:database', 'storage.update_boot_volume': 'tabler:database',
+  'storage.volume': 'tabler:database', 'storage.update_volume': 'tabler:database'
+}
+
+/* ---------- 9 步自动救砖一次性密码查阅（阅后即焚 + 向下兼容历史 generatedPassword） ---------- */
+
+const revealedRescuePasswords = reactive<Record<string, string>>({})
+const claimingRescueId = ref('')
+const claimedRescueIds = reactive<Record<string, boolean>>({})
+
+watch(() => state.authed, (authed) => {
+  if (!authed) {
+    for (const k of Object.keys(revealedRescuePasswords)) delete revealedRescuePasswords[k]
+  }
+})
+onBeforeUnmount(() => {
+  for (const k of Object.keys(revealedRescuePasswords)) delete revealedRescuePasswords[k]
+})
+
+function rescueResultOf(j: JobDTO): RescueJobResultDTO | null {
+  if (!j.result || typeof j.result !== 'object') return null
+  const r = j.result as RescueJobResultDTO
+  if (r.passwordClaimable || r.passwordClaimed || r.passwordRevealed || r.generatedPassword) return r
+  return null
+}
+
+function rescuePasswordOf(j: JobDTO): string {
+  return revealedRescuePasswords[j.id] || rescueResultOf(j)?.generatedPassword || ''
+}
+
+function canClaimRescuePassword(j: JobDTO): boolean {
+  if (j.status !== 'succeeded') return false
+  if (rescuePasswordOf(j) || claimedRescueIds[j.id]) return false
+  return Boolean(rescueResultOf(j)?.passwordClaimable)
+}
+
+function isRescuePasswordClaimedOnly(j: JobDTO): boolean {
+  if (rescuePasswordOf(j)) return false
+  const r = rescueResultOf(j)
+  return Boolean(claimedRescueIds[j.id] || r?.passwordClaimed || r?.passwordRevealed)
+}
+
+async function revealRescuePassword(j: JobDTO) {
+  if (claimingRescueId.value) return
+  const verified = await requestSecondaryPassword({
+    title: isEn.value ? 'Reveal One-Time Rescue Password (Tier 2)' : '管理员验证查看一次性救砖密码（Tier 2）',
+    description: isEn.value
+      ? 'This rescue root password is burn-after-reading and will be purged from the server immediately after viewing.'
+      : '9 步救砖生成的随机高熵密码仅支持阅后即焚单次查看，验证通过后服务端将立即销毁密文。',
+    force: true
+  })
+  if (!verified.verified) return
+  claimingRescueId.value = j.id
+  try {
+    const res = await jobsApi.revealRescuePassword(j.id, verified.password)
+    if (res?.password) {
+      revealedRescuePasswords[j.id] = res.password
+      claimedRescueIds[j.id] = true
+      toast({
+        tone: 'success',
+        title: isEn.value ? 'One-time rescue password revealed' : '一次性救砖密码已取出（服务端已销毁）',
+        body: isEn.value ? 'Save it now before leaving this page.' : '请立即保存，离开或刷新页面后无法再次读取。'
+      })
+    }
+  } catch (err) {
+    toastError(isEn.value ? 'Failed to reveal rescue password' : '读取一次性救砖密码失败', err)
+  } finally {
+    claimingRescueId.value = ''
+  }
+}
+
+async function copyRescuePassword(pw: string) {
+  if (!pw || state.privacyMode) return
+  const ok = await copy(pw)
+  toast(ok
+    ? { tone: 'success', title: isEn.value ? 'Rescue password copied' : '一次性救砖密码已复制' }
+    : { tone: 'warning', title: isEn.value ? 'Copy failed — please copy manually' : '复制失败，请手动复制' }
+  )
 }
 
 const isActive = (j: JobDTO) => j.status === 'queued' || j.status === 'running'
@@ -193,6 +280,76 @@ function askClear() {
             {{ t.jobsPage.interruptedHint }}
           </p>
 
+          <!-- 9 步自动救砖一次性密码安全查阅区 -->
+          <div
+            v-if="canClaimRescuePassword(j) || rescuePasswordOf(j) || isRescuePasswordClaimedOnly(j)"
+            class="job__rescue-box"
+            data-rescue-password-box
+          >
+            <div class="job__rescue-head">
+              <Icon icon="tabler:key" width="15" height="15" class="shrink-0 text-primary" />
+              <span class="t-xs font-semibold">
+                {{ isEn ? 'One-Time Rescue Root Password' : '9 步救砖一次性 Root 密码' }}
+              </span>
+            </div>
+
+            <template v-if="canClaimRescuePassword(j)">
+              <p class="m-0 t-xs dim">
+                {{ isEn
+                  ? 'Stored encrypted until claimed once by an administrator (burn-after-reading).'
+                  : '密码已加密暂存于服务端，仅支持管理员经 Tier 2 验密查阅一次，阅后即焚。' }}
+              </p>
+              <div>
+                <button
+                  type="button"
+                  class="btn btn--sm"
+                  data-reveal-rescue-password
+                  :disabled="claimingRescueId === j.id"
+                  @click="revealRescuePassword(j)"
+                >
+                  <span v-if="claimingRescueId === j.id" class="btn-spin" aria-hidden="true" />
+                  <Icon v-else icon="tabler:shield-lock" width="14" height="14" />
+                  <span>{{ isEn ? 'Verify Admin & Reveal One-Time Password' : '管理员验证查看一次性密码' }}</span>
+                </button>
+              </div>
+            </template>
+
+            <template v-else-if="rescuePasswordOf(j)">
+              <div class="job__rescue-val">
+                <code class="mono t-xs break-all" data-rescue-password-value>
+                  {{ state.privacyMode ? mask(rescuePasswordOf(j), 'generic') : rescuePasswordOf(j) }}
+                </code>
+                <LockedControlGuard
+                  :locked="state.privacyMode"
+                  :block="false"
+                  :visible-reason="false"
+                  :reason="isEn ? 'Disable Privacy Mask first to view or copy the plaintext rescue password.' : '隐私脱敏已开启，已遮罩密码并锁定复制；请先关闭顶栏「隐私脱敏」后再查看或复制明文。'"
+                  :action-label="isEn ? 'Disable Privacy Mask' : '关闭隐私脱敏'"
+                  :action="() => { state.privacyMode = false }"
+                >
+                  <button
+                    type="button"
+                    class="btn btn--xs"
+                    data-copy-rescue-password
+                    @click="copyRescuePassword(rescuePasswordOf(j))"
+                  >
+                    <Icon icon="tabler:copy" width="13" height="13" />
+                    <span>{{ t.common.copy }}</span>
+                  </button>
+                </LockedControlGuard>
+              </div>
+              <p v-if="state.privacyMode" class="m-0 t-2xs dim">
+                {{ isEn
+                  ? 'Privacy Mask is ON: plaintext password is hidden and copy is locked.'
+                  : '隐私脱敏模式已开启：密码已打码并限制复制，关闭脱敏后可查看与复制明文。' }}
+              </p>
+            </template>
+
+            <p v-else class="m-0 t-xs dim">
+              {{ isEn ? 'One-time password has already been claimed and purged from server.' : '一次性救砖密码已查阅并从服务端销毁。' }}
+            </p>
+          </div>
+
           <div class="job__actions">
             <button v-if="canOpenInstance(j)" class="btn btn--sm"
                     @click="openDrawer({ kind: 'instance', id: j.instanceId! })">{{ t.common.viewInstance }}</button>
@@ -274,6 +431,13 @@ function askClear() {
   margin: 0; padding: 10px 12px; border-radius: var(--radius-md);
   border: 1px solid var(--destructive); color: var(--destructive); font-size: 12px; white-space: pre-line; word-break: break-word;
 }
+.job__rescue-box {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  background: var(--bg-inset);
+}
+.job__rescue-head { display: flex; align-items: center; gap: 6px; }
+.job__rescue-val { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .job__actions { display: flex; gap: 8px; }
 
 @media (max-width: 767px) {

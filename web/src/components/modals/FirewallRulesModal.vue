@@ -39,6 +39,7 @@ import {
   type RuleDirection,
   type SecurityListDTO
 } from '@/api'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
@@ -92,9 +93,7 @@ const listGroups = computed<SelectGroup[]>(() => [{
 const sharedCount = computed(() => props.request.sharedSubnetInstanceCount ?? 0)
 
 function notifyWorkspaceDirty() {
-  window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', {
-    detail: { accountId: props.request.accountId }
-  }))
+  markWorkspaceDirty(props.request.accountId)
 }
 
 async function loadSecurityLists() {
@@ -264,7 +263,7 @@ async function triggerAllowAllIngress() {
         ? 'Will append ingress rule: 0.0.0.0/0 · ALL protocols · ALL ports (with ETag check & 10s undo window).'
         : '将向入站规则追加：0.0.0.0/0 · 全部协议 · 全部端口（提交前进入 10 秒可撤回倒计时，并校验 ETag 防止并发覆盖）。'
     )
-    const expectedEtag = dry.expectedEtag || frozen.etag
+    const expectedEtag = frozen.etag || dry.expectedEtag
     ask({
       level: 2,
       target: targetLabel(frozen.accountCode, frozen.region, frozen.listName),
@@ -318,6 +317,22 @@ const QUICK_PORTS = computed<QuickPortChip[]>(() => [
   { key: 'icmp', label: isEn.value ? '+ Allow All ICMP' : '+ 放行全部 ICMP', protocol: '1', desc: 'ICMP Ping / PMTU' }
 ])
 
+function isQuickPortAllowed(chip: QuickPortChip): boolean {
+  return ingressRules.value.some((r) => {
+    if (r.source !== '0.0.0.0/0') return false
+    if (r.protocol === 'all') return true
+    if (chip.protocol === '1') {
+      return r.protocol === '1' && !r.icmpOptions
+    }
+    if (r.protocol !== chip.protocol) return false
+    const range = chip.protocol === '6'
+      ? r.tcpOptions?.destinationPortRange
+      : r.udpOptions?.destinationPortRange
+    if (!range) return true
+    return chip.port !== undefined && range.min <= chip.port && range.max >= chip.port
+  })
+}
+
 async function applyQuickPort(chip: QuickPortChip) {
   const list = selectedList.value
   if (!list || busy.value) return
@@ -325,8 +340,10 @@ async function applyQuickPort(chip: QuickPortChip) {
   const ingressRule = buildIngress(chip.protocol, '0.0.0.0/0', chip.desc, range)
   const frozen = snapshot({
     accountId: props.request.accountId,
+    accountCode: account.value.code,
     region: props.request.region,
     listId: list.id,
+    listName: list.displayName || list.id,
     etag: list.etag || undefined,
     rulesVersion: list.rulesVersion
   })
@@ -339,27 +356,57 @@ async function applyQuickPort(chip: QuickPortChip) {
       expectedEtag: frozen.etag,
       expectedRulesVersion: frozen.rulesVersion
     })
-    if (dry.unchanged) {
+    const isDuplicate = Boolean(dry.unchanged) ||
+      (dry.warnings ?? []).some(w => w.code === 'duplicate_rule')
+    if (isDuplicate) {
       toast({
         tone: 'info',
-        title: isEn.value ? `${chip.desc} rule already exists` : `${chip.desc} 规则已存在`
+        title: isEn.value
+          ? `${chip.desc} rule already exists — skipped`
+          : `${chip.desc} 规则已存在，无需重复添加`
       })
       return
     }
-    const updated = await network.addSecurityRule(frozen.accountId, frozen.listId, {
-      region: frozen.region,
-      direction: 'ingress',
-      ingressRule,
-      confirm: false,
-      expectedEtag: dry.expectedEtag || frozen.etag,
-      expectedRulesVersion: frozen.rulesVersion
-    })
-    applyUpdatedList(updated)
-    activeDir.value = 'ingress'
-    toast({
-      tone: 'success',
-      title: isEn.value ? `Added ${chip.desc}` : `已放行 ${chip.desc}`
-    })
+    const expectedEtag = frozen.etag || dry.expectedEtag
+    const riskWarnings = (dry.warnings ?? []).filter(w => w.code !== 'duplicate_rule')
+    const hasRiskWarning = riskWarnings.some(w => w.severity === 'high' || w.code === 'public_ssh_exposed')
+
+    const commitQuick = async (confirm: boolean) => {
+      busy.value = true
+      try {
+        const updated = await network.addSecurityRule(frozen.accountId, frozen.listId, {
+          region: frozen.region,
+          direction: 'ingress',
+          ingressRule,
+          confirm,
+          expectedEtag,
+          expectedRulesVersion: frozen.rulesVersion
+        })
+        applyUpdatedList(updated)
+        activeDir.value = 'ingress'
+        toast({
+          tone: 'success',
+          title: isEn.value ? `Added ${chip.desc}` : `已放行 ${chip.desc}`
+        })
+      } catch (err) {
+        handleMutationError(isEn.value ? `Failed to add ${chip.desc}` : `添加 ${chip.desc} 失败`, err)
+      } finally {
+        busy.value = false
+      }
+    }
+
+    if (hasRiskWarning) {
+      ask({
+        level: 2,
+        target: targetLabel(frozen.accountCode, frozen.region, frozen.listName),
+        title: isEn.value ? `Confirm Public Exposure (${chip.desc})?` : `确认向公网放行 ${chip.desc}？`,
+        body: riskWarnings.map(w => w.message).join('\n'),
+        okLabel: isEn.value ? `Confirm Allow ${chip.desc}` : `确认放行 ${chip.desc}`,
+        onConfirm: () => { void commitQuick(true) }
+      })
+      return
+    }
+    await commitQuick(false)
   } catch (err) {
     handleMutationError(isEn.value ? `Failed to add ${chip.desc}` : `添加 ${chip.desc} 失败`, err)
   } finally {
@@ -407,29 +454,48 @@ const tableMinWidth = computed(() => computeTotalMinWidth(FW_COLS, colWidths))
 let dragCleanup: (() => void) | null = null
 
 function startResize(col: ResizableColumnDef, ev: PointerEvent) {
+  if (!col.resizable || ev.button !== 0) return
   ev.preventDefault()
   ev.stopPropagation()
-  const startX = ev.clientX
-  const startW = colWidths[col.key] ?? col.defaultWidth
-  document.body.classList.add('is-col-resizing')
+  dragCleanup?.()
+  dragCleanup = null
 
-  const onMove = (moveEv: PointerEvent) => {
-    colWidths[col.key] = clampColWidth(col, startW + (moveEv.clientX - startX))
+  const headerCell = (ev.currentTarget as HTMLElement | null)?.parentElement
+  const startX = ev.clientX
+  const measuredW = headerCell && typeof headerCell.getBoundingClientRect === 'function'
+    ? Math.round(headerCell.getBoundingClientRect().width)
+    : 0
+  const startW = measuredW > 0 ? measuredW : (colWidths[col.key] ?? col.defaultWidth)
+
+  let rafId = 0
+  let pendingW = startW
+  const apply = () => {
+    rafId = 0
+    colWidths[col.key] = clampColWidth(col, pendingW)
   }
-  const onUp = () => {
+  const onMove = (moveEv: PointerEvent) => {
+    pendingW = startW + (moveEv.clientX - startX)
+    if (!rafId) rafId = requestAnimationFrame(apply)
+  }
+  const cleanup = () => {
+    if (rafId) cancelAnimationFrame(rafId)
     document.body.classList.remove('is-col-resizing')
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
     window.removeEventListener('pointercancel', onUp)
-    savePersistedWidths(FW_COLS_KEY, { ...colWidths })
     dragCleanup = null
   }
-  dragCleanup = () => {
-    document.body.classList.remove('is-col-resizing')
-    window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerup', onUp)
-    window.removeEventListener('pointercancel', onUp)
+  const onUp = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId)
+      apply()
+    }
+    savePersistedWidths(FW_COLS_KEY, { ...colWidths })
+    cleanup()
   }
+
+  document.body.classList.add('is-col-resizing')
+  dragCleanup = cleanup
   window.addEventListener('pointermove', onMove)
   window.addEventListener('pointerup', onUp)
   window.addEventListener('pointercancel', onUp)
@@ -594,19 +660,18 @@ async function requestDeleteRow(row: DisplayRule) {
   })
 
   let dryWarnings: string[] = []
-  let expectedEtag = frozen.etag
   busy.value = true
   try {
     const dry = await network.deleteSecurityRuleDryRun(frozen.accountId, frozen.listId, {
       region: frozen.region,
       direction: frozen.dir,
-      index: frozen.index
+      index: frozen.index,
+      expectedEtag: frozen.etag,
+      expectedRulesVersion: frozen.rulesVersion
     })
     dryWarnings = (dry.warnings ?? []).map(w => w.message)
-    if (dry.expectedEtag) expectedEtag = dry.expectedEtag
   } catch (err) {
     handleMutationError(isEn.value ? 'Delete precheck failed' : '删除预检失败', err)
-    busy.value = false
     return
   } finally {
     busy.value = false
@@ -636,7 +701,8 @@ async function requestDeleteRow(row: DisplayRule) {
           direction: frozen.dir,
           index: frozen.index,
           confirm: true,
-          expectedEtag
+          expectedEtag: frozen.etag,
+          expectedRulesVersion: frozen.rulesVersion
         })
         applyUpdatedList(updated)
         editingKey.value = null
@@ -728,11 +794,11 @@ async function submitCustomRule() {
   busy.value = true
   try {
     const dry = await network.addSecurityRuleDryRun(frozen.accountId, frozen.listId, frozen.payload)
-    if (dry.unchanged) {
+    if (dry.unchanged || (dry.warnings ?? []).some(w => w.code === 'duplicate_rule')) {
       toast({ tone: 'info', title: isEn.value ? 'An identical rule already exists' : '相同规则已存在，无需重复添加' })
       return
     }
-    const expectedEtag = dry.expectedEtag || frozen.payload.expectedEtag
+    const expectedEtag = frozen.payload.expectedEtag || dry.expectedEtag
     const commit = async (confirm: boolean) => {
       busy.value = true
       try {
@@ -929,11 +995,17 @@ async function submitCustomRule() {
               :key="chip.key"
               type="button"
               class="fw-port-chip"
-              :disabled="busy"
+              :class="{ 'is-allowed': isQuickPortAllowed(chip) }"
+              :disabled="busy || isQuickPortAllowed(chip)"
               :data-quick-port="chip.key"
+              :data-quick-port-allowed="isQuickPortAllowed(chip) ? 'true' : 'false'"
+              :title="isQuickPortAllowed(chip)
+                ? (isEn ? `${chip.desc} is already allowed in this security list` : `${chip.desc} 已在当前安全列表中放行，无需重复添加`)
+                : undefined"
               @click="applyQuickPort(chip)"
             >
-              {{ chip.label }}
+              <Icon v-if="isQuickPortAllowed(chip)" icon="tabler:check" width="13" height="13" aria-hidden="true" />
+              <span>{{ isQuickPortAllowed(chip) ? (isEn ? `${chip.desc} Allowed` : `已放行 ${chip.desc}`) : chip.label }}</span>
             </button>
           </div>
         </div>
@@ -1358,6 +1430,9 @@ async function submitCustomRule() {
   flex-wrap: wrap;
 }
 .fw-port-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 28px;
   padding: 0 10px;
   border-radius: var(--radius-full);
@@ -1375,7 +1450,14 @@ async function submitCustomRule() {
   background: var(--primary-soft);
   color: var(--primary);
 }
-.fw-port-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+.fw-port-chip.is-allowed {
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+  background: var(--success-soft);
+  color: var(--success);
+  opacity: 0.9;
+  cursor: default;
+}
+.fw-port-chip:disabled:not(.is-allowed) { opacity: 0.45; cursor: not-allowed; }
 
 /* 规则表格 */
 .fw-table-card {

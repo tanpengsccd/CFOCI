@@ -548,6 +548,20 @@ export interface JobDTO {
   finishedAt?: string
 }
 
+export interface RescueJobResultDTO {
+  passwordClaimable?: boolean
+  passwordClaimed?: boolean
+  passwordRevealed?: boolean
+  generatedPassword?: string
+  authMode?: 'ssh_key' | 'random_password'
+  targetBootSizeGb?: number
+  backupVolumeId?: string
+}
+
+export interface RevealRescuePasswordDTO {
+  password: string
+}
+
 /** 长耗时操作受理后的响应（HTTP 202） */
 export interface JobAcceptedDTO {
   job: JobDTO
@@ -696,6 +710,7 @@ export interface WorkspaceAccountSummaryDTO extends AccountDTO {
   cooldownUntil?: number | null
   cooldownRemainingSec?: number
   rateLimited?: boolean
+  pendingRefresh?: boolean
 }
 
 export interface WorkspaceInstanceSummaryDTO extends InstanceDTO {

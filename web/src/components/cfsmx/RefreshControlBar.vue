@@ -15,6 +15,7 @@ import {
   normalizeRefreshInterval,
   type RefreshIntervalPreset
 } from '@/lib/workspaceTable'
+import { safeStorageGetNullable, safeStorageSet } from '@/lib/safeStorage'
 import SegmentedControl from './SegmentedControl.vue'
 
 const props = withDefaults(defineProps<{
@@ -25,6 +26,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   cooldownSec?: number
   cooldownUntil?: number | null
+  partialCooldownCount?: number
   syncState?: WorkspaceSyncStateDTO
   rateLimited?: boolean
   warningText?: string
@@ -35,6 +37,7 @@ const props = withDefaults(defineProps<{
   loading: false,
   cooldownSec: 0,
   cooldownUntil: null,
+  partialCooldownCount: 0,
   syncState: undefined,
   rateLimited: false,
   warningText: ''
@@ -44,17 +47,13 @@ const emit = defineEmits<{ refresh: [force: boolean] }>()
 const isEn = computed(() => locale.value === 'en')
 
 function readStored(): RefreshIntervalPreset {
-  try {
-    const raw = localStorage.getItem(props.storageKey)
-    if (raw !== null) {
-      const normalized = normalizeRefreshInterval(raw, props.defaultIntervalSec)
-      if (String(normalized) !== raw.trim()) {
-        localStorage.setItem(props.storageKey, String(normalized))
-      }
-      return normalized
+  const raw = safeStorageGetNullable(props.storageKey)
+  if (raw !== null) {
+    const normalized = normalizeRefreshInterval(raw, props.defaultIntervalSec)
+    if (String(normalized) !== raw.trim()) {
+      safeStorageSet(props.storageKey, String(normalized))
     }
-  } catch {
-    // ignore storage errors
+    return normalized
   }
   return props.defaultIntervalSec
 }
@@ -106,11 +105,7 @@ function setIntervalSec(val: string | number | boolean) {
 }
 
 watch(intervalSec, (sec) => {
-  try {
-    localStorage.setItem(props.storageKey, String(sec))
-  } catch {
-    // ignore
-  }
+  safeStorageSet(props.storageKey, String(sec))
   remaining.value = sec
 })
 
@@ -214,12 +209,17 @@ const refreshButtonTitle = computed(() => {
   if (cooldownLeft.value > 0) {
     if (props.rateLimited) {
       return isEn.value
-        ? `OCI API rate limit protection active (${cooldownLeft.value}s left).`
-        : `OCI API 已触发限流保护，冷却结束后可再次主动刷新（剩余 ${cooldownLeft.value} 秒）`
+        ? `All enabled accounts are under OCI rate-limit cooldown (${cooldownLeft.value}s left).`
+        : `全部启用账号均处于 OCI 限流冷却中（剩余 ${cooldownLeft.value} 秒后可再次主动刷新）`
     }
     return isEn.value
-      ? `To avoid OCI API rate limits, manual refreshes require a 45s cooldown (${cooldownLeft.value}s left).`
-      : '为防止触发 OCI API 限流，两次主动刷新需间隔 45 秒'
+      ? `All enabled accounts are in 45s manual refresh cooldown (${cooldownLeft.value}s left).`
+      : `全部启用账号均在冷却中（剩余 ${cooldownLeft.value} 秒）；为防 OCI 限流，两次主动刷新需间隔 45 秒`
+  }
+  if (props.partialCooldownCount > 0) {
+    return isEn.value
+      ? `${props.partialCooldownCount} account(s) cooling down — click to refresh the remaining ready accounts`
+      : `当前有 ${props.partialCooldownCount} 个账号冷却中，点击将主动刷新其余就绪账号`
   }
   return isEn.value ? 'Sync latest status from OCI' : '主动从 OCI 同步最新状态'
 })

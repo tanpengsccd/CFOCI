@@ -18,6 +18,7 @@ import {
   updateInstance,
   updatePublicIp,
 } from '../oci';
+import { invalidateWorkspace } from '../routes/workspace';
 import type { Env } from '../types/env';
 import { buildOciClientForAccount, getAccountRow } from './accountsvc';
 import { getSavedCfClient } from './cfclient';
@@ -144,7 +145,7 @@ export function parseCidr(raw: string): ParsedCidr | null {
   if (slash <= 0) return null;
   const ipStr = s.slice(0, slash);
   const lenStr = s.slice(slash + 1);
-  if (!/^\d+$/.test(lenStr)) return null;
+  if (!/^(?:0|[1-9]\d*)$/.test(lenStr)) return null;
   const prefixLen = Number(lenStr);
 
   if (ipStr.includes(':')) {
@@ -318,9 +319,19 @@ export function normalizeAutomationSpec(
   instanceId: string,
   raw: Record<string, unknown> | undefined,
 ): string {
-  const input = raw ?? {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiHttpError(422, 'invalid_spec', '自动化任务必须提供合法的 spec 配置对象');
+  }
+  const input = raw;
   if (kind === 'ip_rotate') {
-    const ipVersion = String(input.ipVersion ?? 'ipv4').trim().toLowerCase() as IpRotateSpec['ipVersion'];
+    if (typeof input.ipVersion !== 'string' || !input.ipVersion.trim()) {
+      throw new ApiHttpError(
+        422,
+        'invalid_spec',
+        'ip_rotate 任务的 spec 必须显式指定 ipVersion（ipv4 / ipv6 / reserved）',
+      );
+    }
+    const ipVersion = input.ipVersion.trim().toLowerCase() as IpRotateSpec['ipVersion'];
     if (ipVersion !== 'ipv4' && ipVersion !== 'ipv6' && ipVersion !== 'reserved') {
       throw new ApiHttpError(422, 'invalid_spec', `不支持的 ipVersion "${ipVersion}"（仅支持 ipv4 / ipv6 / reserved）`);
     }
@@ -437,7 +448,7 @@ export async function listAutomationTasks(
   filter: { kind?: string; accountId?: string; state?: string } = {},
 ): Promise<AutomationTaskRow[]> {
   await ensureSchema(db);
-  const clauses = ['1=1'];
+  const clauses = ['created_at >= 0'];
   const params: unknown[] = [];
   if (filter.kind) {
     clauses.push('kind = ?');
@@ -461,6 +472,35 @@ export async function listAutomationTasks(
 export async function getAutomationTaskRow(db: D1Database, id: string): Promise<AutomationTaskRow | null> {
   await ensureSchema(db);
   return db.prepare('SELECT * FROM automation_tasks WHERE id = ?').bind(id).first<AutomationTaskRow>();
+}
+
+/**
+ * 原子 CAS 抢占单条自动化任务的执行租约锁，防止面板双击、API/MCP 与 Cron 并发重入。
+ */
+export async function claimAutomationTaskForRun(
+  db: D1Database,
+  id: string,
+  lockDurationSec = 90,
+): Promise<AutomationTaskRow> {
+  await ensureSchema(db);
+  const now = runtimeNowSec();
+  const claimed = await db
+    .prepare(
+      `UPDATE automation_tasks
+       SET locked_until = ?, updated_at = ?
+       WHERE id = ? AND locked_until <= ? AND state IN ('running', 'paused')
+       RETURNING *`,
+    )
+    .bind(now + lockDurationSec, now, id, now)
+    .first<AutomationTaskRow>();
+  if (claimed) return claimed;
+
+  const existing = await getAutomationTaskRow(db, id);
+  if (!existing) throw new ApiHttpError(404, 'not_found', '自动化任务不存在');
+  if (existing.locked_until > now) {
+    throw new ApiHttpError(409, 'task_locked', '该任务正在执行中，请稍后再试');
+  }
+  throw new ApiHttpError(409, 'invalid_state', '已结束的自动化任务不可再次执行');
 }
 
 export async function createAutomationTask(
@@ -525,9 +565,10 @@ export async function runAutomationTaskOnce(
   const acc = await getAccountRow(env.DB, task.account_id);
   if (!acc) {
     await env.DB.prepare(
-      `UPDATE automation_tasks SET state = 'failed', last_error = '关联账号不存在', locked_until = 0, updated_at = ? WHERE id = ?`,
+      `UPDATE automation_tasks SET state = 'failed', last_error = '关联账号不存在', locked_until = 0, updated_at = ?
+       WHERE id = ? AND locked_until = ?`,
     )
-      .bind(now, task.id)
+      .bind(now, task.id, task.locked_until)
       .run();
     return (await getAutomationTaskRow(env.DB, task.id))!;
   }
@@ -539,9 +580,9 @@ export async function runAutomationTaskOnce(
   const compartmentId = acc.compartment_ocid || acc.tenancy_ocid;
 
   if (task.kind === 'ip_rotate') {
-    return executeIpRotateTick(env, box, task, client, compartmentId, now);
+    return executeIpRotateTick(env, box, task, client, compartmentId, now, budget);
   }
-  return executeResizeTick(env, task, client, acc.id, now);
+  return executeResizeTick(env, box, task, client, acc.id, now, budget);
 }
 
 async function executeIpRotateTick(
@@ -551,6 +592,7 @@ async function executeIpRotateTick(
   client: Awaited<ReturnType<typeof buildOciClientForAccount>>,
   compartmentId: string,
   now: number,
+  budget?: SubrequestBudget,
 ): Promise<AutomationTaskRow> {
   const spec = JSON.parse(task.spec_json) as IpRotateSpec;
   let attempts = task.attempts;
@@ -559,6 +601,7 @@ async function executeIpRotateTick(
   let lastError = '';
   let nextState: AutomationTaskState = 'running';
   let nextRunAt = now + Math.max(task.interval_sec, MIN_AUTOMATION_INTERVAL_SEC);
+  let ipChanged = false;
 
   try {
     let obtainedIp = '';
@@ -610,9 +653,9 @@ async function executeIpRotateTick(
         await env.DB.prepare(
           `UPDATE automation_tasks
            SET spec_json = ?, last_message = ?, last_error = '', next_run_at = ?, locked_until = 0, updated_at = ?
-           WHERE id = ?`,
+           WHERE id = ? AND locked_until = ?`,
         )
-          .bind(JSON.stringify(spec), lastMessage, nextRunAt, now, task.id)
+          .bind(JSON.stringify(spec), lastMessage, nextRunAt, now, task.id, task.locked_until)
           .run();
         return (await getAutomationTaskRow(env.DB, task.id))!;
       }
@@ -642,8 +685,15 @@ async function executeIpRotateTick(
       obtainedIp = created.ipAddress;
       lastIp = obtainedIp;
       lastMessage = `预留 IP 第二阶段：已分配并绑定 ${obtainedIp}`;
+    } else {
+      throw new Error(`任务 spec 缺少合法的 ipVersion（实际 "${String(spec.ipVersion ?? '')}"）`);
     }
 
+    if (!obtainedIp || !obtainedIp.trim()) {
+      throw new Error('未获取到有效的新公网 IP，拒绝判定命中');
+    }
+
+    ipChanged = true;
     spec.consecutive429Count = 0;
 
     // 同步本地实例表 IP 缓存
@@ -665,21 +715,25 @@ async function executeIpRotateTick(
       nextRunAt = 0;
       lastMessage = `命中目标 CIDR，新 IP：${obtainedIp}`;
 
-      // 若配置了 Cloudflare DNS 联动则同步更新记录
+      // 若配置了 Cloudflare DNS 联动则同步更新记录（受 Cron 子请求预算记账保护）
       if (spec.dnsRecord) {
-        try {
-          const { client: cfClient } = await getSavedCfClient(env.DB, box);
-          const syncRes = await cfClient.syncDnsRecord({
-            recordName: spec.dnsRecord,
-            ip: obtainedIp,
-            ipVersion: spec.ipVersion === 'ipv6' ? 'ipv6' : 'ipv4',
-            zoneId: spec.dnsZoneId,
-            proxied: spec.dnsProxied,
-            ttl: spec.dnsTtl,
-          });
-          lastMessage += `；已同步 CF DNS ${syncRes.record.name} -> ${obtainedIp}`;
-        } catch (cfErr) {
-          lastMessage += `；CF DNS 同步失败：${cfErr instanceof Error ? cfErr.message : String(cfErr)}`;
+        if (budget && !budget.canSpend(2)) {
+          lastMessage += '；本轮子请求预算不足，跳过 CF DNS 自动同步';
+        } else {
+          try {
+            const { client: cfClient } = await getSavedCfClient(env.DB, box, { budget });
+            const syncRes = await cfClient.syncDnsRecord({
+              recordName: spec.dnsRecord,
+              ip: obtainedIp,
+              ipVersion: spec.ipVersion === 'ipv6' ? 'ipv6' : 'ipv4',
+              zoneId: spec.dnsZoneId,
+              proxied: spec.dnsProxied,
+              ttl: spec.dnsTtl,
+            });
+            lastMessage += `；已同步 CF DNS ${syncRes.record.name} -> ${obtainedIp}`;
+          } catch (cfErr) {
+            lastMessage += `；CF DNS 同步失败：${cfErr instanceof Error ? cfErr.message : String(cfErr)}`;
+          }
         }
       }
     } else if (spec.maxAttempts && spec.maxAttempts > 0 && attempts >= spec.maxAttempts) {
@@ -700,32 +754,54 @@ async function executeIpRotateTick(
     }
   }
 
-  await env.DB.prepare(
+  const upd = await env.DB.prepare(
     `UPDATE automation_tasks
      SET state = ?, spec_json = ?, attempts = ?, last_ip = ?, last_message = ?, last_error = ?,
          next_run_at = ?, locked_until = 0, updated_at = ?
-     WHERE id = ?`,
+     WHERE id = ? AND locked_until = ?`,
   )
-    .bind(nextState, JSON.stringify(spec), attempts, lastIp, lastMessage, lastError, nextRunAt, now, task.id)
+    .bind(
+      nextState,
+      JSON.stringify(spec),
+      attempts,
+      lastIp,
+      lastMessage,
+      lastError,
+      nextRunAt,
+      now,
+      task.id,
+      task.locked_until,
+    )
     .run();
 
-  if (nextState === 'succeeded' || nextState === 'failed') {
-    const ok = nextState === 'succeeded';
-    await dispatchNotification(env.DB, {
-      event: ok ? NOTIFY_EVENTS.rotateSucceeded : NOTIFY_EVENTS.rotateFailed,
-      title: '换 IP' + (ok ? '成功' : '失败') + ' · ' + (task.instance_name || task.instance_id),
-      body: ok ? lastMessage : '任务已停止，请在控制台查看详情。',
-    });
+  if (Number(upd.meta.changes ?? 0) === 1) {
+    if (ipChanged) {
+      await invalidateWorkspace(env.DB, task.account_id);
+    }
+    if (nextState === 'succeeded' || nextState === 'failed') {
+      const ok = nextState === 'succeeded';
+      await dispatchNotification(
+        env.DB,
+        {
+          event: ok ? NOTIFY_EVENTS.rotateSucceeded : NOTIFY_EVENTS.rotateFailed,
+          title: '换 IP' + (ok ? '成功' : '失败') + ' · ' + (task.instance_name || task.instance_id),
+          body: ok ? lastMessage : '任务已停止，请在控制台查看详情。',
+        },
+        { env, box, budget },
+      );
+    }
   }
   return (await getAutomationTaskRow(env.DB, task.id))!;
 }
 
 async function executeResizeTick(
   env: Env,
+  box: CryptoBox,
   task: AutomationTaskRow,
   client: Awaited<ReturnType<typeof buildOciClientForAccount>>,
   accountId: string,
   now: number,
+  budget?: SubrequestBudget,
 ): Promise<AutomationTaskRow> {
   const spec = JSON.parse(task.spec_json) as ResizeSpec;
   let attempts = task.attempts;
@@ -733,6 +809,7 @@ async function executeResizeTick(
   let lastMessage = '';
   let lastError = '';
   let nextRunAt = now + Math.max(task.interval_sec, MIN_AUTOMATION_INTERVAL_SEC);
+  let resized = false;
 
   try {
     const live = await getInstance(client, task.region, task.instance_id);
@@ -740,9 +817,10 @@ async function executeResizeTick(
     if (TRANSITIONAL_STATES.has(live.lifecycleState.toUpperCase())) {
       lastMessage = `实例处于过渡态 ${live.lifecycleState}，延后至下一轮重试`;
       await env.DB.prepare(
-        `UPDATE automation_tasks SET last_message = ?, last_error = '', next_run_at = ?, locked_until = 0, updated_at = ? WHERE id = ?`,
+        `UPDATE automation_tasks SET last_message = ?, last_error = '', next_run_at = ?, locked_until = 0, updated_at = ?
+         WHERE id = ? AND locked_until = ?`,
       )
-        .bind(lastMessage, nextRunAt, now, task.id)
+        .bind(lastMessage, nextRunAt, now, task.id, task.locked_until)
         .run();
       return (await getAutomationTaskRow(env.DB, task.id))!;
     }
@@ -764,6 +842,7 @@ async function executeResizeTick(
     });
 
     await upsertInstanceFromOci(env.DB, accountId, updated);
+    resized = true;
     spec.consecutive429Count = 0;
     spec.completedCount = (spec.completedCount ?? 0) + 1;
     const targetCount = spec.targetCount && spec.targetCount > 0 ? spec.targetCount : 1;
@@ -794,11 +873,11 @@ async function executeResizeTick(
   }
 
   const cached = await getInstanceRow(env.DB, task.instance_id);
-  await env.DB.prepare(
+  const upd = await env.DB.prepare(
     `UPDATE automation_tasks
      SET state = ?, spec_json = ?, attempts = ?, instance_name = COALESCE(NULLIF(?, ''), instance_name),
          last_message = ?, last_error = ?, next_run_at = ?, locked_until = 0, updated_at = ?
-     WHERE id = ?`,
+     WHERE id = ? AND locked_until = ?`,
   )
     .bind(
       nextState,
@@ -810,16 +889,26 @@ async function executeResizeTick(
       nextRunAt,
       now,
       task.id,
+      task.locked_until,
     )
     .run();
 
-  if (nextState === 'succeeded' || nextState === 'failed') {
-    const ok = nextState === 'succeeded';
-    await dispatchNotification(env.DB, {
-      event: ok ? NOTIFY_EVENTS.resizeSucceeded : NOTIFY_EVENTS.resizeFailed,
-      title: '升配' + (ok ? '成功' : '失败') + ' · ' + (task.instance_name || task.instance_id),
-      body: ok ? lastMessage : '任务已停止，请在控制台查看详情。',
-    });
+  if (Number(upd.meta.changes ?? 0) === 1) {
+    if (resized) {
+      await invalidateWorkspace(env.DB, accountId);
+    }
+    if (nextState === 'succeeded' || nextState === 'failed') {
+      const ok = nextState === 'succeeded';
+      await dispatchNotification(
+        env.DB,
+        {
+          event: ok ? NOTIFY_EVENTS.resizeSucceeded : NOTIFY_EVENTS.resizeFailed,
+          title: '升配' + (ok ? '成功' : '失败') + ' · ' + (task.instance_name || task.instance_id),
+          body: ok ? lastMessage : '任务已停止，请在控制台查看详情。',
+        },
+        { env, box, budget },
+      );
+    }
   }
   return (await getAutomationTaskRow(env.DB, task.id))!;
 }

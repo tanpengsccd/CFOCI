@@ -1,3 +1,4 @@
+import { SETTING_OAUTH_SIGNING_SECRET } from '../apiv1/auth';
 import {
   SETTING_AUTO_MASTER_KEY,
   decryptBackupPayload,
@@ -8,10 +9,11 @@ import {
 import { RESTORE_HUNT_NAMES } from '../db/schema';
 import { ensureSchema, listRawSettings } from '../db';
 import { ApiHttpError } from '../middleware/errors';
+import { clearWorkspaceSnapshot } from '../routes/workspace';
 import { accountKeyAad, decryptAccountKey, listAccounts } from './accountsvc';
 import { listAutomationTasks } from './autosvc';
-import { huntTarget, listHuntTasks } from './huntsvc';
-import { listChannels } from './notify';
+import { huntTarget, listHuntTasks, type CapacityWatchRow } from './huntsvc';
+import { encryptChannelConfig, listChannels } from './notify';
 import { runtimeNowSec } from './runtime';
 
 export interface BackupAccountPayload {
@@ -79,6 +81,23 @@ export interface BackupSettingPayload {
   encrypted?: boolean;
 }
 
+export interface BackupCapacityWatchPayload {
+  id: string;
+  accountId: string;
+  region: string;
+  availabilityDomain: string;
+  shape: string;
+  ocpus: number;
+  memoryGb: number;
+  enabled: boolean;
+}
+
+export interface BackupInstanceNotePayload {
+  instanceId: string;
+  note: string;
+  updatedAt?: number;
+}
+
 export interface BackupSnapshotPayload {
   version: string;
   exportedAt: string;
@@ -86,6 +105,8 @@ export interface BackupSnapshotPayload {
   notifyChannels: BackupChannelPayload[];
   automationTasks: BackupAutomationPayload[];
   huntTasks: BackupHuntPayload[];
+  capacityWatches?: BackupCapacityWatchPayload[];
+  instanceNotes?: BackupInstanceNotePayload[];
   settings: BackupSettingPayload[];
   auditLogs?: Array<{
     userId: string;
@@ -123,12 +144,46 @@ const ENCRYPTED_SETTING_KEYS = new Set([
   'tgbot.webhook_secret_enc',
 ]);
 
+/**
+ * 实例本机私密/瞬态设置键集合：在导出、replace 清空保护、restore 写入三处严格一致排除。
+ */
+export function isInstanceLocalSettingKey(key: string): boolean {
+  return (
+    key === SETTING_AUTO_MASTER_KEY ||
+    key === SETTING_OAUTH_SIGNING_SECRET ||
+    key.startsWith('security.danger_elev:') ||
+    key.startsWith('webauthn.challenge.')
+  );
+}
+
+interface InstanceNoteRow {
+  instance_id: string;
+  note: string;
+  updated_at: number;
+}
+
+async function listCapacityWatchesRaw(db: D1Database): Promise<CapacityWatchRow[]> {
+  const res = await db
+    .prepare("SELECT * FROM capacity_watches WHERE id > '' ORDER BY created_at ASC")
+    .all<CapacityWatchRow>();
+  return res.results;
+}
+
+async function listInstanceNotesRaw(db: D1Database): Promise<InstanceNoteRow[]> {
+  const res = await db
+    .prepare("SELECT instance_id, note, updated_at FROM instance_notes WHERE instance_id > '' ORDER BY instance_id ASC")
+    .all<InstanceNoteRow>();
+  return res.results;
+}
+
 function countSnapshot(snap: BackupSnapshotPayload): Record<string, number> {
   return {
     accounts: snap.accounts.length,
     notifyChannels: snap.notifyChannels.length,
     automationTasks: snap.automationTasks.length,
     huntTasks: snap.huntTasks.length,
+    capacityWatches: snap.capacityWatches?.length ?? 0,
+    instanceNotes: snap.instanceNotes?.length ?? 0,
     settings: snap.settings.length,
     auditLogs: snap.auditLogs?.length ?? 0,
   };
@@ -142,11 +197,13 @@ export async function exportEncryptedBackup(
   await ensureSchema(db);
   const exportedAt = new Date().toISOString();
 
-  const [accRows, chRows, autoRows, huntRows, rawSettings] = await Promise.all([
+  const [accRows, chRows, autoRows, huntRows, watchRows, noteRows, rawSettings] = await Promise.all([
     listAccounts(db),
-    listChannels(db),
+    listChannels(db, box),
     listAutomationTasks(db),
     listHuntTasks(db),
+    listCapacityWatchesRaw(db),
+    listInstanceNotesRaw(db),
     listRawSettings(db),
   ]);
 
@@ -174,8 +231,8 @@ export async function exportEncryptedBackup(
 
   const settings: BackupSettingPayload[] = [];
   for (const [key, value] of Object.entries(rawSettings)) {
-    // 绝不导出本机自动生成的主密钥或临时提权态
-    if (key === SETTING_AUTO_MASTER_KEY || key.startsWith('security.danger_elev:')) continue;
+    // 绝不导出本机主密钥、OAuth 签名密钥、临时提权态或 WebAuthn 挑战
+    if (isInstanceLocalSettingKey(key)) continue;
     if (ENCRYPTED_SETTING_KEYS.has(key) && value) {
       try {
         const plain = await box.decrypt(value, `setting:${key}`);
@@ -260,6 +317,21 @@ export async function exportEncryptedBackup(
       maxAttempts: h.max_attempts,
       expiresAt: h.expires_at,
     })),
+    capacityWatches: watchRows.map((w) => ({
+      id: w.id,
+      accountId: w.account_id,
+      region: w.region,
+      availabilityDomain: w.availability_domain,
+      shape: w.shape,
+      ocpus: w.ocpus,
+      memoryGb: w.memory_gb,
+      enabled: w.enabled !== 0,
+    })),
+    instanceNotes: noteRows.map((n) => ({
+      instanceId: n.instance_id,
+      note: n.note,
+      updatedAt: n.updated_at,
+    })),
     settings,
     ...(auditLogs ? { auditLogs } : {}),
   };
@@ -289,14 +361,23 @@ export async function dryRunBackupImport(
   const mode = normalizeRestoreMode(rawMode);
   const snap = await decryptBackupPayload<BackupSnapshotPayload>(envelope, passphrase);
 
-  const [existingAccounts, existingChannels, existingAuto, existingHunts, existingSettings] =
-    await Promise.all([
-      listAccounts(db),
-      listChannels(db),
-      listAutomationTasks(db),
-      listHuntTasks(db),
-      listRawSettings(db),
-    ]);
+  const [
+    existingAccounts,
+    existingChannels,
+    existingAuto,
+    existingHunts,
+    existingWatches,
+    existingNotes,
+    existingSettings,
+  ] = await Promise.all([
+    listAccounts(db),
+    listChannels(db),
+    listAutomationTasks(db),
+    listHuntTasks(db),
+    listCapacityWatchesRaw(db),
+    listInstanceNotesRaw(db),
+    listRawSettings(db),
+  ]);
 
   const conflicts: BackupConflictItemDTO[] = [];
   const warnings: string[] = [];
@@ -305,6 +386,11 @@ export async function dryRunBackupImport(
   if (mode === 'replace' && existingAccounts.length > 0) {
     warnings.push(
       `replace 模式将替换当前库中的 ${existingAccounts.length} 个账号及关联资源；管理员账户与活跃会话保持不变（Tier 0 保护）`,
+    );
+  }
+  if (mode === 'replace' && (existingWatches.length > 0 || existingNotes.length > 0)) {
+    warnings.push(
+      `replace 模式将替换当前库中的 ${existingWatches.length} 条容量监控与 ${existingNotes.length} 条实例备注`,
     );
   }
 
@@ -341,7 +427,22 @@ export async function dryRunBackupImport(
     if (huntIds.has(h.id)) conflicts.push({ entity: 'huntTask', key: h.name, action });
   }
 
+  const watchIds = new Set(existingWatches.map((w) => w.id));
+  for (const w of snap.capacityWatches ?? []) {
+    if (watchIds.has(w.id)) {
+      conflicts.push({ entity: 'capacityWatch', key: `${w.shape}@${w.availabilityDomain}`, action });
+    }
+  }
+
+  const noteIds = new Set(existingNotes.map((n) => n.instance_id));
+  for (const n of snap.instanceNotes ?? []) {
+    if (noteIds.has(n.instanceId)) {
+      conflicts.push({ entity: 'instanceNote', key: n.instanceId, action });
+    }
+  }
+
   for (const s of snap.settings ?? []) {
+    if (isInstanceLocalSettingKey(s.key)) continue;
     if (Object.prototype.hasOwnProperty.call(existingSettings, s.key)) {
       conflicts.push({ entity: 'setting', key: s.key, action });
     }
@@ -374,24 +475,52 @@ export async function restoreEncryptedBackup(
   const snap = await decryptBackupPayload<BackupSnapshotPayload>(envelope, passphrase);
   const now = runtimeNowSec();
 
-  const existingAccounts = await listAccounts(db);
+  const [existingAccounts, existingWatches] = await Promise.all([
+    listAccounts(db),
+    listCapacityWatchesRaw(db),
+  ]);
   const existingCodeToId = new Map(existingAccounts.map((a) => [a.code, a.id]));
   const existingTenancyToId = new Map(existingAccounts.map((a) => [a.tenancy_ocid, a.id]));
+  const watchTupleKey = (w: {
+    accountId: string;
+    availabilityDomain: string;
+    shape: string;
+    ocpus: number;
+    memoryGb: number;
+  }) => `${w.accountId}|${w.availabilityDomain}|${w.shape}|${w.ocpus}|${w.memoryGb}`;
+  const existingWatchTupleToId = new Map(
+    existingWatches.map((w) => [
+      watchTupleKey({
+        accountId: w.account_id,
+        availabilityDomain: w.availability_domain,
+        shape: w.shape,
+        ocpus: w.ocpus,
+        memoryGb: w.memory_gb,
+      }),
+      w.id,
+    ]),
+  );
 
   const stmts: D1PreparedStatement[] = [];
   if (mode === 'replace') {
-    // 严格只清业务表，绝对不触碰 users / sessions / passkey_credentials / api_tokens！
+    // 严格只清业务表，绝对不触碰 users / sessions / passkey_credentials / api_tokens 及实例本机私密设置！
     stmts.push(
       db.prepare('DELETE FROM workspace_snapshots'),
+      db.prepare('DELETE FROM capacity_watches'),
+      db.prepare('DELETE FROM instance_notes'),
       db.prepare('DELETE FROM automation_tasks'),
       db.prepare('DELETE FROM hunt_tasks'),
       db.prepare('DELETE FROM notification_channels'),
       db.prepare('DELETE FROM accounts'),
       db
         .prepare(
-          `DELETE FROM settings WHERE key != ? AND key NOT LIKE 'security.danger_elev:%'`,
+          `DELETE FROM settings
+           WHERE key != ?
+             AND key != ?
+             AND NOT (key >= 'security.danger_elev:' AND key < 'security.danger_elev;')
+             AND NOT (key >= 'webauthn.challenge.' AND key < 'webauthn.challenge/')`,
         )
-        .bind(SETTING_AUTO_MASTER_KEY),
+        .bind(SETTING_AUTO_MASTER_KEY, SETTING_OAUTH_SIGNING_SECRET),
     );
   }
 
@@ -458,6 +587,14 @@ export async function restoreEncryptedBackup(
 
   let restoredChannels = 0;
   for (const c of snap.notifyChannels ?? []) {
+    let parsedConfig: Record<string, string> = {};
+    try {
+      const raw = JSON.parse(c.config || '{}');
+      if (raw && typeof raw === 'object') parsedConfig = raw as Record<string, string>;
+    } catch {
+      parsedConfig = {};
+    }
+    const sealedConfig = await encryptChannelConfig(box, c.id, parsedConfig);
     stmts.push(
       db
         .prepare(
@@ -467,7 +604,7 @@ export async function restoreEncryptedBackup(
              kind = excluded.kind, name = excluded.name, config = excluded.config,
              events = excluded.events, enabled = excluded.enabled, updated_at = excluded.updated_at`,
         )
-        .bind(c.id, c.kind, c.name, c.config, c.events, c.enabled ? 1 : 0, now, now),
+        .bind(c.id, c.kind, c.name, sealedConfig, c.events, c.enabled ? 1 : 0, now, now),
     );
     restoredChannels++;
   }
@@ -550,9 +687,63 @@ export async function restoreEncryptedBackup(
 
   if (restoredHunts > 0) stmts.push(db.prepare(RESTORE_HUNT_NAMES));
 
+  let restoredWatches = 0;
+  for (const w of snap.capacityWatches ?? []) {
+    if (!restoredAccIds.has(w.accountId)) continue;
+    if (mode === 'merge') {
+      const existingOwner = existingWatchTupleToId.get(watchTupleKey(w));
+      if (existingOwner && existingOwner !== w.id) continue;
+    }
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO capacity_watches (
+            id, account_id, region, availability_domain, shape, ocpus, memory_gb,
+            enabled, last_status, last_count, last_error, last_checked_at, last_changed_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 0, 0, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            region = excluded.region,
+            availability_domain = excluded.availability_domain,
+            shape = excluded.shape,
+            ocpus = excluded.ocpus,
+            memory_gb = excluded.memory_gb,
+            enabled = excluded.enabled,
+            updated_at = excluded.updated_at`,
+        )
+        .bind(
+          w.id,
+          w.accountId,
+          w.region,
+          w.availabilityDomain,
+          w.shape,
+          w.ocpus ?? 0,
+          w.memoryGb ?? 0,
+          w.enabled ? 1 : 0,
+          now,
+          now,
+        ),
+    );
+    restoredWatches++;
+  }
+
+  let restoredNotes = 0;
+  for (const n of snap.instanceNotes ?? []) {
+    if (!n.instanceId) continue;
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO instance_notes (instance_id, note, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(instance_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
+        )
+        .bind(n.instanceId, n.note ?? '', n.updatedAt || now),
+    );
+    restoredNotes++;
+  }
+
   let restoredSettings = 0;
   for (const s of snap.settings ?? []) {
-    if (s.key === SETTING_AUTO_MASTER_KEY || s.key.startsWith('security.danger_elev:')) continue;
+    if (isInstanceLocalSettingKey(s.key)) continue;
     let valueToStore = s.value;
     if (s.encrypted || ENCRYPTED_SETTING_KEYS.has(s.key)) {
       valueToStore = s.value ? await box.encrypt(s.value, `setting:${s.key}`) : '';
@@ -573,11 +764,16 @@ export async function restoreEncryptedBackup(
     await db.batch(stmts);
   }
 
+  // 无论 replace 还是 merge 恢复完成后，统一清理工作台旧快照，防止展示恢复前陈旧数据
+  await clearWorkspaceSnapshot(db);
+
   return {
     accounts: restoredAccounts,
     notifyChannels: restoredChannels,
     automationTasks: restoredAuto,
     huntTasks: restoredHunts,
+    capacityWatches: restoredWatches,
+    instanceNotes: restoredNotes,
     settings: restoredSettings,
   };
 }

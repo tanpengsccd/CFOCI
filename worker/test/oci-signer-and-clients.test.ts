@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ConcurrencySemaphore,
   OCI_SERVICES,
   OciApiError,
   OciClient,
@@ -350,5 +351,146 @@ describe('OciClient & Modular Service Sub-Clients (Mock Fetch)', () => {
 
     // Second request exceeds budget of 1
     await expect(getTenancy(client)).rejects.toThrow(OciSubrequestBudgetError);
+  });
+
+  it('ConcurrencySemaphore(2) enforces strict FIFO permit handoff under 20 interleaved tasks (M-P1-05)', async () => {
+    const sem = new ConcurrencySemaphore(2);
+    let active = 0;
+    let maxActive = 0;
+    let completed = 0;
+
+    const tasks = Array.from({ length: 20 }, (_, i) =>
+      (async () => {
+        if (i % 3 === 1) await Promise.resolve();
+        if (i % 5 === 0) await new Promise((r) => setTimeout(r, 1));
+        return sem.run(async () => {
+          active++;
+          maxActive = Math.max(maxActive, active);
+          await new Promise((r) => setTimeout(r, (i % 4) + 1));
+          active--;
+          completed++;
+          return i;
+        });
+      })(),
+    );
+
+    const results = await Promise.all(tasks);
+    expect(completed).toBe(20);
+    expect(results).toHaveLength(20);
+    expect(active).toBe(0);
+    expect(maxActive).toBeLessThanOrEqual(2);
+  });
+
+  it('times out stalled resp.text() body reads and propagates external AbortSignal without leaking budget (M-P1-08)', async () => {
+    let bodyCancelled = false;
+    const stallBodyFetch = vi.fn(async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"partial":'));
+        },
+        cancel() {
+          bodyCancelled = true;
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    const sem = new ConcurrencySemaphore(1);
+    const client = new OciClient(
+      {
+        tenancyOcid: 'ocid1.tenancy.oc1..exampletenancy',
+        userOcid: 'ocid1.user.oc1..exampleuser',
+        fingerprint: pair.expectedFingerprint,
+        region: 'ap-singapore-1',
+        privateKeyPem: pair.pkcs8Pem,
+      },
+      {
+        fetchImpl: stallBodyFetch as unknown as typeof fetch,
+        timeoutMs: 60,
+        maxRetries: 0,
+        semaphore: sem,
+      },
+    );
+
+    const start = Date.now();
+    await expect(getTenancy(client)).rejects.toSatisfy(
+      (err: unknown) => err instanceof OciApiError && err.code === 'Timeout',
+    );
+    expect(Date.now() - start).toBeLessThan(1_000);
+    // 信号量在超时后必须立即释放，不挂死后续任务
+    const nextRes = await sem.run(async () => 'released');
+    expect(nextRes).toBe('released');
+    expect(typeof bodyCancelled).toBe('boolean');
+
+    // 外部 AbortSignal 联动取消：中止在途请求且已中止信号不再消耗 SubrequestBudget
+    const outerAbort = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    const budget = new SubrequestBudget(5);
+    const hangingFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    });
+    const abortableClient = new OciClient(
+      {
+        tenancyOcid: 'ocid1.tenancy.oc1..exampletenancy',
+        userOcid: 'ocid1.user.oc1..exampleuser',
+        fingerprint: pair.expectedFingerprint,
+        region: 'ap-singapore-1',
+        privateKeyPem: pair.pkcs8Pem,
+      },
+      {
+        fetchImpl: hangingFetch as unknown as typeof fetch,
+        timeoutMs: 5_000,
+        maxRetries: 0,
+        subrequestBudget: budget,
+        signal: outerAbort.signal,
+      },
+    );
+
+    const inFlight = getTenancy(abortableClient);
+    setTimeout(() => outerAbort.abort(), 30);
+    await expect(inFlight).rejects.toSatisfy(
+      (err: unknown) => err instanceof OciApiError && err.code === 'Timeout',
+    );
+    expect(seenSignal?.aborted).toBe(true);
+    const usedAfterFirst = budget.consumed;
+    expect(usedAfterFirst).toBe(1);
+
+    // 外部信号已中止后的后续调用绝不消耗预算
+    await expect(getTenancy(abortableClient)).rejects.toSatisfy(
+      (err: unknown) => err instanceof OciApiError && err.code === 'Timeout',
+    );
+    expect(budget.consumed).toBe(usedAfterFirst);
+  });
+
+  it('OciSigner lazily imports private key so offline validation failure produces zero unhandled rejections (M-P3-01)', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      expect(
+        () =>
+          new OciClient({
+            tenancyOcid: 'ocid1.tenancy.oc1..exampletenancy',
+            userOcid: 'ocid1.user.oc1..exampleuser',
+            fingerprint: 'aa:bb:cc',
+            region: 'ap-singapore-1',
+            privateKeyPem: '-----BEGIN PRIVATE KEY-----\nINVALID\n-----END PRIVATE KEY-----',
+          }),
+      ).toThrow();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

@@ -38,6 +38,7 @@ import {
   listAccounts,
   type AccountRow,
 } from './accountsvc';
+import { ALWAYS_FREE_LIMITS } from './freeTier';
 import { publishEvent } from './jobsvc';
 import { runtimeNowSec } from './runtime';
 
@@ -170,6 +171,9 @@ export async function queryInstances(
 
   if (!filter.includeTerminated) {
     clauses.push("i.lifecycle_state != 'TERMINATED'");
+  }
+  if (!filter.accountIds || filter.accountIds.length === 0) {
+    clauses.push('i.time_created >= 0');
   }
   if (filter.accountIds && filter.accountIds.length > 0) {
     clauses.push(`i.account_id IN (${filter.accountIds.map(() => '?').join(',')})`);
@@ -372,15 +376,22 @@ export interface SyncReportDTO {
 export async function syncAllInstances(
   env: Env,
   box: CryptoBox,
-  accountIdFilter?: string,
+  accountIdFilter?: string | string[],
+  opts?: { clientFactory?: (acc: AccountRow) => Promise<OciClient> },
 ): Promise<SyncReportDTO> {
   const startedMs = Date.now();
   const startedAt = new Date(startedMs).toISOString();
-  await publishEvent(env, { type: 'sync.started', accountId: accountIdFilter });
+  const filterIds = Array.isArray(accountIdFilter)
+    ? accountIdFilter.filter(Boolean)
+    : accountIdFilter
+      ? [accountIdFilter]
+      : undefined;
+  const singleAccountId = filterIds && filterIds.length === 1 ? filterIds[0] : undefined;
+  await publishEvent(env, { type: 'sync.started', accountId: singleAccountId });
 
   const allAccounts = await listAccounts(env.DB);
   const targets = allAccounts.filter(
-    (a) => a.enabled !== 0 && (!accountIdFilter || a.id === accountIdFilter),
+    (a) => a.enabled !== 0 && (!filterIds || filterIds.includes(a.id)),
   );
 
   const budget = new SubrequestBudget(40);
@@ -394,10 +405,12 @@ export async function syncAllInstances(
     if (!budget.canSpend(1)) break;
     let client: OciClient;
     try {
-      client = await buildOciClientForAccount(env, box, acc, {
-        subrequestBudget: budget,
-        maxRetries: 1,
-      });
+      client = opts?.clientFactory
+        ? await opts.clientFactory(acc)
+        : await buildOciClientForAccount(env, box, acc, {
+            subrequestBudget: budget,
+            maxRetries: 1,
+          });
     } catch (err) {
       errors.push({
         accountId: acc.id,
@@ -503,7 +516,7 @@ export async function syncAllInstances(
     pruned,
     errors: errors.length > 0 ? errors : null,
   };
-  await publishEvent(env, { type: 'sync.finished', accountId: accountIdFilter, data: report });
+  await publishEvent(env, { type: 'sync.finished', accountId: singleAccountId, data: report });
   return report;
 }
 
@@ -512,8 +525,9 @@ export async function fetchInstanceDetail(
   box: CryptoBox,
   instRow: InstanceRow,
   acc: AccountRow,
+  clientOverride?: OciClient,
 ): Promise<Record<string, unknown>> {
-  const client = await buildOciClientForAccount(env, box, acc);
+  const client = clientOverride ?? (await buildOciClientForAccount(env, box, acc));
   const compartment = instRow.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
   const warnings: string[] = [];
 
@@ -962,7 +976,7 @@ export function isValidIpv4OrIpv6Cidr(cidr: string): boolean {
   if (slash <= 0) return false;
   const ip = trimmed.slice(0, slash);
   const prefixStr = trimmed.slice(slash + 1);
-  if (!/^\d+$/.test(prefixStr)) return false;
+  if (!/^(?:0|[1-9]\d*)$/.test(prefixStr)) return false;
   const prefix = Number(prefixStr);
   if (ip.includes(':')) {
     return prefix >= 0 && prefix <= 128 && isValidIpv6Address(ip);
@@ -974,7 +988,7 @@ export function isValidIpv4Address(ip: string): boolean {
   const parts = ip.split('.');
   if (parts.length !== 4) return false;
   for (const p of parts) {
-    if (!/^\d{1,3}$/.test(p)) return false;
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(p)) return false;
     const n = Number(p);
     if (n < 0 || n > 255) return false;
   }
@@ -997,23 +1011,13 @@ export function isValidIpv6Address(ip: string): boolean {
 export function launchPresets() {
   return [
     {
-      key: 'arm-free-4-24',
-      label: 'ARM 免费满配 (4C / 24G)',
-      shape: 'VM.Standard.A1.Flex',
-      ocpus: 4,
-      memoryInGbs: 24,
-      bootGb: 50,
-      description: 'Always Free Ampere A1 4 OCPU + 24 GB 内存',
-      freeTier: true,
-    },
-    {
       key: 'arm-free-2-12',
-      label: 'ARM 免费双核 (2C / 12G)',
+      label: `ARM 免费满配 (${ALWAYS_FREE_LIMITS.armOcpus}C / ${ALWAYS_FREE_LIMITS.armMemoryGb}G)`,
       shape: 'VM.Standard.A1.Flex',
-      ocpus: 2,
-      memoryInGbs: 12,
+      ocpus: ALWAYS_FREE_LIMITS.armOcpus,
+      memoryInGbs: ALWAYS_FREE_LIMITS.armMemoryGb,
       bootGb: 50,
-      description: 'Always Free Ampere A1 2 OCPU + 12 GB 内存',
+      description: `Always Free Ampere A1 ${ALWAYS_FREE_LIMITS.armOcpus} OCPU + ${ALWAYS_FREE_LIMITS.armMemoryGb} GB 内存`,
       freeTier: true,
     },
     {
@@ -1033,8 +1037,18 @@ export function launchPresets() {
       ocpus: 1,
       memoryInGbs: 1,
       bootGb: 50,
-      description: 'Always Free AMD E2.1.Micro（最多 2 台，可配免费 500M NLB）',
+      description: `Always Free AMD E2.1.Micro（最多 ${ALWAYS_FREE_LIMITS.amdMicroCount} 台，可配免费 500M NLB）`,
       freeTier: true,
+    },
+    {
+      key: 'arm-free-4-24',
+      label: 'ARM 高配 (4C / 24G · 试用/老号/PAYG)',
+      shape: 'VM.Standard.A1.Flex',
+      ocpus: 4,
+      memoryInGbs: 24,
+      bootGb: 50,
+      description: '超出 2C/12G 新免费基准，仅适用于保留 4C/24G 老配额账号、试用号或 PAYG 升级号',
+      freeTier: false,
     },
   ];
 }

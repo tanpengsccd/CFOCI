@@ -8,9 +8,10 @@
  *   3. 快速接入与工具清单（全部默认折叠的脱敏配置片段 + 实时 24 Tools / 5 Resources / 3 Prompts 目录）
  */
 import { Icon } from '@iconify/vue'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fmtDateTime, locale, t } from '@/i18n'
 import { copy, formatDisplayVersion } from '@/lib/format'
+import { mask } from '@/lib/mask'
 import { useSecondTicker } from '@/lib/clock'
 import {
   apiMcp,
@@ -43,6 +44,7 @@ import { formatTagSummary } from '@/lib/tagChips'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import Checkbox from '@/components/cfsmx/Checkbox.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import MaskedText from '@/components/MaskedText.vue'
@@ -405,6 +407,10 @@ async function revokeToken(item: ApiTokenDTO) {
 onMounted(() => {
   void loadAll()
 })
+
+onBeforeUnmount(() => {
+  dismissNewToken()
+})
 </script>
 
 <template>
@@ -564,16 +570,29 @@ onMounted(() => {
       </div>
 
       <div class="flex flex-col gap-2 rounded-lg border border-primary/35 bg-card p-3 sm:flex-row sm:items-center">
-        <code class="mono min-w-0 flex-1 break-all text-xs font-semibold text-foreground select-all">{{ newlyIssuedToken }}</code>
+        <code
+          data-issued-token-value
+          class="mono min-w-0 flex-1 break-all text-xs font-semibold text-foreground select-all"
+        >{{ state.privacyMode ? mask(newlyIssuedToken, 'generic') : newlyIssuedToken }}</code>
         <div class="flex shrink-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="btn btn--sm border-emerald-600/40 bg-success/15 font-semibold text-emerald-900 hover:bg-success/25 dark:text-emerald-200"
-            @click="copyValue(newlyIssuedToken, '已复制明文令牌', 'Plaintext token copied')"
+          <LockedControlGuard
+            :locked="state.privacyMode"
+            :block="false"
+            :visible-reason="false"
+            :reason="isEn ? 'Privacy mask is enabled. Disable privacy mode first to view and copy the plaintext token safely.' : '当前已开启隐私脱敏模式，为防误暴露明文密钥已暂停复制；请先关闭隐私脱敏后再查看和复制。'"
+            :action-label="isEn ? 'Turn off Privacy Mask' : '关闭隐私脱敏'"
+            :action="() => { state.privacyMode = false }"
           >
-            <Icon icon="tabler:copy" width="14" height="14" />
-            <span>{{ isEn ? 'Copy Token' : '一键复制令牌' }}</span>
-          </button>
+            <button
+              type="button"
+              data-copy-issued-token
+              class="btn btn--sm border-emerald-600/40 bg-success/15 font-semibold text-emerald-900 hover:bg-success/25 dark:text-emerald-200"
+              @click="copyValue(newlyIssuedToken, '已复制明文令牌', 'Plaintext token copied')"
+            >
+              <Icon icon="tabler:copy" width="14" height="14" />
+              <span>{{ isEn ? 'Copy Token' : '一键复制令牌' }}</span>
+            </button>
+          </LockedControlGuard>
           <button
             type="button"
             class="btn btn--sm"
@@ -583,6 +602,27 @@ onMounted(() => {
             <span>{{ isEn ? 'Connect Claude / Cursor / uTools' : '去接入 Claude / Cursor / uTools' }}</span>
           </button>
         </div>
+      </div>
+      <div
+        v-if="state.privacyMode"
+        data-issued-token-privacy-hint
+        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning"
+      >
+        <span class="flex items-center gap-1.5">
+          <Icon icon="tabler:eye-off" width="14" height="14" class="shrink-0" />
+          <span>
+            {{ isEn
+              ? 'Privacy mask is active: the newly issued token is masked and direct copying is paused to prevent screen-share leaks.'
+              : '隐私脱敏模式已开启：新签发明文令牌已自动打码并暂停复制以防截屏/录屏泄露。' }}
+          </span>
+        </span>
+        <button
+          type="button"
+          class="btn btn--xs shrink-0"
+          @click="state.privacyMode = false"
+        >
+          {{ isEn ? 'Reveal Plaintext' : '暂时关闭隐私脱敏' }}
+        </button>
       </div>
     </section>
 

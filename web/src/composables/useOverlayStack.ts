@@ -128,11 +128,14 @@ function syncBackgroundLock(): void {
 
 function handleGlobalKeydown(e: KeyboardEvent): void {
   if (stack.length === 0) return
+  // IME 输入法组合态（中文/日文选词）按 Esc 只应取消输入法候选，绝不能关闭当前浮层
+  if (e.isComposing || e.keyCode === 229) return
 
   if (e.key === 'Escape' && !e.defaultPrevented) {
     const top = stack[stack.length - 1]
     if (!top) return
     e.preventDefault()
+    e.stopImmediatePropagation()
     e.stopPropagation()
     top.onEscape()
     return

@@ -9,6 +9,7 @@ import {
   launchInstance,
   listAvailabilityDomains,
   listImages,
+  listInstances as ociListInstances,
   type OciClient,
   type OciInstance,
 } from '../oci';
@@ -17,6 +18,7 @@ import type { Env } from '../types/env';
 import { buildOciClientForAccount, getAccountRow } from './accountsvc';
 import { upsertInstanceFromOci } from './instancesvc';
 import { publishEvent } from './jobsvc';
+import { ensurePublicSubnet } from './networksvc';
 import { dispatchNotification, NOTIFY_EVENTS } from './notify';
 import { runtimeNowSec } from './runtime';
 
@@ -25,6 +27,7 @@ export const DEFAULT_HUNT_INTERVAL_SEC = 60;
 export const WARN_HUNT_INTERVAL_SEC = 120;
 export const DEFAULT_HUNT_EXPIRY_HOURS = 7 * 24;
 export const CAPACITY_PROBE_INTERVAL_SEC = 300;
+export const RETRY_TOKEN_MAX_AGE_SEC = 23 * 3600;
 
 export interface HuntSpec {
   displayName: string;
@@ -183,7 +186,7 @@ export function rowToHuntDto(row: HuntTaskRow): HuntTaskDTO {
 export async function listHuntTasks(db: D1Database): Promise<HuntTaskRow[]> {
   await ensureSchema(db);
   const res = await db
-    .prepare('SELECT * FROM hunt_tasks ORDER BY created_at DESC')
+    .prepare('SELECT * FROM hunt_tasks WHERE created_at >= 0 ORDER BY created_at DESC')
     .all<HuntTaskRow>();
   return res.results;
 }
@@ -234,6 +237,9 @@ export async function createHuntTaskRow(
   const target = huntTarget(input);
   if (!input.spec?.shape || !input.spec.imageId || !(input.spec.displayName || input.name)) {
     throw new ApiHttpError(422, 'invalid_hunt', '建机参数不完整，请核对名称、规格与镜像');
+  }
+  if (!input.spec.subnetId?.trim() && !input.spec.autoCreateNetwork) {
+    throw new ApiHttpError(422, 'missing_subnet', '未指定 subnetId 时必须启用 autoCreateNetwork');
   }
   const vpu = input.spec.vpu;
   if (vpu !== undefined && vpu !== null && (typeof vpu !== 'number' || !Number.isInteger(vpu) || vpu < 0 || vpu > 120 || vpu % 10 !== 0)) {
@@ -294,9 +300,10 @@ export async function cloneHuntTaskRow(
 
   const now = runtimeNowSec();
   let expiresAt = source.expires_at;
-  if (expiresAt > 0 && expiresAt <= now) {
+  if (expiresAt > 0) {
     const originalTtl = source.expires_at - source.created_at;
-    expiresAt = now + (originalTtl >= 3600 ? originalTtl : DEFAULT_HUNT_EXPIRY_HOURS * 3600);
+    const ttl = Math.max(originalTtl, DEFAULT_HUNT_EXPIRY_HOURS * 3600);
+    expiresAt = now + ttl;
   }
   const ads = source.ads
     ? source.ads.split(',').map((s) => s.trim()).filter(Boolean)
@@ -331,23 +338,27 @@ function mintRetryToken(): string {
 }
 
 // 单条写语句分配账号内名称，跨任务、跨 Isolate 互斥。同一台重试沿用已占名称；
-// 仅在 LaunchUncertain 期间复用 retry_token，明确失败后轮换新令牌避免 24h 过期冲突。
-async function reserveLaunchSlot(db: D1Database, task: HuntTaskRow, base: string) {
+// 仅在 LaunchUncertain 期间复用未过期的 retry_token，明确失败后轮换新令牌避免 24h 过期冲突。
+async function reserveLaunchSlot(db: D1Database, task: HuntTaskRow, base: string, now: number) {
   const ordinal = task.succeeded_count + 1;
   const previous = await db
-    .prepare('SELECT display_name, retry_token FROM hunt_launch_names WHERE task_id = ? AND ordinal = ?')
+    .prepare('SELECT display_name, retry_token, token_minted_at FROM hunt_launch_names WHERE task_id = ? AND ordinal = ?')
     .bind(task.id, ordinal)
-    .first<{ display_name: string; retry_token: string }>();
+    .first<{ display_name: string; retry_token: string; token_minted_at: number }>();
   if (previous) {
     if (previous.retry_token) {
-      return { displayName: previous.display_name, retryToken: previous.retry_token };
+      return {
+        displayName: previous.display_name,
+        retryToken: previous.retry_token,
+        tokenMintedAt: previous.token_minted_at ?? 0,
+      };
     }
     const freshToken = mintRetryToken();
     await db
-      .prepare('UPDATE hunt_launch_names SET retry_token = ? WHERE task_id = ? AND ordinal = ?')
-      .bind(freshToken, task.id, ordinal)
+      .prepare('UPDATE hunt_launch_names SET retry_token = ?, token_minted_at = ? WHERE task_id = ? AND ordinal = ?')
+      .bind(freshToken, now, task.id, ordinal)
       .run();
-    return { displayName: previous.display_name, retryToken: freshToken };
+    return { displayName: previous.display_name, retryToken: freshToken, tokenMintedAt: now };
   }
   const freshToken = mintRetryToken();
   const row = await db.prepare(`WITH RECURSIVE
@@ -359,13 +370,17 @@ async function reserveLaunchSlot(db: D1Database, task: HuntTaskRow, base: string
       WHERE EXISTS (SELECT 1 FROM instances WHERE account_id = ?1 AND display_name = candidate)
          OR EXISTS (SELECT 1 FROM hunt_launch_names WHERE account_id = ?1 AND display_name = candidate)
     )
-    INSERT INTO hunt_launch_names(account_id, task_id, ordinal, base_name, suffix, display_name, retry_token)
-    SELECT ?1, ?3, ?4, ?2, n, candidate, ?5 FROM candidates ORDER BY n DESC LIMIT 1
-    RETURNING display_name, retry_token`)
-    .bind(task.account_id, base, task.id, ordinal, freshToken)
-    .first<{ display_name: string; retry_token: string }>();
+    INSERT INTO hunt_launch_names(account_id, task_id, ordinal, base_name, suffix, display_name, retry_token, token_minted_at)
+    SELECT ?1, ?3, ?4, ?2, n, candidate, ?5, ?6 FROM candidates ORDER BY n DESC LIMIT 1
+    RETURNING display_name, retry_token, token_minted_at`)
+    .bind(task.account_id, base, task.id, ordinal, freshToken, now)
+    .first<{ display_name: string; retry_token: string; token_minted_at: number }>();
   if (!row?.display_name) throw new Error('分配实例名失败');
-  return { displayName: row.display_name, retryToken: row.retry_token };
+  return {
+    displayName: row.display_name,
+    retryToken: row.retry_token,
+    tokenMintedAt: row.token_minted_at ?? now,
+  };
 }
 
 export async function runHuntTaskOnce(
@@ -388,11 +403,19 @@ export async function runClaimedHunt(
   const nextAt = now + Math.max(task.interval_seconds, MIN_HUNT_INTERVAL_SEC);
   const latest = async () => (await getHuntTaskRow(db, task.id))!;
   const stop = async (state: string, message: string) => {
-    await db.prepare(`UPDATE hunt_tasks SET state = ?, last_error = ?, locked_until = 0, updated_at = ?
+    const upd = await db.prepare(`UPDATE hunt_tasks SET state = ?, last_error = ?, locked_until = 0, updated_at = ?
       WHERE id = ? AND locked_until = ?`).bind(state, message, now, task.id, task.locked_until).run();
-    await dispatchNotification(db, {
-      event: NOTIFY_EVENTS.huntStopped, title: `抢机任务已停止：${task.name}`, body: message,
-    });
+    if (Number(upd.meta.changes ?? 0) === 1) {
+      await dispatchNotification(
+        db,
+        {
+          event: NOTIFY_EVENTS.huntStopped,
+          title: `抢机任务已停止：${task.name}`,
+          body: message,
+        },
+        { box, budget },
+      );
+    }
     return latest();
   };
   if (task.expires_at > 0 && now >= task.expires_at) return stop('expired', '任务已到达过期时间自动停止');
@@ -432,32 +455,70 @@ export async function runClaimedHunt(
         return latest();
       }
     }
+    // 自动准备公网子网：当未指定 subnetId 且开启 autoCreateNetwork 时，幂等查/建公网子网并回写 spec
+    if (!spec.subnetId?.trim()) {
+      if (!spec.autoCreateNetwork) {
+        return stop('failed', '未配置 subnetId 且未启用 autoCreateNetwork');
+      }
+      const prepared = await ensurePublicSubnet(client, task.region, compartmentId, Boolean(spec.enableIpv6));
+      spec.subnetId = prepared.subnetId;
+      await db
+        .prepare('UPDATE hunt_tasks SET spec = ?, updated_at = ? WHERE id = ? AND locked_until = ?')
+        .bind(JSON.stringify(spec), now, task.id, task.locked_until)
+        .run();
+    }
     const metadata: Record<string, string> = {};
     if (spec.sshPublicKey?.trim()) metadata.ssh_authorized_keys = spec.sshPublicKey.trim();
     if (spec.cloudInit?.trim()) metadata.user_data = utf8ToBase64(spec.cloudInit);
-    const slot = await reserveLaunchSlot(db, task, spec.displayName || task.name);
+    const slot = await reserveLaunchSlot(db, task, spec.displayName || task.name, now);
     displayName = slot.displayName;
-    launched = await launchInstance(client, task.region, {
+    let retryToken = slot.retryToken;
+
+    // LaunchUncertain 超过 23 小时：拒绝盲目重发已过 OCI 24h 幂等窗口的 retry_token，先查实 OCI 是否已建机
+    let recoveredInstance: OciInstance | undefined;
+    if (
+      task.last_class === 'LaunchUncertain' &&
+      slot.tokenMintedAt > 0 &&
+      now - slot.tokenMintedAt >= RETRY_TOKEN_MAX_AGE_SEC
+    ) {
+      const existingList = await ociListInstances(client, { region: task.region, compartmentId });
+      recoveredInstance = existingList.find(
+        (inst) =>
+          inst.displayName === displayName &&
+          inst.lifecycleState !== 'TERMINATED' &&
+          inst.lifecycleState !== 'TERMINATING',
+      );
+      if (!recoveredInstance) {
+        retryToken = mintRetryToken();
+        await db
+          .prepare('UPDATE hunt_launch_names SET retry_token = ?, token_minted_at = ? WHERE task_id = ? AND ordinal = ?')
+          .bind(retryToken, now, task.id, task.succeeded_count + 1)
+          .run();
+      }
+    }
+
+    launched = recoveredInstance ?? await launchInstance(client, task.region, {
       compartmentId, availabilityDomain: ad, displayName, shape: spec.shape, shapeConfig,
       sourceDetails: {
         sourceType: 'image', imageId: spec.imageId,
         bootVolumeSizeInGBs: spec.bootVolumeGb && spec.bootVolumeGb > 0 ? spec.bootVolumeGb : undefined,
         bootVolumeVpusPerGB: spec.vpu !== undefined && spec.vpu !== null ? spec.vpu : undefined,
       },
-      createVnicDetails: spec.subnetId ? {
+      createVnicDetails: {
         subnetId: spec.subnetId, assignPublicIp: spec.assignPublicIp !== false,
         ...(spec.enableIpv6 ? { assignIpv6Ip: true } : {}),
-      } : undefined,
+      },
       metadata: Object.keys(metadata).length ? metadata : undefined,
-    }, slot.retryToken);
+    }, retryToken);
     if (!launched.id) throw new Error('OCI 未返回实例 ID');
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const kind = isOciApiError(err) ? err.errorClass : 'Unknown';
-    const terminal = ['QuotaExceeded', 'AuthFailed', 'BadRequest'].includes(kind);
-    const retry = kind === 'Throttled' ? now + Math.max(120, task.interval_seconds * 2) : nextAt;
     const uncertain = (!!displayName || task.last_class === 'LaunchUncertain') &&
       (!isOciApiError(err) || err.status === 0 || kind === 'Transient');
+    const exhaustedAttempts = !uncertain && task.max_attempts > 0 && attempts >= task.max_attempts;
+    const terminal = ['QuotaExceeded', 'AuthFailed', 'BadRequest'].includes(kind) || exhaustedAttempts;
+    const retry = kind === 'Throttled' ? now + Math.max(120, task.interval_seconds * 2) : nextAt;
     const stmts = [
       db.prepare(`UPDATE hunt_tasks SET state = ?, attempts = ?, last_ad = ?, last_class = ?, last_error = ?,
         last_try_at = ?, next_at = ?, locked_until = 0, updated_at = ? WHERE id = ? AND locked_until = ?`)
@@ -466,17 +527,33 @@ export async function runClaimedHunt(
     ];
     if (!uncertain && displayName) {
       stmts.push(
-        db.prepare(`UPDATE hunt_launch_names SET retry_token = '' WHERE task_id = ? AND ordinal = ?`)
+        db.prepare(`UPDATE hunt_launch_names SET retry_token = '', token_minted_at = 0 WHERE task_id = ? AND ordinal = ?`)
           .bind(task.id, task.succeeded_count + 1),
       );
     }
-    await db.batch(stmts);
-    if (kind === 'QuotaExceeded') await dispatchNotification(db, {
-      event: NOTIFY_EVENTS.quotaExceeded, title: 'OCI 额度不足', body: '抢机任务因配额不足停止，请检查账号限额。',
-    });
-    if (terminal) await dispatchNotification(db, {
-      event: NOTIFY_EVENTS.huntStopped, title: `抢机任务已停止：${task.name}`, body: message,
-    });
+    const [upd] = await db.batch(stmts);
+    if (Number(upd?.meta.changes ?? 0) === 1) {
+      if (kind === 'QuotaExceeded')
+        await dispatchNotification(
+          db,
+          {
+            event: NOTIFY_EVENTS.quotaExceeded,
+            title: 'OCI 额度不足',
+            body: '抢机任务因配额不足停止，请检查账号限额。',
+          },
+          { box, budget },
+        );
+      if (terminal)
+        await dispatchNotification(
+          db,
+          {
+            event: NOTIFY_EVENTS.huntStopped,
+            title: `抢机任务已停止：${task.name}`,
+            body: message,
+          },
+          { box, budget },
+        );
+    }
     return latest();
   }
 
@@ -501,13 +578,22 @@ export async function runClaimedHunt(
       upsertInstanceFromOci(db, acc.id, launched, {
         subnetId: spec.subnetId, bootVolumeGb: spec.bootVolumeGb, bootVolumeVpus: spec.vpu,
       }),
-      publishEvent(env, {
-        type: 'instance.updated', accountId: acc.id, instanceId: launched.id, state: launched.lifecycleState,
-      }),
-      dispatchNotification(db, {
-        event: NOTIFY_EVENTS.huntSucceeded, title: `抢机成功 ${progress}：${displayName}`,
-        body: `账号 ${acc.alias} 在 ${task.region} (${ad}) 成功创建实例 ${launched.id}`,
-      }),
+      publishEvent(
+        env,
+        {
+          type: 'instance.updated', accountId: acc.id, instanceId: launched.id, state: launched.lifecycleState,
+        },
+        { budget },
+      ),
+      dispatchNotification(
+        db,
+        {
+          event: NOTIFY_EVENTS.huntSucceeded,
+          title: `抢机成功 ${progress}：${displayName}`,
+          body: `账号 ${acc.alias} 在 ${task.region} (${ad}) 成功创建实例 ${launched.id}`,
+        },
+        { box, budget },
+      ),
     ]);
   }
   return latest();
@@ -612,11 +698,15 @@ export async function runCapacityWatchOnce(
       .run();
 
     if (changed) {
-      await dispatchNotification(env.DB, {
-        event: NOTIFY_EVENTS.capacityChanged,
-        title: `容量状态变化：${watch.shape} (${shortAdName(watch.availability_domain)})`,
-        body: `账号 ${acc.alias} 区域 ${watch.region} 状态由 ${capacityStatusText(watch.last_status)} 变为 ${capacityStatusText(nextStatus)}`,
-      });
+      await dispatchNotification(
+        env.DB,
+        {
+          event: NOTIFY_EVENTS.capacityChanged,
+          title: `容量状态变化：${watch.shape} (${shortAdName(watch.availability_domain)})`,
+          body: `账号 ${acc.alias} 区域 ${watch.region} 状态由 ${capacityStatusText(watch.last_status)} 变为 ${capacityStatusText(nextStatus)}`,
+        },
+        { box, budget },
+      );
     }
   } catch (err) {
     await env.DB.prepare(

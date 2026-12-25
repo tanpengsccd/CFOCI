@@ -243,7 +243,7 @@ export function rowToAccountDto(row: AccountRow): AccountDTO {
 export async function listAccounts(db: D1Database): Promise<AccountRow[]> {
   await ensureSchema(db);
   const res = await db
-    .prepare('SELECT * FROM accounts ORDER BY created_at ASC')
+    .prepare('SELECT * FROM accounts WHERE created_at >= 0 ORDER BY created_at ASC')
     .all<AccountRow>();
   return res.results;
 }

@@ -2,6 +2,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { t } from '@/i18n'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
+import { targetLabel } from '@/lib/confirmation'
 import { acctColor } from '@/lib/format'
 import { groupByAccount } from '@/lib/grouping'
 import { isMobile } from '@/lib/columns'
@@ -127,6 +129,7 @@ async function submitCreateReserved() {
   try {
     const created = await network.createReservedIp(accountId, region, createReservedForm.displayName.trim())
     createReservedOpen.value = false
+    markWorkspaceDirty(accountId)
     toast({ tone: 'success', title: t.networkPage.createReservedDone(shownIp(created.ipAddress)) })
     await props.ws.reloadIpLists()
   } catch (err) {
@@ -144,6 +147,7 @@ function unbindReserved(row: ReservedIpRow) {
     : t.networkPage.reservedBoundOther
   ask({
     level: 2,
+    target: targetLabel(accountById(row.accountId).code, row.region, `${shownIp(row.ipAddress)} · ${target}`),
     title: t.networkPage.unbindTitle(shownIp(row.ipAddress)),
     body: t.networkPage.unbindBody(target),
     okLabel: t.networkPage.unbind,
@@ -151,6 +155,7 @@ function unbindReserved(row: ReservedIpRow) {
       reservedBusyId.value = row.id
       try {
         await network.unbindReservedIp(row.id, row.accountId, row.region)
+        markWorkspaceDirty(row.accountId)
         toast({ tone: 'success', title: t.networkPage.unbindDone(shownIp(row.ipAddress)) })
         await Promise.all([props.ws.reloadIpLists(), refreshInstances()])
       } catch (err) {
@@ -166,6 +171,7 @@ function releaseReserved(row: ReservedIpRow) {
   const ipText = shownIp(row.ipAddress)
   ask({
     level: 3,
+    target: targetLabel(accountById(row.accountId).code, row.region, row.displayName ? `${ipText} (${row.displayName})` : ipText),
     title: t.networkPage.releaseTitle(ipText),
     body: t.networkPage.releaseBody,
     noun: row.ipAddress,
@@ -176,6 +182,7 @@ function releaseReserved(row: ReservedIpRow) {
       reservedBusyId.value = row.id
       try {
         await accountsApi.releaseReservedIp(row.accountId, row.id, row.region, row.ipAddress)
+        markWorkspaceDirty(row.accountId)
         toast({ tone: 'success', title: t.networkPage.releaseDone(ipText) })
         await props.ws.reloadIpLists()
       } catch (err) {
@@ -312,6 +319,7 @@ function submitBindReserved() {
       : t.networkPage.bindConfirmEphemeral(shownIp(slot.currentIp))
   ask({
     level: 2,
+    target: targetLabel(accountById(row.accountId).code, row.region, `${inst.name} · ${shownIp(row.ipAddress)}`),
     title: t.networkPage.bindConfirmTitle(shownIp(row.ipAddress), inst.name),
     body,
     okLabel: t.networkPage.confirmBind,
@@ -332,6 +340,7 @@ function submitBindReserved() {
           onSuccess: (finished) => {
             const res = finished.result as BindReservedIpDTO | undefined
             toast({ tone: 'success', title: t.networkPage.bindDone(shownIp(res?.newIp || row.ipAddress), inst.name) })
+            markWorkspaceDirty(row.accountId)
             void Promise.all([props.ws.reloadIpLists(), refreshInstances()])
           }
         })

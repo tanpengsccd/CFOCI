@@ -6,6 +6,8 @@ import { locale, t, intlLocale } from '@/i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { defineAsyncComponent, computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useStore, type StateFilter } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
+import { safeStorageGetNullable, safeStorageSet } from '@/lib/safeStorage'
 import { acctColor, copy } from '@/lib/format'
 import { pageSegments } from '@/lib/navigation'
 import { maskIP } from '@/lib/mask'
@@ -60,6 +62,7 @@ async function saveNote(i: Instance) {
   try {
     const { instances: api } = await import('@/api')
     await api.setNote(i.id, next)
+    markWorkspaceDirty(i.accountId)
   } catch (err) {
     i.note = before
     toastError(t.instancesPage.noteFailed, err)
@@ -98,6 +101,7 @@ async function saveName(i: Instance) {
   try {
     const { instances: api } = await import('@/api')
     await api.rename(i.id, next)
+    markWorkspaceDirty(i.accountId)
     toast({ tone: 'accent', title: t.instancesPage.renamed, body: `${before} → ${next}` })
   } catch (err) {
     i.name = before
@@ -298,7 +302,7 @@ const SORTABLE = new Set<string>(['name', 'state', 'account', 'region', 'shape',
 
 function loadSort(): SortState | null {
   try {
-    const v = JSON.parse(localStorage.getItem(SORT_STORAGE) ?? 'null')
+    const v = JSON.parse(safeStorageGetNullable(SORT_STORAGE) ?? 'null')
     return v && SORTABLE.has(v.key) && (v.dir === 1 || v.dir === -1) ? v : null
   } catch {
     return null
@@ -313,11 +317,7 @@ function toggleSort(key: SortKey) {
   const cur = sort.value
   sort.value = !cur || cur.key !== key ? { key, dir: 1 }
     : cur.dir === 1 ? { key, dir: -1 } : null
-  try {
-    localStorage.setItem(SORT_STORAGE, JSON.stringify(sort.value))
-  } catch {
-    // 偏好存不下就算了，不影响本次排序。
-  }
+  safeStorageSet(SORT_STORAGE, JSON.stringify(sort.value))
 }
 
 const ariaSort = (key: SortKey) =>

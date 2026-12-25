@@ -11,6 +11,7 @@ import {
   SESSION_COOKIE_NAME,
   createSession,
 } from '../src/eco/sessionAuth';
+import { inspectWebAuthnHost } from '../src/passkey/service';
 import type { Env } from '../src/types/env';
 
 /* ---------- Minimal CBOR + WebCrypto ECDSA P-256 Virtual Authenticator ---------- */
@@ -164,7 +165,11 @@ async function createVirtualAuthenticator(rpId: string, origin: string) {
       };
     },
 
-    async buildAuthenticationResponse(challenge: string, userId?: string) {
+    async buildAuthenticationResponse(
+      challenge: string,
+      userId?: string,
+      opts?: { userVerified?: boolean; rawUserHandle?: string },
+    ) {
       signCount += 1;
       const clientData = JSON.stringify({
         type: 'webauthn.get',
@@ -174,7 +179,8 @@ async function createVirtualAuthenticator(rpId: string, origin: string) {
       });
       const clientDataBytes = utf8Encode(clientData);
       const clientDataHash = await sha256Bytes(clientDataBytes);
-      const flags = 0x05; // UP (0x01) | UV (0x04)
+      const uvFlag = opts?.userVerified === false ? 0x00 : 0x04;
+      const flags = 0x01 | uvFlag; // UP (0x01) | optional UV (0x04)
       const counterBuf = new Uint8Array(4);
       new DataView(counterBuf.buffer).setUint32(0, signCount, false);
       const authData = concatBytes(rpIdHash, Uint8Array.from([flags]), counterBuf);
@@ -197,7 +203,11 @@ async function createVirtualAuthenticator(rpId: string, origin: string) {
           clientDataJSON: bytesToBase64Url(clientDataBytes),
           authenticatorData: bytesToBase64Url(authData),
           signature: bytesToBase64Url(derSig),
-          ...(userId ? { userHandle: bytesToBase64Url(utf8Encode(userId)) } : {}),
+          ...(opts?.rawUserHandle !== undefined
+            ? { userHandle: opts.rawUserHandle }
+            : userId
+              ? { userHandle: bytesToBase64Url(utf8Encode(userId)) }
+              : {}),
         },
       };
     },
@@ -554,5 +564,114 @@ describe('W2-Eco: WebAuthn Passkey (@simplewebauthn/server) + Bare IP Block + Ti
     ).json()) as { count: number; available: boolean };
     expect(statusAfter.count).toBe(0);
     expect(statusAfter.available).toBe(false);
+  });
+
+  it('rejects UV=0 assertions (M-P2-03), rejects malformed userHandle (M-P3-02), and blocks X-Forwarded-Host / wildcard subdomain origin poisoning (M-P1-04)', async () => {
+    const origin = 'https://oci.example.com';
+    const rpId = 'oci.example.com';
+    const authenticator = await createVirtualAuthenticator(rpId, origin);
+
+    // 1. inspectWebAuthnHost 默认忽略 X-Forwarded-Host 且禁止泛子域 Origin
+    const spoofBareReq = new Request('http://127.0.0.1:8787/api/auth/passkey/status', {
+      headers: {
+        'X-Forwarded-Host': 'fake.example.com',
+        'X-Forwarded-Proto': 'https',
+      },
+    });
+    const bareInspected = inspectWebAuthnHost(spoofBareReq);
+    expect(bareInspected.supported).toBe(false);
+    expect(bareInspected.bareIp).toBe(true);
+
+    const wildcardOriginReq = new Request('https://example.com/api/auth/passkey/status', {
+      headers: { Origin: 'https://untrusted.example.com' },
+    });
+    const wildcardInspected = inspectWebAuthnHost(wildcardOriginReq);
+    expect(wildcardInspected.supported).toBe(true);
+    expect(wildcardInspected.origins).toEqual(['https://example.com']);
+    expect(wildcardInspected.origins).not.toContain('https://untrusted.example.com');
+
+    // 2. 注册一枚 Passkey 后测试 UV=0 与畸形 userHandle 拦截
+    const regOptRes = await app.request(
+      `${origin}/api/passkeys/register/options`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: sessionCookie,
+          [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ admin_password: adminPassword }),
+      },
+      env,
+    );
+    const regOpt = (await regOptRes.json()) as {
+      challengeId: string;
+      options: { challenge: string };
+    };
+    const regCredential = await authenticator.buildRegistrationResponse(regOpt.options.challenge);
+    const regVerifyRes = await app.request(
+      `${origin}/api/passkeys/register/verify`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: sessionCookie,
+          [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          challengeId: regOpt.challengeId,
+          name: 'UV Test Key',
+          credential: regCredential,
+          admin_password: adminPassword,
+        }),
+      },
+      env,
+    );
+    expect(regVerifyRes.status).toBe(201);
+
+    // 2a. 登录选项强制要求 userVerification: 'required'
+    const opt1 = (await (
+      await app.request(`${origin}/api/auth/passkey/login/options`, { method: 'POST' }, env)
+    ).json()) as { challengeId: string; options: { challenge: string; userVerification?: string } };
+    expect(opt1.options.userVerification).toBe('required');
+
+    // 2b. UV=0 断言必须返回 401 passkey_verify_failed
+    const uv0Assertion = await authenticator.buildAuthenticationResponse(
+      opt1.options.challenge,
+      adminUserId,
+      { userVerified: false },
+    );
+    const uv0Res = await app.request(
+      `${origin}/api/auth/passkey/login/verify`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId: opt1.challengeId, credential: uv0Assertion }),
+      },
+      env,
+    );
+    expect(uv0Res.status).toBe(401);
+    expect(((await uv0Res.json()) as { code: string }).code).toBe('passkey_verify_failed');
+
+    // 2c. 畸形 userHandle 必须失败关闭返回 401 passkey_verify_failed
+    const opt2 = (await (
+      await app.request(`${origin}/api/auth/passkey/login/options`, { method: 'POST' }, env)
+    ).json()) as { challengeId: string; options: { challenge: string } };
+    const badHandleAssertion = await authenticator.buildAuthenticationResponse(
+      opt2.options.challenge,
+      adminUserId,
+      { rawUserHandle: '!!!invalid-base64!!!' },
+    );
+    const badHandleRes = await app.request(
+      `${origin}/api/auth/passkey/login/verify`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId: opt2.challengeId, credential: badHandleAssertion }),
+      },
+      env,
+    );
+    expect(badHandleRes.status).toBe(401);
+    expect(((await badHandleRes.json()) as { code: string }).code).toBe('passkey_verify_failed');
   });
 });

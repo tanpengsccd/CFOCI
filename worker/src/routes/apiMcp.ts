@@ -66,7 +66,9 @@ async function listTokensByKind(
         .prepare('SELECT * FROM api_tokens WHERE kind = ? ORDER BY created_at DESC')
         .bind(kind)
         .all<ApiTokenRow>()
-    : await db.prepare('SELECT * FROM api_tokens ORDER BY created_at DESC').all<ApiTokenRow>();
+    : await db
+        .prepare('SELECT * FROM api_tokens WHERE created_at >= 0 ORDER BY created_at DESC')
+        .all<ApiTokenRow>();
   return res.results.map((r) => toApiTokenDTO(r, now));
 }
 
@@ -157,7 +159,7 @@ async function handleCreateStaticToken(c: Context<EcoHonoEnv>): Promise<Response
     action: 'api_token_create',
     target: name,
     detail: `scope=${rawScope} accounts=${accountIds.length}`,
-    ip: extractClientIp(c.req.raw),
+    ip: extractClientIp(c.req.raw, c.env),
     result: 'ok',
     createdAt: now,
   });
@@ -211,7 +213,7 @@ async function handleRevokeToken(
     action: 'api_token_revoke',
     target: existing.name,
     detail: `kind=${existing.kind}`,
-    ip: extractClientIp(c.req.raw),
+    ip: extractClientIp(c.req.raw, c.env),
     result: 'ok',
     createdAt: now,
   });
@@ -225,9 +227,11 @@ export function registerApiMcpRoutes(app: Hono<EcoHonoEnv>): void {
     const db = c.env.DB;
     await ensureSchema(db);
     const now = nowUnixSec();
-    const origin = deriveCanonicalOrigin(c.req.raw);
+    const origin = deriveCanonicalOrigin(c.req.raw, c.env);
 
-    const rows = await db.prepare('SELECT * FROM api_tokens').all<ApiTokenRow>();
+    const rows = await db
+      .prepare('SELECT * FROM api_tokens WHERE created_at >= 0')
+      .all<ApiTokenRow>();
     let staticTokenCount = 0;
     let activeStaticTokenCount = 0;
     let oauthClientCount = 0;

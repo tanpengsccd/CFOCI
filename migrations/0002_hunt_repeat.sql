@@ -1,5 +1,6 @@
--- D1 迁移事务内执行。SQLite 不支持 ADD COLUMN IF NOT EXISTS。
--- 子查询先选原列，再补同名默认值。SQLite 为重名的后列自动编号，重跑优先保留已有进度。
+-- 历史单向迁移（由 Cloudflare D1 `d1_migrations` 一次性追踪执行，切勿在新迁移中复刻重复列名子查询技巧）。
+-- SQLite 不支持 ALTER TABLE ... ADD COLUMN IF NOT EXISTS，因此本历史迁移通过重建表为 v2 存量库补充 target_count 等列；
+-- 运行期全新建库与缺列自补均由 worker/src/db/schema.ts 的 ensureSchema 幂等处理。
 CREATE TABLE hunt_tasks_v3 (
     id                TEXT PRIMARY KEY,
     account_id        TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

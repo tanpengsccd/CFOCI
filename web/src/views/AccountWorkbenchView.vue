@@ -16,12 +16,15 @@ import { workspace as workspaceApi, errorText, type WorkspaceSummaryDTO, type Wo
 import {
   DEFAULT_PAGE_CACHE_TTL_MS,
   PAGE_CACHE_KEYS,
+  WORKSPACE_DIRTY_EVENT,
   getPageCache,
   invalidatePageCache,
   isPageCacheFresh,
   setPageCache
 } from '@/composables/usePageCache'
+import { useOverlayStack } from '@/composables/useOverlayStack'
 import { acctColor, copy } from '@/lib/format'
+import { safeStorageGetNullable, safeStorageSet } from '@/lib/safeStorage'
 import { isMobile } from '@/lib/columns'
 import { isTransitional } from '@/lib/lifecycle'
 import {
@@ -78,9 +81,11 @@ const summaryWarningText = ref<string>('')
 const nowTick = ref<number>(Date.now())
 const accountCooldownDeadlines = reactive<Record<string, number>>({})
 let cooldownTickTimer = 0
+let fetchSeq = 0
 
-function applySummary(res: WorkspaceSummaryDTO, fromL1 = false) {
+function applySummary(res: WorkspaceSummaryDTO, fromL1 = false, storedAt?: number) {
   const now = Date.now()
+  const baseTime = fromL1 && typeof storedAt === 'number' && Number.isFinite(storedAt) ? storedAt : now
   summary.value = res
   const meta = res.meta
   summaryUpdatedAt.value = meta?.syncedAt
@@ -101,25 +106,32 @@ function applySummary(res: WorkspaceSummaryDTO, fromL1 = false) {
   }
 
   for (const a of res.accounts) {
-    if (a.cooldownRemainingSec && a.cooldownRemainingSec > 0) {
-      accountCooldownDeadlines[a.id] = now + a.cooldownRemainingSec * 1000
-    } else if (a.cooldownUntil && a.cooldownUntil > now) {
-      accountCooldownDeadlines[a.id] = a.cooldownUntil
+    if (typeof a.cooldownUntil === 'number' && Number.isFinite(a.cooldownUntil)) {
+      accountCooldownDeadlines[a.id] = a.cooldownUntil > now ? a.cooldownUntil : 0
+    } else if (a.cooldownRemainingSec && a.cooldownRemainingSec > 0) {
+      const deadline = baseTime + a.cooldownRemainingSec * 1000
+      accountCooldownDeadlines[a.id] = deadline > now ? deadline : 0
     } else {
       accountCooldownDeadlines[a.id] = 0
     }
   }
 
-  const maxAcctDeadline = res.accounts.reduce((max, a) => {
-    const dl = accountCooldownDeadlines[a.id] || 0
-    return dl > max ? dl : max
-  }, 0)
-  if (meta?.cooldownRemainingSec && meta.cooldownRemainingSec > 0) {
-    summaryCooldownSec.value = meta.cooldownRemainingSec
-    summaryCooldownUntil.value = now + meta.cooldownRemainingSec * 1000
-  } else if (maxAcctDeadline > now) {
-    summaryCooldownSec.value = Math.max(1, Math.ceil((maxAcctDeadline - now) / 1000))
-    summaryCooldownUntil.value = maxAcctDeadline
+  // 顶层全局刷新按钮仅在「全部启用账号」都处于冷却期时锁定；单账号刷新绝不锁死全局刷新
+  const enabledAccounts = res.accounts.filter(a => a.enabled !== false && String(a.status) !== 'disabled')
+  const enabledDeadlines = enabledAccounts.map(a => accountCooldownDeadlines[a.id] || 0)
+  const allEnabledCooling = enabledAccounts.length > 0 && enabledDeadlines.every(dl => dl > now)
+  const metaDeadline = meta?.cooldownRemainingSec && meta.cooldownRemainingSec > 0
+    ? baseTime + meta.cooldownRemainingSec * 1000
+    : 0
+
+  if (allEnabledCooling) {
+    const earliestRelease = Math.min(...enabledDeadlines)
+    const effectiveUntil = metaDeadline > now ? Math.min(earliestRelease, metaDeadline) : earliestRelease
+    summaryCooldownUntil.value = effectiveUntil
+    summaryCooldownSec.value = Math.max(1, Math.ceil((effectiveUntil - now) / 1000))
+  } else if (enabledAccounts.length === 0 && metaDeadline > now) {
+    summaryCooldownUntil.value = metaDeadline
+    summaryCooldownSec.value = Math.max(1, Math.ceil((metaDeadline - now) / 1000))
   } else {
     summaryCooldownSec.value = 0
     summaryCooldownUntil.value = null
@@ -129,7 +141,7 @@ function applySummary(res: WorkspaceSummaryDTO, fromL1 = false) {
 }
 
 if (initialL1) {
-  applySummary(initialL1.data, true)
+  applySummary(initialL1.data, true, initialL1.storedAt)
 }
 
 function accountCooldownSec(acc: WorkspaceAccountModel): number {
@@ -138,12 +150,20 @@ function accountCooldownSec(acc: WorkspaceAccountModel): number {
   return diff > 0 ? Math.max(1, Math.ceil(diff / 1000)) : 0
 }
 
+const partialCooldownCount = computed(() => {
+  const enabled = allAccounts.value.filter(a => a.enabled !== false && a.status !== 'disabled')
+  const cooling = enabled.filter(a => accountCooldownSec(a) > 0).length
+  return cooling > 0 && cooling < enabled.length ? cooling : 0
+})
+
 async function fetchSummary(forceRefresh = false, accountId?: string) {
+  const seq = ++fetchSeq
   summaryLoading.value = true
   refreshingAccountId.value = accountId ?? ''
   summaryError.value = ''
   try {
     const res = await workspaceApi.summary(forceRefresh, accountId)
+    if (seq !== fetchSeq) return
     setPageCache(PAGE_CACHE_KEYS.workspaceSummary, res)
     applySummary(res, false)
     if (forceRefresh && res.meta?.cached && (res.meta.cooldownRemainingSec ?? 0) > 0) {
@@ -158,10 +178,13 @@ async function fetchSummary(forceRefresh = false, accountId?: string) {
       })
     }
   } catch (err) {
+    if (seq !== fetchSeq) return
     summaryError.value = errorText(err)
   } finally {
-    summaryLoading.value = false
-    refreshingAccountId.value = ''
+    if (seq === fetchSeq) {
+      summaryLoading.value = false
+      refreshingAccountId.value = ''
+    }
   }
 }
 
@@ -184,19 +207,19 @@ onMounted(() => {
   }, 1000)
   const cached = getPageCache<WorkspaceSummaryDTO>(PAGE_CACHE_KEYS.workspaceSummary)
   if (cached) {
-    applySummary(cached.data, true)
+    applySummary(cached.data, true, cached.storedAt)
     if (!isPageCacheFresh(cached, DEFAULT_PAGE_CACHE_TTL_MS)) {
       void fetchSummary(false)
     }
   } else {
     void fetchSummary(false)
   }
-  window.addEventListener('cfoci:workspace-dirty', onWorkspaceDirty)
+  window.addEventListener(WORKSPACE_DIRTY_EVENT, onWorkspaceDirty)
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(cooldownTickTimer)
-  window.removeEventListener('cfoci:workspace-dirty', onWorkspaceDirty)
+  window.removeEventListener(WORKSPACE_DIRTY_EVENT, onWorkspaceDirty)
 })
 
 // 监听实例/账号列表长度变化，自动更新汇总
@@ -244,14 +267,24 @@ const allAccounts = computed<WorkspaceAccountModel[]>(() => {
       quotaSyncedAt: a.quotaSyncedAt ?? null,
       cooldownUntil: a.cooldownUntil ?? null,
       cooldownRemainingSec: a.cooldownRemainingSec ?? 0,
-      rateLimited: a.rateLimited ?? false
+      rateLimited: a.rateLimited ?? false,
+      pendingRefresh: Boolean(a.pendingRefresh)
     }))
   }
   return state.accounts.map(a => {
-    const ocpuRem = a.quota.ocpuLimit > 0 ? Math.max(0, Math.min(4, a.quota.ocpuLimit) - a.quota.ocpuUsed) : null
-    const memRem = a.quota.memLimit > 0 ? Math.max(0, Math.min(24, a.quota.memLimit) - a.quota.memUsed) : null
-    const amdRem = a.quota.microLimit > 0 ? Math.max(0, Math.min(2, a.quota.microLimit) - a.quota.microUsed) : null
-    const diskRem = a.quota.blockLimit > 0 ? Math.max(0, Math.min(200, a.quota.blockLimit) - a.quota.blockUsed) : null
+    // 严格以账号真实返回配额上限为准，禁止前端硬截断（兼容 PAYG 与 Always Free 真实限额）
+    const ocpuRem = !a.quota.unlimited.ocpu && a.quota.ocpuLimit > 0
+      ? Math.max(0, a.quota.ocpuLimit - a.quota.ocpuUsed)
+      : null
+    const memRem = !a.quota.unlimited.mem && a.quota.memLimit > 0
+      ? Math.max(0, a.quota.memLimit - a.quota.memUsed)
+      : null
+    const amdRem = !a.quota.unlimited.micro && a.quota.microLimit > 0
+      ? Math.max(0, a.quota.microLimit - a.quota.microUsed)
+      : null
+    const diskRem = !a.quota.unlimited.block && a.quota.blockLimit > 0
+      ? Math.max(0, a.quota.blockLimit - a.quota.blockUsed)
+      : null
     const perm = a.permissions
     const checked = perm ? perm.ok + perm.missing + perm.unknown : 0
     return {
@@ -417,19 +450,15 @@ const onboardingSteps = computed(() => [
 
 const OVERVIEW_STORAGE = 'cfoci-wb-overview-open'
 function loadBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw === '0') return false
-    if (raw === '1') return true
-  } catch {
-    // ignore
-  }
+  const raw = safeStorageGetNullable(key)
+  if (raw === '0') return false
+  if (raw === '1') return true
   return fallback
 }
 const overviewOpen = ref(loadBool(OVERVIEW_STORAGE, true))
 function toggleOverview() {
   overviewOpen.value = !overviewOpen.value
-  try { localStorage.setItem(OVERVIEW_STORAGE, overviewOpen.value ? '1' : '0') } catch {}
+  safeStorageSet(OVERVIEW_STORAGE, overviewOpen.value ? '1' : '0')
 }
 
 const kpiStats = computed(() => {
@@ -508,6 +537,7 @@ function pickSort(key: WorkspaceSortKey) {
   if (key === 'default') {
     sortKey.value = 'default'
     sortDir.value = 'desc'
+    flatPage.value = 1
     return
   }
   if (sortKey.value === key) {
@@ -552,13 +582,18 @@ const sortedFlatInstances = computed(() =>
 
 const flatPage = ref(1)
 const flatPageSize = ref<number>(20)
-watch([searchQuery, statusFilter, () => state.accountFilter.size, () => state.regionFilter.size], () => {
+const accountFilterKey = computed(() => [...state.accountFilter].sort().join(','))
+const regionFilterKey = computed(() => [...state.regionFilter].sort().join(','))
+watch([searchQuery, statusFilter, accountFilterKey, regionFilterKey], () => {
   flatPage.value = 1
 })
 
 const flatSlice = computed(() =>
   paginateItems(sortedFlatInstances.value, flatPage.value, flatPageSize.value)
 )
+watch(() => flatSlice.value.page, (clamped) => {
+  if (flatPage.value !== clamped) flatPage.value = clamped
+})
 
 function onPageSizeChange(size: number) {
   flatPageSize.value = size
@@ -629,7 +664,7 @@ const FLAT_HIDDEN_KEY = 'cfoci-cols.v3.flat-hidden'
 const hiddenFlatCols = ref<Set<string>>(loadHiddenSet())
 function loadHiddenSet(): Set<string> {
   try {
-    const raw = localStorage.getItem(FLAT_HIDDEN_KEY)
+    const raw = safeStorageGetNullable(FLAT_HIDDEN_KEY)
     const arr = raw ? JSON.parse(raw) : []
     return Array.isArray(arr) ? new Set(arr.filter((x: unknown) => typeof x === 'string')) : new Set()
   } catch {
@@ -637,23 +672,44 @@ function loadHiddenSet(): Set<string> {
   }
 }
 const colPickerOpen = ref(false)
+const colPickerWrapRef = ref<HTMLElement | null>(null)
 const batchMode = ref(false)
+
+useOverlayStack({
+  active: colPickerOpen,
+  getContainer: () => colPickerWrapRef.value,
+  onEscape: () => { colPickerOpen.value = false },
+  trapFocus: false,
+  restoreFocus: true,
+  lockBackground: false
+})
+
+function onColPickerOutside(e: PointerEvent) {
+  if (!colPickerOpen.value) return
+  const target = e.target as Node | null
+  if (target && colPickerWrapRef.value?.contains(target)) return
+  colPickerOpen.value = false
+}
+
+watch(colPickerOpen, (open) => {
+  if (typeof document === 'undefined') return
+  if (open) document.addEventListener('pointerdown', onColPickerOutside, true)
+  else document.removeEventListener('pointerdown', onColPickerOutside, true)
+})
 
 function toggleFlatCol(key: string) {
   const next = new Set(hiddenFlatCols.value)
   if (next.has(key)) next.delete(key)
   else next.add(key)
   hiddenFlatCols.value = next
-  try { localStorage.setItem(FLAT_HIDDEN_KEY, JSON.stringify([...next])) } catch {}
+  safeStorageSet(FLAT_HIDDEN_KEY, JSON.stringify([...next]))
 }
 
 function resetFlatCols() {
   hiddenFlatCols.value = new Set()
   flatWidths.value = {}
-  try {
-    localStorage.setItem(FLAT_HIDDEN_KEY, '[]')
-    savePersistedWidths(FLATTABLE_KEY, {})
-  } catch {}
+  safeStorageSet(FLAT_HIDDEN_KEY, '[]')
+  savePersistedWidths(FLATTABLE_KEY, {})
 }
 
 const visibleFlatCols = computed(() =>
@@ -763,6 +819,9 @@ function resetColWidth(table: 'sub' | 'flat', key: string) {
 
 onBeforeUnmount(() => {
   stopResize()
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('pointerdown', onColPickerOutside, true)
+  }
   if (batchMode.value) state.selection.clear()
 })
 
@@ -1044,6 +1103,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                 :sync-state="summarySyncState"
                 :cooldown-sec="summaryCooldownSec"
                 :cooldown-until="summaryCooldownUntil"
+                :partial-cooldown-count="partialCooldownCount"
                 :rate-limited="summaryRateLimited"
                 :warning-text="summaryWarningText"
                 :loading="summaryLoading"
@@ -1116,7 +1176,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 
           <!-- 平铺模式：列设置 + 按需批量操作 -->
           <template v-if="viewMode === 'flat' && !isMobile">
-            <div class="relative">
+            <div ref="colPickerWrapRef" class="relative">
               <button
                 type="button"
                 class="btn btn--sm whitespace-nowrap"
@@ -1325,16 +1385,27 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
             </button>
           </div>
 
-          <!-- 非鉴权类瞬时超时/限流温和提示（绝不标红为账号异常，附带该账号专属重试刷新） -->
+          <!-- 非鉴权类瞬时超时/限流或分批待补刷温和提示（绝不标红为账号异常，附带该账号专属刷新） -->
           <div
-            v-else-if="bucket.account.syncWarning"
-            data-account-sync-warning
+            v-else-if="bucket.account.syncWarning || bucket.account.pendingRefresh"
+            :data-account-sync-warning="bucket.account.syncWarning ? '' : undefined"
+            :data-account-pending-refresh="bucket.account.pendingRefresh ? '' : undefined"
             role="status"
             class="acct-warn-bar"
           >
-            <span class="acct-warn-pill" :title="bucket.account.syncWarning">
-              <Icon icon="tabler:clock-exclamation" width="14" height="14" class="shrink-0" />
-              <span class="min-w-0 truncate">{{ bucket.account.syncWarning }}</span>
+            <span
+              class="acct-warn-pill"
+              :title="bucket.account.syncWarning || (isEn ? 'Pending staged batch refresh — click to refresh this account immediately.' : '多账号分批刷新保护中，当前沿用上次缓存，可点击右侧按钮单独补刷此账号。')"
+            >
+              <Icon
+                :icon="bucket.account.syncWarning ? 'tabler:clock-exclamation' : 'tabler:clock-pause'"
+                width="14"
+                height="14"
+                class="shrink-0"
+              />
+              <span class="min-w-0 truncate">
+                {{ bucket.account.syncWarning || (isEn ? 'Pending refresh · Using cached snapshot to protect OCI quota' : '待补刷 · 分批刷新保护中，可点击右侧单独补刷') }}
+              </span>
             </span>
             <button
               type="button"
@@ -1343,7 +1414,9 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
               :disabled="summaryLoading || accountCooldownSec(bucket.account) > 0"
               :title="accountCooldownSec(bucket.account) > 0
                 ? (isEn ? `Cooldown ${accountCooldownSec(bucket.account)}s remaining` : `冷却 ${accountCooldownSec(bucket.account)}s · 为防止触发 OCI API 限流，请稍后再试`)
-                : (isEn ? 'Retry refreshing this account only' : '仅重试刷新该账号')"
+                : (bucket.account.pendingRefresh && !bucket.account.syncWarning
+                  ? (isEn ? 'Refresh this account now' : '立即单账号补刷')
+                  : (isEn ? 'Retry refreshing this account only' : '仅重试刷新该账号'))"
               @click="refreshSingleAccount(bucket.account.id)"
             >
               <Icon
@@ -1355,7 +1428,9 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
               <span class="tabular-nums">
                 {{ accountCooldownSec(bucket.account) > 0
                   ? (isEn ? `Cooldown ${accountCooldownSec(bucket.account)}s` : `冷却 ${accountCooldownSec(bucket.account)}s`)
-                  : (isEn ? 'Retry Refresh' : '重试刷新') }}
+                  : (bucket.account.pendingRefresh && !bucket.account.syncWarning
+                    ? (isEn ? 'Refresh Account' : '立即补刷')
+                    : (isEn ? 'Retry Refresh' : '重试刷新')) }}
               </span>
             </button>
           </div>

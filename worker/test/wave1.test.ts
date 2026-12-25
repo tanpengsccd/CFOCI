@@ -111,10 +111,13 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     expect(clone.id).not.toBe(task.id);
     expect(clone).toMatchObject({ state: 'running', attempts: 0, targetCount: 1, succeededCount: 0, createdInstanceIds: [] });
     const old = (await getHuntTaskRow(db, task.id))!;
-    expect(await getHuntTaskRow(db, clone.id)).toMatchObject({
-      spec: old.spec, ads: old.ads, region: old.region, expires_at: old.expires_at, interval_seconds: 60,
+    const cloneRow = (await getHuntTaskRow(db, clone.id))!;
+    expect(cloneRow).toMatchObject({
+      spec: old.spec, ads: old.ads, region: old.region, interval_seconds: 60,
       max_attempts: 10, precheck_capacity: 0, instance_id: '',
     });
+    // 克隆任务必须基于当前时间重算至少默认 168h TTL（不原样拷贝即将过期的旧 expires_at）
+    expect(cloneRow.expires_at).toBeGreaterThanOrEqual(Math.floor(now / 1000) + 168 * 3600);
     const paused = await create({ targetCount: 20, displayName: 'alt', startImmediately: false }, path + '/clone');
     expect(paused).toMatchObject({ state: 'paused', name: 'alt', displayName: 'alt', targetCount: 20, bootVolumeGb: 50, vpu: 10 });
     expect(await db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='hunt_clone' AND user_id='u'").first('n')).toBe(2);
@@ -142,9 +145,15 @@ describe('多台抢机、全通规则与工作台聚合', () => {
       shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 50, vpu: 0,
     });
     expect(res0.status).toBe(202);
-    const res20 = await call('launch', 'POST', {
+    // vpu=20 属于付费高性能档，未传 allowPaid 必须被免费额度护栏拦截 422；显式 allowPaid: true 后透传 20
+    const res20Denied = await call('launch', 'POST', {
       accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-vpu20',
       shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 60, vpu: 20,
+    });
+    expect(res20Denied.status).toBe(422);
+    const res20 = await call('launch', 'POST', {
+      accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-vpu20',
+      shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 60, vpu: 20, allowPaid: true,
     });
     expect(res20.status).toBe(202);
     // 非法 VPU 必须拦截 422
@@ -287,24 +296,26 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     expect(await (await call(path + '?dry_run=true', 'POST', body)).json()).toMatchObject({
       valid: true, expectedEtag: 'v1', ingressCount: 3, warnings: [{ code: 'public_allow_all' }],
     });
-    expect((await call(path, 'POST', { ingressRule: rule, confirm: 'false' })).status).toBe(400);
-    expect((await call(path, 'POST', { ingressRule: { ...rule, tcpOptions: {} } })).status).toBe(422);
+    // 非 dryRun 写入缺失任何版本锚点必须拒绝 422 version_required
+    expect((await call(path, 'POST', body)).status).toBe(422);
+    expect((await call(path, 'POST', { ingressRule: rule, confirm: 'false', expectedEtag: 'v1' })).status).toBe(400);
+    expect((await call(path, 'POST', { ingressRule: { ...rule, tcpOptions: {} }, expectedEtag: 'v1' })).status).toBe(422);
     expect((await call(path, 'POST', { ...body, expectedEtag: 'old' })).status).toBe(409);
     expect(writes).toHaveLength(0);
     race = true;
-    expect((await call(path, 'POST', body)).status).toBe(409);
+    expect((await call(path, 'POST', { ...body, expectedEtag: 'v1' })).status).toBe(409);
     race = false;
     expect((await call(path, 'POST', { ...body, expectedEtag: 'v1' })).status).toBe(200);
     expect(writes[1]).toEqual({ match: 'v1', body: { ingressSecurityRules: [...ingress, rule], egressSecurityRules: egress } });
-    expect(await (await call(path, 'POST', body)).json()).toMatchObject({ unchanged: true });
+    expect(await (await call(path, 'POST', { ...body, expectedEtag: 'v2' })).json()).toMatchObject({ unchanged: true });
     expect(await (await call(path + '?dry_run=true', 'POST', body)).json()).toMatchObject({ unchanged: true, ingressCount: 3 });
     expect(await (await call(path + '?dry_run=true', 'POST', { preset: 'allow_all_in' })).json()).toMatchObject({
       valid: true, unchanged: true, ingressCount: 3, warnings: expect.arrayContaining([expect.objectContaining({ code: 'public_allow_all' })]),
     });
-    expect((await call(path, 'POST', { preset: 'bad_preset' })).status).toBe(422);
+    expect((await call(path, 'POST', { preset: 'bad_preset', expectedEtag: 'v2' })).status).toBe(422);
     expect(writes).toHaveLength(2);
     expect((await call('network/security-lists/list?accountId=a', 'PUT', {
-      ingress: [...ingress, rule, rule], confirm: true,
+      ingress: [...ingress, rule, rule], confirm: true, expectedEtag: 'v2',
     })).status).toBe(200);
     expect(writes[2].body).toMatchObject({ egressSecurityRules: egress });
     expect(list.ingressSecurityRules).toHaveLength(3);
@@ -323,7 +334,7 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     expect(await presetAdded.json()).toMatchObject({ unchanged: false, rulesVersion: expect.any(String) });
     expect(list.ingressSecurityRules).toHaveLength(3);
     etag = '';
-    expect((await call(path, 'POST', body)).status).toBe(409);
+    expect((await call(path, 'POST', { ...body, expectedEtag: 'v2' })).status).toBe(409);
     expect(writes).toHaveLength(5);
   });
 
@@ -401,7 +412,7 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     expect(JSON.stringify(json)).not.toMatch(/key_ciphertext|key_nonce|privateKey/);
     expect(json.accounts.find(a => a.id === 'a')).toMatchObject({
       name: 'a', activeHuntCount: 2, permScore: 75, homeRegion: region, regions: [region],
-      remainingArmOcpu: 0, remainingArmMemGb: 0, remainingAmdMicro: 0, remainingFreeDiskGb: 20,
+      remainingArmOcpu: 498, remainingArmMemGb: 488, remainingAmdMicro: 0, remainingFreeDiskGb: 320,
       idleVolumeCount: 2, idleVolumeGb: 80, monthlyEgressGb: 2, monthlyEgressLimitGb: 10240,
     });
     expect(json.accounts.find(a => a.id === 'b')).toMatchObject({ status: 'error', lastError: expect.stringContaining('401'), idleVolumeGb: null });

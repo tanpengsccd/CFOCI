@@ -4,6 +4,7 @@ import {
   ApiHttpError,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
   resolveCryptoBox,
@@ -27,7 +28,7 @@ export function registerNlbRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(status);
   });
 
-  app.post('/api/accounts/:id/instances/:instanceId/nlb-500m/enable', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/accounts/:id/instances/:instanceId/nlb-500m/enable', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const acc = await getAccountRow(c.env.DB, c.req.param('id').trim());
     if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
@@ -39,8 +40,11 @@ export function registerNlbRoutes(app: Hono<OpsAppEnv>): void {
       allowPaidFallback?: boolean;
     }>(c, true);
 
-    if (body.sshPort !== undefined && (body.sshPort < 0 || body.sshPort > 65535)) {
-      throw new ApiHttpError(422, 'invalid_ssh_port', 'sshPort 必须在 1–65535 之间');
+    if (
+      body.sshPort !== undefined &&
+      (typeof body.sshPort !== 'number' || !Number.isInteger(body.sshPort) || body.sshPort < 1 || body.sshPort > 65535)
+    ) {
+      throw new ApiHttpError(422, 'invalid_ssh_port', 'sshPort 必须为 1–65535 之间的整数');
     }
 
     const box = await resolveCryptoBox(c.env);
@@ -71,7 +75,7 @@ export function registerNlbRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(result, 202);
   });
 
-  app.post('/api/accounts/:id/instances/:instanceId/nlb-500m/disable', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/accounts/:id/instances/:instanceId/nlb-500m/disable', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const acc = await getAccountRow(c.env.DB, c.req.param('id').trim());
     if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');

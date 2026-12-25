@@ -1,11 +1,12 @@
 import { utf8ToBase64 } from '../crypto';
 import type { Hono } from 'hono';
-import { getSetting, listAuditLogs, writeAudit } from '../db';
+import { getSetting, getWorkspaceSnapshot, listAuditLogs, writeAudit } from '../db';
 import {
   ApiHttpError,
   ensureDangerTotp,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
   resolveCryptoBox,
@@ -40,6 +41,7 @@ import {
   type InstanceActionType,
 } from '../oci';
 import { buildOciClientForAccount, getAccountRow } from '../services/accountsvc';
+import { ALWAYS_FREE_LIMITS, isPaygPaymentModel } from '../services/freeTier';
 import {
   fetchInstanceDetail,
   getInstanceDto,
@@ -60,9 +62,10 @@ import {
   publishEvent,
   updateJob,
 } from '../services/jobsvc';
+import { ensurePublicSubnet } from '../services/networksvc';
 import { runtimeNowSec } from '../services/runtime';
 import { getAppSettings } from '../services/settings';
-import { invalidateWorkspace } from './workspace';
+import { invalidateWorkspace, parsePersistedPayload } from './workspace';
 
 const VALID_ACTIONS = new Set<InstanceActionType>(['START', 'SOFTSTOP', 'SOFTRESET', 'STOP', 'RESET']);
 
@@ -96,7 +99,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // 同步（须在 /:id 之前）
-  app.post('/api/instances/sync', requireAuth, async (c) => {
+  app.post('/api/instances/sync', requireAuth, requireAdmin, async (c) => {
     const accountId = c.req.query('accountId')?.trim() || undefined;
     const box = await resolveCryptoBox(c.env);
     const job = await createJob(c.env, {
@@ -156,6 +159,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
 
     const succeeded: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
+    const touchedAccountIds = new Set<string>();
     for (const id of ids) {
       try {
         const inst = await getInstanceRow(c.env.DB, id);
@@ -166,9 +170,14 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
         const updated = await instanceAction(client, inst.region, inst.id, action);
         await upsertInstanceFromOci(c.env.DB, acc.id, updated);
         succeeded.push(id);
+        touchedAccountIds.add(acc.id);
       } catch (err) {
         failed.push({ id, error: err instanceof Error ? err.message : String(err) });
       }
+    }
+
+    for (const accId of touchedAccountIds) {
+      await invalidateWorkspace(c.env.DB, accId);
     }
 
     const done = (await updateJob(c.env, job.id, {
@@ -190,8 +199,8 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
 
     return c.json({ job: done }, 202);
   };
-  app.post('/api/instances/bulk', requireAuth, bulkHandler);
-  app.post('/api/instances/:id/batch-action', requireAuth, bulkHandler);
+  app.post('/api/instances/bulk', requireAuth, requireAdmin, bulkHandler);
+  app.post('/api/instances/:id/batch-action', requireAuth, requireAdmin, bulkHandler);
 
   // 创建实例（同时支持 POST /api/launch 与 POST /api/instances）
   const launchHandler = async (c: OpsContext) => {
@@ -211,10 +220,13 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       vpu?: number;
       bootVolumeVpusPerGB?: number;
       subnetId?: string;
+      autoCreateNetwork?: boolean;
       assignPublicIp?: boolean;
       enableIpv6?: boolean;
       sshPublicKey?: string;
       cloudInit?: string;
+      allowPaid?: boolean;
+      allowPaidFallback?: boolean;
     }>(c);
 
     if (!body.accountId || !body.displayName?.trim() || !body.shape || !body.imageId) {
@@ -226,8 +238,99 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
         throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 0–120 的整十数（0=低成本，10=平衡，20+=高性能）');
       }
     }
+    if (body.bootVolumeGb !== undefined && body.bootVolumeGb !== null) {
+      if (
+        typeof body.bootVolumeGb !== 'number' ||
+        !Number.isInteger(body.bootVolumeGb) ||
+        body.bootVolumeGb < 50 ||
+        body.bootVolumeGb > 32768
+      ) {
+        throw new ApiHttpError(422, 'invalid_boot_volume_gb', '引导卷容量必须为 50–32768 GB 之间的整数');
+      }
+    }
+    if (body.ocpus !== undefined && body.ocpus !== null) {
+      if (typeof body.ocpus !== 'number' || !Number.isFinite(body.ocpus) || body.ocpus <= 0) {
+        throw new ApiHttpError(422, 'invalid_shape_config', 'ocpus 必须为正数');
+      }
+    }
+    if (body.memoryInGbs !== undefined && body.memoryInGbs !== null) {
+      if (typeof body.memoryInGbs !== 'number' || !Number.isFinite(body.memoryInGbs) || body.memoryInGbs <= 0) {
+        throw new ApiHttpError(422, 'invalid_shape_config', 'memoryInGbs 必须为正数');
+      }
+    }
+
     const acc = await getAccountRow(c.env.DB, body.accountId.trim());
     if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
+
+    // 服务端付费/免费额度护栏：触发非 Always Free 规格、vpu >= 20 或超出免费余量且未显式确认 allowPaid 时返回 422
+    const allowPaid = body.allowPaid === true || body.allowPaidFallback === true;
+    if (!allowPaid) {
+      const paidReasons: string[] = [];
+      const shape = body.shape.trim();
+      const isArmFreeShape = shape === 'VM.Standard.A1.Flex';
+      const isMicroFreeShape = shape === 'VM.Standard.E2.1.Micro';
+      if (!isArmFreeShape && !isMicroFreeShape) {
+        paidReasons.push(`规格 ${shape} 不属于 OCI Always Free 免费规格族`);
+      }
+      if (rawVpu !== undefined && rawVpu !== null && rawVpu >= 20) {
+        paidReasons.push(`引导卷性能 ${rawVpu} VPU 超出 Always Free 免费档位（仅 0/10 VPU 免费）`);
+      }
+
+      if (!isPaygPaymentModel(acc.payment_model)) {
+        const [existingInstances, snap] = await Promise.all([
+          queryInstances(c.env.DB, { accountIds: [acc.id] }),
+          getWorkspaceSnapshot(c.env.DB, acc.id),
+        ]);
+        const snapPayload = parsePersistedPayload(snap?.payload_json);
+        const quotaItems = snapPayload?.quota ?? [];
+        const findLimit = (key: string, fallback: number): number | null => {
+          const item = quotaItems.find((q) => q.key === key && q.known);
+          if (item?.unlimited) return null;
+          if (item && typeof item.limit === 'number' && Number.isFinite(item.limit) && item.limit > 0) {
+            return item.limit;
+          }
+          return fallback;
+        };
+
+        if (isArmFreeShape) {
+          const armInstances = existingInstances.filter((i) => i.shape === 'VM.Standard.A1.Flex');
+          const usedOcpu = armInstances.reduce((s, i) => s + (i.ocpus || 0), 0);
+          const usedMem = armInstances.reduce((s, i) => s + (i.memoryGb || 0), 0);
+          const ocpuLimit = findLimit('ocpu', ALWAYS_FREE_LIMITS.armOcpus);
+          const memLimit = findLimit('memory', ALWAYS_FREE_LIMITS.armMemoryGb);
+          const reqOcpu = body.ocpus ?? 1;
+          const reqMem = body.memoryInGbs ?? 6;
+          if (ocpuLimit !== null && usedOcpu + reqOcpu > ocpuLimit) {
+            paidReasons.push(`ARM OCPU 需求（${usedOcpu + reqOcpu}C）超出免费上限（${ocpuLimit}C）`);
+          }
+          if (memLimit !== null && usedMem + reqMem > memLimit) {
+            paidReasons.push(`ARM 内存需求（${usedMem + reqMem}GB）超出免费上限（${memLimit}GB）`);
+          }
+        } else if (isMicroFreeShape) {
+          const usedMicro = existingInstances.filter((i) => i.shape === 'VM.Standard.E2.1.Micro').length;
+          const microLimit = findLimit('micro', ALWAYS_FREE_LIMITS.amdMicroCount);
+          if (microLimit !== null && usedMicro + 1 > microLimit) {
+            paidReasons.push(`AMD E2.1.Micro 实例数（${usedMicro + 1}）超出免费上限（${microLimit} 台）`);
+          }
+        }
+
+        const reqBootGb = body.bootVolumeGb ?? 50;
+        const usedDiskGb = existingInstances.reduce((s, i) => s + (i.bootVolumeGb || 0), 0);
+        const diskLimit = findLimit('block', ALWAYS_FREE_LIMITS.blockStorageGb);
+        if (diskLimit !== null && usedDiskGb + reqBootGb > diskLimit) {
+          paidReasons.push(`预计总块存储（${usedDiskGb + reqBootGb} GB）超出免费上限（${diskLimit} GB）`);
+        }
+      }
+
+      if (paidReasons.length > 0) {
+        throw new ApiHttpError(
+          422,
+          'paid_resource_confirm_required',
+          `${paidReasons.join('；')}。如确认按量付费创建请显式传入 allowPaid: true`,
+        );
+      }
+    }
+
     const client = await buildOciClientForAccount(c.env, box, acc);
     const region = normalizeRegion(body.region || '') || acc.default_region;
     const comp = acc.compartment_ocid || acc.tenancy_ocid;
@@ -237,6 +340,12 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       const ads = await listAvailabilityDomains(client, region, comp);
       ad = ads[0]?.name ?? '';
       if (!ad) throw new ApiHttpError(400, 'no_ad', '当前区域未返回可用域');
+    }
+
+    let subnetId = body.subnetId?.trim() || '';
+    if (!subnetId && body.autoCreateNetwork) {
+      const prepared = await ensurePublicSubnet(client, region, comp, Boolean(body.enableIpv6));
+      subnetId = prepared.subnetId;
     }
 
     const job = await createJob(c.env, {
@@ -272,10 +381,10 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
           ...(body.bootVolumeGb ? { bootVolumeSizeInGBs: body.bootVolumeGb } : {}),
           ...(rawVpu !== undefined && rawVpu !== null ? { bootVolumeVpusPerGB: rawVpu } : {}),
         },
-        ...(body.subnetId
+        ...(subnetId
           ? {
               createVnicDetails: {
-                subnetId: body.subnetId,
+                subnetId,
                 assignPublicIp: body.assignPublicIp !== false,
                 ...(body.enableIpv6 ? { assignIpv6Ip: true } : {}),
               },
@@ -285,7 +394,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       });
 
       await upsertInstanceFromOci(c.env.DB, acc.id, created, {
-        subnetId: body.subnetId ?? '',
+        subnetId,
         ...(body.bootVolumeGb ? { bootVolumeGb: body.bootVolumeGb } : {}),
         ...(rawVpu !== undefined && rawVpu !== null ? { bootVolumeVpus: rawVpu } : {}),
       });
@@ -323,8 +432,8 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       throw err;
     }
   };
-  app.post('/api/launch', requireAuth, requireDangerTotp, launchHandler);
-  app.post('/api/instances', requireAuth, requireDangerTotp, launchHandler);
+  app.post('/api/launch', requireAuth, requireAdmin, requireDangerTotp, launchHandler);
+  app.post('/api/instances', requireAuth, requireAdmin, requireDangerTotp, launchHandler);
 
   // Launch 元数据查询
   app.get('/api/launch/presets', requireAuth, (c) => c.json({ presets: launchPresets() }));
@@ -417,6 +526,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     const { inst, acc, client } = await requireInstanceAndAccount(c, c.req.param('id') ?? '');
     const updated = await instanceAction(client, inst.region, inst.id, action);
     await upsertInstanceFromOci(c.env.DB, acc.id, updated);
+    await invalidateWorkspace(c.env.DB, acc.id);
     const dto = await getInstanceDto(c.env.DB, inst.id);
 
     await publishEvent(c.env, {
@@ -437,15 +547,15 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(dto);
   };
 
-  app.post('/api/instances/:id/actions/:action', requireAuth, (c) =>
+  app.post('/api/instances/:id/actions/:action', requireAuth, requireAdmin, (c) =>
     actionHandler(c, c.req.param('action')),
   );
-  app.post('/api/instances/:id/action', requireAuth, async (c) => {
+  app.post('/api/instances/:id/action', requireAuth, requireAdmin, async (c) => {
     const body = await parseJsonBody<{ action?: string }>(c);
     return actionHandler(c, body.action ?? '');
   });
 
-  app.patch('/api/instances/:id', requireAuth, async (c) => {
+  app.patch('/api/instances/:id', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const body = await parseJsonBody<{ displayName?: string }>(c);
     const displayName = (body.displayName ?? '').trim();
@@ -454,6 +564,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     const { inst, acc, client } = await requireInstanceAndAccount(c, c.req.param('id') ?? '');
     const updated = await updateInstance(client, inst.region, inst.id, { displayName });
     await upsertInstanceFromOci(c.env.DB, acc.id, updated);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -467,7 +578,8 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(await getInstanceDto(c.env.DB, inst.id));
   });
 
-  app.patch('/api/instances/:id/note', requireAuth, async (c) => {
+  app.patch('/api/instances/:id/note', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id'));
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const body = await parseJsonBody<{ note?: string }>(c);
@@ -479,6 +591,17 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     )
       .bind(inst.id, note, now)
       .run();
+    await invalidateWorkspace(c.env.DB, inst.account_id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_note_update',
+      accountId: inst.account_id,
+      target: inst.display_name || inst.id,
+      detail: `len=${note.length}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json(await getInstanceDto(c.env.DB, inst.id));
   });
 
@@ -539,10 +662,10 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       throw err;
     }
   };
-  app.post('/api/instances/:id/reshape', requireAuth, requireDangerTotp, reshapeHandler);
-  app.patch('/api/instances/:id/spec', requireAuth, requireDangerTotp, reshapeHandler);
+  app.post('/api/instances/:id/reshape', requireAuth, requireAdmin, requireDangerTotp, reshapeHandler);
+  app.patch('/api/instances/:id/spec', requireAuth, requireAdmin, requireDangerTotp, reshapeHandler);
 
-  app.post('/api/instances/:id/replace-boot-volume', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/instances/:id/replace-boot-volume', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const body = await parseJsonBody<{
       imageId?: string;
@@ -600,7 +723,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ job: done }, 202);
   });
 
-  app.delete('/api/instances/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/instances/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const settings = await getAppSettings(c.env.DB);
     if (!settings.allowTerminate) {
       throw new ApiHttpError(403, 'terminate_disabled', '系统设置已禁止终止实例');
@@ -649,7 +772,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ job: done }, 202);
   });
 
-  app.post('/api/instances/:id/dismiss-error', requireAuth, async (c) => {
+  app.post('/api/instances/:id/dismiss-error', requireAuth, requireAdmin, async (c) => {
     await c.env.DB.prepare("UPDATE instances SET last_error = '' WHERE id = ?")
       .bind(c.req.param('id').trim())
       .run();
@@ -792,13 +915,24 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // 串行控制台连接（Cloud Shell & 控制台救砖）
-  app.post('/api/instances/:id/console', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/instances/:id/console', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const body = await parseJsonBody<{ publicKey?: string }>(c);
     const pubKey = (body.publicKey ?? '').trim();
     if (!pubKey) throw new ApiHttpError(400, 'missing_fields', '必须提供 SSH 公钥');
     const { inst, acc, client } = await requireInstanceAndAccount(c, c.req.param('id') ?? '');
     const comp = inst.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
     const conn = await createConsoleConnection(client, inst.region, comp, inst.id, pubKey);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'console_connection_create',
+      accountId: acc.id,
+      target: inst.display_name || inst.id,
+      detail: `region=${inst.region} connId=${conn.id}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({
       id: conn.id,
       instanceId: conn.instanceId,
@@ -835,7 +969,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.post('/api/accounts/:id/instances/:instanceId/console-connections', requireAuth, async (c) => {
+  app.post('/api/accounts/:id/instances/:instanceId/console-connections', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const acc = await getAccountRow(c.env.DB, c.req.param('id').trim());
     if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
@@ -879,13 +1013,26 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
   app.delete(
     '/api/accounts/:id/instances/:instanceId/console-connections/:connId',
     requireAuth,
+    requireAdmin,
     async (c) => {
+      const user = c.get('user')!;
       const acc = await getAccountRow(c.env.DB, c.req.param('id').trim());
       if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
       const box = await resolveCryptoBox(c.env);
       const client = await buildOciClientForAccount(c.env, box, acc);
       const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
-      await deleteConsoleConnection(client, region, c.req.param('connId').trim());
+      const connId = c.req.param('connId').trim();
+      await deleteConsoleConnection(client, region, connId);
+      await writeAudit(c.env.DB, {
+        userId: user.id,
+        actorKind: 'session',
+        action: 'console_connection_delete',
+        accountId: acc.id,
+        target: connId,
+        detail: `region=${region} instanceId=${c.req.param('instanceId').trim()}`,
+        ip: getClientIp(c),
+        result: 'ok',
+      });
       return c.json({ ok: true });
     },
   );
@@ -897,7 +1044,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ jobs });
   });
 
-  app.post('/api/jobs/clear', requireAuth, async (c) => {
+  app.post('/api/jobs/clear', requireAuth, requireAdmin, async (c) => {
     const deleted = await clearFinishedJobs(c.env.DB);
     return c.json({ deleted });
   });
@@ -908,14 +1055,14 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(job);
   });
 
-  app.post('/api/jobs/:id/cancel', requireAuth, async (c) => {
+  app.post('/api/jobs/:id/cancel', requireAuth, requireAdmin, async (c) => {
     const res = await cancelJob(c.env, c.req.param('id').trim());
     if (res === 'not_found') throw new ApiHttpError(404, 'not_found', '任务不存在');
     if (res === 'conflict') throw new ApiHttpError(409, 'conflict', '仅排队中的任务允许取消');
     return c.json({ ok: true });
   });
 
-  app.delete('/api/jobs/:id', requireAuth, async (c) => {
+  app.delete('/api/jobs/:id', requireAuth, requireAdmin, async (c) => {
     const ok = await deleteJob(c.env.DB, c.req.param('id').trim());
     if (!ok) throw new ApiHttpError(404, 'not_found', '任务不存在');
     return c.json({ ok: true });

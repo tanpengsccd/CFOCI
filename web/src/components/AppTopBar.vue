@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { locale, setLocale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
+import { useOverlayStack } from '@/composables/useOverlayStack'
 import { breadcrumbTier, resolveBreadcrumbs } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
 import ModalDialog from './cfsmx/ModalDialog.vue'
@@ -69,22 +70,24 @@ async function togglePop(which: PopKind) {
   placePop()
 }
 
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && openPop.value) openPop.value = null
-}
-
 function onViewportChange() {
   if (openPop.value) placePop()
 }
 
+useOverlayStack({
+  active: () => openPop.value !== null,
+  onEscape: closePop,
+  trapFocus: false,
+  restoreFocus: true,
+  lockBackground: false
+})
+
 watch(openPop, v => {
   const fn = v ? window.addEventListener : window.removeEventListener
-  fn('keydown', onKeydown)
   fn('resize', onViewportChange)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onViewportChange)
 })
 
@@ -459,6 +462,18 @@ async function doLogout() {
       </button>
       <button
         type="button"
+        data-mobile-privacy-toggle
+        class="top__pop-row top__pop-privacy-row"
+        :aria-pressed="state.privacyMode"
+        @click="state.privacyMode = !state.privacyMode; closePop()"
+      >
+        <Icon :icon="state.privacyMode ? 'tabler:eye-off' : 'tabler:eye'" width="15" height="15" />
+        <span>{{ locale === 'en'
+          ? (state.privacyMode ? 'Privacy Mask · On' : 'Privacy Mask · Off')
+          : (state.privacyMode ? '隐私脱敏 · 已开启' : '隐私脱敏 · 已关闭') }}</span>
+      </button>
+      <button
+        type="button"
         class="top__pop-row top__pop-lang-row"
         @click="setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN'); closePop()"
       >
@@ -624,7 +639,7 @@ async function doLogout() {
   font-weight: 600;
   color: var(--muted-foreground);
 }
-.top__pop-lang-row { display: none; }
+.top__pop-lang-row, .top__pop-privacy-row { display: none; }
 
 .top__filter-wrap { position: relative; min-width: 0; }
 .top__scrim { position: fixed; inset: 0; z-index: 42; }
@@ -782,7 +797,7 @@ async function doLogout() {
   .top { padding: 0 6px; gap: 2px; }
   .top__desktop-filter, .top__lang-btn, [data-privacy-toggle] { display: none; }
   .top__mobile-filter { display: block; flex: 0 0 auto; }
-  .top__pop-lang-row { display: flex; }
+  .top__pop-lang-row, .top__pop-privacy-row { display: flex; }
   .top__menu, .top__search, .top__icon-btn, .top__avatar { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
   .top__transitions { min-height: 44px; height: 44px; padding: 0 8px; gap: 4px; font-size: 12px; }
 }

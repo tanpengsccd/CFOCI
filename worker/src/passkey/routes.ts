@@ -9,6 +9,10 @@ import {
 } from '../db';
 import { parseJsonBodySafe, unixSecToIsoRequired } from '../eco/helpers';
 import {
+  DEFAULT_SESSION_TTL_SEC,
+  TOTP_PENDING_TTL_SEC,
+} from '../middleware';
+import {
   createSession,
   extractClientIp,
   extractInlineAdminPassword,
@@ -70,7 +74,7 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
       .first<{ cnt: number }>();
 
     const count = Number(row?.cnt ?? 0);
-    const rp = inspectWebAuthnHost(c.req.raw);
+    const rp = inspectWebAuthnHost(c.req.raw, c.env);
 
     return c.json({
       available: count > 0 && rp.supported,
@@ -88,7 +92,7 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
   app.post('/api/auth/passkey/login/options', async (c) => {
     const db = c.env.DB;
     await ensureSchema(db);
-    const ip = extractClientIp(c.req.raw);
+    const ip = extractClientIp(c.req.raw, c.env);
     const rate = await checkRateLimit(db, `passkey-opt:${ip}`, 20, 300);
     if (!rate.allowed) {
       return c.json({ ok: false, code: 'rate_limited', error: '请求过于频繁，请稍后重试' }, 429);
@@ -105,7 +109,7 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
       .all<PasskeyRow>();
 
     try {
-      const res = await beginPasskeyLogin(db, c.req.raw, activeCreds.results);
+      const res = await beginPasskeyLogin(db, c.req.raw, activeCreds.results, c.env);
       return c.json(res, 200);
     } catch (err) {
       const mapped = handlePasskeyError(err);
@@ -117,7 +121,7 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
   app.post('/api/auth/passkey/login/verify', async (c) => {
     const db = c.env.DB;
     await ensureSchema(db);
-    const ip = extractClientIp(c.req.raw);
+    const ip = extractClientIp(c.req.raw, c.env);
     const rate = await checkRateLimit(db, `passkey-login:${ip}`, 15, 300);
     if (!rate.allowed) {
       return c.json({ ok: false, code: 'rate_limited', error: '尝试过于频繁，请稍后重试' }, 429);
@@ -145,13 +149,16 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
         credential: parsed.data.credential,
       });
 
+      const totpSatisfied = !verified.user.totpEnabled || verified.userVerified;
+      const ttlSec = totpSatisfied ? DEFAULT_SESSION_TTL_SEC : TOTP_PENDING_TTL_SEC;
       const sess = await createSession(db, {
         userId: verified.user.id,
-        totpVerified: true,
+        totpVerified: totpSatisfied,
+        ttlSec,
         ip,
         userAgent: c.req.header('user-agent') ?? '',
       });
-      setSessionCookie(c, sess.rawToken);
+      setSessionCookie(c, sess.rawToken, ttlSec);
 
       // 明确记录 actor_kind = 'passkey' 审计日志
       await writeAudit(db, {
@@ -159,13 +166,14 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
         actorKind: 'passkey' as AuditActorKind,
         action: 'passkey_login',
         target: verified.user.username,
-        detail: `passkey_id=${verified.credential.id}`,
+        detail: `passkey_id=${verified.credential.id} uv=${verified.userVerified ? 1 : 0}`,
         ip,
         result: 'ok',
       });
 
       return c.json({
         ok: true,
+        totpRequired: !totpSatisfied,
         user: {
           id: verified.user.id,
           username: verified.user.username,
@@ -227,6 +235,7 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
         c.req.raw,
         user,
         existing.results,
+        c.env,
       );
       return c.json(res, 200);
     } catch (err) {
@@ -265,7 +274,7 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
     }
 
     const user = c.get('user')!;
-    const ip = extractClientIp(c.req.raw);
+    const ip = extractClientIp(c.req.raw, c.env);
     try {
       const saved = await finishPasskeyRegistration(c.env.DB, {
         userId: user.id,
@@ -375,7 +384,7 @@ export function registerPasskeyRoutes(app: Hono<EcoHonoEnv>): void {
       action: 'passkey_delete',
       target: existing.name,
       detail: `passkey_id=${existing.id}`,
-      ip: extractClientIp(c.req.raw),
+      ip: extractClientIp(c.req.raw, c.env),
       result: 'ok',
     });
 

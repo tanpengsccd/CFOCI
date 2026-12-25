@@ -3,7 +3,7 @@ export type { HuntTaskRow } from '../services/huntsvc';
 import type { Context } from 'hono';
 import { CryptoBox } from '../crypto/cryptobox';
 import { newId, sha256Hex } from '../crypto/tokens';
-import { ensureSchema, getEncryptedSetting, getSetting, nowUnixSec } from '../db';
+import { ensureSchema, getSetting, nowUnixSec } from '../db';
 import {
   OciClient,
   alignDayUtc,
@@ -12,8 +12,6 @@ import {
   checkPermissions as ociCheckPermissions,
   getTenancy,
   getUser,
-  listNetworkLoadBalancers,
-  listPrivateIps,
   listRegionSubscriptions,
   listVnicAttachments,
   METRIC_VNIC_FROM_NETWORK_BYTES,
@@ -22,21 +20,16 @@ import {
   normalizeRegion,
   summarizeMetrics,
   summarizeUsage,
-  getPublicIpByPrivateIp,
-  deletePublicIp,
-  createPublicIp,
-  deleteNetworkLoadBalancer,
-  createNetworkLoadBalancer,
-  getVnic,
-  getScopedQuota,
-  LIMIT_ARM_CORES,
-  LIMIT_ARM_MEMORY,
-  LIMIT_E2_MICRO_VMS,
-  LIMIT_SERVICE_BLOCK_STORAGE,
-  LIMIT_SERVICE_COMPUTE,
-  LIMIT_STORAGE_GB,
   type PermissionReport,
 } from '../oci';
+import { fetchAccountQuotaItems } from '../routes/accounts';
+import { invalidateWorkspace } from '../routes/workspace';
+import { buildOciClientForAccount, type AccountRow } from '../services/accountsvc';
+export type { AccountRow } from '../services/accountsvc';
+import { getSavedCfClient } from '../services/cfclient';
+import { changeInstancePublicIp } from '../services/instancesvc';
+import { publishEvent, sanitizeJobResult } from '../services/jobsvc';
+import { disableNlb500mJob, enableNlb500mJob, inspectNlb500m } from '../services/nlbsvc';
 import type { Env } from '../types/env';
 
 /* ---------- Timestamp & Formatting ---------- */
@@ -89,36 +82,6 @@ export function matchesIfNoneMatch(headerVal: string | null | undefined, etag: s
 }
 
 /* ---------- Sanitized DTO Mappers (NEVER expose private keys / ciphertexts) ---------- */
-
-export interface AccountRow {
-  id: string;
-  alias: string;
-  code: string;
-  color_index: number;
-  tenancy_ocid: string;
-  user_ocid: string;
-  fingerprint: string;
-  key_ciphertext: string;
-  key_nonce: string;
-  default_region: string;
-  compartment_ocid: string;
-  enabled: number;
-  status: string;
-  status_message: string;
-  last_checked_at: number | null;
-  subscribed_regions: string;
-  home_region: string;
-  email: string;
-  tenancy_name: string;
-  payment_model: string;
-  subscription_state: string;
-  subscription_starts_at: number | null;
-  subscription_ends_at: number | null;
-  perm_summary: string;
-  perm_report: string;
-  created_at: number;
-  updated_at: number;
-}
 
 export interface SanitizedAccountDTO {
   id: string;
@@ -401,7 +364,7 @@ export function toJobDTO(row: JobRow): Record<string, unknown> {
   }
   if (row.result) {
     try {
-      result = JSON.parse(row.result);
+      result = sanitizeJobResult(JSON.parse(row.result));
     } catch {
       result = row.result;
     }
@@ -495,21 +458,7 @@ export interface EcoHooks {
 
 export async function createDefaultOciClient(env: Env, account: AccountRow): Promise<OciClient> {
   const box = await CryptoBox.resolve(env, env.DB);
-  const aad = `account:${account.id}:private_key`;
-  let privateKeyPem: string;
-  try {
-    privateKeyPem = await box.decrypt(account.key_ciphertext, aad);
-  } catch {
-    // 兼容未带特定后缀的 AAD
-    privateKeyPem = await box.decrypt(account.key_ciphertext, account.id);
-  }
-  return new OciClient({
-    tenancyOcid: account.tenancy_ocid,
-    userOcid: account.user_ocid,
-    fingerprint: account.fingerprint,
-    privateKeyPem,
-    region: account.default_region,
-  });
+  return buildOciClientForAccount(env, box, account);
 }
 
 export async function getOciClient(
@@ -553,6 +502,7 @@ export async function defaultCheckAccount(
       account.id,
     )
     .run();
+  await invalidateWorkspace(env.DB, account.id, { clearAuthError: true });
 
   return {
     ok: true,
@@ -595,42 +545,8 @@ export async function defaultQuotaForAccount(
   hooks?: EcoHooks,
 ): Promise<Record<string, unknown>> {
   const client = await getOciClient(env, account, hooks);
-  const compartmentId = account.compartment_ocid || account.tenancy_ocid;
-  const region = account.default_region;
-  const specs = [
-    { key: 'ocpu', service: LIMIT_SERVICE_COMPUTE, name: LIMIT_ARM_CORES, label: 'ARM OCPU' },
-    { key: 'memory', service: LIMIT_SERVICE_COMPUTE, name: LIMIT_ARM_MEMORY, label: 'ARM Memory (GB)' },
-    { key: 'micro', service: LIMIT_SERVICE_COMPUTE, name: LIMIT_E2_MICRO_VMS, label: 'E2.1.Micro VMs' },
-    { key: 'block', service: LIMIT_SERVICE_BLOCK_STORAGE, name: LIMIT_STORAGE_GB, label: 'Block Storage (GB)' },
-  ];
-
-  const items = await Promise.all(
-    specs.map(async (s) => {
-      try {
-        const { used, limit } = await getScopedQuota(client, region, compartmentId, s.service, s.name);
-        return {
-          key: s.key,
-          name: s.name,
-          label: s.label,
-          used,
-          limit,
-          known: true,
-          unlimited: limit >= 100_000_000,
-        };
-      } catch (err) {
-        return {
-          key: s.key,
-          name: s.name,
-          label: s.label,
-          used: 0,
-          limit: 0,
-          known: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-    }),
-  );
-
+  const region = account.home_region || account.default_region;
+  const items = await fetchAccountQuotaItems(client, account, region);
   return {
     accountId: account.id,
     region,
@@ -647,31 +563,24 @@ export async function defaultChangeInstanceIp(
 ): Promise<Record<string, unknown>> {
   const client = await getOciClient(env, account, hooks);
   const compartmentId = instance.compartment_id || account.compartment_ocid || account.tenancy_ocid;
-  const privateIps = await listPrivateIps(client, instance.region, instance.vnic_id);
-  const primary = privateIps.find((ip) => ip.isPrimary) ?? privateIps[0];
-  if (!primary) {
-    throw new Error('未找到实例主私网 IP');
-  }
-  const existing = await getPublicIpByPrivateIp(client, instance.region, primary.id);
-  const oldIp = existing?.ipAddress ?? instance.public_ip ?? '';
-  if (existing && existing.lifetime === 'EPHEMERAL') {
-    await deletePublicIp(client, instance.region, existing.id);
-  }
-  const created = await createPublicIp(client, instance.region, {
-    compartmentId,
-    lifetime: 'EPHEMERAL',
-    privateIpId: primary.id,
+  const res = await changeInstancePublicIp(client, instance.region, compartmentId, instance.id, {
+    vnicId: instance.vnic_id || undefined,
+    allowReserved: false,
   });
-  await env.DB.prepare('UPDATE instances SET public_ip = ?, synced_at = ? WHERE id = ?')
-    .bind(created.ipAddress, nowUnixSec(), instance.id)
-    .run();
-  return {
-    oldIp,
-    newIp: created.ipAddress,
-    lifetime: created.lifetime,
-    privateIp: primary.ipAddress,
-    isPrimary: primary.isPrimary,
-  };
+  if (res.isPrimary && res.isPrimaryVnic) {
+    await env.DB.prepare('UPDATE instances SET public_ip = ?, synced_at = ? WHERE id = ?')
+      .bind(res.newIp, nowUnixSec(), instance.id)
+      .run();
+  }
+  await invalidateWorkspace(env.DB, account.id);
+  await publishEvent(env, {
+    type: 'instance.network',
+    accountId: account.id,
+    instanceId: instance.id,
+    state: 'IP_CHANGED',
+    data: res,
+  });
+  return res;
 }
 
 export async function defaultToggleNlb500m(
@@ -683,62 +592,50 @@ export async function defaultToggleNlb500m(
   allowPaidFallback: boolean,
   hooks?: EcoHooks,
 ): Promise<Record<string, unknown>> {
+  const box = await CryptoBox.resolve(env, env.DB);
   const client = await getOciClient(env, account, hooks);
   const compartmentId = instance.compartment_id || account.compartment_ocid || account.tenancy_ocid;
-  const nlbs = await listNetworkLoadBalancers(client, instance.region, compartmentId);
-  const active = nlbs.find(
-    (n) =>
-      n.lifecycleState !== 'DELETED' &&
-      n.lifecycleState !== 'DELETING' &&
-      (n.displayName.includes(instance.id.slice(-8)) || n.displayName.includes(instance.display_name)),
-  );
 
   if (!enable) {
-    if (!active) {
+    const status = await inspectNlb500m(client, compartmentId, instance.region, instance.id);
+    if (!status.activeNlb) {
       return { disabled: true, alreadyDisabled: true };
     }
-    await deleteNetworkLoadBalancer(client, instance.region, active.id);
-    return { disabled: true, nlbId: active.id };
+    const disabled = await disableNlb500mJob(env, account, client, {
+      region: instance.region,
+      instanceId: instance.id,
+      nlbId: status.activeNlb.id,
+    });
+    if (disabled.job.status === 'failed') {
+      throw new Error(disabled.job.error || '关闭 500Mbps NLB 失败');
+    }
+    return {
+      disabled: true,
+      nlbId: status.activeNlb.id,
+      jobId: disabled.jobId,
+      job: disabled.job,
+    };
   }
 
-  const liveNlbs = nlbs.filter(
-    (n) => n.lifecycleState !== 'DELETED' && n.lifecycleState !== 'DELETING',
-  );
-  if (liveNlbs.length >= 1 && !allowPaidFallback) {
-    const err = new Error('当前区域免费 NLB 配额已用尽，如需继续请显式传入 allowPaidFallback=true');
-    (err as Error & { code?: string }).code = 'nlb_free_quota_exceeded';
-    throw err;
-  }
-
-  const vnic = await getVnic(client, instance.region, instance.vnic_id);
-  const port = sshPort > 0 && sshPort <= 65535 ? sshPort : 22;
-  const created = await createNetworkLoadBalancer(client, instance.region, {
-    compartmentId,
-    displayName: `cfoci-500m-${instance.id.slice(-8)}`,
-    subnetId: instance.subnet_id || vnic.subnetId,
-    isPrivate: false,
-    isPreserveSourceDestination: false,
-    backendSets: {
-      default_bs: {
-        policy: 'FIVE_TUPLE',
-        isPreserveSource: false,
-        isFailOpen: false,
-        healthChecker: { protocol: 'TCP', port },
-        backends: [{ ipAddress: vnic.privateIp, port: 0, weight: 1 }],
-      },
-    },
-    listeners: {
-      all_traffic: {
-        name: 'all_traffic',
-        defaultBackendSetName: 'default_bs',
-        protocol: 'ANY',
-        port: 0,
-      },
-    },
+  const enabled = await enableNlb500mJob(env, box, account, client, {
+    region: instance.region,
+    instanceId: instance.id,
+    instanceName: instance.display_name || instance.id,
+    sshPort,
+    allowPaidFallback,
   });
+  if (enabled.job.status === 'failed') {
+    throw new Error(enabled.job.error || '开启 500Mbps NLB 失败');
+  }
+  const extra =
+    enabled.job.result && typeof enabled.job.result === 'object' && !Array.isArray(enabled.job.result)
+      ? (enabled.job.result as Record<string, unknown>)
+      : {};
   return {
     enabled: true,
-    nlb: created,
+    jobId: enabled.jobId,
+    job: enabled.job,
+    ...extra,
   };
 }
 
@@ -882,26 +779,16 @@ export async function defaultBillingSummary(
 
 export async function defaultCheckCloudflareToken(env: Env): Promise<Record<string, unknown>> {
   const box = await CryptoBox.resolve(env, env.DB);
-  const token = await getEncryptedSetting(env.DB, box, 'cf.api_token_enc');
-  if (!token) {
-    const err = new Error('cf_not_configured');
-    (err as Error & { code?: string }).code = 'cf_not_configured';
-    throw err;
-  }
-  const resp = await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = (await resp.json()) as {
-    success?: boolean;
-    result?: { id?: string; status?: string };
-    errors?: Array<{ message?: string }>;
-  };
+  const { client, defaultZoneId } = await getSavedCfClient(env.DB, box);
+  const status = await client.checkPermissions(defaultZoneId);
   return {
-    configured: true,
-    valid: Boolean(resp.ok && data.success),
-    status: data.result?.status ?? (resp.ok ? 'active' : 'invalid'),
-    tokenId: data.result?.id ?? '',
-    checkedAt: new Date().toISOString(),
+    configured: status.configured,
+    valid: status.permissions.tokenVerify.status === 'ok',
+    status: status.permissions.tokenVerify.status === 'ok' ? 'active' : 'invalid',
+    defaultZoneId: status.defaultZoneId,
+    permissions: status.permissions,
+    missing: status.missing,
+    checkedAt: status.lastCheckedAt ?? new Date().toISOString(),
   };
 }
 
@@ -910,56 +797,20 @@ export async function defaultSyncCloudflareDns(
   req: CloudflareSyncRequest,
 ): Promise<Record<string, unknown>> {
   const box = await CryptoBox.resolve(env, env.DB);
-  const token = await getEncryptedSetting(env.DB, box, 'cf.api_token_enc');
-  if (!token) {
-    const err = new Error('cf_not_configured');
-    (err as Error & { code?: string }).code = 'cf_not_configured';
-    throw err;
-  }
-  const defaultZoneId = (await getSetting(env.DB, 'cf.default_zone_id')) ?? '';
-  const zoneId = (req.zoneId?.trim() || defaultZoneId.trim());
-  if (!zoneId) {
-    throw new Error('缺少 Cloudflare zoneId');
-  }
-  const recordType = req.ipVersion === 'ipv6' || req.ip.includes(':') ? 'AAAA' : 'A';
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
+  const { client, defaultZoneId } = await getSavedCfClient(env.DB, box);
+  const synced = await client.syncDnsRecord({
+    recordName: req.recordName,
+    ip: req.ip,
+    ipVersion: req.ipVersion,
+    zoneId: req.zoneId?.trim() || defaultZoneId || undefined,
+    proxied: req.proxied,
+    ttl: req.ttl,
+  });
+  return {
+    action: synced.action,
+    zoneId: synced.zoneId,
+    record: synced.record,
   };
-  const listUrl = `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/dns_records?type=${recordType}&name=${encodeURIComponent(req.recordName)}`;
-  const listResp = await fetch(listUrl, { headers });
-  const listJson = (await listResp.json()) as {
-    success?: boolean;
-    result?: Array<{ id: string; name: string; type: string; content: string }>;
-  };
-  const existing = listJson.result?.[0];
-  const body = {
-    type: recordType,
-    name: req.recordName,
-    content: req.ip,
-    ttl: req.ttl && req.ttl > 0 ? req.ttl : 1,
-    proxied: Boolean(req.proxied),
-  };
-  if (existing) {
-    const putResp = await fetch(
-      `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(existing.id)}`,
-      { method: 'PUT', headers, body: JSON.stringify(body) },
-    );
-    const putJson = (await putResp.json()) as { success?: boolean; result?: Record<string, unknown> };
-    if (!putResp.ok || !putJson.success) {
-      throw new Error(`Cloudflare DNS 更新失败 (HTTP ${putResp.status})`);
-    }
-    return { action: 'updated', record: putJson.result ?? body };
-  }
-  const postResp = await fetch(
-    `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/dns_records`,
-    { method: 'POST', headers, body: JSON.stringify(body) },
-  );
-  const postJson = (await postResp.json()) as { success?: boolean; result?: Record<string, unknown> };
-  if (!postResp.ok || !postJson.success) {
-    throw new Error(`Cloudflare DNS 创建失败 (HTTP ${postResp.status})`);
-  }
-  return { action: 'created', record: postJson.result ?? body };
 }
 
 export async function loadSettingsBool(
@@ -1011,7 +862,7 @@ export async function queryInstancesFiltered(
   },
 ): Promise<InstanceRow[]> {
   await ensureSchema(db);
-  const clauses: string[] = ['1=1'];
+  const clauses: string[] = ["i.display_name >= ''"];
   const params: unknown[] = [];
 
   if (!opts.includeTerminated && (!opts.states || opts.states.length === 0)) {
@@ -1081,7 +932,7 @@ export async function getAccountById(db: D1Database, id: string): Promise<Accoun
 export async function listAllAccounts(db: D1Database): Promise<AccountRow[]> {
   await ensureSchema(db);
   const res = await db
-    .prepare('SELECT * FROM accounts ORDER BY alias ASC, id ASC')
+    .prepare("SELECT * FROM accounts WHERE alias >= '' ORDER BY alias ASC, id ASC")
     .all<AccountRow>();
   return res.results;
 }

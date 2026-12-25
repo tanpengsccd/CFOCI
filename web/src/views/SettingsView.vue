@@ -594,7 +594,10 @@ function exportCsv() {
     toast({ tone: 'info', title: t.settingsPage.demoNoExport, body: t.settingsPage.demoNoExportBody })
     return
   }
-  window.location.href = `/api/audit/export?lang=${encodeURIComponent(locale.value)}`
+  const params = new URLSearchParams({ lang: locale.value })
+  if (auditAccountFilter.value) params.set('accountId', auditAccountFilter.value)
+  if (auditActionFilter.value) params.set('action', auditActionFilter.value)
+  window.location.href = `/api/audit/export?${params.toString()}`
 }
 
 const auditNote = computed(() => {

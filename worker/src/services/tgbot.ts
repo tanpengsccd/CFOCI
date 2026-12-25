@@ -5,14 +5,14 @@ import {
 } from '../crypto';
 import {
   ensureSchema,
-  getEncryptedSetting,
   getSetting,
   setEncryptedSetting,
   setSetting,
   writeAudit,
 } from '../db';
 import { ApiHttpError } from '../middleware/errors';
-import { instanceAction } from '../oci';
+import { instanceAction, type SubrequestBudget } from '../oci';
+import { invalidateWorkspace } from '../routes/workspace';
 import type { Env } from '../types/env';
 import { buildOciClientForAccount, getAccountRow, listAccounts } from './accountsvc';
 import { listHuntTasks } from './huntsvc';
@@ -39,6 +39,21 @@ export const SETTING_REPORT_LAST_DAY = 'report.daily_last_day';
 export const TG_CONFIRM_TTL_SEC = 60;
 export const DEFAULT_DAILY_REPORT_HOUR = 9;
 export const DEFAULT_DAILY_REPORT_TIMEZONE = 'Asia/Shanghai';
+export const TG_API_DEFAULT_TIMEOUT_MS = 6_000;
+const TG_WEBHOOK_SECRET_RE = /^[A-Za-z0-9_-]{16,256}$/;
+
+const TGBOT_SETTING_KEYS = [
+  SETTING_TGBOT_ENABLED,
+  SETTING_TGBOT_TOKEN_ENC,
+  SETTING_TGBOT_WEBHOOK_URL,
+  SETTING_TGBOT_WEBHOOK_SECRET_ENC,
+  SETTING_TGBOT_CHAT_IDS,
+  SETTING_TGBOT_LAST_UPDATE_AT,
+  SETTING_TGBOT_LAST_ERROR,
+  SETTING_REPORT_DAILY_ENABLED,
+  SETTING_REPORT_DAILY_HOUR,
+  SETTING_REPORT_DAILY_TIMEZONE,
+] as const;
 
 export interface StoredTgBotConfig {
   enabled: boolean;
@@ -135,28 +150,33 @@ function isValidTimeZone(tz: string): boolean {
 
 export async function loadTgBotConfig(db: D1Database, box: CryptoBox): Promise<StoredTgBotConfig> {
   await ensureSchema(db);
-  const [
-    enabledRaw,
-    botToken,
-    webhookUrl,
-    webhookSecret,
-    chatIdsRaw,
-    lastUpdateAt,
-    lastError,
-    dailyEnabledRaw,
-    dailyHourRaw,
-    dailyTzRaw,
-  ] = await Promise.all([
-    getSetting(db, SETTING_TGBOT_ENABLED),
-    getEncryptedSetting(db, box, SETTING_TGBOT_TOKEN_ENC),
-    getSetting(db, SETTING_TGBOT_WEBHOOK_URL),
-    getEncryptedSetting(db, box, SETTING_TGBOT_WEBHOOK_SECRET_ENC),
-    getSetting(db, SETTING_TGBOT_CHAT_IDS),
-    getSetting(db, SETTING_TGBOT_LAST_UPDATE_AT),
-    getSetting(db, SETTING_TGBOT_LAST_ERROR),
-    getSetting(db, SETTING_REPORT_DAILY_ENABLED),
-    getSetting(db, SETTING_REPORT_DAILY_HOUR),
-    getSetting(db, SETTING_REPORT_DAILY_TIMEZONE),
+  const placeholders = TGBOT_SETTING_KEYS.map(() => '?').join(',');
+  const rows = await db
+    .prepare(`SELECT key, value FROM settings WHERE key IN (${placeholders})`)
+    .bind(...TGBOT_SETTING_KEYS)
+    .all<{ key: string; value: string }>();
+
+  const kv = new Map<string, string>();
+  for (const r of rows.results) {
+    kv.set(r.key, r.value);
+  }
+
+  const enabledRaw = kv.get(SETTING_TGBOT_ENABLED) ?? null;
+  const botTokenRaw = kv.get(SETTING_TGBOT_TOKEN_ENC) ?? '';
+  const webhookUrl = kv.get(SETTING_TGBOT_WEBHOOK_URL) ?? null;
+  const webhookSecretRaw = kv.get(SETTING_TGBOT_WEBHOOK_SECRET_ENC) ?? '';
+  const chatIdsRaw = kv.get(SETTING_TGBOT_CHAT_IDS) ?? null;
+  const lastUpdateAt = kv.get(SETTING_TGBOT_LAST_UPDATE_AT) ?? null;
+  const lastError = kv.get(SETTING_TGBOT_LAST_ERROR) ?? null;
+  const dailyEnabledRaw = kv.get(SETTING_REPORT_DAILY_ENABLED) ?? null;
+  const dailyHourRaw = kv.get(SETTING_REPORT_DAILY_HOUR) ?? null;
+  const dailyTzRaw = kv.get(SETTING_REPORT_DAILY_TIMEZONE) ?? null;
+
+  const [botToken, webhookSecret] = await Promise.all([
+    botTokenRaw ? box.decrypt(botTokenRaw, `setting:${SETTING_TGBOT_TOKEN_ENC}`) : Promise.resolve(''),
+    webhookSecretRaw
+      ? box.decrypt(webhookSecretRaw, `setting:${SETTING_TGBOT_WEBHOOK_SECRET_ENC}`)
+      : Promise.resolve(''),
   ]);
 
   let chatIds: string[] = [];
@@ -250,7 +270,15 @@ export async function saveTgBotConfig(
 
   let effSecret = cur.webhookSecret;
   if (input.webhookSecret?.trim()) {
-    effSecret = input.webhookSecret.trim();
+    const candidate = input.webhookSecret.trim();
+    if (!TG_WEBHOOK_SECRET_RE.test(candidate)) {
+      throw new ApiHttpError(
+        422,
+        'invalid_tgbot_config',
+        'Webhook Secret 须为 16–256 位字母、数字、下划线或连字符',
+      );
+    }
+    effSecret = candidate;
   } else if (!effSecret) {
     effSecret = randomHex(24);
   }
@@ -297,23 +325,62 @@ export async function saveTgBotConfig(
 
 /* ---------- Telegram Bot HTTP API ---------- */
 
+export interface TelegramApiCallOptions {
+  fetchImpl?: typeof fetch;
+  budget?: SubrequestBudget;
+  timeoutMs?: number;
+}
+
 async function callTelegramApi<T = unknown>(
   botToken: string,
   method: string,
   body?: Record<string, unknown>,
-  fetchImpl = getRuntimeFetch(),
+  fetchImplOrOpts?: typeof fetch | TelegramApiCallOptions,
 ): Promise<{ ok: boolean; result?: T; description?: string }> {
+  const opts: TelegramApiCallOptions =
+    typeof fetchImplOrOpts === 'function'
+      ? { fetchImpl: fetchImplOrOpts }
+      : (fetchImplOrOpts ?? {});
+  if (opts.budget) {
+    opts.budget.consume(1);
+  }
+  const fetchImpl = opts.fetchImpl ?? getRuntimeFetch();
+  const timeoutMs = opts.timeoutMs ?? TG_API_DEFAULT_TIMEOUT_MS;
   const base = getRuntimeTgApiBaseUrl().replace(/\/+$/, '');
-  const resp = await fetchImpl(`${base}/bot${botToken}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body ?? {}),
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      const err = new Error(`Telegram API 请求超时 (${timeoutMs}ms)`);
+      err.name = 'TimeoutError';
+      reject(err);
+    }, timeoutMs);
   });
-  const data = (await resp.json().catch(() => ({}))) as {
-    ok?: boolean;
-    result?: T;
-    description?: string;
-  };
+  timeoutPromise.catch(() => undefined);
+
+  let resp: Response;
+  let data: { ok?: boolean; result?: T; description?: string };
+  try {
+    resp = await Promise.race([
+      fetchImpl(`${base}/bot${botToken}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+        signal: controller.signal,
+      }),
+      timeoutPromise,
+    ]);
+    data = (await Promise.race([
+      resp.json().catch(() => ({})),
+      timeoutPromise,
+    ])) as { ok?: boolean; result?: T; description?: string };
+  } catch (err) {
+    throw new Error(scrubTgToken(err instanceof Error ? err.message : String(err), botToken));
+  } finally {
+    clearTimeout(timer);
+  }
+
   if (!resp.ok || !data.ok) {
     throw new Error(scrubTgToken(data.description || `Telegram API HTTP ${resp.status}`, botToken));
   }
@@ -325,6 +392,7 @@ export async function registerTelegramWebhook(
   box: CryptoBox,
   origin: string,
   customWebhookUrl?: string,
+  opts?: { confirmCrossHost?: boolean; budget?: SubrequestBudget },
 ): Promise<{ ok: boolean; webhookUrl: string; description?: string }> {
   const cfg = await loadTgBotConfig(db, box);
   if (!cfg.botToken) {
@@ -337,11 +405,46 @@ export async function registerTelegramWebhook(
   const targetUrl =
     customWebhookUrl?.trim() || cfg.webhookUrl || `${origin.replace(/\/+$/, '')}/api/tgbot/webhook`;
 
-  const res = await callTelegramApi(cfg.botToken, 'setWebhook', {
-    url: targetUrl,
-    secret_token: secret,
-    allowed_updates: ['message', 'callback_query'],
-  });
+  let parsedTarget: URL;
+  try {
+    parsedTarget = new URL(targetUrl);
+  } catch {
+    throw new ApiHttpError(422, 'invalid_webhook_url', 'Webhook URL 格式无效');
+  }
+  if (parsedTarget.protocol !== 'https:') {
+    throw new ApiHttpError(422, 'invalid_webhook_url', 'Telegram Webhook URL 必须使用 https:// 协议');
+  }
+  if (!parsedTarget.pathname.endsWith('/api/tgbot/webhook')) {
+    throw new ApiHttpError(
+      422,
+      'invalid_webhook_url',
+      'Webhook URL 路径必须以 /api/tgbot/webhook 结尾',
+    );
+  }
+  let originHost = '';
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    originHost = '';
+  }
+  if (originHost && parsedTarget.host.toLowerCase() !== originHost && !opts?.confirmCrossHost) {
+    throw new ApiHttpError(
+      422,
+      'cross_host_webhook_confirm_required',
+      `目标 Webhook 主机 (${parsedTarget.host}) 与当前面板域名 (${originHost}) 不一致，请传入 confirmCrossHost: true 显式确认`,
+    );
+  }
+
+  const res = await callTelegramApi(
+    cfg.botToken,
+    'setWebhook',
+    {
+      url: targetUrl,
+      secret_token: secret,
+      allowed_updates: ['message', 'callback_query'],
+    },
+    { budget: opts?.budget },
+  );
 
   await setSetting(db, SETTING_TGBOT_WEBHOOK_URL, targetUrl);
   return { ok: true, webhookUrl: targetUrl, description: res.description };
@@ -394,6 +497,7 @@ export async function buildDailyReportText(db: D1Database): Promise<string> {
 export async function sendTelegramDailyReport(
   db: D1Database,
   box: CryptoBox,
+  budget?: SubrequestBudget,
 ): Promise<{ ok: boolean; sent: number; report: string }> {
   const cfg = await loadTgBotConfig(db, box);
   if (!cfg.botToken || cfg.chatIds.length === 0) {
@@ -402,16 +506,26 @@ export async function sendTelegramDailyReport(
   const report = await buildDailyReportText(db);
   let sent = 0;
   for (const chatId of cfg.chatIds) {
-    await callTelegramApi(cfg.botToken, 'sendMessage', {
-      chat_id: chatId,
-      text: report,
-    });
+    if (budget && !budget.canSpend(1)) break;
+    await callTelegramApi(
+      cfg.botToken,
+      'sendMessage',
+      {
+        chat_id: chatId,
+        text: report,
+      },
+      { budget },
+    );
     sent++;
   }
   return { ok: true, sent, report };
 }
 
-export async function maybeRunDailyReportCron(db: D1Database, box: CryptoBox): Promise<boolean> {
+export async function maybeRunDailyReportCron(
+  db: D1Database,
+  box: CryptoBox,
+  budget?: SubrequestBudget,
+): Promise<boolean> {
   const cfg = await loadTgBotConfig(db, box);
   if (!cfg.dailyReportEnabled || !cfg.botToken || cfg.chatIds.length === 0) {
     return false;
@@ -437,7 +551,7 @@ export async function maybeRunDailyReportCron(db: D1Database, box: CryptoBox): P
   const lastDay = await getSetting(db, SETTING_REPORT_LAST_DAY);
   if (lastDay === todayKey) return false;
 
-  await sendTelegramDailyReport(db, box);
+  await sendTelegramDailyReport(db, box, budget);
   await setSetting(db, SETTING_REPORT_LAST_DAY, todayKey);
   return true;
 }
@@ -468,15 +582,25 @@ export async function handleTelegramWebhookUpdate(
   const now = runtimeNowSec();
   await setSetting(env.DB, SETTING_TGBOT_LAST_UPDATE_AT, new Date(now * 1000).toISOString(), now);
 
-  // 处理内联按钮二次确认回调（60s 防重放）
+  // 处理内联按钮二次确认回调（60s 防重放 + 发起人校验）
   if (update.callback_query) {
     const cq = update.callback_query;
     const chatId = String(cq.message?.chat.id ?? cq.from.id);
     if (!cfg.chatIds.includes(chatId)) {
       return { handled: false };
     }
+    const actorUserId = cq.from?.id !== undefined ? String(cq.from.id) : '';
     const data = (cq.data ?? '').trim();
-    const reply = await handleConfirmationCallback(env, box, cfg, chatId, cq.id, data, ip);
+    const reply = await handleConfirmationCallback(
+      env,
+      box,
+      cfg,
+      chatId,
+      actorUserId,
+      cq.id,
+      data,
+      ip,
+    );
     return { handled: true, reply };
   }
 
@@ -556,13 +680,15 @@ export async function handleTelegramWebhookUpdate(
     const action = cmd === '/ip' ? 'change_ip' : cmd === '/stop' ? 'SOFTSTOP' : 'START';
     const token = randomHex(12);
     const expiresAt = now + TG_CONFIRM_TTL_SEC;
+    const initiatorUserId = update.message.from?.id !== undefined ? String(update.message.from.id) : '';
     await env.DB.prepare(
       `INSERT INTO tgbot_confirmations (token, chat_id, user_id, action, payload_json, status, expires_at, created_at)
-       VALUES (?, ?, '', ?, ?, 'pending', ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
     )
       .bind(
         token,
         chatId,
+        initiatorUserId,
         action,
         JSON.stringify({ instanceId: inst.id, instanceName: inst.displayName }),
         expiresAt,
@@ -597,6 +723,7 @@ async function handleConfirmationCallback(
   box: CryptoBox,
   cfg: StoredTgBotConfig,
   chatId: string,
+  actorUserId: string,
   callbackQueryId: string,
   data: string,
   ip: string,
@@ -615,9 +742,9 @@ async function handleConfirmationCallback(
   if (verb === 'cancel') {
     await env.DB.prepare(
       `UPDATE tgbot_confirmations SET status = 'cancelled', resolved_at = ?
-       WHERE token = ? AND chat_id = ? AND status = 'pending'`,
+       WHERE token = ? AND chat_id = ? AND (user_id = '' OR user_id = ?) AND status = 'pending'`,
     )
-      .bind(now, token, chatId)
+      .bind(now, token, chatId, actorUserId)
       .run();
     await callTelegramApi(cfg.botToken, 'answerCallbackQuery', {
       callback_query_id: callbackQueryId,
@@ -626,16 +753,16 @@ async function handleConfirmationCallback(
     return '已取消操作';
   }
 
-  // 原子单次消费：仅 status='pending' 且未过期可被消费，彻底防止并发/重复点击重放
+  // 原子单次消费：校验 chat_id、发起人 user_id、pending 态与未过期，防重放与群聊旁路点击
   const consume = await env.DB.prepare(
     `UPDATE tgbot_confirmations SET status = 'confirmed', resolved_at = ?
-     WHERE token = ? AND chat_id = ? AND status = 'pending' AND expires_at > ?`,
+     WHERE token = ? AND chat_id = ? AND (user_id = '' OR user_id = ?) AND status = 'pending' AND expires_at > ?`,
   )
-    .bind(now, token, chatId, now)
+    .bind(now, token, chatId, actorUserId, now)
     .run();
 
   if ((consume.meta.changes ?? 0) !== 1) {
-    const expiredText = '确认令牌已过期或已被使用（防重放拦截）';
+    const expiredText = '确认令牌无效、已过期、已被使用或非发起人操作';
     await callTelegramApi(cfg.botToken, 'answerCallbackQuery', {
       callback_query_id: callbackQueryId,
       text: expiredText,
@@ -663,6 +790,7 @@ async function handleConfirmationCallback(
       await env.DB.prepare('UPDATE instances SET public_ip = ?, synced_at = ? WHERE id = ?')
         .bind(res.newIp, now, inst.id)
         .run();
+      await invalidateWorkspace(env.DB, acc.id);
       reply = `✅ 实例 ${payload.instanceName} 换 IP 成功：${res.oldIp || '-'} → ${res.newIp}`;
     } else {
       const updated = await instanceAction(
@@ -671,6 +799,10 @@ async function handleConfirmationCallback(
         inst.id,
         row.action as 'START' | 'SOFTSTOP',
       );
+      await env.DB.prepare('UPDATE instances SET lifecycle_state = ?, synced_at = ? WHERE id = ?')
+        .bind(updated.lifecycleState || inst.lifecycle_state, now, inst.id)
+        .run();
+      await invalidateWorkspace(env.DB, acc.id);
       reply = `✅ 已对实例 ${payload.instanceName} 发送 ${row.action}（当前状态：${updated.lifecycleState}）`;
     }
 

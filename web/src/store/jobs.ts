@@ -2,10 +2,16 @@ import { computed } from 'vue'
 import { mask } from '@/lib/mask'
 import { jobs as jobsApi } from '@/api'
 import type { ChangeIpDTO, JobDTO, SyncReportDTO } from '@/api/types'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { t } from '@/i18n'
 import { state } from './state'
 import { toast, toastError } from './ui'
 import { loadAccounts, refreshInstances } from './data'
+
+const isSyncJob = (kind: string): boolean => kind === 'instance.sync' || kind === 'instances.sync'
+const isBulkJob = (kind: string): boolean => kind === 'instance.bulk' || kind === 'instances.bulk'
+const isWorkspaceAffectingJob = (kind: string): boolean =>
+  kind.startsWith('instance.') || kind.startsWith('instances.') || kind.startsWith('storage.') || kind.startsWith('network.')
 
 export const isJobDone = (j: JobDTO): boolean =>
   j.status !== 'queued' && j.status !== 'running'
@@ -74,9 +80,13 @@ export function finishJob(job: JobDTO): void {
   const opts = jobCallbacks.get(job.id)
   jobCallbacks.delete(job.id)
 
-  if (job.instanceId || job.kind.startsWith('instance.')) void refreshInstances()
-  if (job.kind === 'instance.sync' && job.status !== 'succeeded') {
+  const affectsInstances = Boolean(job.instanceId) || job.kind.startsWith('instance.') || job.kind.startsWith('instances.')
+  if (affectsInstances) void refreshInstances()
+  if (isSyncJob(job.kind) && job.status !== 'succeeded') {
     void refreshInstances()
+  }
+  if (job.status === 'succeeded' && isWorkspaceAffectingJob(job.kind)) {
+    markWorkspaceDirty(job.accountId)
   }
 
   if (job.status !== 'succeeded') {
@@ -97,6 +107,14 @@ export function finishJob(job: JobDTO): void {
     opts.onSuccess(job)
     return
   }
+  if (isSyncJob(job.kind)) {
+    announceSync(job)
+    return
+  }
+  if (isBulkJob(job.kind)) {
+    toast({ tone: 'success', title: t.store.jobDone(job.title), body: job.summary })
+    return
+  }
   switch (job.kind) {
     case 'instance.change_ip': {
       const r = job.result as ChangeIpDTO | undefined
@@ -104,9 +122,6 @@ export function finishJob(job: JobDTO): void {
       if (r && job.instanceId) markIpChanged(job.instanceId, r.oldIp, r.newIp, isPrimarySlot)
       return
     }
-    case 'instance.sync':
-      announceSync(job)
-      return
     case 'instance.launch':
     case 'instance.terminate':
     case 'instance.attach_vnic':

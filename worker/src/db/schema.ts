@@ -14,9 +14,21 @@ const WORKSPACE_SNAPSHOT_COLUMNS = [
   `sync_state TEXT NOT NULL DEFAULT 'fresh' CHECK (sync_state IN ('fresh', 'cached', 'partial', 'cooldown'))`,
 ] as const;
 
+const JOBS_EXTRA_COLUMNS = [
+  `locked_until INTEGER NOT NULL DEFAULT 0`,
+] as const;
+
+const HUNT_LAUNCH_NAME_EXTRA_COLUMNS = [
+  `token_minted_at INTEGER NOT NULL DEFAULT 0`,
+] as const;
+
+const OAUTH_CODE_EXTRA_COLUMNS = [
+  `resource TEXT NOT NULL DEFAULT ''`,
+] as const;
+
 /**
  * D1 初始化与增量迁移同步，已有库仅补缺列。
- * 每个 Isolate 生命周期内通过 WeakMap 缓存 ensureSchema Promise，仅初始化一次。
+ * 仅在初始化完成后于 WeakSet 记录已完成标志，绝不在多请求间共享在途 db.batch Promise（遵循 Workers I/O 隔离）。
  */
 export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -31,6 +43,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     created_at        INTEGER NOT NULL,
     updated_at        INTEGER NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_users_disabled ON users(disabled)`,
 
   `CREATE TABLE IF NOT EXISTS sessions (
     token_hash              TEXT PRIMARY KEY,
@@ -74,6 +87,8 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     created_at             INTEGER NOT NULL,
     updated_at             INTEGER NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_accounts_created ON accounts(created_at ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_accounts_alias_id ON accounts(alias ASC, id ASC)`,
 
   `CREATE TABLE IF NOT EXISTS audit_logs (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -127,6 +142,9 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_instances_region ON instances(region)`,
   `CREATE INDEX IF NOT EXISTS idx_instances_state ON instances(lifecycle_state)`,
   `CREATE INDEX IF NOT EXISTS idx_instances_boot_volume ON instances(boot_volume_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_instances_account_created ON instances(account_id, time_created DESC, display_name ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_instances_created ON instances(time_created DESC, display_name ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_instances_display_name ON instances(display_name ASC, id ASC)`,
 
   `CREATE TABLE IF NOT EXISTS instance_notes (
     instance_id TEXT PRIMARY KEY,
@@ -152,6 +170,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     created_at   INTEGER NOT NULL,
     updated_at   INTEGER NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_notify_channels_created ON notification_channels(created_at ASC)`,
 
   `CREATE TABLE IF NOT EXISTS hunt_tasks (
     id                TEXT PRIMARY KEY,
@@ -179,6 +198,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_hunt_due ON hunt_tasks(state, next_at)`,
   `CREATE INDEX IF NOT EXISTS idx_hunt_account ON hunt_tasks(account_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_hunt_created ON hunt_tasks(created_at DESC)`,
   `DROP INDEX IF EXISTS idx_hunt_active_account`,
   `CREATE INDEX IF NOT EXISTS idx_hunt_running ON hunt_tasks(state, account_id)`,
   `CREATE INDEX IF NOT EXISTS idx_instance_name ON instances(account_id, display_name)`,
@@ -190,6 +210,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     suffix INTEGER NOT NULL,
     display_name TEXT NOT NULL,
     retry_token TEXT NOT NULL DEFAULT '',
+    token_minted_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (account_id, display_name),
     UNIQUE (task_id, ordinal)
   )`,
@@ -216,20 +237,21 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_capacity_enabled ON capacity_watches(enabled, last_checked_at)`,
 
   `CREATE TABLE IF NOT EXISTS jobs (
-    id          TEXT PRIMARY KEY,
-    kind        TEXT NOT NULL,
-    title       TEXT NOT NULL,
-    account_id  TEXT NOT NULL DEFAULT '',
-    instance_id TEXT NOT NULL DEFAULT '',
-    status      TEXT NOT NULL,
-    progress    INTEGER NOT NULL DEFAULT 0,
-    steps       TEXT NOT NULL DEFAULT '[]',
-    summary     TEXT NOT NULL DEFAULT '',
-    error       TEXT NOT NULL DEFAULT '',
-    result      TEXT,
-    created_at  INTEGER NOT NULL,
-    started_at  INTEGER,
-    finished_at INTEGER
+    id           TEXT PRIMARY KEY,
+    kind         TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    account_id   TEXT NOT NULL DEFAULT '',
+    instance_id  TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL,
+    progress     INTEGER NOT NULL DEFAULT 0,
+    steps        TEXT NOT NULL DEFAULT '[]',
+    summary      TEXT NOT NULL DEFAULT '',
+    error        TEXT NOT NULL DEFAULT '',
+    result       TEXT,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL,
+    started_at   INTEGER,
+    finished_at  INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)`,
@@ -255,6 +277,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_auto_tasks_due ON automation_tasks(state, next_run_at)`,
   `CREATE INDEX IF NOT EXISTS idx_auto_tasks_acc ON automation_tasks(account_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_auto_tasks_created ON automation_tasks(created_at DESC)`,
 
   `CREATE TABLE IF NOT EXISTS api_tokens (
     id           TEXT PRIMARY KEY,
@@ -274,6 +297,8 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash)`,
   `CREATE INDEX IF NOT EXISTS idx_api_tokens_active ON api_tokens(revoked_at, expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_api_tokens_kind_created ON api_tokens(kind, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_api_tokens_created ON api_tokens(created_at DESC)`,
 
   `CREATE TABLE IF NOT EXISTS oauth_codes (
     code_hash      TEXT PRIMARY KEY,
@@ -284,7 +309,8 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     used           INTEGER NOT NULL DEFAULT 0,
     expires_at     INTEGER NOT NULL,
-    created_at     INTEGER NOT NULL
+    created_at     INTEGER NOT NULL,
+    resource       TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE INDEX IF NOT EXISTS idx_oauth_codes_expires ON oauth_codes(expires_at)`,
 
@@ -303,6 +329,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     created_at      INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_passkey_user ON passkey_credentials(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_passkey_user_created ON passkey_credentials(user_id, created_at DESC)`,
 
   `CREATE TABLE IF NOT EXISTS oci_cidr_cache (
     region     TEXT NOT NULL,
@@ -380,65 +407,76 @@ SELECT t.account_id, t.id, j.key + 1, j.value ->> '$.displayName', 1, j.value ->
   FROM hunt_tasks t, json_each(t.created_instance_ids) j
  WHERE t.succeeded_count > 0 AND j.type = 'object' AND (j.value ->> '$.displayName') != ''`;
 
-const schemaCache = new WeakMap<D1Database, Promise<void>>();
+const schemaReadyCache = new WeakSet<D1Database>();
+
+async function ensureMissingColumns(
+  db: D1Database,
+  table: string,
+  existingCols: Set<string>,
+  definitions: readonly string[],
+  postStmts: D1PreparedStatement[] = [],
+): Promise<void> {
+  const missing = definitions.filter((def) => !existingCols.has(def.split(' ')[0]!));
+  if (!missing.length) return;
+  try {
+    await db.batch([
+      ...missing.map((def) => db.prepare(`ALTER TABLE ${table} ADD COLUMN ${def}`)),
+      ...postStmts,
+    ]);
+  } catch (err) {
+    // 并发冷启动时，仅当另一事务已补齐所有列才接受重复列错误。
+    if (!/duplicate column/i.test(String(err))) throw err;
+    const current = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+    if (missing.some((def) => !current.results.some((r) => r.name === def.split(' ')[0]!))) {
+      throw err;
+    }
+    if (postStmts.length > 0) {
+      await db.batch(postStmts);
+    }
+  }
+}
 
 /**
  * 幂等初始化 D1 全部业务表与索引。
- * 每个 Isolate 生命周期内对同一 D1 实例只执行一次；若执行失败会清除缓存以便下次请求重试。
+ * 仅缓存已完成初始化的布尔状态，不在并发请求间共享在途 db.batch Promise（冷启动并发遇异常可独立安全重试）。
  */
-export function ensureSchema(db: D1Database): Promise<void> {
-  const cached = schemaCache.get(db);
-  if (cached) {
-    return cached;
+export async function ensureSchema(db: D1Database): Promise<void> {
+  if (schemaReadyCache.has(db)) {
+    return;
   }
 
-  const initPromise = (async () => {
-    const batch = SCHEMA_STATEMENTS.map((sql) => db.prepare(sql));
-    const results = await db.batch<{ name: string }>([
-      ...batch,
-      db.prepare('PRAGMA table_info(hunt_tasks)'),
-      db.prepare('PRAGMA table_info(workspace_snapshots)'),
-    ]);
-    const huntCols = new Set(results.at(-2)!.results.map(row => row.name));
-    const missingHunt = HUNT_COLUMNS.filter(def => !huntCols.has(def.split(' ')[0]));
-    if (missingHunt.length) {
-      try {
-        await db.batch([
-          ...missingHunt.map(def => db.prepare(`ALTER TABLE hunt_tasks ADD COLUMN ${def}`)),
-          db.prepare(BACKFILL_HUNTS),
-          db.prepare(RESTORE_HUNT_NAMES),
-        ]);
-      } catch (err) {
-        // 并发冷启动时，仅当另一事务已补齐所有列才接受重复列错误。
-        if (!/duplicate column/i.test(String(err))) throw err;
-        const current = await db.prepare('PRAGMA table_info(hunt_tasks)').all<{ name: string }>();
-        if (missingHunt.some(def => !current.results.some(r => r.name === def.split(' ')[0]))) throw err;
-      }
-    }
+  const batch = SCHEMA_STATEMENTS.map((sql) => db.prepare(sql));
+  const results = await db.batch<{ name: string }>([
+    ...batch,
+    db.prepare('PRAGMA table_info(hunt_tasks)'),
+    db.prepare('PRAGMA table_info(workspace_snapshots)'),
+    db.prepare('PRAGMA table_info(jobs)'),
+    db.prepare('PRAGMA table_info(hunt_launch_names)'),
+    db.prepare('PRAGMA table_info(oauth_codes)'),
+  ]);
 
-    const snapCols = new Set(results.at(-1)!.results.map(row => row.name));
-    const missingSnap = WORKSPACE_SNAPSHOT_COLUMNS.filter(def => !snapCols.has(def.split(' ')[0]));
-    if (missingSnap.length) {
-      try {
-        await db.batch(
-          missingSnap.map(def => db.prepare(`ALTER TABLE workspace_snapshots ADD COLUMN ${def}`)),
-        );
-      } catch (err) {
-        if (!/duplicate column/i.test(String(err))) throw err;
-        const current = await db.prepare('PRAGMA table_info(workspace_snapshots)').all<{ name: string }>();
-        if (missingSnap.some(def => !current.results.some(r => r.name === def.split(' ')[0]))) throw err;
-      }
-    }
-  })().catch((err) => {
-    schemaCache.delete(db);
-    throw err;
-  });
+  const huntCols = new Set(results.at(-5)!.results.map((row) => row.name));
+  const snapCols = new Set(results.at(-4)!.results.map((row) => row.name));
+  const jobCols = new Set(results.at(-3)!.results.map((row) => row.name));
+  const launchNameCols = new Set(results.at(-2)!.results.map((row) => row.name));
+  const oauthCodeCols = new Set(results.at(-1)!.results.map((row) => row.name));
 
-  schemaCache.set(db, initPromise);
-  return initPromise;
+  await ensureMissingColumns(db, 'hunt_tasks', huntCols, HUNT_COLUMNS, [
+    db.prepare(BACKFILL_HUNTS),
+    db.prepare(RESTORE_HUNT_NAMES),
+  ]);
+  await ensureMissingColumns(db, 'workspace_snapshots', snapCols, WORKSPACE_SNAPSHOT_COLUMNS);
+  await ensureMissingColumns(db, 'jobs', jobCols, JOBS_EXTRA_COLUMNS);
+  await ensureMissingColumns(db, 'hunt_launch_names', launchNameCols, HUNT_LAUNCH_NAME_EXTRA_COLUMNS);
+  await ensureMissingColumns(db, 'oauth_codes', oauthCodeCols, OAUTH_CODE_EXTRA_COLUMNS);
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS idx_jobs_status_locked ON jobs(status, locked_until)')
+    .run();
+
+  schemaReadyCache.add(db);
 }
 
 /** 仅用于测试重置缓存 */
 export function resetSchemaCacheForTesting(db: D1Database): void {
-  schemaCache.delete(db);
+  schemaReadyCache.delete(db);
 }

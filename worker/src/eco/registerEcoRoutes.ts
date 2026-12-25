@@ -38,7 +38,13 @@ export function registerEcoRoutes(
       const rawToken = extractRawApiToken(c.req.raw);
       if (rawToken) {
         try {
-          const p = await authenticateApiToken(c.env.DB, rawToken, extractClientIp(c.req.raw));
+          const p = await authenticateApiToken(
+            c.env.DB,
+            rawToken,
+            extractClientIp(c.req.raw, c.env),
+            undefined,
+            { env: c.env },
+          );
           c.header(HEADER_TOKEN_SCOPE, p.scope);
         } catch {
           // 即使令牌失效或为 refresh token，对凭据路径也直接硬拦截 403

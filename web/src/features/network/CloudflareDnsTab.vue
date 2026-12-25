@@ -11,6 +11,7 @@ import {
 } from '@/api'
 import { fmtDateTime, locale, t } from '@/i18n'
 import { useStore } from '@/store'
+import { mask } from '@/lib/mask'
 import { evaluateCloudflareGuards } from '@/lib/wave2'
 import { validateFqdnToken } from '@/lib/tagChips'
 import SectionCard from '@/components/SectionCard.vue'
@@ -224,16 +225,22 @@ async function submitRecord() {
   }
 }
 
+function shownContent(value: string, type?: string): string {
+  if (!state.privacyMode || !value) return value
+  return mask(value, !type || type === 'A' || type === 'AAAA' ? 'ip' : 'ocid')
+}
+
 function askDeleteRecord(rec: CloudflareDnsRecordDTO) {
   if (writeLocked.value || !selectedZoneId.value) return
   const zoneId = selectedZoneId.value
+  const shownVal = shownContent(rec.content, rec.type)
   ask({
     level: 2,
     title: isEn.value ? `Delete DNS record ${rec.name}` : `删除 DNS 记录 ${rec.name}`,
     body: isEn.value
-      ? `Deletes ${rec.type} record ${rec.name} → ${rec.content} from Cloudflare immediately after countdown.`
-      : `将从 Cloudflare 删除 ${rec.type} 记录（${rec.name} → ${rec.content}），依赖该域名的访问会受影响。`,
-    target: `${rec.type} ${rec.name} → ${rec.content}`,
+      ? `Deletes ${rec.type} record ${rec.name} → ${shownVal} from Cloudflare immediately after countdown.`
+      : `将从 Cloudflare 删除 ${rec.type} 记录（${rec.name} → ${shownVal}），依赖该域名的访问会受影响。`,
+    target: `${rec.type} ${rec.name} → ${shownVal}`,
     okLabel: isEn.value ? 'Delete record' : '删除记录',
     onConfirm: async () => {
       try {
@@ -269,9 +276,11 @@ const instanceGroups = computed(() => [{
   label: isEn.value ? 'Instances with Public IP' : '选择带公网 IP 的实例',
   options: eligibleInstances.value.map(i => {
     const acc = accountById(i.accountId)
+    const rawIp = i.publicIp !== '—' ? i.publicIp : (i.ipv6[0] || '')
+    const displayIp = rawIp ? (state.privacyMode ? mask(rawIp, 'ip') : rawIp) : '—'
     return {
       value: i.id,
-      label: `${acc.code} · ${i.name} (${i.publicIp !== '—' ? i.publicIp : i.ipv6[0] || '—'})`
+      label: `${acc.code} · ${i.name} (${displayIp})`
     }
   })
 }])
@@ -334,7 +343,7 @@ async function submitSyncDns() {
     toast({
       tone: 'success',
       title: isEn.value ? 'Instance IP synced to Cloudflare DNS' : '已将实例 IP 同步至 Cloudflare DNS',
-      body: `${syncForm.recordName.trim()} → ${syncForm.ip.trim()}`
+      body: `${syncForm.recordName.trim()} → ${shownContent(syncForm.ip.trim())}`
     })
     syncOpen.value = false
     if (selectedZoneId.value) await loadRecords()
@@ -549,7 +558,9 @@ onMounted(() => { void loadAll() })
                 <span class="mono text-xs text-muted-foreground tabular-nums">TTL {{ rec.ttl === 1 ? 'Auto' : `${rec.ttl}s` }}</span>
               </div>
               <div class="mono text-xs font-semibold break-all">{{ rec.name }}</div>
-              <div class="mono text-xs text-muted-foreground break-all">{{ rec.content }}</div>
+              <div class="mono text-xs text-muted-foreground break-all">
+                <MaskedText :value="rec.content" :kind="rec.type === 'A' || rec.type === 'AAAA' ? 'ip' : 'ocid'" copyable />
+              </div>
               <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span class="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                   {{ rec.proxied ? (isEn ? 'Proxied' : 'Cloudflare 代理') : 'DNS Only' }}

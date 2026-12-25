@@ -18,15 +18,18 @@ function normalizeProtocol(raw?: string): string | null {
   const p = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (!p) return null;
   if (p === 'all') return 'all';
-  if (/^\d+$/.test(p)) {
+  if (/^(?:0|[1-9]\d*)$/.test(p)) {
     const n = Number(p);
     if (n >= 0 && n <= 255) return String(n);
   }
   return null;
 }
 
-function validatePortRange(pr: OciPortRange | undefined, label: string): void {
-  if (!pr) return;
+function sanitizePortRange(pr: OciPortRange | undefined, label: string): OciPortRange | undefined {
+  if (pr === undefined || pr === null) return undefined;
+  if (typeof pr !== 'object' || Array.isArray(pr)) {
+    throw new ApiHttpError(422, 'invalid_port_range', `${label}端口区间必须为对象`);
+  }
   if (
     !Number.isInteger(pr.min) ||
     !Number.isInteger(pr.max) ||
@@ -36,42 +39,74 @@ function validatePortRange(pr: OciPortRange | undefined, label: string): void {
     pr.max > 65535 ||
     pr.min > pr.max
   ) {
-    throw new ApiHttpError(422, 'invalid_port_range', `${label}端口区间无效（${pr.min}-${pr.max}），必须在 1–65535 之间且 min <= max`);
+    throw new ApiHttpError(
+      422,
+      'invalid_port_range',
+      `${label}端口区间无效（${pr.min}-${pr.max}），必须在 1–65535 之间且 min <= max`,
+    );
   }
+  return { min: pr.min, max: pr.max };
 }
 
-function validateRuleCidr(cidr: string, rawType?: string): void {
-  const t = (rawType || 'CIDR_BLOCK').trim().toUpperCase();
-  if (t === 'CIDR_BLOCK') {
+function normalizeRuleCidr(cidr: string, rawType?: string): { cidr: string; cidrType: string } {
+  const cidrType = (rawType || 'CIDR_BLOCK').trim().toUpperCase();
+  if (cidrType === 'CIDR_BLOCK') {
     if (!cidr || !isValidIpv4OrIpv6Cidr(cidr)) {
       throw new ApiHttpError(422, 'invalid_cidr', `CIDR 格式无效（"${cidr}"），请使用合法的 IPv4/IPv6 网段`);
     }
-    return;
+    if (/\/0$/.test(cidr)) {
+      return { cidr: cidr.includes(':') ? '::/0' : '0.0.0.0/0', cidrType };
+    }
+    return { cidr, cidrType };
   }
-  if (t === 'SERVICE_CIDR_BLOCK') {
+  if (cidrType === 'SERVICE_CIDR_BLOCK') {
     if (!cidr) throw new ApiHttpError(422, 'invalid_cidr', 'SERVICE_CIDR_BLOCK 不能为空');
-    return;
+    return { cidr, cidrType };
   }
   throw new ApiHttpError(422, 'invalid_cidr_type', `不支持的网段类型 "${rawType}"`);
 }
 
-function validateRuleProtoOpts(
+function sanitizeProtoOpts(
   proto: string,
   tcp?: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange },
   udp?: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange },
   icmp?: { type: number; code?: number },
-): void {
-  if (tcp) {
-    if (proto !== '6') throw new ApiHttpError(422, 'invalid_protocol_options', '仅 TCP（protocol=6）规则允许配置 tcpOptions');
-    validatePortRange(tcp.destinationPortRange, 'TCP 目标');
-    validatePortRange(tcp.sourcePortRange, 'TCP 源');
+): {
+  tcpOptions?: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange };
+  udpOptions?: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange };
+  icmpOptions?: { type: number; code?: number };
+} {
+  let cleanTcp: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange } | undefined;
+  let cleanUdp: { destinationPortRange?: OciPortRange; sourcePortRange?: OciPortRange } | undefined;
+  let cleanIcmp: { type: number; code?: number } | undefined;
+
+  if (tcp != null) {
+    if (proto !== '6') {
+      throw new ApiHttpError(422, 'invalid_protocol_options', '仅 TCP（protocol=6）规则允许配置 tcpOptions');
+    }
+    const destinationPortRange = sanitizePortRange(tcp.destinationPortRange, 'TCP 目标');
+    const sourcePortRange = sanitizePortRange(tcp.sourcePortRange, 'TCP 源');
+    if (destinationPortRange || sourcePortRange) {
+      cleanTcp = {
+        ...(destinationPortRange ? { destinationPortRange } : {}),
+        ...(sourcePortRange ? { sourcePortRange } : {}),
+      };
+    }
   }
-  if (udp) {
-    if (proto !== '17') throw new ApiHttpError(422, 'invalid_protocol_options', '仅 UDP（protocol=17）规则允许配置 udpOptions');
-    validatePortRange(udp.destinationPortRange, 'UDP 目标');
-    validatePortRange(udp.sourcePortRange, 'UDP 源');
+  if (udp != null) {
+    if (proto !== '17') {
+      throw new ApiHttpError(422, 'invalid_protocol_options', '仅 UDP（protocol=17）规则允许配置 udpOptions');
+    }
+    const destinationPortRange = sanitizePortRange(udp.destinationPortRange, 'UDP 目标');
+    const sourcePortRange = sanitizePortRange(udp.sourcePortRange, 'UDP 源');
+    if (destinationPortRange || sourcePortRange) {
+      cleanUdp = {
+        ...(destinationPortRange ? { destinationPortRange } : {}),
+        ...(sourcePortRange ? { sourcePortRange } : {}),
+      };
+    }
   }
-  if (icmp) {
+  if (icmp != null) {
     if (proto !== '1' && proto !== '58') {
       throw new ApiHttpError(422, 'invalid_protocol_options', '仅 ICMP（protocol=1/58）规则允许配置 icmpOptions');
     }
@@ -81,7 +116,17 @@ function validateRuleProtoOpts(
     if (icmp.code != null && (!Number.isInteger(icmp.code) || icmp.code < 0 || icmp.code > 255)) {
       throw new ApiHttpError(422, 'invalid_icmp_options', 'ICMP code 必须在 0–255 之间');
     }
+    cleanIcmp = {
+      type: icmp.type,
+      ...(icmp.code != null ? { code: icmp.code } : {}),
+    };
   }
+
+  return {
+    ...(cleanTcp ? { tcpOptions: cleanTcp } : {}),
+    ...(cleanUdp ? { udpOptions: cleanUdp } : {}),
+    ...(cleanIcmp ? { icmpOptions: cleanIcmp } : {}),
+  };
 }
 
 export const ALLOW_ALL_INGRESS_RULE: Readonly<OciIngressSecurityRule> = Object.freeze({
@@ -96,11 +141,32 @@ export interface RuleVersion {
   expectedRulesVersion?: string;
 }
 
-export async function checkVersion(list: OciSecurityList, expected: RuleVersion, ifMatch?: string) {
+export async function checkVersion(
+  list: OciSecurityList,
+  expected: RuleVersion,
+  ifMatch?: string,
+  opts?: { requireAnchor?: boolean },
+) {
+  const hasIfMatch = ifMatch !== undefined && ifMatch.trim() !== '';
+  const hasExpectedEtag = expected.expectedEtag !== undefined && expected.expectedEtag.trim() !== '';
+  const hasExpectedRulesVersion =
+    expected.expectedRulesVersion !== undefined && expected.expectedRulesVersion.trim() !== '';
+
+  if (opts?.requireAnchor && !hasIfMatch && !hasExpectedEtag && !hasExpectedRulesVersion) {
+    throw new ApiHttpError(
+      422,
+      'version_required',
+      '非预检安全列表变更必须提供 If-Match、expectedEtag 或 expectedRulesVersion 版本锚点',
+    );
+  }
+
   const etag = list.etag?.trim();
-  if (!etag || (ifMatch !== undefined && ifMatch.trim() !== etag) ||
-      (expected.expectedEtag !== undefined && expected.expectedEtag.trim() !== etag) ||
-      (expected.expectedRulesVersion !== undefined && expected.expectedRulesVersion !== await rulesVersion(list))) {
+  if (
+    !etag ||
+    (hasIfMatch && ifMatch!.trim() !== etag) ||
+    (hasExpectedEtag && expected.expectedEtag!.trim() !== etag) ||
+    (hasExpectedRulesVersion && expected.expectedRulesVersion!.trim() !== (await rulesVersion(list)))
+  ) {
     throw versionConflict();
   }
   if (!Array.isArray(list.ingressSecurityRules) || !Array.isArray(list.egressSecurityRules)) {
@@ -117,37 +183,40 @@ function normalizeOptions(rule: OciIngressSecurityRule | OciEgressSecurityRule) 
   if (rule.isStateless != null && typeof rule.isStateless !== 'boolean') {
     throw new ApiHttpError(422, 'invalid_stateless', 'isStateless 必须是布尔值');
   }
+  if (rule.description !== undefined && rule.description !== null) {
+    if (typeof rule.description !== 'string' || rule.description.length > 255) {
+      throw new ApiHttpError(422, 'invalid_description', '规则描述必须为不超过 255 字符的字符串');
+    }
+  }
   const { tcpOptions, udpOptions, icmpOptions } = rule;
   if ([tcpOptions, udpOptions, icmpOptions].some(v => v != null && (typeof v !== 'object' || Array.isArray(v)))) {
     throw new ApiHttpError(422, 'invalid_protocol_options', '协议选项格式错误');
   }
-  validateRuleProtoOpts(protocol, tcpOptions, udpOptions, icmpOptions);
+  const cleanProto = sanitizeProtoOpts(protocol, tcpOptions, udpOptions, icmpOptions);
   return {
-    protocol, isStateless: rule.isStateless ?? false,
-    ...(tcpOptions ? { tcpOptions } : {}),
-    ...(udpOptions ? { udpOptions } : {}),
-    ...(icmpOptions ? { icmpOptions } : {}),
-    ...(rule.description != null ? { description: rule.description } : {}),
+    protocol,
+    isStateless: rule.isStateless ?? false,
+    ...cleanProto,
+    ...(typeof rule.description === 'string' ? { description: rule.description } : {}),
   };
 }
 
 export function normalizeIngress(rule: OciIngressSecurityRule): OciIngressSecurityRule {
   const options = normalizeOptions(rule);
-  const source = String(rule.source ?? '').trim();
-  const sourceType = String(rule.sourceType ?? 'CIDR_BLOCK').trim().toUpperCase();
-  validateRuleCidr(source, sourceType);
-  if (sourceType === 'CIDR_BLOCK' && /\/0+$/.test(source)) {
-    return { ...options, sourceType, source: source.includes(':') ? '::/0' : '0.0.0.0/0' };
-  }
-  return { ...options, source, sourceType };
+  const { cidr, cidrType } = normalizeRuleCidr(
+    String(rule.source ?? '').trim(),
+    String(rule.sourceType ?? 'CIDR_BLOCK'),
+  );
+  return { ...options, source: cidr, sourceType: cidrType };
 }
 
 export function normalizeEgress(rule: OciEgressSecurityRule): OciEgressSecurityRule {
   const options = normalizeOptions(rule);
-  const destination = String(rule.destination ?? '').trim();
-  const destinationType = String(rule.destinationType ?? 'CIDR_BLOCK').trim().toUpperCase();
-  validateRuleCidr(destination, destinationType);
-  return { ...options, destination, destinationType };
+  const { cidr, cidrType } = normalizeRuleCidr(
+    String(rule.destination ?? '').trim(),
+    String(rule.destinationType ?? 'CIDR_BLOCK'),
+  );
+  return { ...options, destination: cidr, destinationType: cidrType };
 }
 
 // 描述不改变放行范围。保留不同来源类型、不同状态跟踪模式以及所有其他协议的规则。

@@ -1,9 +1,11 @@
+import { generateKeyPairSync } from 'node:crypto';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { Miniflare } from 'miniflare';
+import { CryptoBox } from '../src/crypto/cryptobox';
 import { hashPassword } from '../src/crypto/password';
 import { newId, randomBase64Url, sha256Base64Url } from '../src/crypto/tokens';
 import { generateTotpCode, generateTotpSecret } from '../src/crypto/totp';
@@ -16,6 +18,8 @@ import {
   createSession,
 } from '../src/eco/sessionAuth';
 import { OAUTH_CSRF_COOKIE_NAME } from '../src/oauth21/server';
+import { accountKeyAad } from '../src/services/accountsvc';
+import { resetOpsRuntimeOverrides, setOpsRuntimeOverrides } from '../src/services/runtime';
 import type { OciClient } from '../src/oci';
 import type { Env } from '../src/types/env';
 
@@ -104,12 +108,39 @@ describe('W2-Eco: OAuth 2.1 (PKCE S256) + Streamable HTTP /mcp (24 Tools / 5 Res
     const sess = await createSession(db, { userId: adminId, totpVerified: true });
     sessionCookie = `${SESSION_COOKIE_NAME}=${sess.rawToken}`;
 
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const box = await CryptoBox.resolve(env, db);
+    const sealedKey = await box.encrypt(String(privateKey), accountKeyAad(accountId));
+    setOpsRuntimeOverrides({
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname.endsWith('/privateIps') && method === 'GET') {
+          return Response.json([{ id: 'ocid1.privateip.mcp1', isPrimary: true, ipAddress: '10.0.0.50' }]);
+        }
+        if (url.pathname.endsWith('/publicIps/actions/getByPrivateIpId')) {
+          return Response.json({ id: 'ocid1.publicip.mcp1', ipAddress: '198.51.100.50', lifetime: 'EPHEMERAL' });
+        }
+        if (url.pathname.includes('/publicIps/') && method === 'DELETE') {
+          return new Response(null, { status: 204 });
+        }
+        if (url.pathname.endsWith('/publicIps') && method === 'POST') {
+          return Response.json({ id: 'ocid1.publicip.mcp2', ipAddress: '198.51.100.51', lifetime: 'EPHEMERAL' });
+        }
+        return Response.json({});
+      },
+    });
+
     await db
       .prepare(
         `INSERT INTO accounts (id, alias, code, color_index, tenancy_ocid, user_ocid, fingerprint, key_ciphertext, default_region, enabled, status, subscribed_regions, created_at, updated_at)
-         VALUES (?, 'MCP Tokyo', 'NRT', 1, 'ocid1.tenancy.oc1..mcp1', 'ocid1.user.oc1..mcp1', 'aa:bb', 'v2.sealed', 'ap-tokyo-1', 1, 'ok', 'ap-tokyo-1', ?, ?)`,
+         VALUES (?, 'MCP Tokyo', 'NRT', 1, 'ocid1.tenancy.oc1..mcp1', 'ocid1.user.oc1..mcp1', 'aa:bb', ?, 'ap-tokyo-1', 1, 'ok', 'ap-tokyo-1', ?, ?)`,
       )
-      .bind(accountId, now, now)
+      .bind(accountId, sealedKey, now, now)
       .run();
 
     await db
@@ -130,6 +161,7 @@ describe('W2-Eco: OAuth 2.1 (PKCE S256) + Streamable HTTP /mcp (24 Tools / 5 Res
   });
 
   afterAll(async () => {
+    resetOpsRuntimeOverrides();
     await mf.dispose();
   });
 

@@ -69,7 +69,12 @@ export function parseCookie(cookieHeader: string | undefined, name: string): str
     if (idx <= 0) continue;
     const key = part.slice(0, idx).trim();
     if (key === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      const raw = part.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return '';
+      }
     }
   }
   return '';
@@ -167,6 +172,34 @@ export async function resolveCryptoBox(env: Env): Promise<CryptoBox> {
   return CryptoBox.resolve(env, env.DB);
 }
 
+export function userTotpSecretAad(userId: string): string {
+  return `user:${userId}:totp_secret`;
+}
+
+export async function encryptUserTotpSecret(
+  box: CryptoBox,
+  userId: string,
+  plainSecret: string,
+): Promise<string> {
+  const trimmed = plainSecret.trim();
+  if (!trimmed) return '';
+  return box.encrypt(trimmed, userTotpSecretAad(userId));
+}
+
+export async function decryptUserTotpSecret(
+  box: CryptoBox,
+  userId: string,
+  storedSecret: string,
+): Promise<string> {
+  const trimmed = storedSecret.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('v2.')) {
+    return box.decrypt(trimmed, userTotpSecretAad(userId));
+  }
+  // 透明兼容历史明文 Base32 TOTP 密钥
+  return trimmed;
+}
+
 const CSRF_EXEMPT_PATHS = new Set<string>([
   '/api/setup',
   '/api/auth/setup',
@@ -251,6 +284,11 @@ export const requireAdmin: MiddlewareHandler<OpsAppEnv> = async (c, next) => {
 };
 
 /**
+ * 便捷组合中间件：完整认证会话 + 活跃管理员角色（供所有写/敏感 Ops 路由复用）。
+ */
+export const requireAdminWrite = [requireAuth, requireAdmin] as const;
+
+/**
  * 在 D1 中原子消费 TOTP counter 防止同一 30 秒验证码重放。
  */
 export async function consumeTotpCounter(
@@ -281,6 +319,9 @@ export async function ensureDangerTotp(c: OpsContext): Promise<boolean> {
   if (!user || !session) {
     throw new ApiHttpError(401, 'unauthenticated', '请先登录');
   }
+  if (user.role !== 'admin' || user.disabled !== 0) {
+    throw new ApiHttpError(403, 'admin_required', '需要活跃管理员权限');
+  }
   if (user.totp_enabled !== 1) {
     throw new ApiHttpError(403, 'danger_totp_not_enrolled', '已开启危险操作复核，但尚未绑定两步验证');
   }
@@ -310,7 +351,9 @@ export async function ensureDangerTotp(c: OpsContext): Promise<boolean> {
     throw new ApiHttpError(429, 'rate_limited', '验证码尝试过于频繁，请稍后再试');
   }
 
-  const check = await verifyTotpCode(user.totp_secret, code, { nowMs: runtimeNowMs() });
+  const box = await resolveCryptoBox(c.env);
+  const plainTotpSecret = await decryptUserTotpSecret(box, user.id, user.totp_secret);
+  const check = await verifyTotpCode(plainTotpSecret, code, { nowMs: runtimeNowMs() });
   if (!check.valid) {
     throw new ApiHttpError(403, 'danger_totp_invalid', '两步验证码无效');
   }
@@ -350,6 +393,9 @@ export async function verifyAndElevateAdminPassword(
   const session = c.get('session');
   if (!user || !session) {
     throw new ApiHttpError(401, 'unauthenticated', '请先登录');
+  }
+  if (user.role !== 'admin' || user.disabled !== 0) {
+    throw new ApiHttpError(403, 'admin_required', '需要活跃管理员权限');
   }
 
   const ip = getClientIp(c);
@@ -438,9 +484,16 @@ export async function requireTier2AdminPassword(
   c: OpsContext,
   inlinePassword?: string,
 ): Promise<void> {
+  const user = c.get('user');
   const session = c.get('session');
+  if (!user || !session) {
+    throw new ApiHttpError(401, 'unauthenticated', '请先登录');
+  }
+  if (user.role !== 'admin' || user.disabled !== 0) {
+    throw new ApiHttpError(403, 'admin_required', '需要活跃管理员权限');
+  }
   const now = runtimeNowSec();
-  if (session && session.password_verified_until > now) {
+  if (session.password_verified_until > now) {
     return;
   }
   const pwd = (inlinePassword ?? '').trim();
@@ -511,7 +564,7 @@ export async function updateUserAdminSafe(
     }
   }
 
-  // D1 batch 原子提交：包含条件保护 + 封禁时同步清理 sessions 与 api_tokens + 审计
+  // D1 batch 原子提交：首条条件更新失败（changes = 0）时，后续审计/会话/令牌清理均由条件 SQL 门控，绝不误伤最后管理员。
   const stmts: D1PreparedStatement[] = [
     db
       .prepare(
@@ -523,25 +576,34 @@ export async function updateUserAdminSafe(
            )`,
       )
       .bind(nextRole, nextDisabled, now, targetId, nextRole, nextDisabled, targetId),
-  ];
-
-  if (nextDisabled === 1) {
-    stmts.push(
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId),
-      db
-        .prepare('UPDATE api_tokens SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL')
-        .bind(now, targetId),
-    );
-  }
-
-  stmts.push(
     db
       .prepare(
         `INSERT INTO audit_logs (user_id, actor_kind, token_id, action, account_id, target, detail, ip, result, created_at)
-         VALUES (?, 'session', '', 'user_update', '', ?, ?, ?, 'ok', ?)`,
+         SELECT ?, 'session', '', 'user_update', '', ?, ?, ?, 'ok', ?
+         WHERE changes() = 1
+           AND EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ? AND disabled = ?)`,
       )
-      .bind(actorId, target.username, audit.detail, audit.ip, now),
-  );
+      .bind(actorId, target.username, audit.detail, audit.ip, now, targetId, nextRole, nextDisabled),
+  ];
+
+  if (nextDisabled === 1 || isDemoting) {
+    stmts.push(
+      db
+        .prepare(
+          `DELETE FROM sessions
+           WHERE user_id = ?
+             AND EXISTS (SELECT 1 FROM users WHERE id = ? AND (disabled = 1 OR role != 'admin'))`,
+        )
+        .bind(targetId, targetId),
+      db
+        .prepare(
+          `UPDATE api_tokens SET revoked_at = ?
+           WHERE created_by = ? AND revoked_at IS NULL
+             AND EXISTS (SELECT 1 FROM users WHERE id = ? AND (disabled = 1 OR role != 'admin'))`,
+        )
+        .bind(now, targetId, targetId),
+    );
+  }
 
   const results = await db.batch(stmts);
   if ((results[0]?.meta.changes ?? 0) !== 1) {
@@ -612,16 +674,28 @@ export async function deleteUserAdminSafe(
          )`,
       )
       .bind(targetId, targetId),
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId),
-    db
-      .prepare('UPDATE api_tokens SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL')
-      .bind(now, targetId),
     db
       .prepare(
         `INSERT INTO audit_logs (user_id, actor_kind, token_id, action, account_id, target, detail, ip, result, created_at)
-         VALUES (?, 'session', '', 'user_delete', '', ?, 'deleted', ?, 'ok', ?)`,
+         SELECT ?, 'session', '', 'user_delete', '', ?, 'deleted', ?, 'ok', ?
+         WHERE changes() = 1
+           AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?)`,
       )
-      .bind(actorId, target.username, audit.ip, now),
+      .bind(actorId, target.username, audit.ip, now, targetId),
+    db
+      .prepare(
+        `DELETE FROM sessions
+         WHERE user_id = ?
+           AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?)`,
+      )
+      .bind(targetId, targetId),
+    db
+      .prepare(
+        `UPDATE api_tokens SET revoked_at = ?
+         WHERE created_by = ? AND revoked_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?)`,
+      )
+      .bind(now, targetId, targetId),
   ]);
 
   if ((results[0]?.meta.changes ?? 0) !== 1) {

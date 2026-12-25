@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
+import { targetLabel } from '@/lib/confirmation'
 import { acctColor, copy } from '@/lib/format'
 import { groupByAccount } from '@/lib/grouping'
 import { isMobile } from '@/lib/columns'
@@ -177,6 +179,7 @@ async function copySelectedPublicIps() {
 function scheduleBatchIpReload() {
   window.clearTimeout(batchReloadTimer)
   batchReloadTimer = window.setTimeout(() => {
+    markWorkspaceDirty()
     void Promise.all([props.ws.reloadIpLists(), refreshInstances()])
   }, 400)
 }
@@ -236,11 +239,18 @@ function batchChangeSelectedIps() {
     }
   }
 
+  const batchTarget = (() => {
+    const codes = [...new Set(rows.map(r => accountById(r.accountId).code).filter(Boolean))]
+    const scope = codes.length === 1 ? `[${codes[0]}]` : `[${codes.slice(0, 3).join(', ')}${codes.length > 3 ? ` +${codes.length - 3}` : ''}]`
+    return `${scope} ${rows.length} IPs`
+  })()
+
   if (reservedRows.length > 0) {
     const losses = reservedRows.slice(0, 8).map(r => t.networkPage.reservedIpLoss(shownIp(r.ipAddress), r.instanceName))
     if (reservedRows.length > 8) losses.push(`… +${reservedRows.length - 8}`)
     ask({
       level: 3,
+      target: batchTarget,
       title: t.networkPage.batchChangeTitle(rows.length),
       body: t.networkPage.batchChangeReservedBody(rows.length, reservedRows.length, ephemeralCount),
       noun: t.networkPage.batchConfirmNoun(rows.length),
@@ -254,6 +264,7 @@ function batchChangeSelectedIps() {
 
   ask({
     level: 2,
+    target: batchTarget,
     title: t.networkPage.batchChangeTitle(rows.length),
     body: t.networkPage.batchChangeBody(rows.length),
     okLabel: t.networkPage.batchChangeIps,
@@ -319,6 +330,7 @@ function changeIp(row: PublicIpRow) {
               body: res.oldIp ? t.networkPage.ipChangedBody(shownIp(res.oldIp), shownIp(res.newIp)) : shownIp(res.newIp)
             })
           }
+          markWorkspaceDirty(row.accountId)
           void Promise.all([props.ws.reloadIpLists(), refreshInstances()])
         }
       })
@@ -329,9 +341,12 @@ function changeIp(row: PublicIpRow) {
     }
   }
 
+  const target = targetLabel(accountById(row.accountId).code, row.region, `${row.instanceName} · ${ipText}`)
+
   if (reserved) {
     ask({
       level: 3,
+      target,
       title,
       body,
       noun: row.ipAddress,
@@ -345,6 +360,7 @@ function changeIp(row: PublicIpRow) {
 
   ask({
     level: 2,
+    target,
     title,
     body,
     okLabel: t.networkPage.changeIp,
@@ -430,6 +446,7 @@ function submitSwitchReserved() {
     : t.networkPage.bindConfirmEphemeral(shownIp(row.ipAddress))
   ask({
     level: 2,
+    target: targetLabel(accountById(row.accountId).code, row.region, `${row.instanceName} · ${shownIp(chosen.ipAddress)}`),
     title: t.networkPage.bindConfirmTitle(shownIp(chosen.ipAddress), row.instanceName),
     body,
     okLabel: t.networkPage.confirmBind,
@@ -448,6 +465,7 @@ function submitSwitchReserved() {
           onSuccess: (finished) => {
             const res = finished.result as BindReservedIpDTO | undefined
             toast({ tone: 'success', title: t.networkPage.bindDone(shownIp(res?.newIp || chosen.ipAddress), row.instanceName) })
+            markWorkspaceDirty(row.accountId)
             void Promise.all([props.ws.reloadIpLists(), refreshInstances()])
           }
         })
@@ -464,6 +482,7 @@ function switchToEphemeral(row: PublicIpRow) {
   if (row.lifetime !== 'RESERVED' || !row.isPrimaryPrivateIp) return
   ask({
     level: 2,
+    target: targetLabel(accountById(row.accountId).code, row.region, `${row.instanceName} · ${shownIp(row.ipAddress)}`),
     title: t.networkPage.switchEphemeralTitle(shownIp(row.ipAddress)),
     body: t.networkPage.switchEphemeralBody(publicRowTargetLabel(row), shownIp(row.ipAddress)),
     okLabel: t.networkPage.switchEphemeral,
@@ -480,6 +499,7 @@ function switchToEphemeral(row: PublicIpRow) {
           onSuccess: (finished) => {
             const res = finished.result as SwitchEphemeralIpDTO | undefined
             toast({ tone: 'success', title: t.networkPage.switchEphemeralDone(row.instanceName, shownIp(res?.newIp || '')) })
+            markWorkspaceDirty(row.accountId)
             void Promise.all([props.ws.reloadIpLists(), refreshInstances()])
           }
         })
@@ -497,6 +517,7 @@ function unassignPublicIp(row: PublicIpRow) {
   const target = publicRowTargetLabel(row)
   ask({
     level: 2,
+    target: targetLabel(accountById(row.accountId).code, row.region, `${target} · ${shownIp(row.ipAddress)}`),
     title: reserved ? t.networkPage.unbindTitle(shownIp(row.ipAddress)) : t.networkPage.unassignEphemeralTitle(shownIp(row.ipAddress)),
     body: reserved ? t.networkPage.unbindBody(target) : t.networkPage.unassignEphemeralBody(target),
     okLabel: reserved ? t.networkPage.unbindIp : t.networkPage.releaseIp,
@@ -516,6 +537,7 @@ function unassignPublicIp(row: PublicIpRow) {
             : t.networkPage.unassignEphemeralDone(shownIp(res.oldIp))
         })
         if (switchingReservedRow.value?.key === row.key) switchingReservedRow.value = null
+        markWorkspaceDirty(row.accountId)
         await Promise.all([props.ws.reloadIpLists(), refreshInstances()])
       } catch (err) {
         toastError(t.networkPage.unassignFailed, err)

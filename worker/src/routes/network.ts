@@ -1,7 +1,7 @@
 import { invalidateWorkspace } from './workspace';
 import type { Hono } from 'hono';
 import {
-  ALLOW_ALL_INGRESS_RULE, checkVersion, normalizeEgress, normalizeIngress, publicAllKey, replacementRules, rulesVersion,
+  ALLOW_ALL_INGRESS_RULE, checkVersion, normalizeEgress, normalizeIngress, publicAllKey, replacementRules, rulesVersion, type RuleVersion,
 } from './securityRules';
 import { assertOwned, guardedOci, writeRegion } from './resourceGuard';
 import { writeAudit } from '../db';
@@ -10,6 +10,7 @@ import {
   ensureDangerTotp,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
   resolveCryptoBox,
@@ -18,15 +19,10 @@ import {
 } from '../middleware';
 import {
   PUBLIC_IP_RESERVED,
-  addSubnetIpv6Cidr,
-  addVcnIpv6Cidr,
   attachVnic,
-  createInternetGateway,
   createIpv6,
   createPrivateIp,
   createPublicIp,
-  createSubnet,
-  createVcn,
   deleteIpv6,
   deletePrivateIp,
   deletePublicIp,
@@ -34,9 +30,7 @@ import {
   deleteVcn,
   detachVnic,
   getPublicIpByPrivateIp,
-  getRouteTable,
   getSecurityList,
-  listInternetGateways,
   listIpv6s,
   listPublicIps,
   listSecurityLists,
@@ -45,7 +39,6 @@ import {
   listVnicAttachments,
   normalizeRegion,
   updatePublicIp,
-  updateRouteTable,
   updateSecurityList,
   type OciEgressSecurityRule,
   type OciIngressSecurityRule,
@@ -63,6 +56,7 @@ import {
   unassignInstancePublicIp,
 } from '../services/instancesvc';
 import { createJob, publishEvent, updateJob } from '../services/jobsvc';
+import { ensurePublicSubnet } from '../services/networksvc';
 import { runtimeNowSec } from '../services/runtime';
 
 async function resolveAccountTarget(c: OpsContext, accountIdOverride?: string, regionOverride?: string) {
@@ -128,11 +122,12 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ vcns });
   });
 
-  app.delete('/api/accounts/:id/vcns/:vcnId', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/accounts/:id/vcns/:vcnId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const { acc, client, region } = await resolveAccountTarget(c, c.req.param('id'));
     const vcnId = c.req.param('vcnId').trim();
     await deleteVcn(client, region, vcnId);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -152,11 +147,12 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ subnets });
   });
 
-  app.delete('/api/accounts/:id/subnets/:subnetId', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/accounts/:id/subnets/:subnetId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const { acc, client, region } = await resolveAccountTarget(c, c.req.param('id'));
     const subnetId = c.req.param('subnetId').trim();
     await deleteSubnet(client, region, subnetId);
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -177,7 +173,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ securityLists: await Promise.all(lists.map(versionedList)) });
   });
 
-  app.put('/api/network/security-lists/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.put('/api/network/security-lists/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const { acc, client, region } = await resolveAccountTarget(c);
     const body = await parseJsonBody<{
@@ -186,16 +182,19 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       ingress?: OciIngressSecurityRule[];
       egress?: OciEgressSecurityRule[];
       confirm?: boolean;
+      dryRun?: boolean;
+      dry_run?: boolean;
     }>(c);
+    const dryRun = isDryRun(c, Boolean(body.dryRun || body.dry_run));
     writeRegion(acc, c.req.query('region'));
     const id = c.req.param('id').trim();
     const current = await guardedOci(getSecurityList(client, region, id));
     assertOwned(acc, id, current);
-    await checkVersion(current, body, c.req.header('If-Match'));
+    await checkVersion(current, body, c.req.header('If-Match'), { requireAnchor: !dryRun });
     const { ingress, egress } = replacementRules(current, body);
     const dangerous = ingress.filter(isAllowAllIngressRule).length;
     const confirmed = c.req.query('confirm') === 'true' || body.confirm === true;
-    if (isDryRun(c)) return c.json({
+    if (dryRun) return c.json({
       dryRun: true, valid: true, expectedEtag: current.etag, ingressCount: ingress.length, egressCount: egress.length,
       confirmRequired: dangerous > 0 || !egress.length,
     });
@@ -220,7 +219,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // POST /api/accounts/:id/security-lists/:listId/rules（完整保留 dry_run / dryRun 无副作用预校验）
-  app.post('/api/accounts/:id/security-lists/:listId/rules', requireAuth, async (c) => {
+  app.post('/api/accounts/:id/security-lists/:listId/rules', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const body = await parseJsonBody<{
       region?: string;
@@ -242,6 +241,13 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
 
     const preset = (body.preset ?? '').trim().toLowerCase();
     if (preset) {
+      if (body.ingressRule !== undefined || body.egressRule !== undefined) {
+        throw new ApiHttpError(
+          422,
+          'conflicting_rule_input',
+          '不能同时提供 preset 与自定义 ingressRule/egressRule',
+        );
+      }
       if (preset !== 'allow_all_in' && preset !== 'allow_all_ingress') {
         throw new ApiHttpError(422, 'invalid_preset', '不支持的安全规则预设，当前仅支持 allow_all_in');
       }
@@ -249,7 +255,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       if (body.direction.trim().toLowerCase() !== 'ingress') {
         throw new ApiHttpError(422, 'invalid_direction', 'allow_all_in 预设仅可用于 ingress 入站方向');
       }
-      if (!body.ingressRule) body.ingressRule = { ...ALLOW_ALL_INGRESS_RULE };
+      body.ingressRule = { ...ALLOW_ALL_INGRESS_RULE };
     }
 
     let dir = (body.direction ?? '').trim().toLowerCase();
@@ -271,7 +277,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     writeRegion(acc, body.region || c.req.query('region'));
     const cur = await guardedOci(getSecurityList(client, region, listId));
     assertOwned(acc, listId, cur);
-    await checkVersion(cur, body, c.req.header('If-Match'));
+    await checkVersion(cur, body, c.req.header('If-Match'), { requireAnchor: !dryRun });
     const curIngress = cur.ingressSecurityRules;
     const curEgress = cur.egressSecurityRules;
     const key = dir === 'ingress' && publicAllKey(body.ingressRule!);
@@ -318,6 +324,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       return c.json({
         dryRun: true,
         expectedEtag: cur.etag,
+        rulesVersion: await rulesVersion(cur),
         valid: true,
         action: 'add',
         unchanged,
@@ -354,8 +361,8 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ ...await versionedList(updated), unchanged });
   });
 
-  // DELETE /api/accounts/:id/security-lists/:listId/rules（完整保留 dry_run + 删 22 端口/末条规则告警）
-  app.delete('/api/accounts/:id/security-lists/:listId/rules', requireAuth, async (c) => {
+  // DELETE /api/accounts/:id/security-lists/:listId/rules（完整保留 dry_run + 删 22 端口/末条规则告警与强制版本锚点）
+  app.delete('/api/accounts/:id/security-lists/:listId/rules', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const body = await parseJsonBody<{
       region?: string;
@@ -386,7 +393,11 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     writeRegion(acc, regionInput || undefined);
     const cur = await guardedOci(getSecurityList(client, region, listId));
     assertOwned(acc, listId, cur);
-    await checkVersion(cur, body, c.req.header('If-Match'));
+    const versionExpected: RuleVersion = {
+      expectedEtag: body.expectedEtag ?? c.req.query('expectedEtag'),
+      expectedRulesVersion: body.expectedRulesVersion ?? c.req.query('expectedRulesVersion'),
+    };
+    await checkVersion(cur, versionExpected, c.req.header('If-Match'), { requireAnchor: !dryRun });
     const ingress = [...(cur.ingressSecurityRules ?? [])];
     const egress = [...(cur.egressSecurityRules ?? [])];
 
@@ -403,27 +414,33 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       egress.splice(indexRaw, 1);
     }
 
+    const deletingLastSsh =
+      dir === 'ingress' &&
+      Boolean(deletedIngress && ingressCoversPort(deletedIngress, 22)) &&
+      !ingress.some((r) => ingressCoversPort(r, 22));
+    const deletingLastIngress = dir === 'ingress' && ingress.length === 0;
+    const deletingLastEgress = dir === 'egress' && egress.length === 0;
+
     if (dryRun) {
       const warnings: Array<{ code: string; severity: 'high' | 'medium'; message: string }> = [];
       if (dir === 'ingress' && deletedIngress) {
         if (ingressCoversPort(deletedIngress, 22)) {
-          const stillAllowsSsh = ingress.some((r) => ingressCoversPort(r, 22));
           warnings.push({
             code: 'delete_ssh_rule',
             severity: 'high',
-            message: stillAllowsSsh
+            message: !deletingLastSsh
               ? '将删除包含 SSH（22 端口）的入站规则，请确认其余规则仍覆盖当前运维来源网段'
               : '将删除最后一条允许 SSH（22 端口）的入站规则，执行后可能导致无法通过 SSH 连接实例',
           });
         }
-        if (ingress.length === 0) {
+        if (deletingLastIngress) {
           warnings.push({
             code: 'last_ingress_rule',
             severity: 'high',
             message: '将删除最后一条入站规则，执行后外部将无法发起任何入站连接',
           });
         }
-      } else if (dir === 'egress' && egress.length === 0) {
+      } else if (deletingLastEgress) {
         warnings.push({
           code: 'last_egress_rule',
           severity: 'high',
@@ -434,6 +451,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       return c.json({
         dryRun: true,
         expectedEtag: cur.etag,
+        rulesVersion: await rulesVersion(cur),
         valid: true,
         action: 'delete',
         direction: dir,
@@ -446,8 +464,16 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
 
     await ensureDangerTotp(c);
     const confirmed = c.req.query('confirm') === 'true' || body.confirm === true;
-    if (dir === 'egress' && egress.length === 0 && !confirmed) {
-      throw new ApiHttpError(400, 'confirm_required', '删除最后一条出站规则将导致断网，请确认后提交');
+    if (!confirmed) {
+      if (deletingLastEgress) {
+        throw new ApiHttpError(400, 'confirm_required', '删除最后一条出站规则将导致断网，请确认后提交');
+      }
+      if (deletingLastIngress) {
+        throw new ApiHttpError(400, 'confirm_required', '删除最后一条入站规则将阻断全部外部入站连接，请确认后提交');
+      }
+      if (deletingLastSsh) {
+        throw new ApiHttpError(400, 'confirm_required', '删除最后一条覆盖 SSH（22 端口）的入站规则可能导致失联，请确认后提交');
+      }
     }
 
     const updated = await guardedOci(updateSecurityList(client, region, listId, ingress, egress, cur.etag));
@@ -483,7 +509,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ reservedIps: all.filter((p) => p.lifetime === PUBLIC_IP_RESERVED) });
   });
 
-  app.post('/api/network/reserved-ips', requireAuth, async (c) => {
+  app.post('/api/network/reserved-ips', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const { acc, client, region, compartmentId } = await resolveAccountTarget(c);
     const body = await parseJsonBody<{ displayName?: string }>(c, true);
@@ -492,6 +518,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       lifetime: PUBLIC_IP_RESERVED,
       displayName: body.displayName?.trim() || undefined,
     });
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -505,15 +532,41 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(created, 201);
   });
 
-  app.delete('/api/network/reserved-ips/:id', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveAccountTarget(c);
-    await deletePublicIp(client, region, c.req.param('id').trim());
+  app.delete('/api/network/reserved-ips/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveAccountTarget(c);
+    const ipId = c.req.param('id').trim();
+    await deletePublicIp(client, region, ipId);
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'reserved_ip_delete',
+      accountId: acc.id,
+      target: ipId,
+      detail: `region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true });
   });
 
-  app.post('/api/network/reserved-ips/:id/unbind', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveAccountTarget(c);
-    const updated = await updatePublicIp(client, region, c.req.param('id').trim(), { privateIpId: '' });
+  app.post('/api/network/reserved-ips/:id/unbind', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveAccountTarget(c);
+    const ipId = c.req.param('id').trim();
+    const updated = await updatePublicIp(client, region, ipId, { privateIpId: '' });
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'reserved_ip_unbind',
+      accountId: acc.id,
+      target: updated.ipAddress || ipId,
+      detail: `region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json(updated);
   });
 
@@ -526,7 +579,8 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ prefixes });
   });
 
-  app.post('/api/network/ensure', requireAuth, async (c) => {
+  app.post('/api/network/ensure', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const { acc, client, region, compartmentId } = await resolveAccountTarget(c);
     const enableIpv6 = c.req.query('ipv6') === 'true';
     const job = await createJob(c.env, {
@@ -537,82 +591,29 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       progress: 20,
     });
 
-    const steps: string[] = [];
-    const vcns = await listVcns(client, region, compartmentId);
-    let vcn = vcns.find((v) => v.lifecycleState === 'AVAILABLE');
-    let created = false;
-    if (!vcn) {
-      vcn = await createVcn(client, region, {
-        compartmentId,
-        cidrBlock: '10.0.0.0/16',
-        displayName: 'cfoci-vcn',
-        isIpv6Enabled: enableIpv6,
-      });
-      created = true;
-      steps.push(`已创建 VCN ${vcn.displayName}`);
-    } else if (enableIpv6 && (!vcn.ipv6CidrBlocks || vcn.ipv6CidrBlocks.length === 0)) {
-      await addVcnIpv6Cidr(client, region, vcn.id);
-      steps.push('已为现有 VCN 分配 IPv6 CIDR');
-    }
-
-    const igws = await listInternetGateways(client, region, compartmentId, vcn.id);
-    let igw = igws[0];
-    if (!igw) {
-      igw = await createInternetGateway(client, region, compartmentId, vcn.id, 'cfoci-igw');
-      steps.push('已创建互联网网关');
-    }
-
-    if (vcn.defaultRouteTableId) {
-      const rt = await getRouteTable(client, region, vcn.defaultRouteTableId);
-      const hasDefaultRoute = (rt.routeRules ?? []).some((r) => r.destination === '0.0.0.0/0');
-      if (!hasDefaultRoute) {
-        await updateRouteTable(
-          client,
-          region,
-          rt.id,
-          [...(rt.routeRules ?? []), { destination: '0.0.0.0/0', destinationType: 'CIDR_BLOCK', networkEntityId: igw.id }],
-          rt.etag,
-        );
-        steps.push('已添加默认出网路由 0.0.0.0/0');
-      }
-    }
-
-    const subnets = await listSubnets(client, region, compartmentId, vcn.id);
-    let subnet = subnets.find((s) => !s.prohibitPublicIpOnVnic);
-    if (!subnet) {
-      subnet = await createSubnet(client, region, {
-        compartmentId,
-        vcnId: vcn.id,
-        cidrBlock: '10.0.0.0/24',
-        displayName: 'cfoci-public-subnet',
-        prohibitPublicIpOnVnic: false,
-      });
-      created = true;
-      steps.push(`已创建公网子网 ${subnet.displayName}`);
-    } else if (enableIpv6 && !subnet.ipv6CidrBlock) {
-      await addSubnetIpv6Cidr(client, region, subnet.id).catch(() => undefined);
-      steps.push('已为公网子网分配 IPv6 CIDR');
-    }
-
-    const result = {
-      vcnId: vcn.id,
-      vcnName: vcn.displayName,
-      subnetId: subnet.id,
-      subnetName: subnet.displayName,
-      created,
-      steps,
-    };
+    const result = await ensurePublicSubnet(client, region, compartmentId, enableIpv6);
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
-      summary: `公网子网 ${subnet.displayName} 已就绪`,
+      summary: `公网子网 ${result.subnetName} 已就绪`,
       result,
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'network_ensure',
+      accountId: acc.id,
+      target: result.subnetId,
+      detail: `region=${region} created=${result.created}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done }, 202);
   });
 
   // 实例级网络操作：换 IP、绑定预留 IP、切回临时 IP、解绑 IP、辅助私网 IP、IPv6、附属网卡
-  app.post('/api/instances/:id/change-ip', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/instances/:id/change-ip', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
@@ -640,7 +641,14 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         .bind(res.newIp, runtimeNowSec(), inst.id)
         .run();
     }
-    await publishEvent(c.env, { type: 'instance.network', accountId: acc.id, instanceId: inst.id, data: res });
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await publishEvent(c.env, {
+      type: 'instance.network',
+      accountId: acc.id,
+      instanceId: inst.id,
+      state: 'IP_CHANGED',
+      data: res,
+    });
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
@@ -660,7 +668,8 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ job: done }, 202);
   });
 
-  app.post('/api/instances/:id/bind-reserved-ip', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/instances/:id/bind-reserved-ip', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -689,16 +698,28 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         .bind(res.newIp, runtimeNowSec(), inst.id)
         .run();
     }
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
       summary: `已绑定预留 IP ${res.newIp}`,
       result: res,
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_bind_reserved_ip',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `${res.oldIp || '-'} -> ${res.newIp}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done }, 202);
   });
 
-  app.post('/api/instances/:id/switch-ephemeral-ip', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/instances/:id/switch-ephemeral-ip', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -726,16 +747,28 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         .bind(res.newIp, runtimeNowSec(), inst.id)
         .run();
     }
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
       summary: `已切回临时公网 IP ${res.newIp}`,
       result: res,
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_switch_ephemeral_ip',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `${res.oldIp || '-'} -> ${res.newIp}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done }, 202);
   });
 
-  app.post('/api/instances/:id/unassign-ip', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/instances/:id/unassign-ip', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -750,10 +783,22 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         .bind(runtimeNowSec(), inst.id)
         .run();
     }
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_unassign_ip',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `oldIp=${res.oldIp} lifetime=${res.lifetime}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json(res);
   });
 
-  app.post('/api/instances/:id/vnics/:vnicId/private-ips', requireAuth, async (c) => {
+  app.post('/api/instances/:id/vnics/:vnicId/private-ips', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -767,6 +812,17 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       displayName: body.displayName?.trim() || undefined,
       ipAddress: body.ipAddress?.trim() || undefined,
     });
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'private_ip_create',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `vnic=${vnicId} ip=${created.ipAddress}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({
       privateIpId: created.id,
       privateIp: created.ipAddress,
@@ -775,7 +831,8 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     }, 201);
   });
 
-  app.delete('/api/instances/:id/vnics/:vnicId/private-ips/:privateIpId', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/instances/:id/vnics/:vnicId/private-ips/:privateIpId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -789,6 +846,17 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       await updatePublicIp(client, inst.region, pub.id, { privateIpId: '' });
     }
     await deletePrivateIp(client, inst.region, privateIpId);
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'private_ip_delete',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `privateIpId=${privateIpId}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({
       privateIpId,
       privateIp: '',
@@ -798,6 +866,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   const addIpv6Handler = async (c: OpsContext, vnicIdOverride?: string) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, (c.req.param('id') ?? '').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -822,21 +891,33 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       progress: 40,
     });
     const created = await createIpv6(client, inst.region, vnicId);
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
       summary: `已分配 IPv6 ${created.ipAddress}`,
       result: { address: created.ipAddress, steps: [`已为网卡 ${vnicId} 分配 IPv6 ${created.ipAddress}`] },
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_enable_ipv6',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `vnic=${vnicId} ipv6=${created.ipAddress}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done }, 202);
   };
-  app.post('/api/instances/:id/enable-ipv6', requireAuth, requireDangerTotp, (c) => addIpv6Handler(c));
-  app.post('/api/instances/:id/ipv6', requireAuth, requireDangerTotp, (c) => addIpv6Handler(c));
-  app.post('/api/instances/:id/vnics/:vnicId/ipv6', requireAuth, requireDangerTotp, (c) =>
+  app.post('/api/instances/:id/enable-ipv6', requireAuth, requireAdmin, requireDangerTotp, (c) => addIpv6Handler(c));
+  app.post('/api/instances/:id/ipv6', requireAuth, requireAdmin, requireDangerTotp, (c) => addIpv6Handler(c));
+  app.post('/api/instances/:id/vnics/:vnicId/ipv6', requireAuth, requireAdmin, requireDangerTotp, (c) =>
     addIpv6Handler(c, c.req.param('vnicId')),
   );
 
-  app.delete('/api/instances/:id/ipv6', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/instances/:id/ipv6', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -869,15 +950,27 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       progress: 50,
     });
     await deleteIpv6(client, inst.region, targetId);
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
       summary: `已删除 IPv6 ${address}`,
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_remove_ipv6',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `ipv6=${address}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done });
   });
 
-  app.post('/api/instances/:id/vnics', requireAuth, async (c) => {
+  app.post('/api/instances/:id/vnics', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -912,16 +1005,28 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       },
       body.displayName?.trim() || undefined,
     );
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
       summary: '辅助网卡附加请求已提交',
       result: { attachmentId: att.id, state: att.lifecycleState },
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_attach_vnic',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `subnet=${body.subnetId.trim()} attId=${att.id}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done }, 202);
   });
 
-  app.delete('/api/instances/:id/vnics/:attachmentId', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/instances/:id/vnics/:attachmentId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const inst = await getInstanceRow(c.env.DB, c.req.param('id').trim());
     if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
     const acc = await getAccountRow(c.env.DB, inst.account_id);
@@ -939,11 +1044,22 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       progress: 50,
     });
     await detachVnic(client, inst.region, attachmentId);
+    await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
       status: 'succeeded',
       progress: 100,
       summary: '辅助网卡已分离',
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'instance_detach_vnic',
+      accountId: acc.id,
+      target: inst.display_name,
+      detail: `attId=${attachmentId}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done }, 202);
   });
 }

@@ -4,6 +4,7 @@ import { computed, reactive, ref } from 'vue'
 import { snapshot, targetLabel } from '@/lib/confirmation'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { acctColor } from '@/lib/format'
 import AccountChip from '@/components/AccountChip.vue'
 import {
@@ -104,7 +105,8 @@ async function saveRules(
       frozen.listId, frozen.accountId, frozen.region, ingress, egress, confirmed, frozen.etag, frozen.rulesVersion
     )
     const row = props.ws.securityLists.value.find(l => listKey(l) === frozen.key)
-    if (row && isCurrent(frozen)) row.item = { ...updated, allowAllRules: updated.allowAllRules ?? null }
+    if (row) row.item = { ...updated, allowAllRules: updated.allowAllRules ?? null }
+    markWorkspaceDirty(frozen.accountId)
     toast({ tone: 'success', title: successText })
     return true
   } catch (err) {

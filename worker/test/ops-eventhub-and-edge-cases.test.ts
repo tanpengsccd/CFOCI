@@ -258,6 +258,26 @@ describe('Ops EventHub DO & Automation Edge Cases (Reserved 2-Phase, 429 Backoff
         put: async (k: string, v: unknown) => {
           storageMap.set(k, v);
         },
+        delete: async (k: string | string[]) => {
+          if (Array.isArray(k)) {
+            let deleted = 0;
+            for (const key of k) {
+              if (storageMap.delete(key)) deleted++;
+            }
+            return deleted;
+          }
+          return storageMap.delete(k);
+        },
+        list: async <T>(opts?: { prefix?: string }) => {
+          const out = new Map<string, T>();
+          const prefix = opts?.prefix ?? '';
+          for (const [k, v] of storageMap.entries()) {
+            if (!prefix || k.startsWith(prefix)) {
+              out.set(k, v as T);
+            }
+          }
+          return out;
+        },
         getAlarm: async () => scheduledAlarm,
         setAlarm: async (ts: number) => {
           scheduledAlarm = ts;
@@ -278,7 +298,7 @@ describe('Ops EventHub DO & Automation Edge Cases (Reserved 2-Phase, 429 Backoff
     expect(sentFrames).toHaveLength(1);
     expect(sentFrames[0]).toContain('job.updated');
 
-    // Schedule rescue alarm persists job ID and sets DO alarm
+    // Schedule rescue alarm persists per-job key and sets DO alarm
     const schedResp = await hub.fetch(
       new Request('https://event-hub.internal/schedule-rescue', {
         method: 'POST',
@@ -287,9 +307,10 @@ describe('Ops EventHub DO & Automation Edge Cases (Reserved 2-Phase, 429 Backoff
     );
     expect(schedResp.status).toBe(200);
     expect(scheduledAlarm).not.toBeNull();
+    expect(storageMap.has('rescue:nonexistent-done-job')).toBe(true);
 
-    // Calling alarm() cleans up finished/missing job IDs cleanly
+    // Calling alarm() cleans up finished/missing per-job keys cleanly
     await hub.alarm();
-    expect(storageMap.get('pending_rescue_jobs')).toEqual([]);
+    expect(storageMap.has('rescue:nonexistent-done-job')).toBe(false);
   });
 });

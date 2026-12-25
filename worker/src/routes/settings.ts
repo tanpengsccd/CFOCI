@@ -6,6 +6,7 @@ import {
   extractInlineAdminPassword,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireTier2AdminPassword,
   resolveCryptoBox,
@@ -154,7 +155,7 @@ export function registerSettingsAndOverviewRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.patch('/api/settings', requireAuth, async (c) => {
+  app.patch('/api/settings', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const body = await parseJsonBody<{
       allowTerminate?: boolean;
@@ -328,11 +329,14 @@ export function registerSettingsAndOverviewRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  // SSE 实时事件流（接入 EventHub DO，未绑定 DO 时优雅降级为单次心跳流）
+  // 实时事件流（支持 Upgrade: websocket 透传激活 EventHub DO Hibernation，SSE 优雅降级）
   app.get('/api/events', requireAuth, async (c) => {
     if (c.env.EVENT_HUB) {
       const id = c.env.EVENT_HUB.idFromName('global');
       const stub = c.env.EVENT_HUB.get(id);
+      if (c.req.header('Upgrade')?.toLowerCase() === 'websocket') {
+        return stub.fetch(c.req.raw);
+      }
       return stub.fetch('https://event-hub.internal/events', { method: 'GET' });
     }
     const encoder = new TextEncoder();

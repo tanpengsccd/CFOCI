@@ -1,11 +1,23 @@
 import { invalidateWorkspace } from '../routes/workspace';
-import { assertOwned, guardedOci } from '../routes/resourceGuard';
+import { assertOwned, guardedOci, writeRegion } from '../routes/resourceGuard';
 import { checkVersion, replacementRules } from '../routes/securityRules';
 import { ApiHttpError } from '../middleware/errors';
 import { cloneHuntTaskRow, createHuntTaskRow, getHuntTaskRow, huntTarget, toggleHunt } from '../services/huntsvc';
-import { MIN_AUTOMATION_INTERVAL_SEC } from '../services/autosvc';
+import {
+  MIN_AUTOMATION_INTERVAL_SEC,
+  claimAutomationTaskForRun,
+  normalizeAutomationSpec,
+  runAutomationTaskOnce,
+  type AutomationTaskRow as ServiceAutomationTaskRow,
+} from '../services/autosvc';
+import { ALWAYS_FREE_LIMITS } from '../services/freeTier';
+import { isAllowAllIngressRule, syncAllInstances } from '../services/instancesvc';
+import { publishEvent } from '../services/jobsvc';
+import { getAppSettings } from '../services/settings';
 import type { Context } from 'hono';
+import { CryptoBox } from '../crypto/cryptobox';
 import { newId } from '../crypto/tokens';
+import { decryptChannelConfig, scrubChannelError, sendViaChannelConfig } from '../services/notify';
 import { ensureSchema, listAuditLogs, nowUnixSec, writeAudit, type AuditActorKind } from '../db';
 import {
   computeWeakEtag,
@@ -22,7 +34,6 @@ import {
   getInstanceById,
   getOciClient,
   listAllAccounts,
-  loadSettingsBool,
   matchesIfNoneMatch,
   normalizeRegionOrDefault,
   parseJsonBodySafe,
@@ -51,7 +62,6 @@ import {
 } from '../eco/sessionAuth';
 import {
   instanceAction as ociInstanceAction,
-  listInstances as ociListInstances,
   listPublicIps as ociListPublicIps,
   listSecurityLists as ociListSecurityLists,
   listVcns as ociListVcns,
@@ -152,7 +162,17 @@ export async function authenticateV1(
 
   let principal: TokenPrincipal;
   try {
-    principal = await authenticateApiToken(c.env.DB, raw, extractClientIp(c.req.raw));
+    const origin = deriveCanonicalOrigin(c.req.raw, c.env);
+    principal = await authenticateApiToken(
+      c.env.DB,
+      raw,
+      extractClientIp(c.req.raw, c.env),
+      undefined,
+      {
+        env: c.env,
+        expectedResources: [origin, `${origin}/api/v1`, `${origin}/mcp`, `${origin}/api/mcp`],
+      },
+    );
   } catch (err) {
     if (err instanceof TokenAuthError) {
       return {
@@ -208,7 +228,7 @@ async function auditV1(
     accountId,
     target,
     detail,
-    ip: extractClientIp(c.req.raw),
+    ip: extractClientIp(c.req.raw, c.env),
     result,
   });
 }
@@ -501,89 +521,36 @@ export class ApiV1Handlers {
     try {
       if (this.hooks?.syncInstances) {
         const res = await this.hooks.syncInstances(c.env, targetIds);
+        if (targetIds && targetIds.length > 0) {
+          for (const id of targetIds) await invalidateWorkspace(c.env.DB, id);
+        } else {
+          await invalidateWorkspace(c.env.DB);
+        }
         await auditV1(c, p, 'instances_sync', accountId, accountId || 'all', '', 'ok');
         return v1Ok(c, res);
       }
 
-      const accounts = (await listAllAccounts(c.env.DB)).filter(
-        (a) => a.enabled === 1 && (!targetIds || targetIds.includes(a.id)),
+      const box = await CryptoBox.resolve(c.env, c.env.DB);
+      const report = await syncAllInstances(
+        c.env,
+        box,
+        targetIds,
+        this.hooks?.ociForAccount
+          ? { clientFactory: (acc) => this.hooks!.ociForAccount!(c.env, acc as AccountRow) }
+          : undefined,
       );
-      let syncedCount = 0;
-      const errors: Array<{ accountId: string; region: string; message: string }> = [];
-      const now = nowUnixSec();
-
-      for (const acc of accounts) {
-        const regions = parseSubscribedRegions(acc.subscribed_regions);
-        const targetRegions = regions.length > 0 ? regions : [acc.default_region];
-        try {
-          const client = await getOciClient(c.env, acc, this.hooks);
-          const comp = acc.compartment_ocid || acc.tenancy_ocid;
-          for (const rg of targetRegions) {
-            try {
-              const list = await ociListInstances(client, { compartmentId: comp, region: rg });
-              for (const inst of list) {
-                if (inst.lifecycleState === 'TERMINATED') continue;
-                syncedCount++;
-                await c.env.DB.prepare(
-                  `INSERT INTO instances (id, account_id, region, compartment_id, display_name, availability_domain, fault_domain, shape, ocpus, memory_gb, baseline_ocpu, lifecycle_state, image_id, time_created, synced_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET
-                     display_name = excluded.display_name,
-                     lifecycle_state = excluded.lifecycle_state,
-                     shape = excluded.shape,
-                     ocpus = excluded.ocpus,
-                     memory_gb = excluded.memory_gb,
-                     synced_at = excluded.synced_at`,
-                )
-                  .bind(
-                    inst.id,
-                    acc.id,
-                    rg,
-                    inst.compartmentId || comp,
-                    inst.displayName || inst.id,
-                    inst.availabilityDomain || '',
-                    inst.faultDomain || '',
-                    inst.shape || '',
-                    inst.shapeConfig?.ocpus ?? 0,
-                    inst.shapeConfig?.memoryInGBs ?? 0,
-                    inst.shapeConfig?.baselineOcpuUtilization ?? '',
-                    inst.lifecycleState || '',
-                    inst.imageId || '',
-                    Math.floor(Date.parse(inst.timeCreated || '') / 1000) || now,
-                    now,
-                  )
-                  .run();
-              }
-            } catch (err) {
-              errors.push({
-                accountId: acc.id,
-                region: rg,
-                message: err instanceof Error ? err.message : String(err),
-              });
-            }
-          }
-        } catch (err) {
-          errors.push({
-            accountId: acc.id,
-            region: acc.default_region,
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
+      if (targetIds && targetIds.length > 0) {
+        for (const id of targetIds) await invalidateWorkspace(c.env.DB, id);
+      } else {
+        await invalidateWorkspace(c.env.DB);
       }
-
-      const report = {
-        startedAt: new Date(now * 1000).toISOString(),
-        accounts: accounts.length,
-        instances: syncedCount,
-        errors,
-      };
       await auditV1(
         c,
         p,
         'instances_sync',
         accountId,
         accountId || 'all',
-        `instances=${syncedCount}`,
+        `instances=${report.instances}`,
         'ok',
       );
       return v1Ok(c, report);
@@ -634,6 +601,13 @@ export class ApiV1Handlers {
           .run();
         updated = { ...toInstanceDTO(inst), lifecycleState: ociInst.lifecycleState };
       }
+      await invalidateWorkspace(c.env.DB, inst.account_id);
+      await publishEvent(c.env, {
+        type: 'instance.updated',
+        accountId: inst.account_id,
+        instanceId: inst.id,
+        state: String(updated.lifecycleState ?? ''),
+      });
       await auditV1(c, p, 'instance_action', inst.account_id, inst.display_name, action, 'ok');
       return v1Ok(c, { instance: updated });
     } catch (err) {
@@ -669,6 +643,7 @@ export class ApiV1Handlers {
       const res = this.hooks?.changeInstanceIp
         ? await this.hooks.changeInstanceIp(c.env, acc, inst)
         : await defaultChangeInstanceIp(c.env, acc, inst, this.hooks);
+      await invalidateWorkspace(c.env.DB, inst.account_id);
       await auditV1(
         c,
         p,
@@ -745,6 +720,7 @@ export class ApiV1Handlers {
             Boolean(parsed.data.allowPaidFallback),
             this.hooks,
           );
+      await invalidateWorkspace(c.env.DB, inst.account_id);
       await auditV1(c, p, auditAct, inst.account_id, inst.display_name, '', 'ok');
       return v1Ok(c, res);
     } catch (err) {
@@ -779,8 +755,8 @@ export class ApiV1Handlers {
       );
     }
 
-    const allowTerminate = await loadSettingsBool(c.env.DB, 'security.allow_terminate', true);
-    if (!allowTerminate) {
+    const appSettings = await getAppSettings(c.env.DB);
+    if (!appSettings.allowTerminate) {
       return v1Error(c, 403, 'terminate_disabled', '系统策略已禁用终止实例操作');
     }
 
@@ -812,6 +788,12 @@ export class ApiV1Handlers {
       )
         .bind(nowUnixSec(), inst.id)
         .run();
+      await invalidateWorkspace(c.env.DB, inst.account_id);
+      await publishEvent(c.env, {
+        type: 'instance.removed',
+        accountId: inst.account_id,
+        instanceId: inst.id,
+      });
       await auditV1(
         c,
         p,
@@ -919,6 +901,9 @@ export class ApiV1Handlers {
       expectedRulesVersion?: string;
       ingress?: OciIngressSecurityRule[];
       egress?: OciEgressSecurityRule[];
+      confirm?: boolean;
+      dryRun?: boolean;
+      dry_run?: boolean;
     }>(c, false);
     if (!parsed.ok) {
       return v1Error(c, 400, 'bad_request', parsed.error);
@@ -927,16 +912,41 @@ export class ApiV1Handlers {
     const ctx = await this.resolveNetworkContext(c, p, parsed.data.accountId, parsed.data.region);
     if (!ctx.ok) return ctx.response;
 
+    const dryRun =
+      Boolean(parsed.data.dryRun || parsed.data.dry_run) ||
+      c.req.query('dry_run') === 'true' ||
+      c.req.query('dryRun') === 'true';
+    const confirmed = c.req.query('confirm') === 'true' || parsed.data.confirm === true;
+
     try {
+      const region = writeRegion(ctx.account, parsed.data.region || c.req.query('region'));
       const client = await getOciClient(c.env, ctx.account, this.hooks);
-      const current = await guardedOci(getSecurityList(client, ctx.region, listId));
+      const current = await guardedOci(getSecurityList(client, region, listId));
       assertOwned(ctx.account, listId, current);
-      await checkVersion(current, parsed.data, c.req.header('If-Match'));
+      await checkVersion(current, parsed.data, c.req.header('If-Match'), { requireAnchor: !dryRun });
       const { ingress, egress } = replacementRules(current, parsed.data);
-      if (c.req.query('dry_run') === 'true') {
-        return v1Ok(c, { dryRun: true, valid: true, expectedEtag: current.etag, ingressCount: ingress.length, egressCount: egress.length });
+      const dangerous = ingress.filter(isAllowAllIngressRule).length;
+      if (dryRun) {
+        return v1Ok(c, {
+          dryRun: true,
+          valid: true,
+          expectedEtag: current.etag,
+          ingressCount: ingress.length,
+          egressCount: egress.length,
+          confirmRequired: dangerous > 0 || egress.length === 0,
+        });
       }
-      const updated = await guardedOci(ociUpdateSecurityList(client, ctx.region, listId, ingress, egress, current.etag));
+      if ((dangerous > 0 || egress.length === 0) && !confirmed) {
+        return v1Error(
+          c,
+          400,
+          'confirm_required',
+          dangerous > 0
+            ? '检测到向全网放行所有端口的高危规则，请显式传入 confirm=true 确认'
+            : '出站规则为空将导致子网实例无法访问外网，请显式传入 confirm=true 确认',
+        );
+      }
+      const updated = await guardedOci(ociUpdateSecurityList(client, region, listId, ingress, egress, current.etag));
       await invalidateWorkspace(c.env.DB, ctx.account.id);
       await auditV1(
         c,
@@ -951,12 +961,21 @@ export class ApiV1Handlers {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       await auditV1(c, p, 'security_list_update', ctx.account.id, listId, msg, 'fail');
-      if (err instanceof ApiHttpError) return v1Error(c, err.status === 409 ? 409 : err.status === 422 ? 422 : 502, err.code, msg);
+      if (err instanceof ApiHttpError) {
+        const status =
+          err.status === 400 || err.status === 403 || err.status === 404 || err.status === 409 || err.status === 422
+            ? err.status
+            : 502;
+        return v1Error(c, status, err.code, msg);
+      }
       return v1Error(c, 502, 'oci_error', msg);
     }
   }
 
-  async handleCfTokenCheck(c: Context<EcoHonoEnv>, _p: TokenPrincipal): Promise<Response> {
+  async handleCfTokenCheck(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
+    if (p.accountIds.length > 0) {
+      return v1Error(c, 403, 'account_scope_restricted', '账号受限令牌无权访问全局 Cloudflare 凭据接口');
+    }
     try {
       const st = this.hooks?.checkCloudflareToken
         ? await this.hooks.checkCloudflareToken(c.env)
@@ -972,6 +991,9 @@ export class ApiV1Handlers {
   }
 
   async handleCfDnsSync(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
+    if (p.accountIds.length > 0) {
+      return v1Error(c, 403, 'account_scope_restricted', '账号受限令牌无权调用全局 Cloudflare DNS 同步接口');
+    }
     const parsed = await parseJsonBodySafe<{
       recordName?: string;
       name?: string;
@@ -1079,15 +1101,20 @@ export class ApiV1Handlers {
     const ads = Array.isArray(body.availabilityDomains)
       ? body.availabilityDomains.map((v) => String(v).trim()).filter(Boolean).join(',')
       : '';
+    const isFlexShape = shape.toLowerCase().includes('.flex');
+    const rawOcpus = body.ocpus ?? body.ocpu;
+    const rawMem = body.memoryInGbs ?? body.memoryInGBs ?? body.memoryGb;
+    const hasExplicitOcpus = rawOcpus !== undefined && rawOcpus !== null && rawOcpus !== '';
+    const hasExplicitMem = rawMem !== undefined && rawMem !== null && rawMem !== '';
     const spec = {
       displayName,
       shape,
-      ocpus: Number(body.ocpus ?? body.ocpu) || 4,
-      memoryInGbs: Number(body.memoryInGbs ?? body.memoryInGBs ?? body.memoryGb) || 24,
+      ocpus: hasExplicitOcpus ? Number(rawOcpus) || 0 : isFlexShape ? ALWAYS_FREE_LIMITS.armOcpus : 0,
+      memoryInGbs: hasExplicitMem ? Number(rawMem) || 0 : isFlexShape ? ALWAYS_FREE_LIMITS.armMemoryGb : 0,
       imageId,
       bootVolumeGb: Number(body.bootVolumeGb) || 0,
       baselineOcpuUtilization: String(body.baselineOcpuUtilization ?? ''),
-      subnetId: String(body.subnetId ?? ''),
+      subnetId: String(body.subnetId ?? '').trim() || undefined,
       autoCreateNetwork: body.autoCreateNetwork !== false,
       assignPublicIp: body.assignPublicIp !== false,
       enableIpv6: Boolean(body.enableIpv6),
@@ -1212,7 +1239,13 @@ export class ApiV1Handlers {
     const region = normalizeRegionOrDefault(parsed.data.region, acc.default_region);
     const intervalSec = Math.max(MIN_AUTOMATION_INTERVAL_SEC, Number(parsed.data.intervalSec) || 60);
     const state = parsed.data.state === 'paused' ? 'paused' : 'running';
-    const specJson = JSON.stringify(parsed.data.spec ?? {});
+    let specJson: string;
+    try {
+      specJson = normalizeAutomationSpec('ip_rotate', instanceId, parsed.data.spec);
+    } catch (err) {
+      if (err instanceof ApiHttpError) return v1Error(c, 422, err.code, err.message);
+      throw err;
+    }
     const now = nowUnixSec();
     const id = newId();
 
@@ -1262,22 +1295,31 @@ export class ApiV1Handlers {
 
     const now = nowUnixSec();
     if (action === 'run') {
+      let claimed: ServiceAutomationTaskRow;
+      try {
+        claimed = await claimAutomationTaskForRun(c.env.DB, id);
+      } catch (err) {
+        if (err instanceof ApiHttpError) {
+          return v1Error(c, err.status === 404 ? 404 : 409, err.code, err.message);
+        }
+        throw err;
+      }
       try {
         let updated: AutomationTaskRow;
         if (this.hooks?.runIpTaskNow) {
-          updated = await this.hooks.runIpTaskNow(c.env, existing);
+          try {
+            updated = await this.hooks.runIpTaskNow(c.env, claimed);
+          } finally {
+            await c.env.DB.prepare(
+              'UPDATE automation_tasks SET locked_until = 0 WHERE id = ? AND locked_until = ?',
+            )
+              .bind(id, claimed.locked_until)
+              .run()
+              .catch(() => undefined);
+          }
         } else {
-          // 立即将任务排入可执行队列并递增尝试计数（由 Worker Cron 或自定义 Hook 接管实际执行）
-          await c.env.DB.prepare(
-            `UPDATE automation_tasks
-             SET state = 'running', attempts = attempts + 1, next_run_at = ?, last_message = 'manual_run_triggered', updated_at = ?
-             WHERE id = ?`,
-          )
-            .bind(now, now, id)
-            .run();
-          updated = (await c.env.DB.prepare('SELECT * FROM automation_tasks WHERE id = ?')
-            .bind(id)
-            .first<AutomationTaskRow>())!;
+          const box = await CryptoBox.resolve(c.env, c.env.DB);
+          updated = await runAutomationTaskOnce(c.env, box, claimed);
         }
         await auditV1(
           c,
@@ -1290,6 +1332,12 @@ export class ApiV1Handlers {
         );
         return v1Ok(c, { task: toAutomationTaskDTO(updated) });
       } catch (err) {
+        await c.env.DB.prepare(
+          'UPDATE automation_tasks SET locked_until = 0 WHERE id = ? AND locked_until = ?',
+        )
+          .bind(id, claimed.locked_until)
+          .run()
+          .catch(() => undefined);
         const msg = err instanceof Error ? err.message : String(err);
         await auditV1(c, p, 'ip_task_run', existing.account_id, existing.instance_name, msg, 'fail');
         return v1Error(c, 502, 'task_run_failed', msg);
@@ -1297,13 +1345,16 @@ export class ApiV1Handlers {
     }
 
     const nextState = action === 'pause' ? 'paused' : 'running';
-    await c.env.DB.prepare(
+    const upd = await c.env.DB.prepare(
       `UPDATE automation_tasks
        SET state = ?, next_run_at = CASE WHEN ? = 'running' THEN ? ELSE next_run_at END, updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ? AND locked_until <= ? AND state IN ('running', 'paused')`,
     )
-      .bind(nextState, nextState, now, now, id)
+      .bind(nextState, nextState, now, now, id, now)
       .run();
+    if (Number(upd.meta.changes ?? 0) !== 1) {
+      return v1Error(c, 409, 'task_locked', '任务正在执行中或已结束');
+    }
 
     const updated = await c.env.DB.prepare('SELECT * FROM automation_tasks WHERE id = ?')
       .bind(id)
@@ -1396,8 +1447,13 @@ export class ApiV1Handlers {
       : `SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?`;
 
     const res = await c.env.DB.prepare(sql).bind(limit).all<JobRow>();
+    const restricted = p.accountIds.length > 0;
     const jobs = res.results
-      .filter((j) => !j.account_id || principalAllowsAccount(p, j.account_id))
+      .filter((j) =>
+        restricted
+          ? Boolean(j.account_id) && principalAllowsAccount(p, j.account_id)
+          : !j.account_id || principalAllowsAccount(p, j.account_id),
+      )
       .map(toJobDTO);
     return v1OkWithETag(c, { jobs });
   }
@@ -1471,8 +1527,13 @@ export class ApiV1Handlers {
       limit: Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 100,
     });
 
+    const restricted = p.accountIds.length > 0;
     const entries = res.entries
-      .filter((e) => !e.accountId || principalAllowsAccount(p, e.accountId))
+      .filter((e) =>
+        restricted
+          ? Boolean(e.accountId) && principalAllowsAccount(p, e.accountId)
+          : !e.accountId || principalAllowsAccount(p, e.accountId),
+      )
       .map((e) => ({
         ...e,
         createdAt: unixSecToIsoRequired(e.createdAt),
@@ -1482,6 +1543,9 @@ export class ApiV1Handlers {
   }
 
   async handleTestNotification(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
+    if (p.accountIds.length > 0) {
+      return v1Error(c, 403, 'account_scope_restricted', '账号受限令牌无权调用全局通知测试接口');
+    }
     await ensureSchema(c.env.DB);
     const parsed = await parseJsonBodySafe<{
       channelId?: string;
@@ -1535,10 +1599,14 @@ export class ApiV1Handlers {
     }> = [];
     const now = nowUnixSec();
 
+    let resolvedBox: CryptoBox | undefined;
     for (const ch of channels) {
       let cfg: Record<string, string> = {};
       try {
-        cfg = JSON.parse(ch.config) as Record<string, string>;
+        if (ch.config.trim().startsWith('v2.') && !resolvedBox) {
+          resolvedBox = await CryptoBox.resolve(c.env, c.env.DB);
+        }
+        cfg = await decryptChannelConfig(resolvedBox, ch.id, ch.config);
       } catch {
         cfg = {};
       }
@@ -1550,18 +1618,11 @@ export class ApiV1Handlers {
             { id: ch.id, kind: ch.kind, name: ch.name, config: cfg },
             { title, body },
           );
-        } else if (ch.kind === 'webhook' && cfg.url) {
-          const resp = await fetch(cfg.url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ event: 'test', title, body }),
-          });
-          if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status}`);
-          }
+        } else {
+          await sendViaChannelConfig(ch.kind, cfg, { event: 'test', title, body });
         }
       } catch (err) {
-        errMsg = err instanceof Error ? err.message : String(err);
+        errMsg = scrubChannelError(err instanceof Error ? err.message : String(err), cfg);
       }
       await c.env.DB.prepare(
         'UPDATE notification_channels SET last_error = ?, last_sent_at = ?, updated_at = ? WHERE id = ?',

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { instanceOps, jobs as jobsApi } from '@/api'
-import { locale } from '@/i18n'
+import { instanceOps, jobs as jobsApi, type RescueJobResultDTO } from '@/api'
+import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
+import { requestSecondaryPassword } from '@/store/secondaryAuth'
+import { copy } from '@/lib/format'
+import { mask } from '@/lib/mask'
 import { createDefaultAutoRescueForm, validateAutoRescueForm } from '@/lib/wave2'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import type { DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
@@ -29,6 +32,76 @@ const submitting = ref(false)
 const running = computed(() => state.jobs.some(j => j.kind === 'instance.auto_rescue' &&
   j.instanceId === props.ctx.inst.value?.id && ['queued', 'running'].includes(j.status)))
 const lastJobId = ref('')
+const revealedPassword = ref('')
+const revealingPassword = ref(false)
+const claimedJobId = ref('')
+
+const latestCompletedRescueJob = computed(() => {
+  const id = props.ctx.inst.value?.id
+  if (!id) return null
+  return state.jobs.find(j => j.kind === 'instance.auto_rescue' && j.instanceId === id && j.status === 'succeeded') ?? null
+})
+
+const latestRescueResult = computed<RescueJobResultDTO | null>(() => {
+  const raw = latestCompletedRescueJob.value?.result
+  if (!raw || typeof raw !== 'object') return null
+  return raw as RescueJobResultDTO
+})
+
+const activeRescuePassword = computed(() =>
+  revealedPassword.value || latestRescueResult.value?.generatedPassword || ''
+)
+
+const canClaimLatestRescuePassword = computed(() => {
+  const job = latestCompletedRescueJob.value
+  if (!job || activeRescuePassword.value || claimedJobId.value === job.id) return false
+  return Boolean(latestRescueResult.value?.passwordClaimable)
+})
+
+watch(() => [props.ctx.inst.value?.id, state.authed], () => {
+  revealedPassword.value = ''
+})
+onBeforeUnmount(() => {
+  revealedPassword.value = ''
+})
+
+async function revealLatestRescuePassword() {
+  const job = latestCompletedRescueJob.value
+  if (!job || revealingPassword.value) return
+  const verified = await requestSecondaryPassword({
+    title: isEn.value ? 'Reveal One-Time Rescue Password (Tier 2)' : '管理员验证查看一次性救砖密码（Tier 2）',
+    description: isEn.value
+      ? 'This rescue root password is burn-after-reading and will be purged from the server immediately after viewing.'
+      : '9 步救砖生成的随机高熵密码仅支持阅后即焚单次查看，验证通过后服务端将立即销毁密文。',
+    force: true
+  })
+  if (!verified.verified) return
+  revealingPassword.value = true
+  try {
+    const res = await jobsApi.revealRescuePassword(job.id, verified.password)
+    if (res?.password) {
+      revealedPassword.value = res.password
+      claimedJobId.value = job.id
+      toast({
+        tone: 'success',
+        title: isEn.value ? 'One-time rescue password revealed' : '一次性救砖密码已取出（服务端已销毁）'
+      })
+    }
+  } catch (err) {
+    toastError(isEn.value ? 'Failed to reveal rescue password' : '读取一次性救砖密码失败', err)
+  } finally {
+    revealingPassword.value = false
+  }
+}
+
+async function copyActiveRescuePassword() {
+  if (!activeRescuePassword.value || state.privacyMode) return
+  const ok = await copy(activeRescuePassword.value)
+  toast(ok
+    ? { tone: 'success', title: isEn.value ? 'Rescue password copied' : '一次性救砖密码已复制' }
+    : { tone: 'warning', title: isEn.value ? 'Copy failed — please copy manually' : '复制失败，请手动复制' }
+  )
+}
 
 watch(
   () => [props.ctx.inst.value?.id, props.ctx.sshKeys.value] as const,
@@ -181,6 +254,59 @@ function goJobs() {
           <span>{{ isEn ? 'Open Job Progress' : '查看实时步骤进度' }}</span>
           <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
         </button>
+      </div>
+
+      <!-- 救砖完成一次性密码查阅区（兼容新接口 passwordClaimable 与历史 generatedPassword） -->
+      <div
+        v-if="canClaimLatestRescuePassword || activeRescuePassword"
+        class="space-y-2 rounded-xl border border-primary/35 bg-muted/40 p-3.5 text-xs"
+        data-auto-rescue-password-card
+      >
+        <div class="flex items-center gap-2 font-semibold text-foreground">
+          <Icon icon="tabler:key" width="15" height="15" class="text-primary" />
+          <span>{{ isEn ? 'One-Time Rescue Root Password' : '最近一次救砖一次性 Root 密码' }}</span>
+        </div>
+        <template v-if="canClaimLatestRescuePassword">
+          <p class="m-0 text-muted-foreground">
+            {{ isEn
+              ? 'Stored encrypted on server (burn-after-reading). Verify admin password to view once.'
+              : '密码已加密暂存于服务端（阅后即焚），点击下方按钮经 Tier 2 验密后单次查看。' }}
+          </p>
+          <button
+            type="button"
+            class="btn btn--sm"
+            data-reveal-rescue-password
+            :disabled="revealingPassword"
+            @click="revealLatestRescuePassword"
+          >
+            <span v-if="revealingPassword" class="btn-spin" aria-hidden="true" />
+            <Icon v-else icon="tabler:shield-lock" width="14" height="14" />
+            <span>{{ isEn ? 'Verify Admin & Reveal One-Time Password' : '管理员验证查看一次性密码' }}</span>
+          </button>
+        </template>
+        <template v-else>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <code class="mono break-all font-semibold text-foreground" data-rescue-password-value>
+              {{ state.privacyMode ? mask(activeRescuePassword, 'generic') : activeRescuePassword }}
+            </code>
+            <LockedControlGuard
+              :locked="state.privacyMode"
+              :block="false"
+              :visible-reason="false"
+              :reason="isEn ? 'Disable Privacy Mask to view or copy the plaintext rescue password.' : '隐私脱敏已开启，已遮罩密码并锁定复制；请先关闭顶栏「隐私脱敏」。'"
+              :action-label="isEn ? 'Disable Privacy Mask' : '关闭隐私脱敏'"
+              :action="() => { state.privacyMode = false }"
+            >
+              <button type="button" class="btn btn--xs" @click="copyActiveRescuePassword">
+                <Icon icon="tabler:copy" width="13" height="13" />
+                <span>{{ t.common.copy }}</span>
+              </button>
+            </LockedControlGuard>
+          </div>
+          <p v-if="state.privacyMode" class="m-0 text-muted-foreground">
+            {{ isEn ? 'Privacy Mask is ON: password is masked and copy is restricted.' : '隐私脱敏已开启：密码已打码并限制复制。' }}
+          </p>
+        </template>
       </div>
 
       <!-- 参数表单 -->

@@ -18,6 +18,8 @@ import {
 } from '../crypto/tokens';
 import { ensureSchema, nowUnixSec } from '../db';
 import { unixSecToIso, unixSecToIsoRequired } from '../eco/helpers';
+import { isProxyHeadersTrusted } from '../eco/sessionAuth';
+import type { Env } from '../types/env';
 
 export const PASSKEY_RP_NAME = 'CFOCI';
 export const PASSKEY_CHALLENGE_TTL_SEC = 5 * 60;
@@ -177,18 +179,38 @@ function splitHostAndPort(rawHost: string): { hostname: string; port: string } {
  * 严格拦截裸 IP 主机名（包括 127.0.0.1 / ::1 / 公网裸 IP），绝不把裸 IP 作为合法 rpID，
  * 并给出引导使用 localhost 或 HTTPS 域名的明确提示。
  */
-export function inspectWebAuthnHost(req: Request): DerivedRP {
-  const url = new URL(req.url);
-  let scheme = url.protocol.replace(/:$/, '').toLowerCase();
-  let host = req.headers.get('host')?.trim() || url.host;
+export function inspectWebAuthnHost(
+  req: Request,
+  env?: Pick<Env, 'PUBLIC_ORIGIN' | 'TRUST_PROXY_HEADERS'>,
+): DerivedRP {
+  let scheme: string;
+  let host: string;
 
-  const xfProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-  if (xfProto === 'https' || xfProto === 'http') {
-    scheme = xfProto;
-  }
-  const xfHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
-  if (xfHost) {
-    host = xfHost;
+  const configuredOrigin = env?.PUBLIC_ORIGIN?.trim();
+  if (configuredOrigin) {
+    try {
+      const parsed = new URL(configuredOrigin);
+      scheme = parsed.protocol.replace(/:$/, '').toLowerCase();
+      host = parsed.host;
+    } catch {
+      const url = new URL(req.url);
+      scheme = url.protocol.replace(/:$/, '').toLowerCase();
+      host = url.host;
+    }
+  } else {
+    const url = new URL(req.url);
+    scheme = url.protocol.replace(/:$/, '').toLowerCase();
+    host = url.host;
+    if (isProxyHeadersTrusted(env)) {
+      const xfProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+      if (xfProto === 'https' || xfProto === 'http') {
+        scheme = xfProto;
+      }
+      const xfHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+      if (xfHost) {
+        host = xfHost;
+      }
+    }
   }
 
   const { hostname, port } = splitHostAndPort(host);
@@ -254,7 +276,7 @@ export function inspectWebAuthnHost(req: Request): DerivedRP {
       if (
         !isBareIpHostname(origHost) &&
         (origScheme === 'https' || (origScheme === 'http' && (origHost === 'localhost' || origHost.endsWith('.localhost')))) &&
-        (origHost === lowerHost || origHost.endsWith(`.${lowerHost}`))
+        origHost === lowerHost
       ) {
         addOrigin(`${origScheme}://${parsed.host}`);
       }
@@ -275,8 +297,11 @@ export function inspectWebAuthnHost(req: Request): DerivedRP {
   };
 }
 
-export function deriveValidRPOrThrow(req: Request): DerivedRP {
-  const info = inspectWebAuthnHost(req);
+export function deriveValidRPOrThrow(
+  req: Request,
+  env?: Pick<Env, 'PUBLIC_ORIGIN' | 'TRUST_PROXY_HEADERS'>,
+): DerivedRP {
+  const info = inspectWebAuthnHost(req, env);
   if (!info.supported) {
     throw new PasskeyServiceError(
       info.bareIp ? 'passkey_invalid_origin' : 'passkey_invalid_origin',
@@ -301,10 +326,12 @@ async function saveChallenge(db: D1Database, rec: StoredChallenge): Promise<stri
     .bind(key, JSON.stringify(rec), rec.createdAt)
     .run();
 
-  // 顺手清理过期超过 10 分钟的陈旧挑战记录，防止 settings 表膨胀
+  // 顺手清理过期超过 10 分钟的陈旧挑战记录（走 PRIMARY KEY 范围索引，零全表 SCAN）
   await db
-    .prepare('DELETE FROM settings WHERE key LIKE ? AND updated_at < ?')
-    .bind(`${CHALLENGE_KEY_PREFIX}%`, rec.createdAt - PASSKEY_CHALLENGE_TTL_SEC * 2)
+    .prepare(
+      "DELETE FROM settings WHERE key >= 'webauthn.challenge.' AND key < 'webauthn.challenge/' AND updated_at < ?",
+    )
+    .bind(rec.createdAt - PASSKEY_CHALLENGE_TTL_SEC * 2)
     .run();
 
   return challengeId;
@@ -384,8 +411,9 @@ export async function beginPasskeyRegistration(
   req: Request,
   user: { id: string; username: string },
   existing: PasskeyRow[],
+  env?: Pick<Env, 'PUBLIC_ORIGIN' | 'TRUST_PROXY_HEADERS'>,
 ): Promise<{ challengeId: string; options: PublicKeyCredentialCreationOptionsJSON }> {
-  const rp = deriveValidRPOrThrow(req);
+  const rp = deriveValidRPOrThrow(req, env);
   const options = await generateRegistrationOptions({
     rpName: PASSKEY_RP_NAME,
     rpID: rp.rpId,
@@ -495,15 +523,16 @@ export async function beginPasskeyLogin(
   db: D1Database,
   req: Request,
   activeCreds: PasskeyRow[],
+  env?: Pick<Env, 'PUBLIC_ORIGIN' | 'TRUST_PROXY_HEADERS'>,
 ): Promise<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
-  const rp = deriveValidRPOrThrow(req);
+  const rp = deriveValidRPOrThrow(req, env);
   if (activeCreds.length === 0) {
     throw new PasskeyServiceError('passkey_unavailable', 404, '当前尚未注册可用的 Passkey');
   }
 
   const options = await generateAuthenticationOptions({
     rpID: rp.rpId,
-    userVerification: 'preferred',
+    userVerification: 'required',
     allowCredentials: activeCreds.map((cred) => ({
       id: cred.credential_id,
       transports: parseTransports(cred.transports),
@@ -534,6 +563,7 @@ export interface VerifiedPasskeyLogin {
     createdAt: number;
   };
   credential: PasskeyRow;
+  userVerified: boolean;
 }
 
 export async function finishPasskeyLogin(
@@ -581,22 +611,26 @@ export async function finishPasskeyLogin(
     );
   }
 
-  // 若断言带 userHandle，核对与凭据所属 userId 一致
+  // 若断言带 userHandle，严格解码并核对与凭据所属 userId 一致（畸形编码失败关闭，绝不吞错放行）
   const rawUserHandle = params.credential.response?.userHandle;
-  if (rawUserHandle) {
+  if (rawUserHandle !== undefined && rawUserHandle !== null && rawUserHandle !== '') {
+    if (typeof rawUserHandle !== 'string' || !/^[A-Za-z0-9_-]+$/.test(rawUserHandle)) {
+      throw new PasskeyServiceError('passkey_verify_failed', 401, 'Passkey 用户句柄格式无效');
+    }
+    let decodedHandle: string;
     try {
-      const decodedHandle = new TextDecoder().decode(base64UrlToBytes(rawUserHandle));
-      if (decodedHandle && decodedHandle !== stored.user_id) {
-        throw new PasskeyServiceError(
-          'passkey_unknown_credential',
-          401,
-          'Passkey 用户句柄不匹配',
-        );
-      }
-    } catch (err) {
-      if (err instanceof PasskeyServiceError) {
-        throw err;
-      }
+      decodedHandle = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(
+        base64UrlToBytes(rawUserHandle),
+      );
+    } catch {
+      throw new PasskeyServiceError('passkey_verify_failed', 401, 'Passkey 用户句柄格式无效');
+    }
+    if (decodedHandle && decodedHandle !== stored.user_id) {
+      throw new PasskeyServiceError(
+        'passkey_unknown_credential',
+        401,
+        'Passkey 用户句柄不匹配',
+      );
     }
   }
 
@@ -607,7 +641,7 @@ export async function finishPasskeyLogin(
       expectedChallenge: challenge.challenge,
       expectedOrigin: challenge.origins,
       expectedRPID: challenge.rpId,
-      requireUserVerification: false,
+      requireUserVerification: true,
       credential: {
         id: stored.credential_id,
         publicKey: base64UrlToBytes(stored.public_key),
@@ -658,5 +692,6 @@ export async function finishPasskeyLogin(
       sign_count: authInfo.newCounter,
       last_used_at: now,
     },
+    userVerified: Boolean(authInfo.userVerified),
   };
 }

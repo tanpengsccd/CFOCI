@@ -4,6 +4,7 @@ import {
   extractInlineAdminPassword,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
   requireTier2AdminPassword,
@@ -34,8 +35,8 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(status);
   });
 
-  // PUT /api/cloudflare/config（Tier 2 管理员密码二次校验 + dryRun）
-  app.put('/api/cloudflare/config', requireAuth, async (c) => {
+  // PUT /api/cloudflare/config（管理员 + Tier 2 管理员密码二次校验 + dryRun）
+  app.put('/api/cloudflare/config', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{
@@ -111,7 +112,7 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(status);
   });
 
-  app.post('/api/cloudflare/check', requireAuth, async (c) => {
+  app.post('/api/cloudflare/check', requireAuth, requireAdmin, async (c) => {
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{ apiToken?: string; defaultZoneId?: string }>(c, true);
     const draftToken = (body.apiToken ?? '').trim();
@@ -161,7 +162,7 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     }
   });
 
-  app.post('/api/cloudflare/zones/:zoneId/records', requireAuth, async (c) => {
+  app.post('/api/cloudflare/zones/:zoneId/records', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<CfDnsRecordInput>(c);
@@ -183,7 +184,7 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     }
   });
 
-  app.put('/api/cloudflare/zones/:zoneId/records/:recordId', requireAuth, async (c) => {
+  app.put('/api/cloudflare/zones/:zoneId/records/:recordId', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<CfDnsRecordInput>(c);
@@ -209,7 +210,7 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     }
   });
 
-  app.delete('/api/cloudflare/zones/:zoneId/records/:recordId', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/cloudflare/zones/:zoneId/records/:recordId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const zoneId = c.req.param('zoneId');
@@ -232,7 +233,7 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     }
   });
 
-  app.post('/api/cloudflare/dns/sync', requireAuth, async (c) => {
+  app.post('/api/cloudflare/dns/sync', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<CfDnsSyncInput>(c);

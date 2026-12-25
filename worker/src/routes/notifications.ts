@@ -4,8 +4,10 @@ import {
   ApiHttpError,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
+  resolveCryptoBox,
   type OpsAppEnv,
 } from '../middleware';
 import {
@@ -25,7 +27,8 @@ import { runtimeNowSec } from '../services/runtime';
 
 export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
   app.get('/api/notifications/channels', requireAuth, async (c) => {
-    const rows = await listChannels(c.env.DB);
+    const box = await resolveCryptoBox(c.env);
+    const rows = await listChannels(c.env.DB, box);
     return c.json({
       channels: rows.map((r) => rowToChannelDto(r, true)),
       kinds: getChannelKinds(),
@@ -36,8 +39,9 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ events: getNotifyEventDefs() });
   });
 
-  app.post('/api/notifications/channels', requireAuth, async (c) => {
+  app.post('/api/notifications/channels', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
+    const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{
       kind?: string;
       name?: string;
@@ -45,12 +49,16 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
       events?: string[];
     }>(c);
 
-    const created = await createChannel(c.env.DB, {
-      kind: (body.kind ?? '').trim(),
-      name: body.name ?? '',
-      config: body.config ?? {},
-      events: Array.isArray(body.events) ? body.events.map(String) : [],
-    });
+    const created = await createChannel(
+      c.env.DB,
+      {
+        kind: (body.kind ?? '').trim(),
+        name: body.name ?? '',
+        config: body.config ?? {},
+        events: Array.isArray(body.events) ? body.events.map(String) : [],
+      },
+      box,
+    );
 
     await writeAudit(c.env.DB, {
       userId: user.id,
@@ -64,8 +72,9 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(rowToChannelDto(created, true), 201);
   });
 
-  app.patch('/api/notifications/channels/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.patch('/api/notifications/channels/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
+    const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{
       name?: string;
       config?: Record<string, string>;
@@ -73,7 +82,7 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
       enabled?: boolean;
     }>(c);
 
-    const updated = await updateChannel(c.env.DB, c.req.param('id').trim(), body);
+    const updated = await updateChannel(c.env.DB, c.req.param('id').trim(), body, box);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -85,7 +94,7 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(rowToChannelDto(updated, true));
   });
 
-  app.delete('/api/notifications/channels/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/notifications/channels/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const id = c.req.param('id').trim();
     const existing = await getChannelRow(c.env.DB, id);
@@ -103,8 +112,9 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // 已保存渠道直测（始终返回 200，成功与否看 ok）
-  app.post('/api/notifications/channels/:id/test', requireAuth, async (c) => {
-    const row = await getChannelRow(c.env.DB, c.req.param('id').trim());
+  app.post('/api/notifications/channels/:id/test', requireAuth, requireAdmin, async (c) => {
+    const box = await resolveCryptoBox(c.env);
+    const row = await getChannelRow(c.env.DB, c.req.param('id').trim(), box);
     if (!row) throw new ApiHttpError(404, 'not_found', '通知渠道不存在');
     const config = JSON.parse(row.config || '{}') as Record<string, string>;
     const now = runtimeNowSec();
@@ -134,7 +144,7 @@ export function registerNotificationRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // 草稿直测（未入库前即可测试发送）
-  app.post('/api/notifications/test', requireAuth, async (c) => {
+  app.post('/api/notifications/test', requireAuth, requireAdmin, async (c) => {
     const body = await parseJsonBody<{
       kind?: string;
       name?: string;

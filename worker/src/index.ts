@@ -9,6 +9,7 @@ export { EventHub } from './durable/eventHub';
 
 export const app = new Hono<EcoHonoEnv>();
 app.use('/api/*', securityHeadersMiddleware);
+app.use('/oauth/*', securityHeadersMiddleware);
 // 令牌凭据隔离必须先于面板会话和 CSRF 判断，协议路由自行处理预检。
 registerEcoRoutes(app);
 registerOpsRoutes(app);

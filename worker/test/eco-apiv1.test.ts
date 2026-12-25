@@ -1,6 +1,8 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { Miniflare } from 'miniflare';
+import { CryptoBox } from '../src/crypto/cryptobox';
 import { hashPassword } from '../src/crypto/password';
 import { newId } from '../src/crypto/tokens';
 import { ensureSchema, nowUnixSec } from '../src/db';
@@ -12,6 +14,8 @@ import {
   SESSION_COOKIE_NAME,
   createSession,
 } from '../src/eco/sessionAuth';
+import { accountKeyAad } from '../src/services/accountsvc';
+import { resetOpsRuntimeOverrides, setOpsRuntimeOverrides } from '../src/services/runtime';
 import type { OciClient } from '../src/oci';
 import type { Env } from '../src/types/env';
 
@@ -149,13 +153,40 @@ describe('W2-Eco: API Tokens, REST API v1, OpenAPI 3.1, Weak ETag, uTools CORS &
     const sess = await createSession(db, { userId: adminId, totpVerified: true });
     sessionCookie = `${SESSION_COOKIE_NAME}=${sess.rawToken}`;
 
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const box = await CryptoBox.resolve(env, db);
+    const sealedKey1 = await box.encrypt(String(privateKey), accountKeyAad(account1Id));
+    setOpsRuntimeOverrides({
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname.endsWith('/privateIps') && method === 'GET') {
+          return Response.json([{ id: 'ocid1.privateip.demo1', isPrimary: true, ipAddress: '10.0.0.11' }]);
+        }
+        if (url.pathname.endsWith('/publicIps/actions/getByPrivateIpId')) {
+          return Response.json({ id: 'ocid1.publicip.demo1', ipAddress: '198.51.100.11', lifetime: 'EPHEMERAL' });
+        }
+        if (url.pathname.includes('/publicIps/') && method === 'DELETE') {
+          return new Response(null, { status: 204 });
+        }
+        if (url.pathname.endsWith('/publicIps') && method === 'POST') {
+          return Response.json({ id: 'ocid1.publicip.demo2', ipAddress: '198.51.100.99', lifetime: 'EPHEMERAL' });
+        }
+        return Response.json({});
+      },
+    });
+
     // Seed two accounts, two instances, one job, one notification channel
     await db
       .prepare(
         `INSERT INTO accounts (id, alias, code, color_index, tenancy_ocid, user_ocid, fingerprint, key_ciphertext, default_region, enabled, status, subscribed_regions, tenancy_name, created_at, updated_at)
-         VALUES (?, 'Tokyo Prod', 'NRT', 1, 'ocid1.tenancy.oc1..demo1', 'ocid1.user.oc1..demo1', 'aa:bb', 'v2.sealed_secret_do_not_leak', 'ap-tokyo-1', 1, 'ok', 'ap-tokyo-1,ap-osaka-1', 'DemoTenancy1', ?, ?)`,
+         VALUES (?, 'Tokyo Prod', 'NRT', 1, 'ocid1.tenancy.oc1..demo1', 'ocid1.user.oc1..demo1', 'aa:bb', ?, 'ap-tokyo-1', 1, 'ok', 'ap-tokyo-1,ap-osaka-1', 'DemoTenancy1', ?, ?)`,
       )
-      .bind(account1Id, now, now)
+      .bind(account1Id, sealedKey1, now, now)
       .run();
 
     await db
@@ -200,6 +231,7 @@ describe('W2-Eco: API Tokens, REST API v1, OpenAPI 3.1, Weak ETag, uTools CORS &
   });
 
   afterAll(async () => {
+    resetOpsRuntimeOverrides();
     await mf.dispose();
   });
 
@@ -469,11 +501,26 @@ describe('W2-Eco: API Tokens, REST API v1, OpenAPI 3.1, Weak ETag, uTools CORS &
     expect(
       (await app.request(`https://oci.example.com/api/v1/network/security-lists?accountId=${account1Id}`, { headers: authHeaders }, env)).status,
     ).toBe(200);
+    // Missing version anchor must return 422; empty egress without confirm must return 400
     expect(
       (await app.request('https://oci.example.com/api/v1/network/security-lists/ocid1.securitylist.oc1.ap-tokyo-1.demo', {
         method: 'PUT',
         headers: authHeaders,
         body: JSON.stringify({ accountId: account1Id, ingress: [], egress: [] }),
+      }, env)).status,
+    ).toBe(422);
+    expect(
+      (await app.request('https://oci.example.com/api/v1/network/security-lists/ocid1.securitylist.oc1.ap-tokyo-1.demo', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({ accountId: account1Id, ingress: [], egress: [], expectedEtag: 'current' }),
+      }, env)).status,
+    ).toBe(400);
+    expect(
+      (await app.request('https://oci.example.com/api/v1/network/security-lists/ocid1.securitylist.oc1.ap-tokyo-1.demo', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({ accountId: account1Id, ingress: [], egress: [], expectedEtag: 'current', confirm: true }),
       }, env)).status,
     ).toBe(200);
     expect(

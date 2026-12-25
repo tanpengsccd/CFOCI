@@ -1,7 +1,20 @@
 import { ApiHttpError } from '../middleware/errors';
+import { invalidateWorkspace } from '../routes/workspace';
 import { createHuntTaskRow, huntTarget, toggleHunt } from '../services/huntsvc';
-import { MIN_AUTOMATION_INTERVAL_SEC } from '../services/autosvc';
+import {
+  MIN_AUTOMATION_INTERVAL_SEC,
+  claimAutomationTaskForRun,
+  normalizeAutomationSpec,
+  runAutomationTaskOnce,
+  type AutomationTaskRow as ServiceAutomationTaskRow,
+} from '../services/autosvc';
+import { ALWAYS_FREE_LIMITS } from '../services/freeTier';
+import { fetchInstanceDetail, syncAllInstances } from '../services/instancesvc';
+import { publishEvent } from '../services/jobsvc';
+import { getAppSettings } from '../services/settings';
+import { CryptoBox } from '../crypto/cryptobox';
 import { newId } from '../crypto/tokens';
+import { decryptChannelConfig, scrubChannelError, sendViaChannelConfig } from '../services/notify';
 import { ensureSchema, listAuditLogs, nowUnixSec, writeAudit, type AuditActorKind } from '../db';
 import {
   principalActorKind,
@@ -23,7 +36,6 @@ import {
   getInstanceById,
   getOciClient,
   listAllAccounts,
-  loadSettingsBool,
   normalizeRegionOrDefault,
   parseSubscribedRegions,
   queryInstancesFiltered,
@@ -43,7 +55,6 @@ import {
 } from '../eco/helpers';
 import {
   instanceAction as ociInstanceAction,
-  listInstances as ociListInstances,
   listPublicIps as ociListPublicIps,
   listSecurityLists as ociListSecurityLists,
   listVcns as ociListVcns,
@@ -422,6 +433,15 @@ async function executeTool(
       const inst = await getInstanceById(db, instId);
       if (!inst) throw new RpcFail(RPC_INVALID_PARAMS, '实例不存在');
       assertAccount(inst.account_id);
+      if (boolArg(args, 'live')) {
+        const acc = await getAccountById(db, inst.account_id);
+        if (!acc) throw new RpcFail(RPC_INVALID_PARAMS, '关联账号不存在');
+        const box = await CryptoBox.resolve(ctx.env, db);
+        const clientOverride = ctx.hooks?.ociForAccount
+          ? await ctx.hooks.ociForAccount(ctx.env, acc)
+          : undefined;
+        return fetchInstanceDetail(ctx.env, box, inst, acc, clientOverride);
+      }
       return toInstanceDTO(inst);
     }
 
@@ -539,9 +559,14 @@ async function executeTool(
         ? `SELECT * FROM jobs WHERE status IN ('queued', 'running') ORDER BY created_at DESC LIMIT ?`
         : `SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?`;
       const res = await db.prepare(sql).bind(limit).all<JobRow>();
+      const restricted = p.accountIds.length > 0;
       return {
         jobs: res.results
-          .filter((j) => !j.account_id || principalAllowsAccount(p, j.account_id))
+          .filter((j) =>
+            restricted
+              ? Boolean(j.account_id) && principalAllowsAccount(p, j.account_id)
+              : !j.account_id || principalAllowsAccount(p, j.account_id),
+          )
           .map(toJobDTO),
       };
     }
@@ -556,8 +581,13 @@ async function executeTool(
         action: strArg(args, 'action') || undefined,
         limit,
       });
+      const restricted = p.accountIds.length > 0;
       const entries = res.entries
-        .filter((e) => !e.accountId || principalAllowsAccount(p, e.accountId))
+        .filter((e) =>
+          restricted
+            ? Boolean(e.accountId) && principalAllowsAccount(p, e.accountId)
+            : !e.accountId || principalAllowsAccount(p, e.accountId),
+        )
         .map((e) => ({ ...e, createdAt: unixSecToIsoRequired(e.createdAt) }));
       return { entries, hasMore: res.hasMore };
     }
@@ -570,48 +600,30 @@ async function executeTool(
       try {
         if (ctx.hooks?.syncInstances) {
           const rep = await ctx.hooks.syncInstances(ctx.env, targetIds);
+          if (targetIds && targetIds.length > 0) {
+            for (const id of targetIds) await invalidateWorkspace(db, id);
+          } else {
+            await invalidateWorkspace(db);
+          }
           await auditMcp(ctx, 'mcp_sync_instances', accId, accId || 'all', '', 'ok');
           return rep;
         }
-        const accounts = (await listAllAccounts(db)).filter(
-          (a) => a.enabled === 1 && (!targetIds || targetIds.includes(a.id)),
+        const box = await CryptoBox.resolve(ctx.env, db);
+        const report = await syncAllInstances(
+          ctx.env,
+          box,
+          targetIds,
+          ctx.hooks?.ociForAccount
+            ? { clientFactory: (acc) => ctx.hooks!.ociForAccount!(ctx.env, acc as AccountRow) }
+            : undefined,
         );
-        let synced = 0;
-        const now = nowUnixSec();
-        for (const acc of accounts) {
-          const client = await getOciClient(ctx.env, acc, ctx.hooks);
-          const comp = acc.compartment_ocid || acc.tenancy_ocid;
-          const regions = parseSubscribedRegions(acc.subscribed_regions);
-          for (const rg of regions.length > 0 ? regions : [acc.default_region]) {
-            const list = await ociListInstances(client, { compartmentId: comp, region: rg });
-            for (const inst of list) {
-              if (inst.lifecycleState === 'TERMINATED') continue;
-              synced++;
-              await db
-                .prepare(
-                  `INSERT INTO instances (id, account_id, region, compartment_id, display_name, availability_domain, shape, ocpus, memory_gb, lifecycle_state, synced_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, lifecycle_state = excluded.lifecycle_state, synced_at = excluded.synced_at`,
-                )
-                .bind(
-                  inst.id,
-                  acc.id,
-                  rg,
-                  inst.compartmentId || comp,
-                  inst.displayName || inst.id,
-                  inst.availabilityDomain || '',
-                  inst.shape || '',
-                  inst.shapeConfig?.ocpus ?? 0,
-                  inst.shapeConfig?.memoryInGBs ?? 0,
-                  inst.lifecycleState || '',
-                  now,
-                )
-                .run();
-            }
-          }
+        if (targetIds && targetIds.length > 0) {
+          for (const id of targetIds) await invalidateWorkspace(db, id);
+        } else {
+          await invalidateWorkspace(db);
         }
-        await auditMcp(ctx, 'mcp_sync_instances', accId, accId || 'all', `instances=${synced}`, 'ok');
-        return { accounts: accounts.length, instances: synced };
+        await auditMcp(ctx, 'mcp_sync_instances', accId, accId || 'all', `instances=${report.instances}`, 'ok');
+        return report;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         await auditMcp(ctx, 'mcp_sync_instances', accId, accId || 'all', msg, 'fail');
@@ -644,6 +656,13 @@ async function executeTool(
             .run();
           updated = { ...toInstanceDTO(inst), lifecycleState: ociInst.lifecycleState };
         }
+        await invalidateWorkspace(db, inst.account_id);
+        await publishEvent(ctx.env, {
+          type: 'instance.updated',
+          accountId: inst.account_id,
+          instanceId: inst.id,
+          state: String(updated.lifecycleState ?? ''),
+        });
         await auditMcp(ctx, 'mcp_instance_power', inst.account_id, inst.display_name, action, 'ok');
         return { instance: updated };
       } catch (err) {
@@ -665,6 +684,7 @@ async function executeTool(
         const res = ctx.hooks?.changeInstanceIp
           ? await ctx.hooks.changeInstanceIp(ctx.env, acc, inst)
           : await defaultChangeInstanceIp(ctx.env, acc, inst, ctx.hooks);
+        await invalidateWorkspace(db, inst.account_id);
         await auditMcp(
           ctx,
           'mcp_change_ip',
@@ -712,6 +732,7 @@ async function executeTool(
               boolArg(args, 'allow_paid_fallback'),
               ctx.hooks,
             );
+        await invalidateWorkspace(db, inst.account_id);
         await auditMcp(ctx, 'mcp_toggle_amd_500m', inst.account_id, inst.display_name, `enable=${enable}`, 'ok');
         return res;
       } catch (err) {
@@ -737,13 +758,21 @@ async function executeTool(
       const region = normalizeRegionOrDefault(strArg(args, 'region'), acc.default_region);
       const interval = numArg(args, 'interval_seconds', 60);
       const displayName = firstNonEmpty(strArg(args, 'display_name'), strArg(args, 'name'), 'cfoci-hunt');
+      const isFlexShape = shape.toLowerCase().includes('.flex');
+      const hasExplicitOcpus = args.ocpus !== undefined && args.ocpus !== null && args.ocpus !== '';
+      const hasExplicitMem =
+        args.memory_in_gbs !== undefined && args.memory_in_gbs !== null && args.memory_in_gbs !== '';
       const spec = {
         displayName,
         shape,
-        ocpus: numArg(args, 'ocpus', 4),
-        memoryInGbs: numArg(args, 'memory_in_gbs', 24),
+        ocpus: hasExplicitOcpus ? numArg(args, 'ocpus', 0) : isFlexShape ? ALWAYS_FREE_LIMITS.armOcpus : 0,
+        memoryInGbs: hasExplicitMem
+          ? numArg(args, 'memory_in_gbs', 0)
+          : isFlexShape
+            ? ALWAYS_FREE_LIMITS.armMemoryGb
+            : 0,
         imageId,
-        subnetId: strArg(args, 'subnet_id'),
+        subnetId: strArg(args, 'subnet_id') || undefined,
         autoCreateNetwork: boolArg(args, 'auto_create_network', true),
         assignPublicIp: true,
       };
@@ -786,7 +815,17 @@ async function executeTool(
       if (!acc) throw new RpcFail(RPC_INVALID_PARAMS, '账号不存在');
       const region = normalizeRegionOrDefault(strArg(args, 'region'), acc.default_region);
       const interval = Math.max(MIN_AUTOMATION_INTERVAL_SEC, Math.floor(numArg(args, 'interval_sec', 60)));
-      const specJson = JSON.stringify(args.spec && typeof args.spec === 'object' ? args.spec : {});
+      let specJson: string;
+      try {
+        specJson = normalizeAutomationSpec(
+          'ip_rotate',
+          instId,
+          args.spec && typeof args.spec === 'object' ? (args.spec as Record<string, unknown>) : undefined,
+        );
+      } catch (err) {
+        if (err instanceof ApiHttpError) throw new RpcFail(RPC_INVALID_PARAMS, err.message);
+        throw err;
+      }
       const now = nowUnixSec();
       const id = newId();
       await db
@@ -816,20 +855,28 @@ async function executeTool(
       const now = nowUnixSec();
 
       if (action === 'run') {
+        let claimed: ServiceAutomationTaskRow;
+        try {
+          claimed = await claimAutomationTaskForRun(db, taskId);
+        } catch (err) {
+          if (err instanceof ApiHttpError) throw new RpcFail(RPC_INVALID_PARAMS, err.message);
+          throw err;
+        }
         try {
           let updated: AutomationTaskRow;
           if (ctx.hooks?.runIpTaskNow) {
-            updated = await ctx.hooks.runIpTaskNow(ctx.env, existing);
+            try {
+              updated = await ctx.hooks.runIpTaskNow(ctx.env, claimed);
+            } finally {
+              await db
+                .prepare('UPDATE automation_tasks SET locked_until = 0 WHERE id = ? AND locked_until = ?')
+                .bind(taskId, claimed.locked_until)
+                .run()
+                .catch(() => undefined);
+            }
           } else {
-            await db
-              .prepare(
-                `UPDATE automation_tasks
-                 SET state = 'running', attempts = attempts + 1, next_run_at = ?, last_message = 'mcp_manual_run', updated_at = ?
-                 WHERE id = ?`,
-              )
-              .bind(now, now, taskId)
-              .run();
-            updated = (await db.prepare('SELECT * FROM automation_tasks WHERE id = ?').bind(taskId).first<AutomationTaskRow>())!;
+            const box = await CryptoBox.resolve(ctx.env, db);
+            updated = await runAutomationTaskOnce(ctx.env, box, claimed);
           }
           await auditMcp(
             ctx,
@@ -841,6 +888,11 @@ async function executeTool(
           );
           return { task: toAutomationTaskDTO(updated) };
         } catch (err) {
+          await db
+            .prepare('UPDATE automation_tasks SET locked_until = 0 WHERE id = ? AND locked_until = ?')
+            .bind(taskId, claimed.locked_until)
+            .run()
+            .catch(() => undefined);
           const msg = err instanceof Error ? err.message : String(err);
           await auditMcp(ctx, 'mcp_toggle_ip_rotate', existing.account_id, existing.instance_name, `run: ${msg}`, 'fail');
           throw new RpcFail(RPC_INTERNAL_ERROR, msg);
@@ -848,14 +900,17 @@ async function executeTool(
       }
 
       const nextState = action === 'pause' ? 'paused' : 'running';
-      await db
+      const upd = await db
         .prepare(
           `UPDATE automation_tasks
            SET state = ?, next_run_at = CASE WHEN ? = 'running' THEN ? ELSE next_run_at END, updated_at = ?
-           WHERE id = ?`,
+           WHERE id = ? AND locked_until <= ? AND state IN ('running', 'paused')`,
         )
-        .bind(nextState, nextState, now, now, taskId)
+        .bind(nextState, nextState, now, now, taskId, now)
         .run();
+      if (Number(upd.meta.changes ?? 0) !== 1) {
+        throw new RpcFail(RPC_INVALID_PARAMS, '自动化任务正在执行中或已结束');
+      }
       const updated = await db
         .prepare('SELECT * FROM automation_tasks WHERE id = ?')
         .bind(taskId)
@@ -865,6 +920,11 @@ async function executeTool(
     }
 
     case 'cfoci_sync_cloudflare_dns': {
+      if (p.accountIds.length > 0) {
+        throw new RpcFail(RPC_FORBIDDEN, '账号受限令牌无权调用全局 Cloudflare DNS 同步工具 (account_scope_restricted)', {
+          code: 'account_scope_restricted',
+        });
+      }
       const nameVal = firstNonEmpty(strArg(args, 'name'), strArg(args, 'record_name'));
       const contentVal = firstNonEmpty(strArg(args, 'content'), strArg(args, 'ip'));
       if (!nameVal || !contentVal) {
@@ -900,6 +960,11 @@ async function executeTool(
     }
 
     case 'cfoci_check_cloudflare_token': {
+      if (p.accountIds.length > 0) {
+        throw new RpcFail(RPC_FORBIDDEN, '账号受限令牌无权调用全局 Cloudflare 凭据检测工具 (account_scope_restricted)', {
+          code: 'account_scope_restricted',
+        });
+      }
       try {
         const st = ctx.hooks?.checkCloudflareToken
           ? await ctx.hooks.checkCloudflareToken(ctx.env)
@@ -917,8 +982,8 @@ async function executeTool(
       if (!boolArg(args, 'confirm')) {
         throw new RpcFail(RPC_INVALID_PARAMS, '终止实例为不可逆高危操作，必须显式传入 confirm: true');
       }
-      const allowTerminate = await loadSettingsBool(db, 'security.allow_terminate', true);
-      if (!allowTerminate) {
+      const appSettings = await getAppSettings(db);
+      if (!appSettings.allowTerminate) {
         throw new RpcFail(RPC_FORBIDDEN, '系统策略已禁用终止实例操作');
       }
       const inst = await getInstanceById(db, instId);
@@ -938,6 +1003,12 @@ async function executeTool(
           .prepare(`UPDATE instances SET lifecycle_state = 'TERMINATING', synced_at = ? WHERE id = ?`)
           .bind(nowUnixSec(), inst.id)
           .run();
+        await invalidateWorkspace(db, inst.account_id);
+        await publishEvent(ctx.env, {
+          type: 'instance.removed',
+          accountId: inst.account_id,
+          instanceId: inst.id,
+        });
         await auditMcp(ctx, 'mcp_terminate_instance', inst.account_id, inst.display_name, `preserveBoot=${preserve}`, 'ok');
         return { terminated: true, instanceId: inst.id };
       } catch (err) {
@@ -948,6 +1019,11 @@ async function executeTool(
     }
 
     case 'cfoci_send_test_notification': {
+      if (p.accountIds.length > 0) {
+        throw new RpcFail(RPC_FORBIDDEN, '账号受限令牌无权调用全局测试通知工具 (account_scope_restricted)', {
+          code: 'account_scope_restricted',
+        });
+      }
       const title = firstNonEmpty(strArg(args, 'title'), 'CFOCI MCP 测试通知');
       const body = firstNonEmpty(
         strArg(args, 'body'),
@@ -974,10 +1050,14 @@ async function executeTool(
       }
       const results: Array<{ channelId: string; name: string; kind: string; ok: boolean; error: string }> = [];
       const now = nowUnixSec();
+      let resolvedBox: CryptoBox | undefined;
       for (const ch of channels) {
         let cfg: Record<string, string> = {};
         try {
-          cfg = JSON.parse(ch.config) as Record<string, string>;
+          if (ch.config.trim().startsWith('v2.') && !resolvedBox) {
+            resolvedBox = await CryptoBox.resolve(ctx.env, db);
+          }
+          cfg = await decryptChannelConfig(resolvedBox, ch.id, ch.config);
         } catch {
           cfg = {};
         }
@@ -989,16 +1069,11 @@ async function executeTool(
               { id: ch.id, kind: ch.kind, name: ch.name, config: cfg },
               { title, body },
             );
-          } else if (ch.kind === 'webhook' && cfg.url) {
-            const resp = await fetch(cfg.url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ event: 'test', title, body }),
-            });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          } else {
+            await sendViaChannelConfig(ch.kind, cfg, { event: 'test', title, body });
           }
         } catch (err) {
-          errMsg = err instanceof Error ? err.message : String(err);
+          errMsg = scrubChannelError(err instanceof Error ? err.message : String(err), cfg);
         }
         await db
           .prepare('UPDATE notification_channels SET last_error = ?, last_sent_at = ?, updated_at = ? WHERE id = ?')
@@ -1042,8 +1117,13 @@ async function handleResourcesRead(
     data = { instances: rows.map(toInstanceDTO) };
   } else if (uri === 'cfoci://audit-logs') {
     const res = await listAuditLogs(db, { limit: 100 });
+    const restricted = p.accountIds.length > 0;
     const entries = res.entries
-      .filter((e) => !e.accountId || principalAllowsAccount(p, e.accountId))
+      .filter((e) =>
+        restricted
+          ? Boolean(e.accountId) && principalAllowsAccount(p, e.accountId)
+          : !e.accountId || principalAllowsAccount(p, e.accountId),
+      )
       .map((e) => ({ ...e, createdAt: unixSecToIsoRequired(e.createdAt) }));
     data = { entries, hasMore: res.hasMore };
   } else if (uri.startsWith('cfoci://instances/')) {

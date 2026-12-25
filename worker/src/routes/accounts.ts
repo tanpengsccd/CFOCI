@@ -2,11 +2,12 @@ import type { Hono } from 'hono';
 import { generateRescuePassword } from '../crypto';
 import { assertOwned, guardedOci, writeRegion } from './resourceGuard';
 import { clearWorkspaceSnapshot, invalidateWorkspace } from './workspace';
-import { writeAudit } from '../db';
+import { markWorkspaceSnapshotAuthError, writeAudit } from '../db';
 import {
   ApiHttpError,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
   resolveCryptoBox,
@@ -76,6 +77,7 @@ import {
   type AccountRow,
   type PermReportDTO,
 } from '../services/accountsvc';
+import { ALWAYS_FREE_LIMITS, isPaygPaymentModel } from '../services/freeTier';
 import { launchPresets, queryInstances } from '../services/instancesvc';
 import { runtimeNowSec } from '../services/runtime';
 
@@ -116,8 +118,8 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     }));
     return c.json({ profiles });
   };
-  app.post('/api/accounts/parse-config', requireAuth, parseConfigHandler);
-  app.post('/api/accounts/parse', requireAuth, parseConfigHandler);
+  app.post('/api/accounts/parse-config', requireAuth, requireAdmin, parseConfigHandler);
+  app.post('/api/accounts/parse', requireAuth, requireAdmin, parseConfigHandler);
 
   const checkDraftHandler = async (c: OpsContext) => {
     const body = await parseJsonBody<{
@@ -146,10 +148,10 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     const result = await runCredentialCheck(client, region);
     return c.json(result);
   };
-  app.post('/api/accounts/check-draft', requireAuth, checkDraftHandler);
-  app.post('/api/accounts/test', requireAuth, checkDraftHandler);
+  app.post('/api/accounts/check-draft', requireAuth, requireAdmin, checkDraftHandler);
+  app.post('/api/accounts/test', requireAuth, requireAdmin, checkDraftHandler);
 
-  app.post('/api/accounts/check-draft/permissions', requireAuth, async (c) => {
+  app.post('/api/accounts/check-draft/permissions', requireAuth, requireAdmin, async (c) => {
     const body = await parseJsonBody<{
       tenancyOcid?: string;
       userOcid?: string;
@@ -183,7 +185,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ accounts: rows.map(rowToAccountDto) });
   });
 
-  app.post('/api/accounts', requireAuth, async (c) => {
+  app.post('/api/accounts', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{
@@ -242,7 +244,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(rowToAccountDto(acc));
   });
 
-  app.patch('/api/accounts/:id', requireAuth, async (c) => {
+  app.patch('/api/accounts/:id', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
@@ -282,11 +284,15 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
       nextCiphertext = await box.encrypt(body.privateKeyPem.trim(), accountKeyAad(acc.id));
     }
 
+    const keyUpdated = Boolean(body.privateKeyPem?.trim());
     const now = runtimeNowSec();
     await c.env.DB.prepare(
       `UPDATE accounts
        SET alias = ?, code = ?, color_index = ?, default_region = ?, compartment_ocid = ?,
-           enabled = ?, fingerprint = ?, key_ciphertext = ?, updated_at = ?
+           enabled = ?, fingerprint = ?, key_ciphertext = ?,
+           status = CASE WHEN ? = 1 AND status = 'error' THEN 'unchecked' ELSE status END,
+           status_message = CASE WHEN ? = 1 AND status = 'error' THEN '' ELSE status_message END,
+           updated_at = ?
        WHERE id = ?`,
     )
       .bind(
@@ -298,6 +304,8 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
         nextEnabled,
         nextFingerprint,
         nextCiphertext,
+        keyUpdated ? 1 : 0,
+        keyUpdated ? 1 : 0,
         now,
         acc.id,
       )
@@ -313,12 +321,12 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
       result: 'ok',
     });
 
-    await invalidateWorkspace(c.env.DB, acc.id);
+    await invalidateWorkspace(c.env.DB, acc.id, { clearAuthError: true });
     const fresh = (await getAccountRow(c.env.DB, acc.id))!;
     return c.json(rowToAccountDto(fresh));
   });
 
-  app.delete('/api/accounts/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/accounts/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const confirm = (c.req.query('confirm') ?? '').trim();
@@ -339,15 +347,29 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ ok: true });
   });
 
-  app.post('/api/accounts/:id/check', requireAuth, async (c) => {
+  app.post('/api/accounts/:id/check', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
     const client = await buildOciClientForAccount(c.env, box, acc);
     const result = await runCredentialCheck(client, acc.default_region);
     await saveAccountCheckResult(c.env.DB, acc.id, result);
     if (result.ok) {
-      await invalidateWorkspace(c.env.DB, acc.id);
+      await invalidateWorkspace(c.env.DB, acc.id, { clearAuthError: true });
+    } else if (result.accountFatal) {
+      const errDetail = result.steps.find((s) => !s.ok)?.detail || '账号凭据校验失败（401）';
+      await markWorkspaceSnapshotAuthError(c.env.DB, acc.id, errDetail);
     }
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'account_check',
+      accountId: acc.id,
+      target: acc.alias,
+      detail: result.ok ? 'ok' : `fatal=${Boolean(result.accountFatal)}`,
+      ip: getClientIp(c),
+      result: result.ok ? 'ok' : 'fail',
+    });
     return c.json(result);
   });
 
@@ -365,7 +387,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ report });
   });
 
-  app.post('/api/accounts/:id/permissions', requireAuth, async (c) => {
+  app.post('/api/accounts/:id/permissions', requireAuth, requireAdmin, async (c) => {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
     const report = await runAndSaveAccountPermissions(c.env, box, acc);
@@ -693,16 +715,15 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
         storageGb,
       },
       freeTier: {
-        tier:
-          acc.payment_model === 'PAY_AS_YOU_GO' || acc.payment_model === 'PAYG'
-            ? 'paid'
-            : acc.payment_model
-              ? 'free'
-              : 'unknown',
-        armOcpus: 4,
-        armMemoryGb: 24,
-        microInstances: 2,
-        storageGb: 200,
+        tier: isPaygPaymentModel(acc.payment_model)
+          ? 'paid'
+          : acc.payment_model
+            ? 'free'
+            : 'unknown',
+        armOcpus: ALWAYS_FREE_LIMITS.armOcpus,
+        armMemoryGb: ALWAYS_FREE_LIMITS.armMemoryGb,
+        microInstances: ALWAYS_FREE_LIMITS.amdMicroCount,
+        storageGb: ALWAYS_FREE_LIMITS.blockStorageGb,
         checkedAt: '2026-12',
       },
       quota: {
@@ -716,7 +737,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.delete('/api/accounts/:id/resources/volumes/:volumeId', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/accounts/:id/resources/volumes/:volumeId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
@@ -759,7 +780,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ ok: true, notice: '卷删除请求已提交' });
   });
 
-  app.delete('/api/accounts/:id/resources/public-ips/:ipId', requireAuth, requireDangerTotp, async (c) => {
+  app.delete('/api/accounts/:id/resources/public-ips/:ipId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
@@ -789,7 +810,8 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ ok: true });
   });
 
-  app.delete('/api/accounts/:id/resources/console-connections/:connId', requireAuth, async (c) => {
+  app.delete('/api/accounts/:id/resources/console-connections/:connId', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
     const client = await buildOciClientForAccount(c.env, box, acc);
@@ -798,6 +820,16 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     const connection = await guardedOci(getConsoleConnection(client, region, connId));
     assertOwned(acc, connId, connection);
     await guardedOci(deleteConsoleConnection(client, region, connId, connection.etag));
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'console_connection_delete',
+      accountId: acc.id,
+      target: connId,
+      detail: `region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true });
   });
 
@@ -829,7 +861,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.patch('/api/accounts/:id/password-policy', requireAuth, requireDangerTotp, async (c) => {
+  app.patch('/api/accounts/:id/password-policy', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const body = await parseJsonBody<{ days?: number | null; disable?: boolean }>(c);
@@ -895,7 +927,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.post('/api/accounts/:id/iam/users/:uid/action', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/accounts/:id/iam/users/:uid/action', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const actor = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const uid = c.req.param('uid').trim();
@@ -966,7 +998,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  app.put('/api/accounts/:id/iam/settings', requireAuth, requireDangerTotp, async (c) => {
+  app.put('/api/accounts/:id/iam/settings', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const actor = c.get('user')!;
     const acc = await requireAccount(c, c.req.param('id'));
     const body = await parseJsonBody<{
@@ -1026,6 +1058,8 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
 export interface FetchQuotaOptions {
   onError?: (err: unknown) => void;
   shouldStop?: () => boolean;
+  availabilityDomains?: string[];
+  onAvailabilityDomains?: (ads: string[]) => void;
 }
 
 export async function fetchAccountQuotaItems(
@@ -1041,6 +1075,25 @@ export async function fetchAccountQuotaItems(
     { key: 'micro', service: LIMIT_SERVICE_COMPUTE, name: LIMIT_E2_MICRO_VMS, label: 'AMD E2.1.Micro' },
     { key: 'block', service: LIMIT_SERVICE_BLOCK_STORAGE, name: LIMIT_STORAGE_GB, label: '免费存储 (GB)' },
   ];
+
+  const preloadedAds = (opts?.availabilityDomains ?? []).map((ad) => ad.trim()).filter(Boolean);
+  let adDiscoveryPromise: Promise<string[]> | null = null;
+  const resolveAvailabilityDomains = async (): Promise<string[]> => {
+    if (preloadedAds.length > 0) return preloadedAds;
+    if (!adDiscoveryPromise) {
+      adDiscoveryPromise = listAvailabilityDomains(client, region, client.tenancyOcid)
+        .then((list) => {
+          const names = [...new Set(list.map((ad) => ad.name?.trim()).filter(Boolean) as string[])];
+          if (names.length > 0) opts?.onAvailabilityDomains?.(names);
+          return names;
+        })
+        .catch((err) => {
+          adDiscoveryPromise = null;
+          throw err;
+        });
+    }
+    return adDiscoveryPromise;
+  };
 
   const items = new Array<{
     key: string;
@@ -1073,7 +1126,10 @@ export async function fetchAccountQuotaItems(
           continue;
         }
         try {
-          const { used, limit } = await getScopedQuota(client, region, comp, s.service, s.name);
+          const { used, limit } = await getScopedQuota(client, region, comp, s.service, s.name, {
+            availabilityDomains: preloadedAds.length > 0 ? preloadedAds : undefined,
+            resolveAvailabilityDomains,
+          });
           const unlimited = limit >= 100_000_000;
           items[idx] = {
             key: s.key,

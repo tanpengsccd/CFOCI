@@ -5,6 +5,7 @@ import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { snapshot } from '@/lib/confirmation'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { acctColor } from '@/lib/format'
 import { passwordPolicy, type PasswordPolicyDTO } from '@/api'
 import { mask } from '@/lib/mask'
@@ -53,7 +54,7 @@ async function recheck(id = props.id) {
     checkSteps.value = result.steps
     checkAdvice.value = result.accountMayBeInvalid ? t.ui.invalidAccount : result.advice ?? ''
     await loadAccounts()
-    window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: id } }))
+    markWorkspaceDirty(id)
     toast({
       tone: result.ok ? 'success' : 'danger',
       title: result.ok ? t.acctDrawer.checkOk(account.value?.alias ?? '') : result.accountMayBeInvalid ? t.ui.invalidAccount : t.acctDrawer.checkFailed,
@@ -231,6 +232,7 @@ async function runPermissions() {
     permReport.value = (await accountsApi.checkPermissions(props.id)).report
     // 账号卡片上的概要来自账号列表，刷新一次。
     await loadAccounts()
+    markWorkspaceDirty(props.id)
   } catch (err) {
     permError.value = errorText(err)
     toastError(t.perm.failed, err)
@@ -331,7 +333,7 @@ function toggleDisabled() {
       try {
         await accountsApi.update(id, { enabled: !disabling })
         await loadAccounts()
-        window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: id } }))
+        markWorkspaceDirty(id)
         toast({
           tone: 'warning',
           title: t.acctDrawer.toggled(alias, disabling),
@@ -368,7 +370,7 @@ function askDelete() {
         state.accountFilter.delete(id)
         state.instances = state.instances.filter(i => i.accountId !== id)
         await loadAccounts()
-        window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: id } }))
+        markWorkspaceDirty(id)
         if (drawer?.kind === 'account' && drawer.id === id) closeDrawerIf(drawer)
         toast({ tone: 'danger', title: t.acctDrawer.removed(alias), body: t.acctDrawer.cloudUntouched })
       } catch (err) {

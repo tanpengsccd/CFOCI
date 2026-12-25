@@ -358,6 +358,7 @@ export interface LaunchInput {
   enableIpv6?: boolean
   sshPublicKey?: string
   cloudInit?: string
+  allowPaid?: boolean
 }
 
 export const workspace = {
@@ -430,13 +431,19 @@ export const network = {
     http.post<D.SecurityRuleDryRunDTO>(
       `/api/accounts/${encodeURIComponent(accountId)}/security-lists/${encodeURIComponent(listId)}/rules`,
       body,
-      { query: { dry_run: 'true' } }
+      {
+        query: { dry_run: 'true' },
+        headers: body.expectedEtag ? { 'If-Match': body.expectedEtag } : undefined
+      }
     ),
 
   addSecurityRule: (accountId: string, listId: string, body: D.AddSecurityRuleInput) =>
     http.post<D.SecurityRuleMutationDTO>(
       `/api/accounts/${encodeURIComponent(accountId)}/security-lists/${encodeURIComponent(listId)}/rules`,
-      body
+      body,
+      {
+        headers: body.expectedEtag ? { 'If-Match': body.expectedEtag } : undefined
+      }
     ),
 
   deleteSecurityRuleDryRun: (accountId: string, listId: string, body: D.DeleteSecurityRuleInput) =>
@@ -447,8 +454,19 @@ export const network = {
           dry_run: 'true',
           region: body.region,
           direction: body.direction,
-          index: body.index
-        }
+          index: body.index,
+          expectedEtag: body.expectedEtag,
+          expectedRulesVersion: body.expectedRulesVersion
+        },
+        body: {
+          region: body.region,
+          direction: body.direction,
+          index: body.index,
+          dryRun: true,
+          ...(body.expectedEtag ? { expectedEtag: body.expectedEtag } : {}),
+          ...(body.expectedRulesVersion ? { expectedRulesVersion: body.expectedRulesVersion } : {})
+        },
+        headers: body.expectedEtag ? { 'If-Match': body.expectedEtag } : undefined
       }
     ),
 
@@ -460,7 +478,17 @@ export const network = {
           region: body.region,
           direction: body.direction,
           index: body.index,
-          confirm: body.confirm ? 'true' : undefined
+          confirm: body.confirm ? 'true' : undefined,
+          expectedEtag: body.expectedEtag,
+          expectedRulesVersion: body.expectedRulesVersion
+        },
+        body: {
+          region: body.region,
+          direction: body.direction,
+          index: body.index,
+          confirm: Boolean(body.confirm),
+          ...(body.expectedEtag ? { expectedEtag: body.expectedEtag } : {}),
+          ...(body.expectedRulesVersion ? { expectedRulesVersion: body.expectedRulesVersion } : {})
         },
         headers: body.expectedEtag ? { 'If-Match': body.expectedEtag } : undefined
       }
@@ -574,7 +602,14 @@ export const jobs = {
 
   remove: (id: string) => http.del<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(id)}`),
 
-  clearFinished: () => http.post<{ deleted: number }>('/api/jobs/clear')
+  clearFinished: () => http.post<{ deleted: number }>('/api/jobs/clear'),
+
+  /** 9 步自动救砖一次性 root 密码阅后即焚接口（需 Tier 2 管理员验密） */
+  revealRescuePassword: (id: string, adminPassword?: string) =>
+    http.post<D.RevealRescuePasswordDTO>(
+      `/api/jobs/${encodeURIComponent(id)}/reveal-rescue-password`,
+      adminPassword ? { admin_password: adminPassword } : {}
+    )
 }
 
 /* ---------- 容量守候（抢机） ---------- */

@@ -12,7 +12,7 @@ import {
   loadFormTemplate,
   saveFormTemplate
 } from '@/lib/formTemplate'
-import { invalidatePageCache, PAGE_CACHE_KEYS } from '@/composables/usePageCache'
+import { markHuntDirty, markWorkspaceDirty } from '@/composables/usePageCache'
 import {
   capacity as capacityApi,
   errorText,
@@ -234,10 +234,13 @@ export function useLaunchDraft() {
   const optionError = ref('')
 
   const quota = reactive({
+    loaded: false,
+    failed: false,
     ocpuUsed: 0, ocpuLimit: 0,
     memUsed: 0, memLimit: 0,
     blockUsed: 0, blockLimit: 0,
-    microUsed: 0, microLimit: 2
+    microUsed: 0, microLimit: 0,
+    unlimited: { ocpu: false, mem: false, block: false, micro: false }
   })
 
   const probing = ref(false)
@@ -298,22 +301,28 @@ export function useLaunchDraft() {
     return Math.max(1, m?.minInGBs ?? 1, Math.ceil((m?.minPerOcpuInGBs ?? 0) * form.ocpu))
   })
 
-  const remainingOcpu = computed(() => Math.max(0, quota.ocpuLimit - quota.ocpuUsed))
-  const remainingMem = computed(() => Math.max(0, quota.memLimit - quota.memUsed))
-  const remainingBlock = computed(() =>
-    quota.blockLimit > 0 ? Math.max(0, quota.blockLimit - quota.blockUsed) : null
+  const remainingOcpu = computed(() =>
+    !quota.unlimited.ocpu && quota.ocpuLimit > 0 ? Math.max(0, quota.ocpuLimit - quota.ocpuUsed) : null
   )
-  const remainingMicro = computed(() => Math.max(0, quota.microLimit - quota.microUsed))
+  const remainingMem = computed(() =>
+    !quota.unlimited.mem && quota.memLimit > 0 ? Math.max(0, quota.memLimit - quota.memUsed) : null
+  )
+  const remainingBlock = computed(() =>
+    !quota.unlimited.block && quota.blockLimit > 0 ? Math.max(0, quota.blockLimit - quota.blockUsed) : null
+  )
+  const remainingMicro = computed(() =>
+    !quota.unlimited.micro && quota.microLimit > 0 ? Math.max(0, quota.microLimit - quota.microUsed) : null
+  )
 
   const maxBootGb = computed(() => {
-    if (!quota.blockLimit) return SLIDER_MAX_BOOT_GB
+    if (quota.unlimited.block || !quota.blockLimit) return SLIDER_MAX_BOOT_GB
     const remaining = Math.max(0, quota.blockLimit - quota.blockUsed)
     return Math.max(50, Math.min(SLIDER_MAX_BOOT_GB, remaining))
   })
 
   const overQuota = computed(() => {
-    if (!isArm.value || quota.ocpuLimit === 0) return false
-    return form.ocpu > remainingOcpu.value || form.memGb > remainingMem.value
+    if (!isArm.value || quota.unlimited.ocpu || quota.unlimited.mem || quota.ocpuLimit === 0) return false
+    return form.ocpu > (remainingOcpu.value ?? 0) || form.memGb > (remainingMem.value ?? 0)
   })
 
   const subnetConflict = computed(() => {
@@ -368,7 +377,12 @@ export function useLaunchDraft() {
 
   async function loadQuota() {
     const accountId = form.accountId
-    if (!accountId) return
+    if (!accountId) {
+      quota.loaded = true
+      return
+    }
+    quota.loaded = false
+    quota.failed = false
     try {
       const { quotas } = await insights.quota(accountId)
       if (form.accountId !== accountId) return
@@ -378,6 +392,10 @@ export function useLaunchDraft() {
       const mem = find('memory')
       const block = find('block')
       const micro = find('micro')
+      quota.unlimited.ocpu = Boolean(cores?.unlimited)
+      quota.unlimited.mem = Boolean(mem?.unlimited)
+      quota.unlimited.block = Boolean(block?.unlimited)
+      quota.unlimited.micro = Boolean(micro?.unlimited)
       quota.ocpuUsed = cores?.used ?? 0
       quota.ocpuLimit = cores?.unlimited ? 0 : (cores?.limit ?? 0)
       quota.memUsed = mem?.used ?? 0
@@ -385,12 +403,20 @@ export function useLaunchDraft() {
       quota.blockUsed = block?.used ?? 0
       quota.blockLimit = block?.unlimited ? 0 : (block?.limit ?? 0)
       quota.microUsed = micro?.used ?? account.value.quota.microUsed ?? 0
-      quota.microLimit = micro?.unlimited ? 2 : (micro?.limit ?? account.value.quota.microLimit ?? 2)
+      quota.microLimit = micro?.unlimited ? 0 : (micro?.limit ?? account.value.quota.microLimit ?? 0)
+      quota.loaded = true
     } catch {
       if (form.accountId !== accountId) return
+      quota.unlimited.ocpu = false
+      quota.unlimited.mem = false
+      quota.unlimited.block = false
+      quota.unlimited.micro = false
       quota.ocpuLimit = 0
       quota.memLimit = 0
       quota.blockLimit = 0
+      quota.microLimit = 0
+      quota.failed = true
+      quota.loaded = true
     }
   }
 
@@ -624,6 +650,17 @@ export function useLaunchDraft() {
       cloudInit: form.cloudInit.trim() || undefined
     }
 
+    const needsPaidConfirm = !isHunt && (
+      !isFreeShape.value
+      || form.vpu >= 20
+      || (isArm.value && (
+        (remainingOcpu.value !== null ? form.ocpu > remainingOcpu.value : form.ocpu > ALWAYS_FREE.armOcpus)
+        || (remainingMem.value !== null ? form.memGb > remainingMem.value : form.memGb > ALWAYS_FREE.armMemoryGB)
+      ))
+      || (form.shape === 'VM.Standard.E2.1.Micro' && remainingMicro.value !== null && remainingMicro.value < 1)
+      || (remainingBlock.value !== null ? form.bootGb > remainingBlock.value : form.bootGb > ALWAYS_FREE.blockGB)
+    )
+
     const request = snapshot(isHunt ? {
       mode: 'hunt' as const,
       body: {
@@ -640,7 +677,8 @@ export function useLaunchDraft() {
       mode: 'now' as const,
       body: {
         ...common,
-        availabilityDomain: effectiveAd.value
+        availabilityDomain: effectiveAd.value,
+        ...(needsPaidConfirm ? { allowPaid: true } : {})
       }
     })
 
@@ -653,6 +691,11 @@ export function useLaunchDraft() {
     const countNote = isHunt && targetCount > 1
       ? (isEn.value ? ` · Target ${targetCount} instances` : ` · 目标连抢 ${targetCount} 台`)
       : ''
+    const paidNote = needsPaidConfirm
+      ? (isEn.value
+        ? ' · Paid resource warning: exceeds Always Free shape/VPU/quota, confirm to proceed as paid.'
+        : ' · 付费提示：当前规格、VPU 或容量超出 Always Free 免费范围，确认即按付费创建。')
+      : ''
 
     ask({
       level: 2,
@@ -660,22 +703,22 @@ export function useLaunchDraft() {
       title: isHunt ? t.createInst.huntTitle : t.createInst.title,
       body: isHunt
         ? `${t.createInst.huntBody(huntForm.intervalSeconds, common.shape, durationText(huntForm.expiresInHours), risk)} · ${adNote}${countNote}`
-        : `${common.shape} · ${common.ocpus} OCPU / ${common.memoryInGbs} GB · ${common.bootVolumeGb} GB (${common.vpu} VPU) · ${adNote}`,
+        : `${common.shape} · ${common.ocpus} OCPU / ${common.memoryInGbs} GB · ${common.bootVolumeGb} GB (${common.vpu} VPU) · ${adNote}${paidNote}`,
       okLabel: isHunt ? (risk ? t.createInst.huntRiskOk : t.createInst.huntCreate) : t.createInst.title,
       onConfirm: async () => {
         submitting.value = true
         try {
           if (request.mode === 'hunt') {
             const res = await huntApi.create(request.body)
-            invalidatePageCache(PAGE_CACHE_KEYS.huntList)
+            markHuntDirty(common.accountId)
             toast({ tone: 'accent', title: t.createInst.huntStarted, body: res.notice }, 9000)
-          } else if (!await launchInstance(request.body)) {
-            return
+          } else {
+            if (!await launchInstance(request.body)) {
+              return
+            }
+            markWorkspaceDirty(common.accountId)
           }
           saveFormTemplate('create_instance', template)
-          window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', {
-            detail: { accountId: common.accountId }
-          }))
           if (drawer?.kind !== 'create-instance' || form.accountId !== common.accountId ||
               region.value !== common.region || form.name.trim() !== common.displayName) return
           if (closeDrawerIf(drawer) && isHunt) void router.push('/tasks')

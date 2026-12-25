@@ -4,6 +4,7 @@ import {
   ApiHttpError,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireDangerTotp,
   resolveCryptoBox,
@@ -26,8 +27,10 @@ import {
   getTrafficGranularityStep,
   getVolume,
   isOciApiError,
+  listBootVolumeAttachments,
   listBootVolumes,
   listVnicAttachments,
+  listVolumeAttachments,
   listVolumes,
   normalizeRegion,
   summarizeUsage,
@@ -36,6 +39,7 @@ import {
   validateVolumeResize,
   validateVpus,
 } from '../oci';
+import { assertOwned, guardedOci, versionConflict, writeRegion } from './resourceGuard';
 import {
   buildOciClientForAccount,
   getAccountRow,
@@ -122,12 +126,24 @@ function foldTrafficSeries(
   let peakOutBps = 0;
   const points = keys.map((k) => {
     const pt = byTs.get(k)!;
-    peakInBps = Math.max(peakInBps, pt.inBytes / stepSeconds);
-    peakOutBps = Math.max(peakOutBps, pt.outBytes / stepSeconds);
+    peakInBps = Math.max(peakInBps, (pt.inBytes * 8) / stepSeconds);
+    peakOutBps = Math.max(peakOutBps, (pt.outBytes * 8) / stepSeconds);
     return pt;
   });
 
   return { points, totalInBytes, totalOutBytes, peakInBps, peakOutBps };
+}
+
+function runStorageValidation(fn: () => void): void {
+  try {
+    fn();
+  } catch (err) {
+    throw new ApiHttpError(
+      422,
+      'invalid_volume_params',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void {
@@ -143,19 +159,23 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     return c.json({ bootVolumes });
   });
 
-  app.patch('/api/storage/boot-volumes/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.patch('/api/storage/boot-volumes/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const { acc, client, region } = await resolveStorageTarget(c);
     const id = c.req.param('id').trim();
     const body = await parseJsonBody<{
       displayName?: string;
       sizeInGbs?: number;
+      sizeInGBs?: number;
       vpusPerGb?: number;
+      vpusPerGB?: number;
     }>(c);
-    if (body.vpusPerGb !== undefined) validateVpus(body.vpusPerGb);
-    if (body.sizeInGbs !== undefined) {
+    const nextVpus = body.vpusPerGb ?? body.vpusPerGB;
+    const nextSize = body.sizeInGbs ?? body.sizeInGBs;
+    if (nextVpus !== undefined) runStorageValidation(() => validateVpus(nextVpus));
+    if (nextSize !== undefined) {
       const cur = await getBootVolume(client, region, id);
-      validateVolumeResize(cur.sizeInGBs, body.sizeInGbs);
+      runStorageValidation(() => validateVolumeResize(cur.sizeInGBs, nextSize));
     }
     const job = await createJob(c.env, {
       kind: 'storage.update_boot_volume',
@@ -166,8 +186,8 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     });
     const updated = await updateBootVolume(client, region, id, {
       displayName: body.displayName,
-      sizeInGBs: body.sizeInGbs,
-      vpusPerGB: body.vpusPerGb,
+      sizeInGBs: nextSize,
+      vpusPerGB: nextVpus,
     });
     await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
@@ -194,18 +214,23 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     return c.json({ volumes });
   });
 
-  app.patch('/api/storage/volumes/:id', requireAuth, requireDangerTotp, async (c) => {
+  app.patch('/api/storage/volumes/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const { acc, client, region } = await resolveStorageTarget(c);
     const id = c.req.param('id').trim();
     const body = await parseJsonBody<{
       displayName?: string;
       sizeInGbs?: number;
+      sizeInGBs?: number;
       vpusPerGb?: number;
+      vpusPerGB?: number;
     }>(c);
-    if (body.vpusPerGb !== undefined) validateVpus(body.vpusPerGb);
-    if (body.sizeInGbs !== undefined) {
+    const nextVpus = body.vpusPerGb ?? body.vpusPerGB;
+    const nextSize = body.sizeInGbs ?? body.sizeInGBs;
+    if (nextVpus !== undefined) runStorageValidation(() => validateVpus(nextVpus));
+    if (nextSize !== undefined) {
       const cur = await getVolume(client, region, id);
-      validateVolumeResize(cur.sizeInGBs, body.sizeInGbs);
+      runStorageValidation(() => validateVolumeResize(cur.sizeInGBs, nextSize));
     }
     const job = await createJob(c.env, {
       kind: 'storage.update_volume',
@@ -216,8 +241,8 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     });
     const updated = await updateVolume(client, region, id, {
       displayName: body.displayName,
-      sizeInGBs: body.sizeInGbs,
-      vpusPerGB: body.vpusPerGb,
+      sizeInGBs: nextSize,
+      vpusPerGB: nextVpus,
     });
     await invalidateWorkspace(c.env.DB, acc.id);
     const done = (await updateJob(c.env, job.id, {
@@ -226,69 +251,177 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
       summary: '块存储卷更新已提交',
       result: updated,
     }))!;
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'volume_update',
+      accountId: acc.id,
+      target: id,
+      detail: `size=${body.sizeInGbs ?? ''} vpu=${body.vpusPerGb ?? ''}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ job: done }, 202);
   });
 
-  app.delete('/api/storage/volumes/:id', requireAuth, requireDangerTotp, async (c) => {
-    const { acc, client, region } = await resolveStorageTarget(c);
-    const id = c.req.param('id').trim();
-    if (c.req.query('kind') === 'boot') {
-      await deleteBootVolume(client, region, id);
-    } else {
-      await deleteVolume(client, region, id);
+  app.delete('/api/storage/volumes/:id', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client } = await resolveStorageTarget(c);
+    const body = await parseJsonBody<{ confirm?: string; kind?: string; region?: string; expectedEtag?: string }>(c, true);
+    const region = writeRegion(acc, c.req.query('region') || body.region);
+    const rawKind = (c.req.query('kind') ?? body.kind ?? 'block').trim().toLowerCase();
+    if (rawKind !== 'boot' && rawKind !== 'block') {
+      throw new ApiHttpError(422, 'invalid_volume_kind', 'kind 仅支持 boot 或 block');
     }
+    const id = c.req.param('id').trim();
+    const confirm = (c.req.query('confirm') ?? body.confirm ?? '').trim();
+    if (!confirm) {
+      throw new ApiHttpError(400, 'confirm_required', '请回传卷名称以确认删除');
+    }
+    const boot = rawKind === 'boot';
+    const volume = await guardedOci((boot ? getBootVolume : getVolume)(client, region, id));
+    assertOwned(acc, id, volume);
+    if (confirm !== (volume.displayName || volume.id)) {
+      throw new ApiHttpError(409, 'volume_name_mismatch', '卷名称与确认词不符，请刷新后重新确认');
+    }
+    const ifMatch = c.req.header('If-Match')?.trim() || body.expectedEtag?.trim();
+    if (ifMatch && volume.etag && ifMatch !== volume.etag.trim()) {
+      throw versionConflict();
+    }
+    const attached = boot
+      ? (await guardedOci(
+          listBootVolumeAttachments(client, region, volume.compartmentId, volume.availabilityDomain, undefined, id),
+        )).some((a) => a.bootVolumeId === id && a.lifecycleState !== 'DETACHED')
+      : (await guardedOci(listVolumeAttachments(client, region, volume.compartmentId, undefined, id))).some(
+          (a) => a.volumeId === id && a.lifecycleState !== 'DETACHED',
+        );
+    if (attached || volume.lifecycleState !== 'AVAILABLE') {
+      throw new ApiHttpError(409, 'volume_in_use', '卷已挂载或状态已变化，无法删除，请刷新后核对');
+    }
+    await guardedOci((boot ? deleteBootVolume : deleteVolume)(client, region, id, ifMatch || volume.etag));
     await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'volume_delete',
+      accountId: acc.id,
+      target: id,
+      detail: `kind=${rawKind} region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true });
   });
 
-  app.post('/api/storage/volumes/:id/detach', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/storage/volumes/:id/detach', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const { acc, client, region } = await resolveStorageTarget(c);
     const attachmentId = c.req.query('attachmentId')?.trim() || c.req.param('id').trim();
     await detachVolume(client, region, attachmentId);
     await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'volume_detach',
+      accountId: acc.id,
+      target: attachmentId,
+      detail: `region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true, notice: '数据盘已分离' });
   });
 
-  app.post('/api/storage/volumes/:id/attach', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/storage/volumes/:id/attach', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
     const { acc, client, region } = await resolveStorageTarget(c);
     const body = await parseJsonBody<{ instanceId?: string; displayName?: string }>(c, true);
     const instanceId = body.instanceId?.trim() || c.req.query('instanceId')?.trim() || '';
     if (!instanceId) throw new ApiHttpError(400, 'missing_params', '缺少 instanceId');
-    const att = await attachVolume(client, region, instanceId, c.req.param('id').trim(), body.displayName);
+    const volumeId = c.req.param('id').trim();
+    const att = await attachVolume(client, region, instanceId, volumeId, body.displayName);
     await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'volume_attach',
+      accountId: acc.id,
+      target: volumeId,
+      detail: `instanceId=${instanceId} region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true, attachment: att, notice: '已挂载为数据盘' });
   });
 
-  app.post('/api/storage/volumes/:id/backup', requireAuth, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+  app.post('/api/storage/volumes/:id/backup', requireAuth, requireAdmin, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveStorageTarget(c);
     const body = await parseJsonBody<{ displayName?: string; type?: 'FULL' | 'INCREMENTAL' }>(c, true);
+    const volumeId = c.req.param('id').trim();
     const backup = await createBootVolumeBackup(client, region, {
-      bootVolumeId: c.req.param('id').trim(),
+      bootVolumeId: volumeId,
       displayName: body.displayName,
       type: body.type ?? 'FULL',
+    });
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'boot_volume_backup_create',
+      accountId: acc.id,
+      target: volumeId,
+      detail: `backupId=${backup.id} type=${body.type ?? 'FULL'} region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
     });
     return c.json({ ok: true, backup }, 201);
   });
 
-  app.post('/api/storage/boot-volume-attachments/detach', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+  app.post('/api/storage/boot-volume-attachments/detach', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveStorageTarget(c);
     const attachmentId = (c.req.query('attachmentId') ?? '').trim();
     if (!attachmentId) throw new ApiHttpError(400, 'missing_attachment', '缺少 attachmentId');
     await detachBootVolume(client, region, attachmentId);
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'boot_volume_detach',
+      accountId: acc.id,
+      target: attachmentId,
+      detail: `region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true, notice: '引导卷已分离' });
   });
 
-  app.post('/api/storage/boot-volume-attachments/attach', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+  app.post('/api/storage/boot-volume-attachments/attach', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveStorageTarget(c);
     const instanceId = (c.req.query('instanceId') ?? '').trim();
     const bootVolumeId = (c.req.query('bootVolumeId') ?? '').trim();
     if (!instanceId || !bootVolumeId) throw new ApiHttpError(400, 'missing_params', '缺少 instanceId 或 bootVolumeId');
     const attachment = await attachBootVolume(client, region, instanceId, bootVolumeId);
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'boot_volume_attach',
+      accountId: acc.id,
+      target: bootVolumeId,
+      detail: `instanceId=${instanceId} region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true, attachment });
   });
 
-  app.post('/api/storage/volume-attachments/attach', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+  app.post('/api/storage/volume-attachments/attach', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveStorageTarget(c);
     const instanceId = (c.req.query('instanceId') ?? '').trim();
     const volumeId = (c.req.query('volumeId') ?? '').trim();
     if (!instanceId || !volumeId) throw new ApiHttpError(400, 'missing_params', '缺少 instanceId 或 volumeId');
@@ -299,14 +432,37 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
       volumeId,
       c.req.query('displayName')?.trim() || undefined,
     );
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'volume_attach',
+      accountId: acc.id,
+      target: volumeId,
+      detail: `instanceId=${instanceId} region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true, attachment, notice: '卷已挂载为数据盘' });
   });
 
-  app.post('/api/storage/volume-attachments/detach', requireAuth, requireDangerTotp, async (c) => {
-    const { client, region } = await resolveStorageTarget(c);
+  app.post('/api/storage/volume-attachments/detach', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
+    const user = c.get('user')!;
+    const { acc, client, region } = await resolveStorageTarget(c);
     const attachmentId = (c.req.query('attachmentId') ?? '').trim();
     if (!attachmentId) throw new ApiHttpError(400, 'missing_attachment', '缺少 attachmentId');
     await detachVolume(client, region, attachmentId);
+    await invalidateWorkspace(c.env.DB, acc.id);
+    await writeAudit(c.env.DB, {
+      userId: user.id,
+      actorKind: 'session',
+      action: 'volume_detach',
+      accountId: acc.id,
+      target: attachmentId,
+      detail: `region=${region}`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
     return c.json({ ok: true, notice: '数据盘已分离' });
   });
 

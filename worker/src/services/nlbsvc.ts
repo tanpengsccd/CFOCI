@@ -14,6 +14,7 @@ import {
   type OciNlbBackendSet,
   type OciNlbIpAddress,
 } from '../oci';
+import { invalidateWorkspace } from '../routes/workspace';
 import type { Env } from '../types/env';
 import type { AccountRow } from './accountsvc';
 import { createJob, updateJob, type JobDTO } from './jobsvc';
@@ -249,6 +250,7 @@ export async function enableNlb500mJob(
     }
 
     const publicIp = (nlb?.ipAddresses ?? []).find((a) => a.isPublic)?.ipAddress ?? '';
+    await invalidateWorkspace(env.DB, acc.id);
     const updated = (await updateJob(env, job.id, {
       status: 'succeeded',
       progress: 100,
@@ -290,6 +292,7 @@ export async function disableNlb500mJob(
 
   try {
     const { workRequestId } = await deleteNetworkLoadBalancer(client, opts.region, nlbId);
+    await invalidateWorkspace(env.DB, acc.id);
     const done = (await updateJob(env, job.id, {
       status: 'succeeded',
       progress: 100,

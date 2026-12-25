@@ -26,6 +26,7 @@ const mf = new Miniflare({
   bindings: {
     ...(secret && { ENCRYPTION_SECRET: secret }),
     ...(process.env.SETUP_TOKEN && { SETUP_TOKEN: process.env.SETUP_TOKEN }),
+    ...(process.env.APP_VERSION && { APP_VERSION: process.env.APP_VERSION }),
   },
   assets: {
     directory, binding: 'ASSETS',
@@ -46,11 +47,26 @@ async function tick(scheduledTime) {
   if (result.outcome !== 'ok') console.error('Cron 执行异常', result.outcome);
 }
 
+const STOP_CRON_TIMEOUT_MS = 6000;
+
 async function shutdown(code) {
   if (stopping) return;
   stopping = true;
   try {
-    await stopCron?.();
+    if (stopCron) {
+      let timer;
+      await Promise.race([
+        Promise.resolve().then(() => stopCron()),
+        new Promise((resolveTimeout) => {
+          timer = setTimeout(() => {
+            console.warn(`等待 Cron 收尾超过 ${STOP_CRON_TIMEOUT_MS}ms，强制继续释放运行时`);
+            resolveTimeout();
+          }, STOP_CRON_TIMEOUT_MS);
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    }
     await mf.dispose();
     process.exit(code);
   } catch {

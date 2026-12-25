@@ -18,6 +18,8 @@ import {
   clearSessionCookie,
   consumeTotpCounter,
   createSessionRecord,
+  decryptUserTotpSecret,
+  encryptUserTotpSecret,
   extractInlineAdminPassword,
   getClientIp,
   loadSession,
@@ -26,6 +28,7 @@ import {
   requireDangerTotp,
   requireSession,
   requireTier2AdminPassword,
+  resolveCryptoBox,
   setSessionCookie,
   verifyAndElevateAdminPassword,
   type OpsAppEnv,
@@ -162,6 +165,14 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
     const username = (body.username ?? '').trim();
     const password = body.password ?? '';
 
+    const userRl = username
+      ? await checkRateLimit(c.env.DB, `login-user:${username.toLowerCase()}`, 5, 15 * 60, now)
+      : null;
+    if (userRl && !userRl.allowed) {
+      throw new ApiHttpError(429, 'rate_limited', '登录失败次数过多，请 15 分钟后再试');
+    }
+    const remainingTries = userRl ? Math.min(rl.remaining, userRl.remaining) : rl.remaining;
+
     const user = await c.env.DB.prepare(
       `SELECT id, username, password_hash, totp_secret, totp_enabled, totp_last_counter, role, disabled, created_at, updated_at
        FROM users WHERE username = ?`,
@@ -177,7 +188,7 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
         ip,
         result: 'fail',
       });
-      throw new ApiHttpError(401, 'invalid_credentials', `用户名或密码错误（剩余 ${rl.remaining} 次机会）`);
+      throw new ApiHttpError(401, 'invalid_credentials', `用户名或密码错误（剩余 ${remainingTries} 次机会）`);
     }
 
     const ok = await verifyPassword(password, user.password_hash);
@@ -190,7 +201,7 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
         ip,
         result: 'fail',
       });
-      throw new ApiHttpError(401, 'invalid_credentials', `用户名或密码错误（剩余 ${rl.remaining} 次机会）`);
+      throw new ApiHttpError(401, 'invalid_credentials', `用户名或密码错误（剩余 ${remainingTries} 次机会）`);
     }
 
     if (user.disabled !== 0) {
@@ -215,9 +226,12 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
       ttlSec: ttl,
     });
 
-    await c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?')
-      .bind(`login:${ip}`)
-      .run();
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`login:${ip}`),
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(
+        `login-user:${username.toLowerCase()}`,
+      ),
+    ]);
 
     setSessionCookie(c, sess.token, ttl);
     await writeAudit(c.env.DB, {
@@ -254,7 +268,9 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
     }
 
     const body = await parseJsonBody<{ code?: string }>(c);
-    const check = await verifyTotpCode(user.totp_secret, body.code ?? '', { nowMs: runtimeNowMs() });
+    const box = await resolveCryptoBox(c.env);
+    const plainTotpSecret = await decryptUserTotpSecret(box, user.id, user.totp_secret);
+    const check = await verifyTotpCode(plainTotpSecret, body.code ?? '', { nowMs: runtimeNowMs() });
     if (!check.valid) {
       await writeAudit(c.env.DB, {
         userId: user.id,
@@ -413,8 +429,10 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(409, 'already_enabled', '两步验证已开启，如需更换请先关闭');
     }
     const secret = generateTotpSecret();
+    const box = await resolveCryptoBox(c.env);
+    const sealedSecret = await encryptUserTotpSecret(box, user.id, secret);
     await c.env.DB.prepare('UPDATE users SET totp_secret = ?, updated_at = ? WHERE id = ?')
-      .bind(secret, runtimeNowSec(), user.id)
+      .bind(sealedSecret, runtimeNowSec(), user.id)
       .run();
     return c.json({
       secret,
@@ -430,23 +448,34 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
     if (!user.totp_secret) {
       throw new ApiHttpError(400, 'no_secret', '请先调用 TOTP 初始化生成密钥');
     }
+    const ip = getClientIp(c);
+    const now = runtimeNowSec();
+    const ipRl = await checkRateLimit(c.env.DB, `totp:${ip}`, 5, 15 * 60, now);
+    const userRl = await checkRateLimit(c.env.DB, `totp-user:${user.id}`, 5, 15 * 60, now);
+    if (!ipRl.allowed || !userRl.allowed) {
+      throw new ApiHttpError(429, 'rate_limited', '验证码尝试过于频繁，请稍后再试');
+    }
+
     const body = await parseJsonBody<{ code?: string }>(c);
-    const check = await verifyTotpCode(user.totp_secret, body.code ?? '', { nowMs: runtimeNowMs() });
+    const box = await resolveCryptoBox(c.env);
+    const plainTotpSecret = await decryptUserTotpSecret(box, user.id, user.totp_secret);
+    const check = await verifyTotpCode(plainTotpSecret, body.code ?? '', { nowMs: runtimeNowMs() });
     if (!check.valid) {
       throw new ApiHttpError(400, 'invalid_code', '验证码无效，请检查设备时钟同步');
     }
 
-    const now = runtimeNowSec();
     await c.env.DB.batch([
       c.env.DB.prepare(
         'UPDATE users SET totp_enabled = 1, totp_last_counter = ?, updated_at = ? WHERE id = ?',
       ).bind(check.counter, now, user.id),
       c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`totp:${ip}`),
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`totp-user:${user.id}`),
     ]);
 
     const sess = await createSessionRecord(c.env.DB, user.id, {
       totpVerified: true,
-      ip: getClientIp(c),
+      ip,
       userAgent: c.req.header('User-Agent') ?? '',
     });
     setSessionCookie(c, sess.token, DEFAULT_SESSION_TTL_SEC);
@@ -455,7 +484,7 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
       userId: user.id,
       actorKind: 'session',
       action: 'totp_enable',
-      ip: getClientIp(c),
+      ip,
       result: 'ok',
     });
     return c.json({ ok: true });
@@ -480,7 +509,9 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(401, 'invalid_credentials', '密码不正确');
     }
 
-    const check = await verifyTotpCode(user.totp_secret, body.code ?? '', { nowMs: runtimeNowMs() });
+    const box = await resolveCryptoBox(c.env);
+    const plainTotpSecret = await decryptUserTotpSecret(box, user.id, user.totp_secret);
+    const check = await verifyTotpCode(plainTotpSecret, body.code ?? '', { nowMs: runtimeNowMs() });
     if (!check.valid) {
       throw new ApiHttpError(401, 'invalid_code', '两步验证码无效');
     }
@@ -489,16 +520,30 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(401, 'code_reused', '该验证码已使用过，请等待下一组动态码');
     }
 
-    await c.env.DB.batch([
+    const disableStmts: D1PreparedStatement[] = [
       c.env.DB.prepare(
         "UPDATE users SET totp_enabled = 0, totp_secret = '', updated_at = ? WHERE id = ?",
       ).bind(now, user.id),
       c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
-      c.env.DB.prepare(
-        `INSERT INTO settings (key, value, updated_at) VALUES (?, 'false', ?)
-         ON CONFLICT(key) DO UPDATE SET value = 'false', updated_at = excluded.updated_at`,
-      ).bind(SETTING_KEYS.requireTotpForDanger, now),
-    ]);
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`totp:${ip}`),
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`totp-user:${user.id}`),
+    ];
+
+    // 严禁非管理员修改全局 policy.require_totp_for_danger；仅当管理员关闭且不存在其他已启用 TOTP 的活跃管理员时才安全回退全局开关
+    if (user.role === 'admin') {
+      disableStmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO settings (key, value, updated_at)
+           SELECT ?, 'false', ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM users WHERE role = 'admin' AND disabled = 0 AND totp_enabled = 1 AND id != ?
+           )
+           ON CONFLICT(key) DO UPDATE SET value = 'false', updated_at = excluded.updated_at`,
+        ).bind(SETTING_KEYS.requireTotpForDanger, now, user.id),
+      );
+    }
+
+    await c.env.DB.batch(disableStmts);
 
     const sess = await createSessionRecord(c.env.DB, user.id, {
       totpVerified: true,
@@ -524,8 +569,18 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
     if (user.totp_enabled !== 1) {
       throw new ApiHttpError(400, 'totp_not_enabled', '当前账号未开启两步验证');
     }
+    const ip = getClientIp(c);
+    const now = runtimeNowSec();
+    const ipRl = await checkRateLimit(c.env.DB, `totp:${ip}`, 5, 15 * 60, now);
+    const userRl = await checkRateLimit(c.env.DB, `totp-user:${user.id}`, 5, 15 * 60, now);
+    if (!ipRl.allowed || !userRl.allowed) {
+      throw new ApiHttpError(429, 'rate_limited', '验证码尝试过于频繁，请稍后再试');
+    }
+
     const body = await parseJsonBody<{ code?: string }>(c);
-    const check = await verifyTotpCode(user.totp_secret, body.code ?? '', { nowMs: runtimeNowMs() });
+    const box = await resolveCryptoBox(c.env);
+    const plainTotpSecret = await decryptUserTotpSecret(box, user.id, user.totp_secret);
+    const check = await verifyTotpCode(plainTotpSecret, body.code ?? '', { nowMs: runtimeNowMs() });
     if (!check.valid) {
       throw new ApiHttpError(403, 'danger_totp_invalid', '两步验证码无效');
     }
@@ -533,14 +588,15 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
     if (!fresh) {
       throw new ApiHttpError(403, 'danger_totp_reused', '该验证码已使用过，请等待下一组动态码');
     }
-    const now = runtimeNowSec();
     const until = now + DANGER_TOTP_ELEVATION_TTL_SEC;
-    await c.env.DB.prepare(
-      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    )
-      .bind(`security.danger_elev:${session.token_hash}`, String(until), now)
-      .run();
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      ).bind(`security.danger_elev:${session.token_hash}`, String(until), now),
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`totp:${ip}`),
+      c.env.DB.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`totp-user:${user.id}`),
+    ]);
     return c.json({ ok: true, elevatedUntil: until, ttlSeconds: DANGER_TOTP_ELEVATION_TTL_SEC });
   });
 }

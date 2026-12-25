@@ -6,6 +6,7 @@ import {
   extractInlineAdminPassword,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireTier2AdminPassword,
   resolveCryptoBox,
@@ -19,8 +20,8 @@ import {
 } from '../services/backupsvc';
 
 export function registerBackupRoutes(app: Hono<OpsAppEnv>): void {
-  // POST /api/backup/export（Tier 2 验密 + PBKDF2-SHA256 + AES-256-GCM 加密全量导出）
-  app.post('/api/backup/export', requireAuth, async (c) => {
+  // POST /api/backup/export（管理员 + Tier 2 验密 + PBKDF2-SHA256 + AES-256-GCM 加密全量导出）
+  app.post('/api/backup/export', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{
@@ -52,8 +53,8 @@ export function registerBackupRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(envelope);
   });
 
-  // POST /api/backup/import/dry-run（只读校验，绝不修改数据库）
-  app.post('/api/backup/import/dry-run', requireAuth, async (c) => {
+  // POST /api/backup/import/dry-run（管理员只读校验，绝不修改数据库）
+  app.post('/api/backup/import/dry-run', requireAuth, requireAdmin, async (c) => {
     const body = await parseJsonBody<{
       backup?: EncryptedBackupEnvelope;
       passphrase?: string;
@@ -109,6 +110,6 @@ export function registerBackupRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ ok: true, restored });
   };
 
-  app.post('/api/backup/import', requireAuth, restoreHandler);
-  app.post('/api/backup/import/restore', requireAuth, restoreHandler);
+  app.post('/api/backup/import', requireAuth, requireAdmin, restoreHandler);
+  app.post('/api/backup/import/restore', requireAuth, requireAdmin, restoreHandler);
 }

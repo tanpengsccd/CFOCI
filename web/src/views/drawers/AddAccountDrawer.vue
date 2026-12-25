@@ -4,6 +4,7 @@ import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { locale, t } from '@/i18n'
 import { computed, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { acctColor } from '@/lib/format'
 import { accounts as accountsApi, errorText, type CheckStepDTO, type ConfigProfileDTO, type PermReportDTO } from '@/api'
 import type { AccountColorIndex, CheckItem } from '@/types'
@@ -256,7 +257,7 @@ async function save() {
 
     await loadAccounts()
     state.accountFilter.add(account.id)
-    window.dispatchEvent(new CustomEvent('cfoci:workspace-dirty', { detail: { accountId: account.id } }))
+    markWorkspaceDirty(account.id)
     closeDrawer()
     if (check && !check.ok) {
       toast({ tone: 'danger', title: check.accountMayBeInvalid ? t.ui.invalidAccount : t.acctDrawer.checkFailed,

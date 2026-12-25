@@ -12,6 +12,12 @@ class FakeClassList {
   add(...tokens: string[]) { tokens.forEach(t => t && this.set.add(t)) }
   remove(...tokens: string[]) { tokens.forEach(t => this.set.delete(t)) }
   contains(token: string) { return this.set.has(token) }
+  reset(className: string) {
+    this.set.clear()
+    for (const token of className.split(/\s+/)) {
+      if (token) this.set.add(token)
+    }
+  }
   toggle(token: string, force?: boolean) {
     if (force === undefined) {
       if (this.set.has(token)) { this.set.delete(token); return false }
@@ -23,20 +29,179 @@ class FakeClassList {
   }
 }
 
-function matchesSimpleSelector(el: FakeElement, selector: string): boolean {
-  const s = selector.trim()
-  // e.g. meta[name="darkreader-lock"] or [data-lock-trigger] or fieldset
-  const attrMatch = s.match(/^([a-zA-Z0-9_-]*)\[([a-zA-Z0-9_-]+)(?:=["']([^"']*)["'])?\]$/)
-  if (attrMatch) {
-    const [, tag, attr, val] = attrMatch
-    if (tag && el.tagName !== tag.toUpperCase()) return false
-    if (val === undefined) return el.hasAttribute(attr!)
-    return el.getAttribute(attr!) === val
+function splitTopLevel(input: string, sep: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let quote = ''
+  let cur = ''
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!
+    if (quote) {
+      cur += ch
+      if (ch === quote && input[i - 1] !== '\\') quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      cur += ch
+      continue
+    }
+    if (ch === '[' || ch === '(') depth++
+    else if (ch === ']' || ch === ')') depth = Math.max(0, depth - 1)
+    if (depth === 0 && ch === sep) {
+      parts.push(cur.trim())
+      cur = ''
+      continue
+    }
+    cur += ch
   }
-  if (/^[a-zA-Z0-9_-]+$/.test(s)) {
-    return el.tagName === s.toUpperCase()
+  if (cur.trim()) parts.push(cur.trim())
+  return parts
+}
+
+function matchesCompoundSelector(el: FakeElement, raw: string): boolean {
+  const s = raw.trim()
+  if (!s) return false
+  if (s === '*') return el.nodeType === 1
+  if (el.nodeType !== 1) return false
+
+  let idx = 0
+  let matchedAny = false
+
+  // 可选标签名
+  const tagMatch = s.slice(idx).match(/^([a-zA-Z][a-zA-Z0-9_-]*)/)
+  if (tagMatch) {
+    matchedAny = true
+    if (el.tagName !== tagMatch[1]!.toUpperCase()) return false
+    idx += tagMatch[0].length
   }
-  return false
+
+  while (idx < s.length) {
+    const rest = s.slice(idx)
+    if (rest[0] === '.') {
+      const m = rest.match(/^\.([a-zA-Z0-9_-]+)/)
+      if (!m) return false
+      matchedAny = true
+      const cls = m[1]!
+      if (!el.classList.contains(cls) && !el.className.split(/\s+/).includes(cls)) return false
+      idx += m[0].length
+      continue
+    }
+    if (rest[0] === '#') {
+      const m = rest.match(/^#([a-zA-Z0-9_-]+)/)
+      if (!m) return false
+      matchedAny = true
+      if (el.getAttribute('id') !== m[1]) return false
+      idx += m[0].length
+      continue
+    }
+    if (rest[0] === '[') {
+      const m = rest.match(/^\[([a-zA-Z0-9_:-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/)
+      if (!m) return false
+      matchedAny = true
+      const attr = m[1]!
+      const expected = m[2] ?? m[3] ?? m[4]
+      if (expected === undefined) {
+        if (!el.hasAttribute(attr)) return false
+      } else if (el.getAttribute(attr) !== expected) {
+        return false
+      }
+      idx += m[0].length
+      continue
+    }
+    return false
+  }
+
+  return matchedAny
+}
+
+interface SelectorSegment {
+  compound: string
+  combinator: ' ' | '>' | null
+}
+
+function parseComplexSelector(selector: string): SelectorSegment[] | null {
+  const segments: SelectorSegment[] = []
+  let depth = 0
+  let quote = ''
+  let cur = ''
+  let pendingComb: ' ' | '>' | null = null
+
+  const flush = (nextComb: ' ' | '>' | null) => {
+    const trimmed = cur.trim()
+    if (trimmed) {
+      segments.push({ compound: trimmed, combinator: pendingComb })
+      cur = ''
+      pendingComb = nextComb
+    } else if (nextComb === '>') {
+      pendingComb = '>'
+    }
+  }
+
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]!
+    if (quote) {
+      cur += ch
+      if (ch === quote && selector[i - 1] !== '\\') quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      cur += ch
+      continue
+    }
+    if (ch === '[') depth++
+    else if (ch === ']') depth = Math.max(0, depth - 1)
+
+    if (depth === 0 && ch === '>') {
+      flush('>')
+      continue
+    }
+    if (depth === 0 && /\s/.test(ch)) {
+      if (cur.trim()) flush(' ')
+      continue
+    }
+    cur += ch
+  }
+  flush(null)
+  return segments.length > 0 ? segments : null
+}
+
+function matchesSingleSelector(el: FakeElement, selector: string): boolean {
+  const segments = parseComplexSelector(selector)
+  if (!segments) return false
+
+  // 自右向左沿 parentElement 匹配复合选择器与后代/子代组合器
+  let cur: FakeElement | null = el
+  const last = segments[segments.length - 1]!
+  if (!matchesCompoundSelector(cur, last.compound)) return false
+
+  for (let i = segments.length - 2; i >= 0; i--) {
+    const comb = segments[i + 1]!.combinator
+    const target = segments[i]!
+    if (comb === '>') {
+      cur = cur?.parentElement ?? null
+      if (!cur || !matchesCompoundSelector(cur, target.compound)) return false
+    } else {
+      let ancestor = cur?.parentElement ?? null
+      let found: FakeElement | null = null
+      while (ancestor) {
+        if (matchesCompoundSelector(ancestor, target.compound)) {
+          found = ancestor
+          break
+        }
+        ancestor = ancestor.parentElement
+      }
+      if (!found) return false
+      cur = found
+    }
+  }
+  return true
+}
+
+function matchesSelector(el: FakeElement, selector: string): boolean {
+  const branches = splitTopLevel(selector, ',')
+  return branches.some(branch => matchesSingleSelector(el, branch))
 }
 
 class FakeElement {
@@ -104,7 +269,9 @@ class FakeElement {
   }
 
   set className(v: string) {
-    this.attrs.set('class', v)
+    const next = String(v ?? '')
+    this.attrs.set('class', next)
+    this.classList.reset(next)
   }
 
   appendChild(child: FakeElement): FakeElement {
@@ -156,13 +323,16 @@ class FakeElement {
   }
 
   setAttribute(k: string, v: string): void {
-    this.attrs.set(k, String(v))
+    const str = String(v)
+    this.attrs.set(k, str)
+    if (k === 'class') this.classList.reset(str)
     if (k === 'disabled') this.disabled = v !== 'false'
     if (k === 'inert') this.inert = v !== 'false'
   }
 
   removeAttribute(k: string): void {
     this.attrs.delete(k)
+    if (k === 'class') this.classList.reset('')
     if (k === 'disabled') this.disabled = false
     if (k === 'inert') this.inert = false
   }
@@ -197,6 +367,15 @@ class FakeElement {
     return this.children.some(c => c.contains(target))
   }
 
+  closest<T = FakeElement>(selector: string): T | null {
+    let cur: FakeElement | null = this
+    while (cur) {
+      if (matchesSelector(cur, selector)) return cur as unknown as T
+      cur = cur.parentElement
+    }
+    return null
+  }
+
   focus(): void {
     ;(globalThis as any).document.activeElement = this
   }
@@ -221,10 +400,11 @@ class FakeElement {
 
   querySelectorAll<T = FakeElement>(selector?: string): T[] {
     const out: FakeElement[] = []
+    const isFocusableFallback = Boolean(selector && selector.includes(':not('))
     const walk = (node: FakeElement) => {
       for (const ch of node.children) {
-        if (selector && !selector.includes(',')) {
-          if (matchesSimpleSelector(ch, selector)) out.push(ch)
+        if (selector && !isFocusableFallback) {
+          if (matchesSelector(ch, selector)) out.push(ch)
         } else if (
           ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(ch.tagName) &&
           !ch.disabled &&
@@ -243,6 +423,8 @@ class FakeElement {
 class FakeKeyboardEvent {
   type: string
   key: string
+  keyCode: number
+  isComposing: boolean
   shiftKey: boolean
   ctrlKey: boolean
   metaKey: boolean
@@ -250,9 +432,14 @@ class FakeKeyboardEvent {
   propagationStopped = false
   immediateStopped = false
 
-  constructor(type: string, init: { key: string; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) {
+  constructor(
+    type: string,
+    init: { key: string; keyCode?: number; isComposing?: boolean; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }
+  ) {
     this.type = type
     this.key = init.key
+    this.keyCode = init.keyCode ?? 0
+    this.isComposing = !!init.isComposing
     this.shiftKey = !!init.shiftKey
     this.ctrlKey = !!init.ctrlKey
     this.metaKey = !!init.metaKey
@@ -355,6 +542,7 @@ const documentShim = {
   title: '',
   addEventListener: () => {},
   removeEventListener: () => {},
+  getElementById: <T = FakeElement>(id: string): T | null => documentElement.querySelector<T>(`#${id}`),
   querySelector: <T = FakeElement>(selector: string): T | null => documentElement.querySelector<T>(selector),
   querySelectorAll: <T = FakeElement>(selector?: string): T[] => documentElement.querySelectorAll<T>(selector),
   createElement: (tag: string) => new FakeElement(tag),

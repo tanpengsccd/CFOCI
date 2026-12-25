@@ -25,7 +25,9 @@ export function registerApiV1Routes(app: Hono<EcoHonoEnv>, hooks?: EcoHooks): vo
       const raw = extractRawApiToken(c.req.raw);
       if (raw) {
         try {
-          const p = await authenticateApiToken(c.env.DB, raw, extractClientIp(c.req.raw));
+          const p = await authenticateApiToken(c.env.DB, raw, extractClientIp(c.req.raw, c.env), undefined, {
+            env: c.env,
+          });
           c.header(HEADER_TOKEN_SCOPE, p.scope);
         } catch {
           // 即使令牌失效也绝不放行凭据修改路径

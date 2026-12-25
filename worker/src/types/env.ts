@@ -8,4 +8,6 @@ export interface Env {
   KEY_SECRET?: string;
   SETUP_TOKEN?: string;
   APP_VERSION?: string;
+  PUBLIC_ORIGIN?: string;
+  TRUST_PROXY_HEADERS?: string;
 }

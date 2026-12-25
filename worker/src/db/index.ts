@@ -59,7 +59,7 @@ export async function setSettingJson(
 export async function listRawSettings(db: D1Database): Promise<Record<string, string>> {
   await ensureSchema(db);
   const res = await db
-    .prepare('SELECT key, value FROM settings ORDER BY key ASC')
+    .prepare("SELECT key, value FROM settings WHERE key >= '' ORDER BY key ASC")
     .all<{ key: string; value: string }>();
   const out: Record<string, string> = {};
   for (const row of res.results) {
@@ -430,15 +430,15 @@ export async function listWorkspaceSnapshots(
 }
 
 /**
- * 原子抢占某账号的远端探测冷却槽，防止多个 Workers Isolate 并发穿透向 OCI 重复发请求。
- * 返回 true 表示本请求赢得探测权并已先写入 last_attempt_at / cooldown_until 占位；
- * 返回 false 表示该账号当前仍处于冷却期或刚被另一实例抢占。
+ * 原子抢占某账号的远端探测租约槽，防止多个 Workers Isolate 或同 Isolate 并发穿透向 OCI 重复发请求。
+ * 写入短租约 `$.syncLeaseUntil` 以便并发请求识别“正在同步”而非误报 45s 冷却；
+ * 返回 true 表示本请求赢得探测权并持有围栏令牌 `last_attempt_at = nowMs`。
  */
 export async function claimWorkspaceProbeSlot(
   db: D1Database,
   accountId: string,
   nowMs: number,
-  cooldownUntilMs: number,
+  leaseUntilMs: number,
 ): Promise<boolean> {
   await ensureSchema(db);
   await db
@@ -453,19 +453,79 @@ export async function claimWorkspaceProbeSlot(
   const res = await db
     .prepare(
       `UPDATE workspace_snapshots
-       SET last_attempt_at = ?, cooldown_until = ?
+       SET last_attempt_at = ?,
+           cooldown_until = ?,
+           payload_json = CASE
+             WHEN json_valid(payload_json) THEN json_set(payload_json, '$.syncLeaseUntil', ?)
+             ELSE json_object('syncLeaseUntil', ?)
+           END
        WHERE account_id = ? AND cooldown_until <= ?`,
     )
-    .bind(nowMs, cooldownUntilMs, accountId, nowMs)
+    .bind(nowMs, leaseUntilMs, leaseUntilMs, leaseUntilMs, accountId, nowMs)
     .run();
   return Number(res.meta.changes ?? 0) === 1;
 }
 
+/** 探测发生未预期异常时安全释放当前围栏租约，避免账号被短租约卡住。 */
+export async function releaseWorkspaceProbeSlot(
+  db: D1Database,
+  accountId: string,
+  fencingLastAttemptAt: number,
+): Promise<void> {
+  await ensureSchema(db);
+  await db
+    .prepare(
+      `UPDATE workspace_snapshots
+       SET cooldown_until = 0,
+           payload_json = CASE
+             WHEN json_valid(payload_json) THEN json_set(payload_json, '$.syncLeaseUntil', 0)
+             ELSE '{}'
+           END
+       WHERE account_id = ? AND last_attempt_at = ?`,
+    )
+    .bind(accountId, fencingLastAttemptAt)
+    .run();
+}
+
+/**
+ * 保存工作台快照。
+ * 当传入 `fencingLastAttemptAt` 时启用乐观围栏：仅在 `last_attempt_at = ? AND cooldown_until > 0`
+ * 仍成立时才落库，防止在途探测回写覆盖探测期间触发的 `invalidateWorkspace`（dirty=1, cooldown_until=0）。
+ */
 export async function saveWorkspaceSnapshot(
   db: D1Database,
   row: WorkspaceSnapshotRow,
-): Promise<void> {
+  fencingLastAttemptAt?: number,
+): Promise<boolean> {
   await ensureSchema(db);
+  if (fencingLastAttemptAt !== undefined) {
+    const res = await db
+      .prepare(
+        `UPDATE workspace_snapshots
+         SET payload_json = ?,
+             synced_at = ?,
+             quota_synced_at = ?,
+             cooldown_until = ?,
+             sync_warning = ?,
+             sync_state = ?
+         WHERE account_id = ?
+           AND last_attempt_at = ?
+           AND cooldown_until > 0`,
+      )
+      .bind(
+        row.payload_json,
+        row.synced_at,
+        row.quota_synced_at,
+        row.cooldown_until,
+        row.sync_warning,
+        row.sync_state,
+        row.account_id,
+        fencingLastAttemptAt,
+      )
+      .run();
+    return Number(res.meta.changes ?? 0) === 1;
+  }
+
   await db
     .prepare(
       `INSERT INTO workspace_snapshots
@@ -491,21 +551,28 @@ export async function saveWorkspaceSnapshot(
       row.sync_state,
     )
     .run();
+  return true;
 }
 
 /**
  * 精准标记单个（或全部）账号的工作台快照待轻量刷新，保留已有 payload_json 供超时保底合并并解除冷却。
+ * 传入 `{ clearAuthError: true }` 时同时清除陈旧 `authError`（如更新私钥或区域后解除 401 刷新死锁）。
  */
 export async function markWorkspaceSnapshotDirty(
   db: D1Database,
   accountId?: string,
+  opts?: { clearAuthError?: boolean },
 ): Promise<void> {
   await ensureSchema(db);
+  const patchExpr = opts?.clearAuthError
+    ? `CASE WHEN json_valid(payload_json) THEN json_set(payload_json, '$.dirty', json('true'), '$.authError', '', '$.syncLeaseUntil', 0) ELSE '{"dirty":true,"authError":"","syncLeaseUntil":0}' END`
+    : `CASE WHEN json_valid(payload_json) THEN json_set(payload_json, '$.dirty', json('true'), '$.syncLeaseUntil', 0) ELSE '{"dirty":true,"syncLeaseUntil":0}' END`;
+
   if (accountId) {
     await db
       .prepare(
         `UPDATE workspace_snapshots
-         SET payload_json = CASE WHEN json_valid(payload_json) THEN json_set(payload_json, '$.dirty', json('true')) ELSE '{"dirty":true}' END,
+         SET payload_json = ${patchExpr},
              cooldown_until = 0
          WHERE account_id = ?`,
       )
@@ -516,7 +583,7 @@ export async function markWorkspaceSnapshotDirty(
   await db
     .prepare(
       `UPDATE workspace_snapshots
-       SET payload_json = CASE WHEN json_valid(payload_json) THEN json_set(payload_json, '$.dirty', json('true')) ELSE '{"dirty":true}' END,
+       SET payload_json = ${patchExpr},
            cooldown_until = 0
        WHERE account_id > ''`,
     )
@@ -533,4 +600,31 @@ export async function deleteWorkspaceSnapshot(
     return;
   }
   await db.prepare("DELETE FROM workspace_snapshots WHERE account_id > ''").run();
+}
+
+/**
+ * 凭据体检确认 401/凭据致命错误时，同步将已有工作台快照写入 authError 并将 sync_state 保持合法枚举 'cached'，
+ * 防止旧 ok 快照掩盖凭据异常或触发 workspace_snapshots.sync_state CHECK 违例。
+ */
+export async function markWorkspaceSnapshotAuthError(
+  db: D1Database,
+  accountId: string,
+  message: string,
+): Promise<void> {
+  await ensureSchema(db);
+  const errMsg = message.trim() || '凭据校验失败（401）';
+  await db
+    .prepare(
+      `UPDATE workspace_snapshots
+       SET sync_state = 'cached',
+           sync_warning = '',
+           cooldown_until = 0,
+           payload_json = CASE
+             WHEN json_valid(payload_json) THEN json_set(payload_json, '$.authError', ?, '$.dirty', json('false'), '$.syncLeaseUntil', 0)
+             ELSE json_object('authError', ?, 'dirty', json('false'), 'syncLeaseUntil', 0)
+           END
+       WHERE account_id = ?`,
+    )
+    .bind(errMsg, errMsg, accountId)
+    .run();
 }

@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { t } from '@/i18n'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
+import { targetLabel } from '@/lib/confirmation'
 import { mask } from '@/lib/mask'
 import { errorText, storage } from '@/api'
 import type * as D from '@/api/types'
@@ -34,12 +36,14 @@ async function detachBoot() {
 
   ask({
     level: 2,
+    target: targetLabel(props.ctx.account.value?.code ?? '', inst.region, inst.name),
     title: t.instDrawer.detachBootTitle(inst.name),
     body: t.instDrawer.detachBootBody,
     okLabel: t.instDrawer.detachBoot,
     onConfirm: async () => {
       try {
         await storage.detachBootVolume(attachmentId, inst.accountId, inst.region)
+        markWorkspaceDirty(inst.accountId)
         toast({ tone: 'warning', title: t.instDrawer.bootDetached, body: t.instDrawer.bootDetachedBody })
         await props.ctx.loadDetail()
       } catch (err) {
@@ -133,6 +137,7 @@ function attachToRescue() {
 
   ask({
     level: 2,
+    target: targetLabel(props.ctx.account.value?.code ?? '', i.region, `${i.name} → ${target.name}`),
     title: t.instDrawer.attachRescueTitle(i.name, target.name),
     body: t.instDrawer.attachRescueBody(target.name),
     okLabel: t.instDrawer.attachAsData,
@@ -142,6 +147,7 @@ function attachToRescue() {
         const res = await storage.attachVolume(
           i.accountId, i.region, target.id, volumeId, `rescue-${i.name}`
         )
+        markWorkspaceDirty(i.accountId)
         toast({ tone: 'success', title: t.instDrawer.attachedTo(target.name), body: res.notice })
         await props.ctx.loadDetail()
       } catch (err) {
@@ -158,12 +164,14 @@ function detachData(attachmentId: string, name: string) {
   if (!i) return
   ask({
     level: 2,
+    target: targetLabel(props.ctx.account.value?.code ?? '', i.region, `${i.name} · ${name}`),
     title: t.instDrawer.detachTitle(name),
     body: t.instDrawer.detachBody,
     okLabel: t.instDrawer.detach,
     onConfirm: async () => {
       try {
         const res = await storage.detachVolume(attachmentId, i.accountId, i.region)
+        markWorkspaceDirty(i.accountId)
         toast({ tone: 'success', title: t.instDrawer.detached, body: res.notice })
         await props.ctx.loadDetail()
       } catch (err) {
@@ -179,6 +187,7 @@ function reattachBoot() {
   if (!i || !volumeId) return
   ask({
     level: 2,
+    target: targetLabel(props.ctx.account.value?.code ?? '', i.region, i.name),
     title: t.instDrawer.reattachTitle(i.name),
     body: t.instDrawer.reattachBody,
     okLabel: t.instDrawer.reattach,
@@ -186,6 +195,7 @@ function reattachBoot() {
       rescueBusy.value = true
       try {
         await storage.attachBootVolume(i.accountId, i.region, i.id, volumeId)
+        markWorkspaceDirty(i.accountId)
         toast({ tone: 'success', title: t.instDrawer.reattached, body: t.instDrawer.reattachedBody })
         await props.ctx.loadDetail()
       } catch (err) {

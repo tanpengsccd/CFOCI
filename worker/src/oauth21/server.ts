@@ -19,8 +19,10 @@ import {
   OAUTH_CODE_PREFIX,
   OAUTH_CSRF_PREFIX,
   OAUTH_REFRESH_TOKEN_PREFIX,
+  allowedOAuthResources,
   getOrCreateOAuthSigningSecret,
   isApiTokenRowActive,
+  normalizeOAuthResourceUri,
   signTaggedToken,
   verifyTaggedToken,
   type ApiTokenRow,
@@ -33,6 +35,8 @@ import {
   isSecureRequest,
   type EcoHonoEnv,
 } from '../eco/sessionAuth';
+import { decryptUserTotpSecret, resolveCryptoBox } from '../middleware';
+import type { Env } from '../types/env';
 
 export const OAUTH_ACCESS_TOKEN_TTL_SEC = 60 * 60; // 1 hour
 export const OAUTH_REFRESH_TOKEN_TTL_SEC = 90 * 24 * 60 * 60; // 90 days
@@ -74,8 +78,9 @@ export function buildWwwAuthenticateHeader(
   req: Request,
   errCode = '',
   errDesc = '',
+  env?: Pick<Env, 'PUBLIC_ORIGIN' | 'TRUST_PROXY_HEADERS'>,
 ): string {
-  const origin = deriveCanonicalOrigin(req);
+  const origin = deriveCanonicalOrigin(req, env);
   const metadataUrl = `${origin}/.well-known/oauth-protected-resource`;
   const parts = [
     `realm="CFOCI MCP"`,
@@ -219,8 +224,9 @@ async function deriveClientSecret(clientId: string, secret: string): Promise<str
 async function verifyClient(
   db: D1Database,
   clientId: string,
+  env?: Partial<Env>,
 ): Promise<{ payload: ClientRegistrationPayload; secret: string } | null> {
-  const secret = await getOrCreateOAuthSigningSecret(db);
+  const secret = await getOrCreateOAuthSigningSecret(db, env);
   const payload = await verifyTaggedToken<ClientRegistrationPayload>(
     OAUTH_CLIENT_ID_PREFIX,
     clientId,
@@ -249,7 +255,7 @@ async function verifyClientAuth(
 
 export function handleProtectedResourceMetadata(c: Context<EcoHonoEnv>): Response {
   applyOAuthCorsHeaders(c);
-  const origin = deriveCanonicalOrigin(c.req.raw);
+  const origin = deriveCanonicalOrigin(c.req.raw, c.env);
   const pathname = new URL(c.req.url).pathname;
   const resource = pathname.endsWith('/api/mcp') ? `${origin}/api/mcp` : `${origin}/mcp`;
 
@@ -264,7 +270,7 @@ export function handleProtectedResourceMetadata(c: Context<EcoHonoEnv>): Respons
 
 export function handleAuthServerMetadata(c: Context<EcoHonoEnv>): Response {
   applyOAuthCorsHeaders(c);
-  const origin = deriveCanonicalOrigin(c.req.raw);
+  const origin = deriveCanonicalOrigin(c.req.raw, c.env);
 
   return oauthJson(c, 200, {
     issuer: origin,
@@ -292,7 +298,7 @@ export async function handleOAuthRegister(c: Context<EcoHonoEnv>): Promise<Respo
   const db = c.env.DB;
   await ensureSchema(db);
 
-  const ip = extractClientIp(c.req.raw);
+  const ip = extractClientIp(c.req.raw, c.env);
   const rate = await checkRateLimit(db, `dcr:${ip}`, 30, 60);
   if (!rate.allowed) {
     return oauthError(c, 429, 'temporarily_unavailable', '客户端注册过于频繁，请稍后重试');
@@ -339,7 +345,7 @@ export async function handleOAuthRegister(c: Context<EcoHonoEnv>): Promise<Respo
   }
 
   const clientName = sanitizeClientName(body.client_name);
-  const secret = await getOrCreateOAuthSigningSecret(db);
+  const secret = await getOrCreateOAuthSigningSecret(db, c.env);
   const now = nowUnixSec();
   const payload: ClientRegistrationPayload = {
     n: clientName,
@@ -378,13 +384,28 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function applyOAuthHtmlSecurityHeaders(c: Context<EcoHonoEnv>): void {
+  c.header('Cache-Control', 'no-store');
+  c.header('Pragma', 'no-cache');
+  c.header('X-Frame-Options', 'DENY');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'no-referrer');
+  c.header(
+    'Content-Security-Policy',
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  );
+  if (isSecureRequest(c.req.raw, c.env)) {
+    c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
+  }
+}
+
 function renderErrorHtml(
   c: Context<EcoHonoEnv>,
   status: 400 | 500,
   title: string,
   detail: string,
 ): Response {
-  c.header('Cache-Control', 'no-store');
+  applyOAuthHtmlSecurityHeaders(c);
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -423,7 +444,7 @@ function renderConsentHtml(
   const fullChecked = params.scope === 'mcp:read' ? '' : 'checked';
   const errHtml = errBanner ? `<div class="alert">${escapeHtml(errBanner)}</div>` : '';
 
-  c.header('Cache-Control', 'no-store');
+  applyOAuthHtmlSecurityHeaders(c);
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -509,13 +530,15 @@ button.secondary{background:transparent;color:var(--text);}
 async function parseAuthzParams(
   db: D1Database,
   getter: (key: string) => string | undefined,
+  origin: string,
+  env?: Partial<Env>,
 ): Promise<{ ok: true; params: AuthzParams } | { ok: false; error: string }> {
   const responseType = (getter('response_type') ?? '').trim();
   if (responseType !== 'code') {
     return { ok: false, error: 'unsupported_response_type: 仅支持 response_type=code' };
   }
   const clientId = (getter('client_id') ?? '').trim();
-  const verified = await verifyClient(db, clientId);
+  const verified = await verifyClient(db, clientId, env);
   if (!verified) {
     return { ok: false, error: 'invalid_client: 无效或未注册的 client_id' };
   }
@@ -532,6 +555,16 @@ async function parseAuthzParams(
     return { ok: false, error: 'invalid_request: code_challenge 格式无效（需 S256 Base64URL 编码）' };
   }
 
+  const rawResource = (getter('resource') ?? '').trim();
+  let normalizedResource = '';
+  if (rawResource) {
+    normalizedResource = normalizeOAuthResourceUri(rawResource);
+    const allowed = allowedOAuthResources(origin);
+    if (!normalizedResource || !allowed.includes(normalizedResource)) {
+      return { ok: false, error: 'invalid_target: resource 参数不属于当前服务的受保护资源' };
+    }
+  }
+
   return {
     ok: true,
     params: {
@@ -541,14 +574,14 @@ async function parseAuthzParams(
       state: (getter('state') ?? '').trim(),
       codeChallenge,
       codeChallengeMethod: 'S256',
-      resource: (getter('resource') ?? '').trim(),
+      resource: normalizedResource,
       client: verified.payload,
     },
   };
 }
 
 async function issueOAuthCsrfCookie(c: Context<EcoHonoEnv>): Promise<string> {
-  const secret = await getOrCreateOAuthSigningSecret(c.env.DB);
+  const secret = await getOrCreateOAuthSigningSecret(c.env.DB, c.env);
   const token = await signTaggedToken(
     OAUTH_CSRF_PREFIX,
     { n: randomHex(16), exp: nowUnixSec() + OAUTH_CSRF_TTL_SEC } satisfies CsrfPayload,
@@ -557,7 +590,7 @@ async function issueOAuthCsrfCookie(c: Context<EcoHonoEnv>): Promise<string> {
   setCookie(c, OAUTH_CSRF_COOKIE_NAME, token, {
     path: '/oauth/authorize',
     httpOnly: true,
-    secure: isSecureRequest(c.req.raw),
+    secure: isSecureRequest(c.req.raw, c.env),
     sameSite: 'Lax',
     maxAge: OAUTH_CSRF_TTL_SEC,
   });
@@ -569,14 +602,15 @@ async function verifyOAuthCsrf(c: Context<EcoHonoEnv>, formToken: string): Promi
   if (!cookieVal || !formToken || !timingSafeEqualStrings(cookieVal, formToken)) {
     return false;
   }
-  const secret = await getOrCreateOAuthSigningSecret(c.env.DB);
+  const secret = await getOrCreateOAuthSigningSecret(c.env.DB, c.env);
   const payload = await verifyTaggedToken<CsrfPayload>(OAUTH_CSRF_PREFIX, formToken, secret);
   return Boolean(payload && payload.exp > nowUnixSec());
 }
 
 export async function handleOAuthAuthorizeGet(c: Context<EcoHonoEnv>): Promise<Response> {
   await ensureSchema(c.env.DB);
-  const parsed = await parseAuthzParams(c.env.DB, (k) => c.req.query(k));
+  const origin = deriveCanonicalOrigin(c.req.raw, c.env);
+  const parsed = await parseAuthzParams(c.env.DB, (k) => c.req.query(k), origin, c.env);
   if (!parsed.ok) {
     return renderErrorHtml(c, 400, '授权请求参数无效', parsed.error);
   }
@@ -591,7 +625,8 @@ export async function handleOAuthAuthorizePost(c: Context<EcoHonoEnv>): Promise<
   const formText = await c.req.text();
   const form = new URLSearchParams(formText);
 
-  const parsed = await parseAuthzParams(db, (k) => form.get(k) ?? undefined);
+  const origin = deriveCanonicalOrigin(c.req.raw, c.env);
+  const parsed = await parseAuthzParams(db, (k) => form.get(k) ?? undefined, origin, c.env);
   if (!parsed.ok) {
     return renderErrorHtml(c, 400, '授权请求参数无效', parsed.error);
   }
@@ -612,16 +647,19 @@ export async function handleOAuthAuthorizePost(c: Context<EcoHonoEnv>): Promise<
     return c.redirect(redir.toString(), 302);
   }
 
-  const ip = extractClientIp(c.req.raw);
-  const rate = await checkRateLimit(db, `oauth-authz:${ip}`, 10, 900);
-  if (!rate.allowed) {
-    const freshCsrf = await issueOAuthCsrfCookie(c);
-    return renderConsentHtml(c, 429, params, freshCsrf, '尝试次数过多，请稍后再试');
-  }
-
+  const ip = extractClientIp(c.req.raw, c.env);
   const username = (form.get('username') ?? '').trim();
   const password = form.get('password') ?? '';
   const totpCode = (form.get('totp_code') ?? '').trim();
+
+  const rate = await checkRateLimit(db, `oauth-authz:${ip}`, 10, 900);
+  const userRate = username
+    ? await checkRateLimit(db, `login-user:${username.toLowerCase()}`, 5, 900)
+    : null;
+  if (!rate.allowed || (userRate && !userRate.allowed)) {
+    const freshCsrf = await issueOAuthCsrfCookie(c);
+    return renderConsentHtml(c, 429, params, freshCsrf, '尝试次数过多，请稍后再试');
+  }
 
   if (!username || !password) {
     const freshCsrf = await issueOAuthCsrfCookie(c);
@@ -664,7 +702,9 @@ export async function handleOAuthAuthorizePost(c: Context<EcoHonoEnv>): Promise<
   }
 
   if (user.totp_enabled === 1) {
-    const totpCheck = await verifyTotpCode(user.totp_secret, totpCode, {
+    const box = await resolveCryptoBox(c.env);
+    const plainTotpSecret = await decryptUserTotpSecret(box, user.id, user.totp_secret);
+    const totpCheck = await verifyTotpCode(plainTotpSecret, totpCode, {
       lastCounter: user.totp_last_counter,
     });
     if (!totpCheck.valid) {
@@ -696,8 +736,8 @@ export async function handleOAuthAuthorizePost(c: Context<EcoHonoEnv>): Promise<
 
   await db
     .prepare(
-      `INSERT INTO oauth_codes (code_hash, client_id, redirect_uri, scope, code_challenge, user_id, used, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      `INSERT INTO oauth_codes (code_hash, client_id, redirect_uri, scope, code_challenge, user_id, used, expires_at, created_at, resource)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
     )
     .bind(
       codeHash,
@@ -708,10 +748,14 @@ export async function handleOAuthAuthorizePost(c: Context<EcoHonoEnv>): Promise<
       user.id,
       now + OAUTH_AUTH_CODE_TTL_SEC,
       now,
+      params.resource,
     )
     .run();
 
-  await db.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`oauth-authz:${ip}`).run();
+  await db.batch([
+    db.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`oauth-authz:${ip}`),
+    db.prepare('DELETE FROM rate_limits WHERE bucket_key = ?').bind(`login-user:${username.toLowerCase()}`),
+  ]);
 
   await writeAudit(db, {
     userId: user.id,
@@ -727,7 +771,7 @@ export async function handleOAuthAuthorizePost(c: Context<EcoHonoEnv>): Promise<
   setCookie(c, OAUTH_CSRF_COOKIE_NAME, '', {
     path: '/oauth/authorize',
     httpOnly: true,
-    secure: isSecureRequest(c.req.raw),
+    secure: isSecureRequest(c.req.raw, c.env),
     sameSite: 'Lax',
     maxAge: 0,
   });
@@ -825,12 +869,22 @@ async function handleAuthCodeGrant(
     return oauthError(c, 400, 'invalid_request', '缺少 code、redirect_uri、client_id 或 code_verifier');
   }
 
-  const verifiedClient = await verifyClient(db, clientId);
+  const verifiedClient = await verifyClient(db, clientId, c.env);
   if (!verifiedClient) {
     return oauthError(c, 401, 'invalid_client', '无效的 client_id');
   }
   if (!(await verifyClientAuth(verifiedClient.payload, clientId, clientSecret, verifiedClient.secret))) {
     return oauthError(c, 401, 'invalid_client', '客户端凭据校验失败');
+  }
+
+  const origin = deriveCanonicalOrigin(c.req.raw, c.env);
+  let normalizedResource = '';
+  if (resource) {
+    normalizedResource = normalizeOAuthResourceUri(resource);
+    const allowed = allowedOAuthResources(origin);
+    if (!normalizedResource || !allowed.includes(normalizedResource)) {
+      return oauthError(c, 400, 'invalid_target', 'resource 参数不属于当前服务的受保护资源');
+    }
   }
 
   const now = nowUnixSec();
@@ -855,10 +909,16 @@ async function handleAuthCodeGrant(
       scope: string;
       code_challenge: string;
       user_id: string;
+      resource?: string;
     }>();
 
   if (!codeRec || codeRec.client_id !== clientId || codeRec.redirect_uri !== redirectUri) {
     return oauthError(c, 400, 'invalid_grant', '授权码与 client_id 或 redirect_uri 不匹配');
+  }
+
+  const storedResource = normalizeOAuthResourceUri(codeRec.resource);
+  if (normalizedResource && storedResource && normalizedResource !== storedResource) {
+    return oauthError(c, 400, 'invalid_target', 'resource 与授权阶段声明的资源不一致');
   }
 
   if (!(await verifyPkceS256(codeVerifier, codeRec.code_challenge))) {
@@ -866,16 +926,16 @@ async function handleAuthCodeGrant(
   }
 
   const user = await db
-    .prepare('SELECT id, disabled FROM users WHERE id = ?')
+    .prepare('SELECT id, role, disabled FROM users WHERE id = ?')
     .bind(codeRec.user_id)
-    .first<{ id: string; disabled: number }>();
-  if (!user || user.disabled !== 0) {
-    return oauthError(c, 400, 'invalid_grant', '授权用户已禁用或不存在');
+    .first<{ id: string; role: string; disabled: number }>();
+  if (!user || user.disabled !== 0 || user.role !== 'admin') {
+    return oauthError(c, 400, 'invalid_grant', '授权用户已禁用、已降权或不存在');
   }
 
   const internalScope = oauthScopeToInternal(codeRec.scope);
   const tokenName = formatOAuthTokenName(verifiedClient.payload.n, redirectUri);
-  const aud = resource || `${deriveCanonicalOrigin(c.req.raw)}/mcp`;
+  const aud = normalizedResource || storedResource || `${origin}/mcp`;
   const tokenId = newId();
   const accessExp = now + OAUTH_ACCESS_TOKEN_TTL_SEC;
   const refreshExp = now + OAUTH_REFRESH_TOKEN_TTL_SEC;
@@ -928,7 +988,7 @@ async function handleAuthCodeGrant(
     action: 'oauth_token_issue',
     target: tokenName,
     detail: `scope=${internalScope}`,
-    ip: extractClientIp(c.req.raw),
+    ip: extractClientIp(c.req.raw, c.env),
     result: 'ok',
     createdAt: now,
   });
@@ -954,7 +1014,7 @@ async function handleRefreshTokenGrant(
     return oauthError(c, 400, 'invalid_request', '缺少 refresh_token');
   }
 
-  const secret = await getOrCreateOAuthSigningSecret(db);
+  const secret = await getOrCreateOAuthSigningSecret(db, c.env);
   const claims = await verifyTaggedToken<OAuthTokenClaims>(
     OAUTH_REFRESH_TOKEN_PREFIX,
     rawRefresh,
@@ -972,7 +1032,7 @@ async function handleRefreshTokenGrant(
   }
 
   const effectiveClientId = claims.cid;
-  const verifiedClient = await verifyClient(db, effectiveClientId);
+  const verifiedClient = await verifyClient(db, effectiveClientId, c.env);
   if (!verifiedClient) {
     return oauthError(c, 401, 'invalid_client', '无效的 client_id');
   }
@@ -995,11 +1055,11 @@ async function handleRefreshTokenGrant(
   }
 
   const user = await db
-    .prepare('SELECT id, disabled FROM users WHERE id = ?')
+    .prepare('SELECT id, role, disabled FROM users WHERE id = ?')
     .bind(oldRow.created_by)
-    .first<{ id: string; disabled: number }>();
-  if (!user || user.disabled !== 0) {
-    return oauthError(c, 400, 'invalid_grant', '关联管理员账号已禁用');
+    .first<{ id: string; role: string; disabled: number }>();
+  if (!user || user.disabled !== 0 || user.role !== 'admin') {
+    return oauthError(c, 400, 'invalid_grant', '关联管理员账号已禁用或已降权');
   }
 
   // 允许缩小作用域，禁止提权
@@ -1085,7 +1145,7 @@ async function handleRefreshTokenGrant(
     action: 'oauth_token_refresh',
     target: oldRow.name,
     detail: `rotated_from=${oldRow.id} scope=${scope}`,
-    ip: extractClientIp(c.req.raw),
+    ip: extractClientIp(c.req.raw, c.env),
     result: 'ok',
     createdAt: now,
   });
@@ -1106,6 +1166,12 @@ export async function handleOAuthRevoke(c: Context<EcoHonoEnv>): Promise<Respons
   const db = c.env.DB;
   await ensureSchema(db);
 
+  const ip = extractClientIp(c.req.raw, c.env);
+  const rate = await checkRateLimit(db, `oauth-revoke:${ip}`, 30, 60);
+  if (!rate.allowed) {
+    return oauthError(c, 429, 'temporarily_unavailable', '令牌吊销请求过于频繁，请稍后重试');
+  }
+
   const params = await parseTokenRequestParams(c.req.raw);
   if (!params) {
     return oauthError(c, 400, 'invalid_request', '请求体解析失败');
@@ -1115,37 +1181,41 @@ export async function handleOAuthRevoke(c: Context<EcoHonoEnv>): Promise<Respons
     return oauthError(c, 400, 'invalid_request', '缺少 token 参数');
   }
 
-  const now = nowUnixSec();
-  let revoked: ApiTokenRow | null = null;
-  const secret = await getOrCreateOAuthSigningSecret(db);
+  const { clientId, clientSecret } = extractClientCredentials(c.req.raw, params);
+  const secret = await getOrCreateOAuthSigningSecret(db, c.env);
 
-  const revokeById = async (tokenId: string): Promise<ApiTokenRow | null> => {
-    const existing = await db
+  let authenticatedClientId = '';
+  if (clientId) {
+    const verifiedCaller = await verifyClient(db, clientId, c.env);
+    if (
+      !verifiedCaller ||
+      !(await verifyClientAuth(verifiedCaller.payload, clientId, clientSecret, secret))
+    ) {
+      return oauthError(c, 401, 'invalid_client', '客户端凭据校验失败');
+    }
+    authenticatedClientId = clientId;
+  }
+
+  const now = nowUnixSec();
+
+  const findById = async (tokenId: string): Promise<ApiTokenRow | null> => {
+    const row = await db
       .prepare('SELECT * FROM api_tokens WHERE id = ?')
       .bind(tokenId)
       .first<ApiTokenRow>();
-    if (!existing) return null;
-    await db
-      .prepare('UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?')
-      .bind(now, tokenId)
-      .run();
-    return existing;
+    return row ?? null;
   };
 
-  const revokeByHash = async (raw: string): Promise<ApiTokenRow | null> => {
+  const findByHash = async (raw: string): Promise<ApiTokenRow | null> => {
     const hash = await sha256Hex(raw);
-    const existing = await db
+    const row = await db
       .prepare('SELECT * FROM api_tokens WHERE token_hash = ?')
       .bind(hash)
       .first<ApiTokenRow>();
-    if (!existing) return null;
-    await db
-      .prepare('UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?')
-      .bind(now, existing.id)
-      .run();
-    return existing;
+    return row ?? null;
   };
 
+  let target: ApiTokenRow | null = null;
   if (rawToken.startsWith(OAUTH_ACCESS_TOKEN_PREFIX)) {
     const claims = await verifyTaggedToken<OAuthTokenClaims>(
       OAUTH_ACCESS_TOKEN_PREFIX,
@@ -1153,7 +1223,7 @@ export async function handleOAuthRevoke(c: Context<EcoHonoEnv>): Promise<Respons
       secret,
     );
     if (claims?.tid) {
-      revoked = await revokeById(claims.tid);
+      target = await findById(claims.tid);
     }
   } else if (rawToken.startsWith(OAUTH_REFRESH_TOKEN_PREFIX)) {
     const claims = await verifyTaggedToken<OAuthTokenClaims>(
@@ -1162,24 +1232,41 @@ export async function handleOAuthRevoke(c: Context<EcoHonoEnv>): Promise<Respons
       secret,
     );
     if (claims?.tid) {
-      revoked = await revokeById(claims.tid);
+      target = await findById(claims.tid);
     }
-    if (!revoked) {
-      revoked = await revokeByHash(rawToken);
+    if (!target) {
+      target = await findByHash(rawToken);
     }
   } else {
-    revoked = await revokeByHash(rawToken);
+    target = await findByHash(rawToken);
   }
 
-  if (revoked) {
+  if (target) {
+    if (target.kind === 'oauth' && target.client_id) {
+      const ownerClient = await verifyClient(db, target.client_id, c.env);
+      const isConfidentialOwner = Boolean(ownerClient?.payload.a && ownerClient.payload.a !== 'none');
+      if (isConfidentialOwner) {
+        if (!authenticatedClientId || authenticatedClientId !== target.client_id) {
+          return oauthError(c, 401, 'invalid_client', '机密客户端吊销令牌必须通过所属客户端凭据认证');
+        }
+      } else if (authenticatedClientId && authenticatedClientId !== target.client_id) {
+        return oauthError(c, 401, 'invalid_client', '令牌不属于当前请求客户端');
+      }
+    }
+
+    await db
+      .prepare('UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?')
+      .bind(now, target.id)
+      .run();
+
     await writeAudit(db, {
-      userId: revoked.created_by,
+      userId: target.created_by,
       actorKind: 'oauth',
-      tokenId: revoked.id,
+      tokenId: target.id,
       action: 'oauth_token_revoke',
-      target: revoked.name,
-      detail: `kind=${revoked.kind}`,
-      ip: extractClientIp(c.req.raw),
+      target: target.name,
+      detail: `kind=${target.kind}`,
+      ip,
       result: 'ok',
       createdAt: now,
     });

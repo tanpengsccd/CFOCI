@@ -63,14 +63,19 @@ export class ConcurrencySemaphore {
   async run<T>(fn: () => Promise<T>): Promise<T> {
     if (this.active >= this.limit) {
       await new Promise<void>((resolve) => this.queue.push(resolve));
+    } else {
+      this.active++;
     }
-    this.active++;
     try {
       return await fn();
     } finally {
-      this.active--;
       const next = this.queue.shift();
-      if (next) next();
+      if (next) {
+        // FIFO 许可直接移交给队首等待者，不递减 active，杜绝微任务间隙新请求插队击穿并发上限
+        next();
+      } else {
+        this.active--;
+      }
     }
   }
 }
@@ -82,6 +87,7 @@ export interface OciClientOptions {
   subrequestBudget?: SubrequestBudget;
   maxConcurrency?: number;
   semaphore?: ConcurrencySemaphore;
+  signal?: AbortSignal;
   skipOfflineValidation?: boolean;
   nowFn?: () => Date;
 }
@@ -100,6 +106,7 @@ export interface OciRequest {
   noConflictRetry?: boolean;
   noThrottleRetry?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface OciResponse<T> {
@@ -153,6 +160,7 @@ export class OciClient {
   private readonly maxRetries: number;
   private readonly budget?: SubrequestBudget;
   private readonly semaphore?: ConcurrencySemaphore;
+  private readonly signal?: AbortSignal;
 
   constructor(creds: OciCredentials, options: OciClientOptions = {}) {
     this.signer = new OciSigner(creds, options.nowFn);
@@ -166,6 +174,7 @@ export class OciClient {
     this.semaphore =
       options.semaphore ??
       (options.maxConcurrency ? new ConcurrencySemaphore(options.maxConcurrency) : undefined);
+    this.signal = options.signal;
   }
 
   get tenancyOcid(): string {
@@ -194,17 +203,19 @@ export class OciClient {
       maxRetries,
       subrequestBudget: budget,
       semaphore: this.semaphore,
+      signal: this.signal,
       skipOfflineValidation: true,
     });
   }
 
   /**
-   * 派生共享同一并发信号量与预算、但调整单步超时/重试策略的子客户端（如配额独立 7s 超时）。
+   * 派生共享同一并发信号量与预算、但调整单步超时/重试/取消信号策略的子客户端（如配额独立 7s 超时）。
    */
   withOptions(opts: {
     timeoutMs?: number;
     maxRetries?: number;
     subrequestBudget?: SubrequestBudget;
+    signal?: AbortSignal;
   }): OciClient {
     return new OciClient(this.signer.creds, {
       fetchImpl: this.fetchImpl,
@@ -212,6 +223,7 @@ export class OciClient {
       maxRetries: opts.maxRetries ?? this.maxRetries,
       subrequestBudget: opts.subrequestBudget ?? this.budget,
       semaphore: this.semaphore,
+      signal: opts.signal ?? this.signal,
       skipOfflineValidation: true,
     });
   }
@@ -255,6 +267,9 @@ export class OciClient {
         const exec = () => this.executeOnce<T>(req, targetUrl, bodyBytes, retryToken);
         return await (this.semaphore ? this.semaphore.run(exec) : exec());
       } catch (err) {
+        if (this.signal?.aborted || req.signal?.aborted) {
+          throw err;
+        }
         if (attempt >= this.maxRetries || !isRetryableOciError(err)) {
           throw err;
         }
@@ -282,6 +297,23 @@ export class OciClient {
     bodyBytes: Uint8Array | null,
     retryToken: string,
   ): Promise<OciResponse<T>> {
+    const externalSignals = [this.signal, req.signal].filter(
+      (s): s is AbortSignal => Boolean(s),
+    );
+    if (externalSignals.some((s) => s.aborted)) {
+      const abortErr = new Error('OCI request aborted by caller signal');
+      abortErr.name = 'AbortError';
+      throw new OciApiError({
+        status: 0,
+        code: 'Timeout',
+        message: abortErr.message,
+        errorClass: 'Unknown',
+        method: req.method,
+        url: targetUrl,
+        cause: abortErr,
+      });
+    }
+
     if (this.budget) {
       this.budget.consume(1);
     }
@@ -315,16 +347,44 @@ export class OciClient {
     const timeout = req.timeoutMs ?? this.timeoutMs;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    let externallyAborted = false;
+    let rejectAbort!: (err: Error) => void;
     const abortPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        const abortErr = new Error(`OCI request timed out after ${timeout}ms`);
-        abortErr.name = 'AbortError';
-        reject(abortErr);
-      }, timeout);
+      rejectAbort = reject;
     });
+    abortPromise.catch(() => undefined);
 
-    let resp: Response;
+    const triggerAbort = (reason: 'timeout' | 'external') => {
+      if (reason === 'timeout') timedOut = true;
+      else externallyAborted = true;
+      if (!controller.signal.aborted) {
+        controller.abort();
+      }
+      const abortErr = new Error(
+        reason === 'timeout'
+          ? `OCI request timed out after ${timeout}ms`
+          : 'OCI request aborted by caller signal',
+      );
+      abortErr.name = 'AbortError';
+      rejectAbort(abortErr);
+    };
+
+    const onExternalAbort = () => triggerAbort('external');
+    for (const sig of externalSignals) {
+      if (sig.aborted) {
+        triggerAbort('external');
+        break;
+      }
+      sig.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    if (!externallyAborted) {
+      timer = setTimeout(() => triggerAbort('timeout'), timeout);
+    }
+
+    let resp: Response | undefined;
+    let rawText: string;
     try {
       resp = await Promise.race([
         this.fetchImpl(targetUrl, {
@@ -335,8 +395,18 @@ export class OciClient {
         }),
         abortPromise,
       ]);
+      // 将 resp.text() 读体全程纳入同一定时与取消作用域，防止慢体/网络黑洞挂死信号量
+      rawText = await Promise.race([resp.text(), abortPromise]);
     } catch (err) {
-      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (resp?.body) {
+        try {
+          void resp.body.cancel().catch(() => undefined);
+        } catch {
+          // ignore locked/closed stream cancel errors
+        }
+      }
+      const isAbort =
+        timedOut || externallyAborted || (err instanceof Error && err.name === 'AbortError');
       throw new OciApiError({
         status: 0,
         code: isAbort ? 'Timeout' : 'NetworkError',
@@ -348,14 +418,15 @@ export class OciClient {
       });
     } finally {
       clearTimeout(timer);
+      for (const sig of externalSignals) {
+        sig.removeEventListener('abort', onExternalAbort);
+      }
     }
 
     const opcRequestId = resp.headers.get('opc-request-id') ?? '';
     const opcWorkRequestId = resp.headers.get('opc-work-request-id') ?? '';
     const nextPage = resp.headers.get('opc-next-page') ?? '';
     const etag = resp.headers.get('etag') ?? '';
-
-    const rawText = await resp.text();
 
     if (resp.status >= 400) {
       let code = '';

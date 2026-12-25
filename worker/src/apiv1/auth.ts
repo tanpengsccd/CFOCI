@@ -1,3 +1,4 @@
+import { CryptoBox } from '../crypto/cryptobox';
 import {
   base64UrlToBytes,
   bytesToBase64Url,
@@ -9,6 +10,7 @@ import {
   utf8Encode,
 } from '../crypto/tokens';
 import { ensureSchema, nowUnixSec, type AuditActorKind } from '../db';
+import type { Env } from '../types/env';
 
 export const STATIC_TOKEN_PREFIX = 'cfoci_';
 export const OAUTH_ACCESS_TOKEN_PREFIX = 'cfoci_oat.';
@@ -20,6 +22,29 @@ export const OAUTH_CSRF_PREFIX = 'cfoci_ocsrf.';
 
 export const HEADER_TOKEN_SCOPE = 'X-CFOCI-Token-Scope';
 export const SETTING_OAUTH_SIGNING_SECRET = 'oauth.signing_secret';
+export const OAUTH_SIGNING_SECRET_AAD = `setting:${SETTING_OAUTH_SIGNING_SECRET}`;
+
+export function normalizeOAuthResourceUri(raw: string | null | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return '';
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.hash) {
+    return '';
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.origin}${cleanPath}`;
+}
+
+export function allowedOAuthResources(origin: string): string[] {
+  const base = normalizeOAuthResourceUri(origin);
+  if (!base) return [];
+  return [base, `${base}/mcp`, `${base}/api/mcp`, `${base}/api/v1`];
+}
 
 export type TokenKind = 'static' | 'oauth';
 export type TokenScope = 'read' | 'full';
@@ -88,31 +113,57 @@ export function principalAllowsAccount(
 
 const decoder = new TextDecoder();
 
+function isCryptoBox(v: unknown): v is CryptoBox {
+  return Boolean(v && typeof v === 'object' && typeof (v as CryptoBox).encrypt === 'function');
+}
+
+async function resolveOAuthCryptoBox(
+  db: D1Database,
+  envOrBox?: Partial<Env> | CryptoBox,
+): Promise<CryptoBox> {
+  if (isCryptoBox(envOrBox)) {
+    return envOrBox;
+  }
+  return CryptoBox.resolve(envOrBox ?? {}, db);
+}
+
 /**
- * 加载或原子初始化 OAuth 2.1 HMAC 签名主密钥（存储在 D1 settings 表）。
+ * 加载或原子初始化 OAuth 2.1 HMAC 签名主密钥（以 CryptoBox 加密存储在 D1 settings 表，透明兼容历史明文）。
  */
-export async function getOrCreateOAuthSigningSecret(db: D1Database): Promise<string> {
+export async function getOrCreateOAuthSigningSecret(
+  db: D1Database,
+  envOrBox?: Partial<Env> | CryptoBox,
+): Promise<string> {
   await ensureSchema(db);
+  const box = await resolveOAuthCryptoBox(db, envOrBox);
   const existing = await db
     .prepare('SELECT value FROM settings WHERE key = ?')
     .bind(SETTING_OAUTH_SIGNING_SECRET)
     .first<{ value: string }>();
   if (existing?.value?.trim()) {
-    return existing.value.trim();
+    const stored = existing.value.trim();
+    if (stored.startsWith('v2.')) {
+      return box.decrypt(stored, OAUTH_SIGNING_SECRET_AAD);
+    }
+    // 兼容历史明文落库密钥
+    return stored;
   }
 
   const generated = bytesToHex(randomBytes(32));
+  const sealed = await box.encrypt(generated, OAUTH_SIGNING_SECRET_AAD);
   const now = nowUnixSec();
   await db
     .prepare('INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-    .bind(SETTING_OAUTH_SIGNING_SECRET, generated, now)
+    .bind(SETTING_OAUTH_SIGNING_SECRET, sealed, now)
     .run();
 
   const persisted = await db
     .prepare('SELECT value FROM settings WHERE key = ?')
     .bind(SETTING_OAUTH_SIGNING_SECRET)
     .first<{ value: string }>();
-  return persisted?.value?.trim() || generated;
+  const raw = persisted?.value?.trim();
+  if (!raw) return generated;
+  return raw.startsWith('v2.') ? box.decrypt(raw, OAUTH_SIGNING_SECRET_AAD) : raw;
 }
 
 /**
@@ -241,14 +292,15 @@ export function isApiTokenRowActive(row: ApiTokenRow, nowSec = nowUnixSec()): bo
 }
 
 async function isCreatorActive(db: D1Database, userId: string): Promise<boolean> {
-  if (!userId) {
-    return true;
+  const cleanId = userId.trim();
+  if (!cleanId) {
+    return false;
   }
   const user = await db
-    .prepare('SELECT disabled FROM users WHERE id = ?')
-    .bind(userId)
-    .first<{ disabled: number }>();
-  return Boolean(user && user.disabled === 0);
+    .prepare('SELECT role, disabled FROM users WHERE id = ?')
+    .bind(cleanId)
+    .first<{ role: string; disabled: number }>();
+  return Boolean(user && user.disabled === 0 && user.role === 'admin');
 }
 
 async function touchTokenUsage(
@@ -263,17 +315,25 @@ async function touchTokenUsage(
     .run();
 }
 
+export interface AuthenticateApiTokenOptions {
+  env?: Partial<Env>;
+  box?: CryptoBox;
+  /** 允许接受的 OAuth 2.1 资源受众列表（兼容无 aud 历史令牌；存在 aud 时须精确匹配其中之一） */
+  expectedResources?: string[];
+}
+
 /**
  * 双轨令牌鉴权：
  * 1. 显式拒收 `cfoci_ort.*`（Refresh Token 不可作为 Bearer 使用）；
- * 2. 校验 OAuth Access Token (`cfoci_oat.*`) 签名、过期、DB 实时吊销态及签发用户存活态；
- * 3. 校验静态 API Token (`cfoci_*`) SHA-256 哈希、DB 活跃态及签发用户存活态。
+ * 2. 校验 OAuth Access Token (`cfoci_oat.*`) 签名、过期、aud 受众、DB 实时吊销态及签发管理员活跃态；
+ * 3. 校验静态 API Token (`cfoci_*`) SHA-256 哈希、DB 活跃态及签发管理员活跃态。
  */
 export async function authenticateApiToken(
   db: D1Database,
   rawToken: string,
   clientIp: string,
   nowSec = nowUnixSec(),
+  opts?: AuthenticateApiTokenOptions,
 ): Promise<TokenPrincipal> {
   await ensureSchema(db);
   const trimmed = rawToken.trim();
@@ -290,7 +350,7 @@ export async function authenticateApiToken(
 
   // 1. OAuth 2.1 Access Token (cfoci_oat.*)
   if (trimmed.startsWith(OAUTH_ACCESS_TOKEN_PREFIX)) {
-    const secret = await getOrCreateOAuthSigningSecret(db);
+    const secret = await getOrCreateOAuthSigningSecret(db, opts?.box ?? opts?.env);
     const claims = await verifyTaggedToken<OAuthTokenClaims>(
       OAUTH_ACCESS_TOKEN_PREFIX,
       trimmed,
@@ -298,6 +358,16 @@ export async function authenticateApiToken(
     );
     if (!claims || !claims.tid || !Number.isFinite(claims.exp) || claims.exp <= nowSec) {
       throw new TokenAuthError('invalid_token', '访问令牌无效、已过期或已吊销');
+    }
+
+    if (claims.aud && opts?.expectedResources && opts.expectedResources.length > 0) {
+      const normalizedAud = normalizeOAuthResourceUri(claims.aud);
+      const allowed = new Set(
+        opts.expectedResources.map((r) => normalizeOAuthResourceUri(r)).filter(Boolean),
+      );
+      if (!normalizedAud || !allowed.has(normalizedAud)) {
+        throw new TokenAuthError('invalid_token', '访问令牌受众 (aud) 与当前受保护资源不匹配');
+      }
     }
 
     const row = await db
@@ -311,7 +381,7 @@ export async function authenticateApiToken(
 
     const userId = claims.uid || row.created_by;
     if (!(await isCreatorActive(db, userId))) {
-      throw new TokenAuthError('invalid_token', '关联管理员账号已禁用');
+      throw new TokenAuthError('invalid_token', '关联管理员账号已禁用或已降权');
     }
 
     await touchTokenUsage(db, row.id, clientIp, nowSec);
@@ -345,7 +415,7 @@ export async function authenticateApiToken(
   }
 
   if (!(await isCreatorActive(db, row.created_by))) {
-    throw new TokenAuthError('invalid_token', '关联管理员账号已禁用');
+    throw new TokenAuthError('invalid_token', '关联管理员账号已禁用或已降权');
   }
 
   await touchTokenUsage(db, row.id, clientIp, nowSec);

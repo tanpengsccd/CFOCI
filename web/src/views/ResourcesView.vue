@@ -16,6 +16,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { getDefaultScopedRegion, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
 import { snapshot, targetLabel } from '@/lib/confirmation'
 import { useStore } from '@/store'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
+import { safeStorageGet, safeStorageSet } from '@/lib/safeStorage'
 import { acctColor } from '@/lib/format'
 import { maskIP } from '@/lib/mask'
 import { dateText, relativeTime, shortAd } from '@/lib/adapt'
@@ -44,10 +46,7 @@ const isFiltered = computed(() => state.regionFilter.size > 0 ||
   (state.accountFilter.size > 0 && state.accountFilter.size < state.accounts.length))
 
 function defaultScope() {
-  let remembered = ''
-  if (!isFiltered.value) {
-    try { remembered = localStorage.getItem(ACCOUNT_KEY) ?? '' } catch { /* 隐私模式 */ }
-  }
+  const remembered = !isFiltered.value ? safeStorageGet(ACCOUNT_KEY, '') : ''
   return resolveDefaultAccountScope(usableAccounts.value, state, { accountId: remembered })
 }
 
@@ -117,7 +116,7 @@ watch(() => scopeKey(usableAccounts.value, state), () => {
 })
 watch(accountId, id => {
   if (id && !isFiltered.value) {
-    try { localStorage.setItem(ACCOUNT_KEY, id) } catch { /* 隐私模式 */ }
+    safeStorageSet(ACCOUNT_KEY, id)
   }
   region.value = state.regionFilter.size ? getDefaultScopedRegion(account.value?.regions ?? [], state) : ''
 })
@@ -259,6 +258,7 @@ async function run(frozen: ReturnType<typeof freezeResource>, label: string, fai
   acting.value = new Set(acting.value).add(id)
   try {
     const notice = await fn()
+    markWorkspaceDirty(frozen.accountId)
     toast({ tone: 'success', title: label, body: notice || undefined })
     // 先在本地拿掉，待处理里那一项立刻滑出；随后静默重拉对一遍账。
     if (accountId.value !== frozen.accountId || (region.value && region.value !== frozen.region)) return

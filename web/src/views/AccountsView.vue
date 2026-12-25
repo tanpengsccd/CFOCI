@@ -6,6 +6,7 @@ import { t, locale } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { acctColor, pct, usageTone } from '@/lib/format'
+import { safeStorageGet, safeStorageSet } from '@/lib/safeStorage'
 import { accountAgeText, accountStatusText, relativeTime, trialDaysLeft } from '@/lib/adapt'
 import type { Account } from '@/types'
 import MaskedText from '@/components/MaskedText.vue'
@@ -99,10 +100,9 @@ function cardFooterStatusText(a: Account): string {
  * 不该每次刷新都退回默认。
  */
 type AccountView = 'card' | 'list'
-const view = ref<AccountView>(
-  (localStorage.getItem('cfoci-accountView') as AccountView) ?? 'card'
-)
-watch(view, v => localStorage.setItem('cfoci-accountView', v))
+const storedView = safeStorageGet('cfoci-accountView', 'card')
+const view = ref<AccountView>(storedView === 'list' ? 'list' : 'card')
+watch(view, v => { safeStorageSet('cfoci-accountView', v) })
 const effectiveView = computed<AccountView>(() => (isMobile.value ? 'card' : view.value))
 
 const viewOptions = computed(() => [

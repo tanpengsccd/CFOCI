@@ -1,16 +1,19 @@
 import type { Hono } from 'hono';
-import { writeAudit } from '../db';
+import { checkRateLimit, ensureSchema, writeAudit } from '../db';
+import { deriveCanonicalOrigin } from '../eco/sessionAuth';
 import {
   ApiHttpError,
   extractInlineAdminPassword,
   getClientIp,
   parseJsonBody,
+  requireAdmin,
   requireAuth,
   requireTier2AdminPassword,
   resolveCryptoBox,
   type OpsAppEnv,
   type OpsContext,
 } from '../middleware';
+import { runtimeNowSec } from '../services/runtime';
 import {
   handleTelegramWebhookUpdate,
   loadTgBotConfig,
@@ -25,16 +28,18 @@ import {
 } from '../services/tgbot';
 
 const TG_WEBHOOK_SECRET_HEADER = 'X-Telegram-Bot-Api-Secret-Token';
+const TG_WEBHOOK_FAIL_LIMIT = 15;
+const TG_WEBHOOK_FAIL_WINDOW_SEC = 5 * 60;
 
 export function registerTgBotRoutes(app: Hono<OpsAppEnv>): void {
-  app.get('/api/tgbot/config', requireAuth, async (c) => {
+  app.get('/api/tgbot/config', requireAuth, requireAdmin, async (c) => {
     const box = await resolveCryptoBox(c.env);
     const cfg = await loadTgBotConfig(c.env.DB, box);
     return c.json(tgConfigToDto(cfg));
   });
 
-  // PUT /api/tgbot/config（Tier 2 验密 + 缺 Token/白名单同源硬拦截）
-  app.put('/api/tgbot/config', requireAuth, async (c) => {
+  // PUT /api/tgbot/config（管理员 + Tier 2 验密 + 缺 Token/白名单同源硬拦截）
+  app.put('/api/tgbot/config', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<
@@ -57,14 +62,24 @@ export function registerTgBotRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ config: tgConfigToDto(saved) });
   });
 
-  // 注册 Telegram Webhook（绑定 secret_token）
-  app.post('/api/tgbot/register-webhook', requireAuth, async (c) => {
+  // 注册 Telegram Webhook（管理员 + Tier 2 验密 + HTTPS 路径与跨主机二次确认）
+  app.post('/api/tgbot/register-webhook', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
-    const body = await parseJsonBody<{ webhookUrl?: string }>(c, true);
-    const origin = new URL(c.req.url).origin;
+    const body = await parseJsonBody<{
+      webhookUrl?: string;
+      confirmCrossHost?: boolean;
+      admin_password?: string;
+      adminPassword?: string;
+    }>(c, true);
+
+    await requireTier2AdminPassword(c, extractInlineAdminPassword(body));
+
+    const origin = deriveCanonicalOrigin(c.req.raw, c.env);
     try {
-      const res = await registerTelegramWebhook(c.env.DB, box, origin, body.webhookUrl);
+      const res = await registerTelegramWebhook(c.env.DB, box, origin, body.webhookUrl, {
+        confirmCrossHost: Boolean(body.confirmCrossHost),
+      });
       await writeAudit(c.env.DB, {
         userId: user.id,
         actorKind: 'session',
@@ -80,7 +95,7 @@ export function registerTgBotRoutes(app: Hono<OpsAppEnv>): void {
     }
   });
 
-  app.post('/api/tgbot/test', requireAuth, async (c) => {
+  app.post('/api/tgbot/test', requireAuth, requireAdmin, async (c) => {
     const box = await resolveCryptoBox(c.env);
     const body = await parseJsonBody<{ botToken?: string; chatIds?: string[] }>(c, true);
     try {
@@ -113,18 +128,33 @@ export function registerTgBotRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(502, 'tgbot_daily_report_failed', err instanceof Error ? err.message : String(err));
     }
   };
-  app.post('/api/tgbot/daily-report/run', requireAuth, dailyReportHandler);
-  app.post('/api/tgbot/daily-report/test', requireAuth, dailyReportHandler);
+  app.post('/api/tgbot/daily-report/run', requireAuth, requireAdmin, dailyReportHandler);
+  app.post('/api/tgbot/daily-report/test', requireAuth, requireAdmin, dailyReportHandler);
 
-  // 公开 Webhook 端点（常量时间校验 X-Telegram-Bot-Api-Secret-Token + Chat ID 白名单）
+  // 公开 Webhook 端点（失败路径 IP 限频 + 常量时间校验 X-Telegram-Bot-Api-Secret-Token + Chat ID 白名单）
   app.post('/api/tgbot/webhook', async (c) => {
+    await ensureSchema(c.env.DB);
+    const ip = getClientIp(c);
+    const now = runtimeNowSec();
+    const failBucket = `tgbot-webhook-fail:${ip}`;
+    const existingFail = await c.env.DB.prepare(
+      'SELECT count, expires_at FROM rate_limits WHERE bucket_key = ?',
+    )
+      .bind(failBucket)
+      .first<{ count: number; expires_at: number }>();
+    if (existingFail && existingFail.expires_at > now && existingFail.count >= TG_WEBHOOK_FAIL_LIMIT) {
+      throw new ApiHttpError(429, 'rate_limited', 'Webhook 失败尝试过于频繁，请稍后再试');
+    }
+
     const box = await resolveCryptoBox(c.env);
     const providedSecret = (c.req.header(TG_WEBHOOK_SECRET_HEADER) ?? '').trim();
     const check = await verifyWebhookRequest(c.env.DB, box, providedSecret);
     if (!check.active) {
+      await checkRateLimit(c.env.DB, failBucket, TG_WEBHOOK_FAIL_LIMIT, TG_WEBHOOK_FAIL_WINDOW_SEC, now);
       throw new ApiHttpError(404, 'webhook_disabled', 'Telegram Bot Webhook 未启用');
     }
     if (!check.valid) {
+      await checkRateLimit(c.env.DB, failBucket, TG_WEBHOOK_FAIL_LIMIT, TG_WEBHOOK_FAIL_WINDOW_SEC, now);
       throw new ApiHttpError(403, 'invalid_webhook_secret', 'Webhook Secret 校验失败');
     }
 
@@ -134,7 +164,7 @@ export function registerTgBotRoutes(app: Hono<OpsAppEnv>): void {
       box,
       check.config,
       update,
-      getClientIp(c),
+      ip,
     );
     return c.json({ ok: true, handled: res.handled });
   });
