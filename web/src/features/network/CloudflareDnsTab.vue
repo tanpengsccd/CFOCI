@@ -76,11 +76,13 @@ const recordTypeOptions = [
 
 const selectedZone = computed(() => zones.value.find(z => z.id === selectedZoneId.value) ?? null)
 
+let recordsSeq = 0
 async function loadRecords() {
   if (!selectedZoneId.value || readLocked.value) {
     records.value = []
     return
   }
+  const seq = ++recordsSeq
   recordsLoading.value = true
   recordsError.value = ''
   try {
@@ -88,11 +90,12 @@ async function loadRecords() {
       type: filterType.value || undefined,
       name: filterName.value.trim() || undefined
     })
+    if (seq !== recordsSeq) return
     records.value = res.items ?? []
   } catch (err) {
-    recordsError.value = errorText(err)
+    if (seq === recordsSeq) recordsError.value = errorText(err)
   } finally {
-    recordsLoading.value = false
+    if (seq === recordsSeq) recordsLoading.value = false
   }
 }
 
@@ -123,6 +126,7 @@ async function loadZones() {
 }
 
 async function loadAll() {
+  if (statusLoading.value) return
   statusLoading.value = true
   statusError.value = ''
   try {
@@ -192,7 +196,7 @@ function openEditRecord(rec: CloudflareDnsRecordDTO) {
 }
 
 async function submitRecord() {
-  if (!selectedZoneId.value || writeLocked.value) return
+  if (!selectedZoneId.value || writeLocked.value || savingRecord.value) return
   if (!recordForm.name.trim() || !recordForm.content.trim()) {
     toast({
       tone: 'warning',
@@ -319,6 +323,7 @@ function openSyncDrawer() {
 }
 
 async function submitSyncDns() {
+  if (syncingDns.value) return
   if (!validateFqdnToken(syncForm.recordName.trim())) {
     toast({
       tone: 'warning',
@@ -373,9 +378,9 @@ onMounted(() => { void loadAll() })
           <span>Cloudflare DNS</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" class="btn btn--sm" :disabled="statusLoading" @click="loadAll">
-            <Icon icon="tabler:refresh" width="14" height="14" />
-            <span>{{ t.common.refresh }}</span>
+          <button type="button" class="btn btn--sm" :disabled="statusLoading || zonesLoading" @click="loadAll">
+            <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': statusLoading || zonesLoading }" />
+            <span>{{ (statusLoading || zonesLoading) ? (isEn ? 'Refreshing…' : '刷新中…') : t.common.refresh }}</span>
           </button>
           <button type="button" class="btn btn--sm" @click="goCfSettings">
             <Icon icon="tabler:cloud-lock" width="14" height="14" />
@@ -478,7 +483,8 @@ onMounted(() => { void loadAll() })
               @keydown.enter.prevent="loadRecords"
             >
             <button type="button" class="btn btn--xs" :disabled="recordsLoading" @click="loadRecords">
-              {{ isEn ? 'Filter' : '查询' }}
+              <span v-if="recordsLoading" class="btn-spin" aria-hidden="true" />
+              <span>{{ recordsLoading ? (isEn ? 'Filtering…' : '查询中…') : (isEn ? 'Filter' : '查询') }}</span>
             </button>
           </div>
         </div>

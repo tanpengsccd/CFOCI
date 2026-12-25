@@ -113,14 +113,49 @@ async function refresh() {
   }
 }
 
+const hasActiveTasks = computed(() =>
+  tasks.value.some(tk => tk.state === 'running')
+)
 let timer = 0
+
+function syncPolling() {
+  if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+  if (!hasActiveTasks.value) return
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  timer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && hasActiveTasks.value) {
+      void loadTasks(true)
+    }
+  }, 15_000)
+}
+
+function onVisibilityChange() {
+  if (typeof document === 'undefined') return
+  if (document.visibilityState === 'visible') syncPolling()
+  else if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+}
+
+watch(hasActiveTasks, () => syncPolling())
+
 onMounted(() => {
   void Promise.all([loadTasks(), loadCloudflare()])
-  timer = window.setInterval(() => {
-    if (!document.hidden) void loadTasks(true)
-  }, 15_000)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+  syncPolling()
 })
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => {
+  if (timer) window.clearInterval(timer)
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+})
 
 function specOf(task: AutomationTaskDTO): IpRotateSpecDTO {
   const s = (task.spec ?? {}) as Partial<IpRotateSpecDTO>
@@ -590,7 +625,9 @@ async function submitTask() {
     <!-- 任务列表卡片 -->
     <SectionCard
       :title="isEn ? 'IP Rotation Queue' : '按 CIDR 换 IP 任务队列'"
-      :note="isEn ? 'Auto-refreshes every 15s' : '每 15 秒自动刷新最新状态与尝试次数'"
+      :note="hasActiveTasks
+        ? (isEn ? 'Auto-refreshes every 15s while tasks are running' : '存在运行中任务，每 15 秒自动刷新最新状态')
+        : (isEn ? 'Auto-polling paused while idle (resumes when a task runs)' : '当前无活跃任务，已暂停自动轮询（新建或启动任务后自动恢复）')"
     >
       <SkeletonRows v-if="loading && tasks.length === 0" :rows="3" />
       <EmptyState

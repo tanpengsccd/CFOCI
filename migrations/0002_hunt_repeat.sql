@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS hunt_launch_names (
     suffix INTEGER NOT NULL,
     display_name TEXT NOT NULL,
     retry_token TEXT NOT NULL DEFAULT '',
+    token_minted_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (account_id, display_name),
     UNIQUE (task_id, ordinal)
   );

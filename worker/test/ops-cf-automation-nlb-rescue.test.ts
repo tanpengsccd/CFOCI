@@ -376,6 +376,7 @@ describe('Ops Cloudflare 4D Check, CIDR/IP-Rotate, Hunt/Resize Cron, 500M NLB Qu
 
     // Track rescue mock state transitions
     let instState = 'RUNNING';
+    let oldBootDetached = false;
     let oldVolDeleted = false;
     let backupCreated = false;
     let tempLaunched = false;
@@ -459,9 +460,16 @@ describe('Ops Cloudflare 4D Check, CIDR/IP-Rotate, Hunt/Resize Cron, 500M NLB Qu
           if (url.includes('temp-inst-1')) {
             return Response.json([{ id: 'bva-tmp', bootVolumeId: 'bv-tmp', lifecycleState: 'ATTACHED' }]);
           }
-          return Response.json([{ id: 'bva-old', bootVolumeId: 'bv-old', lifecycleState: 'ATTACHED' }]);
+          return Response.json([
+            {
+              id: 'bva-old',
+              bootVolumeId: 'bv-old',
+              lifecycleState: oldBootDetached ? 'DETACHED' : 'ATTACHED',
+            },
+          ]);
         }
         if (url.includes('/bootVolumeAttachments/bva-old') && method === 'DELETE') {
+          oldBootDetached = true;
           return new Response(null, { status: 204 });
         }
         if (url.includes('/bootVolumeAttachments') && method === 'POST') {

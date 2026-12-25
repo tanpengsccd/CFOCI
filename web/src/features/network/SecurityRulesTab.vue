@@ -548,6 +548,14 @@ function removeRule(row: RuleRow) {
   padding: 0 8px;
   font-size: 12px;
 }
+@media (max-width: 767px), (pointer: coarse) {
+  .port-preset {
+    height: auto;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+  }
+}
 .all-ports-toggle {
   display: inline-flex;
   align-items: center;

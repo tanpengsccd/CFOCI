@@ -51,14 +51,49 @@ async function load(quiet = false) {
   }
 }
 
+const hasActiveTasks = computed(() =>
+  tasks.value.some(tk => tk.state === 'running')
+)
 let timer = 0
+
+function syncPolling() {
+  if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+  if (!hasActiveTasks.value) return
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  timer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && hasActiveTasks.value) {
+      void load(true)
+    }
+  }, 15_000)
+}
+
+function onVisibilityChange() {
+  if (typeof document === 'undefined') return
+  if (document.visibilityState === 'visible') syncPolling()
+  else if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+}
+
+watch(hasActiveTasks, () => syncPolling())
+
 onMounted(() => {
   void load()
-  timer = window.setInterval(() => {
-    if (!document.hidden) void load(true)
-  }, 15_000)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+  syncPolling()
 })
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => {
+  if (timer) window.clearInterval(timer)
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+})
 
 function specOf(task: AutomationTaskDTO): ResizeSpecDTO {
   const s = (task.spec ?? {}) as Partial<ResizeSpecDTO> & { shape?: string; ocpus?: number; memoryGb?: number }

@@ -44,7 +44,7 @@ function notifyLocked() {
       >
         <slot />
       </fieldset>
-      <FieldHelpTip v-if="locked" block class="absolute inset-0" :text="reason">
+      <FieldHelpTip v-if="locked" block class="absolute inset-0" :text="reason" :disabled="visibleReason">
         <button
           type="button"
           data-lock-trigger

@@ -3,7 +3,7 @@ import type { Instance, LifecycleState } from '@/types'
 import { getLifecycleMeta, isTransitional } from '@/lib/lifecycle'
 import { auth as authApi } from '@/api'
 import type { JobDTO } from '@/api/types'
-import { connectEvents, type ServerEvent } from '@/api/events'
+import { connectEvents, type EventOpenMeta, type ServerEvent } from '@/api/events'
 import { clearAllPageCaches, invalidatePageCache, PAGE_CACHE_KEYS } from '@/composables/usePageCache'
 import { locale, t } from '@/i18n'
 import { state } from './state'
@@ -21,8 +21,20 @@ import {
 } from './data'
 import { clearJobCallbacks, finishJob, isJobDone, upsertJob } from './jobs'
 
+/** 异常断线重连 / 后台切回前台触发补偿同步的最小间隔（30s），杜绝全量刷新风暴 */
+export const RECONNECT_SYNC_THROTTLE_MS = 30_000
+
 let disconnect: (() => void) | null = null
 let refreshSoonTimer = 0
+let lastSyncAt = 0
+
+export function markLiveSyncedAt(ts = Date.now()): void {
+  lastSyncAt = ts
+}
+
+export function resetLiveSyncThrottleForTesting(): void {
+  lastSyncAt = 0
+}
 
 function refreshInstancesSoon(): void {
   window.clearTimeout(refreshSoonTimer)
@@ -59,6 +71,7 @@ export function applyEvent(event: ServerEvent): void {
     case 'sync.finished':
       state.syncing = false
       state.lastSync = event.at
+      lastSyncAt = Date.now()
       invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
       void refreshInstances()
       break
@@ -143,17 +156,29 @@ export function applyEvent(event: ServerEvent): void {
   }
 }
 
+export function handleLiveOpen(reconnected: boolean, meta?: EventOpenMeta): void {
+  state.live = true
+  // 例行滚转（如 SSE 55s 生命周期切换）：严禁触发全量重拉风暴
+  if (meta?.reason === 'rollover') return
+  const now = Date.now()
+  if (!reconnected && meta?.reason !== 'visibility') {
+    if (!lastSyncAt) lastSyncAt = now
+    return
+  }
+  // 真实异常重连或后台长时间挂起切回前台：施加 visible 门禁 + >= 30s 节流
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  if (lastSyncAt > 0 && now - lastSyncAt < RECONNECT_SYNC_THROTTLE_MS) return
+  lastSyncAt = now
+  void refreshInstances()
+  void loadJobs()
+}
+
 export function startLiveUpdates(): void {
   if (disconnect) return
+  if (!lastSyncAt) lastSyncAt = Date.now()
   disconnect = connectEvents({
     onEvent: applyEvent,
-    onOpen: (reconnected) => {
-      state.live = true
-      if (reconnected) {
-        void refreshInstances()
-        void loadJobs()
-      }
-    },
+    onOpen: handleLiveOpen,
     onError: () => { state.live = false }
   })
 }
@@ -179,6 +204,7 @@ export function resetSessionState(): void {
   clearSecondaryAuth()
   clearAllPageCaches()
   stopLiveUpdates()
+  lastSyncAt = 0
   window.clearTimeout(refreshSoonTimer)
   refreshSoonTimer = 0
   setPendingReadyToast(null)
@@ -206,6 +232,7 @@ export async function afterLogin(): Promise<void> {
   state.authed = true
   await loadStatus()
   await loadAll()
+  lastSyncAt = Date.now()
   startLiveUpdates()
 }
 

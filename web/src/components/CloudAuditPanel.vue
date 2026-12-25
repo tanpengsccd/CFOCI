@@ -13,6 +13,7 @@ import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { locale, t, fmtDateTime } from '@/i18n'
 import { useStore } from '@/store'
+import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import {
   accounts as accountsApi,
   ApiError,
@@ -106,6 +107,11 @@ let querySeq = 0
 /* ---------- 本地筛选与展开 ---------- */
 
 const keyword = ref('')
+const {
+  debounced: debouncedKeyword,
+  onCompositionStart: onKeywordCompositionStart,
+  onCompositionEnd: onKeywordCompositionEnd
+} = useDebouncedRef(keyword, 180)
 const onlyWrite = ref(false)
 const onlyError = ref(false)
 const descOrder = ref(false)
@@ -399,7 +405,7 @@ function clearLocalFilters() {
 /* ---------- 派生数据与筛选 ---------- */
 
 const hasLocalFilter = computed(() =>
-  keyword.value.trim().length > 0 || onlyWrite.value || onlyError.value
+  debouncedKeyword.value.trim().length > 0 || onlyWrite.value || onlyError.value
 )
 
 /** 已加载事件的时间跨度（后端按 asc 分页，首条为最早、末条为最新） */
@@ -426,7 +432,7 @@ const partialNoticeText = computed(() => {
 })
 
 const filteredEvents = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
+  const kw = debouncedKeyword.value.trim().toLowerCase()
   const list = events.value.filter(ev => {
     if (onlyWrite.value && !ev.isWrite) return false
     if (onlyError.value && !ev.isError) return false
@@ -452,7 +458,7 @@ const pagedEvents = computed(() => {
   return filteredEvents.value.slice(start, start + PAGE_SIZE)
 })
 
-watch([keyword, onlyWrite, onlyError, descOrder], () => {
+watch([debouncedKeyword, onlyWrite, onlyError, descOrder], () => {
   page.value = 1
 })
 
@@ -660,7 +666,9 @@ onMounted(() => {
         <!-- 本地筛选与统计栏 -->
         <div class="ca-filters">
           <input v-model="keyword" type="search" class="input ca-search"
-                 :placeholder="t.cloudAudit.searchPlaceholder" />
+                 :placeholder="t.cloudAudit.searchPlaceholder"
+                 @compositionstart="onKeywordCompositionStart"
+                 @compositionend="onKeywordCompositionEnd" />
           <button type="button" class="pill ca-pill" :class="{ 'is-active': onlyWrite }"
                   @click="onlyWrite = !onlyWrite">
             {{ t.cloudAudit.onlyWrite }}

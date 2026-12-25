@@ -482,10 +482,12 @@ export class OciClient {
     req: OciRequest,
     options: {
       maxPages?: number;
+      throwOnMaxPages?: boolean;
       extractItems?: (data: unknown) => T[];
     } = {},
   ): Promise<T[]> {
-    const maxPages = options.maxPages ?? 20;
+    const maxPages = Math.max(1, Math.trunc(options.maxPages ?? 20));
+    const throwOnMaxPages = options.throwOnMaxPages ?? true;
     const extract =
       options.extractItems ??
       ((data: unknown): T[] => {
@@ -514,6 +516,10 @@ export class OciClient {
         return all;
       }
       pageToken = resp.nextPage;
+    }
+
+    if (!throwOnMaxPages) {
+      return all;
     }
 
     throw new Error(`oci: 分页超过上限 (${maxPages} 页): ${req.path}`);

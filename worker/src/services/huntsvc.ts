@@ -208,6 +208,7 @@ export async function resolveDefaultUbuntuImage(
     operatingSystem: 'Canonical Ubuntu',
     shape,
     limit: 25,
+    maxPages: 1,
   });
   if (images.length === 0) {
     throw new Error(`未在区域 ${region} 找到兼容 ${shape} 的 Canonical Ubuntu 镜像，请手动填写 imageId`);

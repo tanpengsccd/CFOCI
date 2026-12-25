@@ -44,6 +44,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     updated_at        INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_users_disabled ON users(disabled)`,
+  `CREATE INDEX IF NOT EXISTS idx_users_created ON users(created_at ASC)`,
 
   `CREATE TABLE IF NOT EXISTS sessions (
     token_hash              TEXT PRIMARY KEY,
@@ -171,6 +172,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     updated_at   INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_notify_channels_created ON notification_channels(created_at ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_notify_channels_enabled_created ON notification_channels(enabled, created_at ASC)`,
 
   `CREATE TABLE IF NOT EXISTS hunt_tasks (
     id                TEXT PRIMARY KEY,
@@ -235,6 +237,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     UNIQUE(account_id, availability_domain, shape, ocpus, memory_gb)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_capacity_enabled ON capacity_watches(enabled, last_checked_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_capacity_watches_created ON capacity_watches(created_at DESC)`,
 
   `CREATE TABLE IF NOT EXISTS jobs (
     id           TEXT PRIMARY KEY,
@@ -255,6 +258,8 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_active_rescue_instance ON jobs(instance_id) WHERE kind = 'instance.auto_rescue' AND status IN ('queued', 'running')`,
 
   `CREATE TABLE IF NOT EXISTS automation_tasks (
     id            TEXT PRIMARY KEY,
@@ -278,6 +283,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_auto_tasks_due ON automation_tasks(state, next_run_at)`,
   `CREATE INDEX IF NOT EXISTS idx_auto_tasks_acc ON automation_tasks(account_id)`,
   `CREATE INDEX IF NOT EXISTS idx_auto_tasks_created ON automation_tasks(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_auto_tasks_kind_created ON automation_tasks(kind, created_at DESC)`,
 
   `CREATE TABLE IF NOT EXISTS api_tokens (
     id           TEXT PRIMARY KEY,

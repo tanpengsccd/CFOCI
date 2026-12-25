@@ -188,7 +188,7 @@ async function doLogout() {
       <div v-for="job in recentJobs" :key="job.id" class="grid gap-1 text-sm">
         <div class="flex items-center justify-between gap-2 text-xs">
           <span class="min-w-0 flex-1 truncate font-medium">{{ job.title }}</span>
-          <span class="mono shrink-0 text-muted-foreground tabular-nums">{{ job.status }} · {{ job.progress }}%</span>
+          <span class="mono shrink-0 text-muted-foreground tabular-nums">{{ t.jobsPage.status[job.status] ?? job.status }} · {{ job.progress }}%</span>
         </div>
         <div class="h-1.5 w-full overflow-hidden rounded-full bg-muted" role="progressbar" :aria-valuenow="job.progress" aria-valuemin="0" aria-valuemax="100">
           <div class="h-full rounded-full bg-primary transition-[width] duration-200" :style="{ width: `${Math.max(0, Math.min(100, job.progress))}%` }" />
@@ -454,6 +454,15 @@ async function doLogout() {
       <hr>
       <button
         type="button"
+        data-mobile-add-account
+        class="top__pop-row top__pop-add-account-row min-h-[44px]"
+        @click="closePop(); openDrawer({ kind: 'add-account' })"
+      >
+        <Icon icon="tabler:plus" width="15" height="15" class="text-primary" />
+        <span class="font-medium text-primary">{{ locale === 'en' ? 'Add OCI Account' : '添加 OCI 账号' }}</span>
+      </button>
+      <button
+        type="button"
         class="top__pop-row"
         @click="closePop(); router.push({ path: '/settings', query: { section: 'auth' } })"
       >
@@ -639,7 +648,7 @@ async function doLogout() {
   font-weight: 600;
   color: var(--muted-foreground);
 }
-.top__pop-lang-row, .top__pop-privacy-row { display: none; }
+.top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row { display: none; }
 
 .top__filter-wrap { position: relative; min-width: 0; }
 .top__scrim { position: fixed; inset: 0; z-index: 42; }
@@ -797,7 +806,7 @@ async function doLogout() {
   .top { padding: 0 6px; gap: 2px; }
   .top__desktop-filter, .top__lang-btn, [data-privacy-toggle] { display: none; }
   .top__mobile-filter { display: block; flex: 0 0 auto; }
-  .top__pop-lang-row, .top__pop-privacy-row { display: flex; }
+  .top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row { display: flex; }
   .top__menu, .top__search, .top__icon-btn, .top__avatar { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
   .top__transitions { min-height: 44px; height: 44px; padding: 0 8px; gap: 4px; font-size: 12px; }
 }

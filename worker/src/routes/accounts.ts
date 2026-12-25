@@ -21,7 +21,9 @@ import {
   LIMIT_SERVICE_BLOCK_STORAGE,
   LIMIT_SERVICE_COMPUTE,
   LIMIT_STORAGE_GB,
+  OciSubrequestBudgetError,
   PERMISSION_CATALOG,
+  SubrequestBudget,
   checkPermissions,
   computeOciKeyFingerprint,
   deleteBootVolume,
@@ -501,7 +503,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // OCI 云端审计日志
-  app.get('/api/accounts/:id/cloud-audit', requireAuth, async (c) => {
+  app.get('/api/accounts/:id/cloud-audit', requireAuth, requireAdmin, async (c) => {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
     const client = await buildOciClientForAccount(c.env, box, acc);
@@ -579,11 +581,17 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  // 账号资源汇总与清理
+  // 账号资源汇总与清理（强制单账号并发 <= 2、共享 SubrequestBudget(36)、0 重试、8s 超时）
   app.get('/api/accounts/:id/resources', requireAuth, async (c) => {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
-    const client = await buildOciClientForAccount(c.env, box, acc);
+    const budget = new SubrequestBudget(36);
+    const client = await buildOciClientForAccount(c.env, box, acc, {
+      maxConcurrency: 2,
+      subrequestBudget: budget,
+      maxRetries: 0,
+      timeoutMs: 8_000,
+    });
     const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
     const comp = acc.compartment_ocid || acc.tenancy_ocid;
 
@@ -594,35 +602,157 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     });
     const instNameMap = new Map(cachedInstances.map((i) => [i.id, i.displayName]));
 
-    const [bootVols, blockVols, pubIps, consoles, vcns, subnets, igws, quotaItems] =
-      await Promise.all([
-        listBootVolumes(client, region, comp).catch((e) => {
-          errors.push({ region, part: 'bootVolumes', error: String(e) });
-          return [];
-        }),
-        listVolumes(client, region, comp).catch((e) => {
-          errors.push({ region, part: 'volumes', error: String(e) });
-          return [];
-        }),
-        listPublicIps(client, region, comp, 'REGION').catch((e) => {
-          errors.push({ region, part: 'publicIps', error: String(e) });
-          return [];
-        }),
-        listConsoleConnections(client, region, comp).catch((e) => {
-          errors.push({ region, part: 'consoleConnections', error: String(e) });
-          return [];
-        }),
-        listVcns(client, region, comp).catch((e) => {
-          errors.push({ region, part: 'vcns', error: String(e) });
-          return [];
-        }),
-        listSubnets(client, region, comp).catch(() => []),
-        listInternetGateways(client, region, comp).catch(() => []),
-        fetchAccountQuotaItems(client, acc, region).catch(() => []),
-      ]);
+    let bootVols: Awaited<ReturnType<typeof listBootVolumes>> = [];
+    let blockVols: Awaited<ReturnType<typeof listVolumes>> = [];
+    let pubIps: Awaited<ReturnType<typeof listPublicIps>> = [];
+    let consoles: Awaited<ReturnType<typeof listConsoleConnections>> = [];
+    let vcns: Awaited<ReturnType<typeof listVcns>> = [];
+    let subnets: Awaited<ReturnType<typeof listSubnets>> = [];
+    let igws: Awaited<ReturnType<typeof listInternetGateways>> = [];
+    let volAtts: Awaited<ReturnType<typeof listVolumeAttachments>> = [];
+    const bootAtts: Awaited<ReturnType<typeof listBootVolumeAttachments>> = [];
+    let quotaItems: Awaited<ReturnType<typeof fetchAccountQuotaItems>> = [];
 
-    const volAtts = await listVolumeAttachments(client, region, comp).catch(() => []);
-    const bootAtts = await listBootVolumeAttachments(client, region, comp).catch(() => []);
+    // 先拉取引导卷以提取去重 availabilityDomain，保证后续 listBootVolumeAttachments 必传 AD
+    if (budget.canSpend(1)) {
+      try {
+        bootVols = await listBootVolumes(client, region, comp);
+      } catch (e) {
+        errors.push({ region, part: 'bootVolumes', error: e instanceof Error ? e.message : String(e) });
+      }
+    } else {
+      errors.push({ region, part: 'bootVolumes', error: '子请求预算已达上限' });
+    }
+
+    const bootAds = [
+      ...new Set(
+        bootVols
+          .filter((v) => v.lifecycleState !== 'TERMINATED')
+          .map((v) => v.availabilityDomain?.trim())
+          .filter(Boolean) as string[],
+      ),
+    ];
+
+    // 其余核心资源任务以有界并发 <= 2 队列调度，彻底规避 Cloudflare Workers 6 连接上限与 OCI 429
+    const coreTasks: Array<() => Promise<void>> = [
+      async () => {
+        if (!budget.canSpend(1)) {
+          errors.push({ region, part: 'volumes', error: '子请求预算已达上限' });
+          return;
+        }
+        try {
+          blockVols = await listVolumes(client, region, comp);
+        } catch (e) {
+          errors.push({ region, part: 'volumes', error: e instanceof Error ? e.message : String(e) });
+        }
+      },
+      async () => {
+        for (const ad of bootAds) {
+          if (!budget.canSpend(1)) {
+            errors.push({ region, part: 'bootVolumeAttachments', error: `子请求预算已达上限（跳过 ${ad}）` });
+            break;
+          }
+          try {
+            const list = await listBootVolumeAttachments(client, region, comp, ad);
+            bootAtts.push(...list);
+          } catch (e) {
+            errors.push({
+              region,
+              part: 'bootVolumeAttachments',
+              error: `${ad}: ${e instanceof Error ? e.message : String(e)}`,
+            });
+          }
+        }
+      },
+      async () => {
+        if (!budget.canSpend(1)) {
+          errors.push({ region, part: 'volumeAttachments', error: '子请求预算已达上限' });
+          return;
+        }
+        try {
+          volAtts = await listVolumeAttachments(client, region, comp);
+        } catch (e) {
+          errors.push({ region, part: 'volumeAttachments', error: e instanceof Error ? e.message : String(e) });
+        }
+      },
+      async () => {
+        if (!budget.canSpend(1)) {
+          errors.push({ region, part: 'publicIps', error: '子请求预算已达上限' });
+          return;
+        }
+        try {
+          pubIps = await listPublicIps(client, region, comp, 'REGION');
+        } catch (e) {
+          errors.push({ region, part: 'publicIps', error: e instanceof Error ? e.message : String(e) });
+        }
+      },
+      async () => {
+        if (!budget.canSpend(1)) {
+          errors.push({ region, part: 'consoleConnections', error: '子请求预算已达上限' });
+          return;
+        }
+        try {
+          consoles = await listConsoleConnections(client, region, comp);
+        } catch (e) {
+          errors.push({ region, part: 'consoleConnections', error: e instanceof Error ? e.message : String(e) });
+        }
+      },
+      async () => {
+        if (!budget.canSpend(1)) {
+          errors.push({ region, part: 'vcns', error: '子请求预算已达上限' });
+          return;
+        }
+        try {
+          vcns = await listVcns(client, region, comp);
+        } catch (e) {
+          errors.push({ region, part: 'vcns', error: e instanceof Error ? e.message : String(e) });
+        }
+      },
+      async () => {
+        if (!budget.canSpend(1)) return;
+        try {
+          subnets = await listSubnets(client, region, comp);
+        } catch (e) {
+          if (e instanceof OciSubrequestBudgetError) {
+            errors.push({ region, part: 'subnets', error: e.message });
+          }
+        }
+      },
+      async () => {
+        if (!budget.canSpend(1)) return;
+        try {
+          igws = await listInternetGateways(client, region, comp);
+        } catch (e) {
+          if (e instanceof OciSubrequestBudgetError) {
+            errors.push({ region, part: 'internetGateways', error: e.message });
+          }
+        }
+      },
+    ];
+
+    let coreCursor = 0;
+    const coreWorkers = Math.min(2, coreTasks.length);
+    await Promise.all(
+      Array.from({ length: coreWorkers }, async () => {
+        while (coreCursor < coreTasks.length) {
+          const fn = coreTasks[coreCursor++]!;
+          await fn();
+        }
+      }),
+    );
+
+    if (budget.canSpend(1)) {
+      try {
+        quotaItems = await fetchAccountQuotaItems(client, acc, region, {
+          availabilityDomains: bootAds.length >= 3 ? bootAds : undefined,
+          shouldStop: () => !budget.canSpend(1),
+        });
+      } catch (e) {
+        errors.push({ region, part: 'quota', error: e instanceof Error ? e.message : String(e) });
+      }
+    } else {
+      errors.push({ region, part: 'quota', error: '子请求预算已达上限，已跳过配额查询' });
+    }
 
     const volumes = [
       ...bootVols
@@ -797,6 +927,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
       throw new ApiHttpError(409, 'ip_not_idle', '地址不符或该 IP 已不再是闲置预留地址，请刷新后核对');
     }
     await guardedOci(deletePublicIp(client, region, ipId, ip.etag));
+    await invalidateWorkspace(c.env.DB, acc.id);
     await writeAudit(c.env.DB, {
       userId: user.id,
       actorKind: 'session',
@@ -903,7 +1034,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   // IDCS 身份域用户管理与租户设置
-  app.get('/api/accounts/:id/iam/users', requireAuth, async (c) => {
+  app.get('/api/accounts/:id/iam/users', requireAuth, requireAdmin, async (c) => {
     const acc = await requireAccount(c, c.req.param('id'));
     const { client, domain, domainUrl } = await resolveIdcsDomain(c, acc, c.req.query('region'));
     if (!domain || !domainUrl) {
@@ -970,7 +1101,7 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
     throw new ApiHttpError(422, 'invalid_action', 'action 仅支持 reset_password / enable / disable');
   });
 
-  app.get('/api/accounts/:id/iam/settings', requireAuth, async (c) => {
+  app.get('/api/accounts/:id/iam/settings', requireAuth, requireAdmin, async (c) => {
     const acc = await requireAccount(c, c.req.param('id'));
     const { client, region, domain, domainUrl } = await resolveIdcsDomain(c, acc, c.req.query('region'));
     if (!domain || !domainUrl) {

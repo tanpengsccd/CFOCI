@@ -70,7 +70,11 @@ const tasks = ref<HuntTaskDTO[]>(initialHuntCache?.data.tasks ?? [])
 const limits = ref<HuntLimitsDTO | null>(initialHuntCache?.data.limits ?? null)
 const loading = ref(false)
 const loadError = ref('')
-const busyTaskId = ref('')
+type HuntRowAction = 'clone' | 'run' | 'toggle'
+const busyTaskAction = ref<{ id: string; action: HuntRowAction } | null>(null)
+const isTaskBusy = (id: string) => busyTaskAction.value?.id === id
+const isTaskAction = (id: string, action: HuntRowAction) =>
+  busyTaskAction.value?.id === id && busyTaskAction.value?.action === action
 
 const refreshing = ref(false)
 async function refresh() {
@@ -111,22 +115,53 @@ async function load(force = false) {
   }
 }
 
+const hasActiveHuntTasks = computed(() =>
+  tasks.value.some(tk => tk.state === 'running' || tk.state === 'pending')
+)
 let timer = 0
+
+function syncPolling() {
+  if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+  if (!hasActiveHuntTasks.value) return
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  timer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && hasActiveHuntTasks.value) {
+      void load(true)
+    }
+  }, 15_000)
+}
+
+function onVisibilityChange() {
+  if (typeof document === 'undefined') return
+  if (document.visibilityState === 'visible') syncPolling()
+  else if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+}
+
+watch(hasActiveHuntTasks, () => syncPolling())
+
 function onHuntDirty() {
   void load(true)
 }
 onMounted(() => {
   void load(false)
   window.addEventListener(HUNT_DIRTY_EVENT, onHuntDirty)
-  timer = window.setInterval(() => {
-    if (!document.hidden && tasks.value.some(tk => tk.state === 'running' || tk.state === 'pending')) {
-      void load(true)
-    }
-  }, 15_000)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+  syncPolling()
 })
 onUnmounted(() => {
-  window.clearInterval(timer)
+  if (timer) window.clearInterval(timer)
   window.removeEventListener(HUNT_DIRTY_EVENT, onHuntDirty)
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
 })
 
 watch(tasks, (list) => {
@@ -192,7 +227,8 @@ const running = computed(() => visibleTasks.value.filter(t => t.state === 'runni
 /* ---------- 操作 ---------- */
 
 async function toggle(task: HuntTaskDTO) {
-  busyTaskId.value = task.id
+  if (isTaskBusy(task.id)) return
+  busyTaskAction.value = { id: task.id, action: 'toggle' }
   try {
     const res = task.state === 'running'
       ? await huntApi.pause(task.id)
@@ -204,12 +240,13 @@ async function toggle(task: HuntTaskDTO) {
   } catch (err) {
     toastError(t.overviewHunt.hunt.actionFailed, err)
   } finally {
-    busyTaskId.value = ''
+    busyTaskAction.value = null
   }
 }
 
 async function cloneOneMore(task: HuntTaskDTO) {
-  busyTaskId.value = task.id
+  if (isTaskBusy(task.id)) return
+  busyTaskAction.value = { id: task.id, action: 'clone' }
   try {
     const res = await huntApi.clone(task.id, { targetCount: 1, startImmediately: true })
     if (res.task) {
@@ -228,12 +265,13 @@ async function cloneOneMore(task: HuntTaskDTO) {
   } catch (err) {
     toastError(isEn.value ? 'Failed to clone hunt task' : '克隆抢机任务失败', err)
   } finally {
-    busyTaskId.value = ''
+    busyTaskAction.value = null
   }
 }
 
 async function runNow(task: HuntTaskDTO) {
-  busyTaskId.value = task.id
+  if (isTaskBusy(task.id)) return
+  busyTaskAction.value = { id: task.id, action: 'run' }
   try {
     const res = await huntApi.runNow(task.id)
     const i = tasks.value.findIndex(t => t.id === task.id)
@@ -244,7 +282,7 @@ async function runNow(task: HuntTaskDTO) {
   } catch (err) {
     toastError(isEn.value ? 'Immediate run failed' : '立即执行失败', err)
   } finally {
-    busyTaskId.value = ''
+    busyTaskAction.value = null
   }
 }
 
@@ -456,32 +494,43 @@ function openInstance(id: string) {
               type="button"
               class="btn btn--xs whitespace-nowrap"
               data-hunt-clone
-              :disabled="busyTaskId === tk.id"
+              :disabled="isTaskBusy(tk.id)"
               @click="cloneOneMore(tk)"
             >
-              <Icon icon="tabler:copy-plus" width="13" height="13" />
-              <span>{{ isEn ? 'Hunt Another' : '再抢一台同配置' }}</span>
+              <span v-if="isTaskAction(tk.id, 'clone')" class="btn-spin" aria-hidden="true" />
+              <Icon v-else icon="tabler:copy-plus" width="13" height="13" />
+              <span>{{ isTaskAction(tk.id, 'clone')
+                ? (isEn ? 'Cloning…' : '克隆中…')
+                : (isEn ? 'Hunt Another' : '再抢一台同配置') }}</span>
             </button>
 
             <button
               v-if="tk.state === 'running'"
               type="button"
               class="btn btn--xs whitespace-nowrap"
-              :disabled="busyTaskId === tk.id"
+              data-hunt-run-now
+              :disabled="isTaskBusy(tk.id)"
               @click="runNow(tk)"
             >
-              <Icon icon="tabler:player-play" width="13" height="13" />
-              <span>{{ isEn ? 'Run Now' : '立即执行' }}</span>
+              <span v-if="isTaskAction(tk.id, 'run')" class="btn-spin" aria-hidden="true" />
+              <Icon v-else icon="tabler:player-play" width="13" height="13" />
+              <span>{{ isTaskAction(tk.id, 'run')
+                ? (isEn ? 'Running…' : '执行中…')
+                : (isEn ? 'Run Now' : '立即执行') }}</span>
             </button>
 
             <button
               v-if="tk.state === 'running' || tk.state === 'paused'"
               type="button"
               class="btn btn--xs whitespace-nowrap"
-              :disabled="busyTaskId === tk.id"
+              data-hunt-toggle
+              :disabled="isTaskBusy(tk.id)"
               @click="toggle(tk)"
             >
-              {{ tk.state === 'running' ? t.overviewHunt.hunt.pause : t.overviewHunt.hunt.resume }}
+              <span v-if="isTaskAction(tk.id, 'toggle')" class="btn-spin" aria-hidden="true" />
+              <span>{{ isTaskAction(tk.id, 'toggle')
+                ? (tk.state === 'running' ? (isEn ? 'Pausing…' : '暂停中…') : (isEn ? 'Resuming…' : '继续中…'))
+                : (tk.state === 'running' ? t.overviewHunt.hunt.pause : t.overviewHunt.hunt.resume) }}</span>
             </button>
 
             <button type="button" class="btn btn--xs btn--warning whitespace-nowrap" @click="remove(tk)">
@@ -539,7 +588,7 @@ function openInstance(id: string) {
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--radius-full);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--primary-soft);
   color: var(--primary);
@@ -562,13 +611,13 @@ function openInstance(id: string) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-full);
   border: 1px solid var(--border-control);
   background: var(--bg-inset);
   color: var(--foreground);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 .task__inst-chip:hover {

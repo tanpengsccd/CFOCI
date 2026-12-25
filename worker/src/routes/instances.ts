@@ -21,6 +21,8 @@ import {
   METRIC_NETWORK_BYTES_IN,
   METRIC_NETWORK_BYTES_OUT,
   NAMESPACE_COMPUTE_AGENT,
+  OciSubrequestBudgetError,
+  SubrequestBudget,
   alignDayUtc,
   alignMonthUtc,
   buildInstanceMetricQuery,
@@ -39,6 +41,8 @@ import {
   terminateInstance,
   updateInstance,
   type InstanceActionType,
+  type OciClient,
+  type OciClientOptions,
 } from '../oci';
 import { buildOciClientForAccount, getAccountRow } from '../services/accountsvc';
 import { ALWAYS_FREE_LIMITS, isPaygPaymentModel } from '../services/freeTier';
@@ -68,14 +72,34 @@ import { getAppSettings } from '../services/settings';
 import { invalidateWorkspace, parsePersistedPayload } from './workspace';
 
 const VALID_ACTIONS = new Set<InstanceActionType>(['START', 'SOFTSTOP', 'SOFTRESET', 'STOP', 'RESET']);
+const MAX_BULK_INSTANCE_IDS = 20;
+const MAX_INSTANCE_METRICS = 8;
+const DEFAULT_INSTANCE_METRICS = [
+  METRIC_CPU_UTILIZATION,
+  METRIC_MEMORY_UTILIZATION,
+  METRIC_NETWORK_BYTES_IN,
+  METRIC_NETWORK_BYTES_OUT,
+  METRIC_DISK_BYTES_READ,
+  METRIC_DISK_BYTES_WRITTEN,
+] as const;
+const ALLOWED_INSTANCE_METRICS = new Set<string>([
+  ...DEFAULT_INSTANCE_METRICS,
+  'LoadAverage',
+  'DiskIopsRead',
+  'DiskIopsWritten',
+]);
 
-async function requireInstanceAndAccount(c: OpsContext, instanceId: string) {
+async function requireInstanceAndAccount(
+  c: OpsContext,
+  instanceId: string,
+  ociOpts?: OciClientOptions,
+) {
   const inst = await getInstanceRow(c.env.DB, instanceId.trim());
   if (!inst) throw new ApiHttpError(404, 'not_found', '实例不存在');
   const acc = await getAccountRow(c.env.DB, inst.account_id);
   if (!acc) throw new ApiHttpError(404, 'not_found', '关联账号不存在');
   const box = await resolveCryptoBox(c.env);
-  const client = await buildOciClientForAccount(c.env, box, acc);
+  const client = await buildOciClientForAccount(c.env, box, acc, ociOpts);
   return { inst, acc, box, client };
 }
 
@@ -144,35 +168,65 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     if (ids.length === 0 || !VALID_ACTIONS.has(action)) {
       throw new ApiHttpError(400, 'invalid_input', '请提供合法的 instanceIds 与 action');
     }
+    if (ids.length > MAX_BULK_INSTANCE_IDS) {
+      throw new ApiHttpError(
+        422,
+        'too_many_instances',
+        `单次批量电源操作最多支持 ${MAX_BULK_INSTANCE_IDS} 台实例，请分批执行`,
+      );
+    }
     if (action === 'STOP' || action === 'RESET' || body.force) {
       await ensureDangerTotp(c);
     }
 
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
+    const budget = new SubrequestBudget(36);
     const job = await createJob(c.env, {
       kind: 'instances.bulk',
       title: `批量操作 ${action} (${ids.length} 台)`,
       status: 'running',
       progress: 10,
+      budget,
     });
 
     const succeeded: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
     const touchedAccountIds = new Set<string>();
+    const clientCache = new Map<string, OciClient>();
     for (const id of ids) {
+      if (!budget.canSpend(1)) {
+        failed.push({ id, error: '本轮批量操作子请求预算已达上限，请分批重试' });
+        continue;
+      }
       try {
         const inst = await getInstanceRow(c.env.DB, id);
         if (!inst) throw new Error('实例不存在');
         const acc = await getAccountRow(c.env.DB, inst.account_id);
         if (!acc) throw new Error('账号不存在');
-        const client = await buildOciClientForAccount(c.env, box, acc);
+        let client = clientCache.get(acc.id);
+        if (!client) {
+          client = await buildOciClientForAccount(c.env, box, acc, {
+            subrequestBudget: budget,
+            maxRetries: 0,
+            timeoutMs: 8_000,
+          });
+          clientCache.set(acc.id, client);
+        }
         const updated = await instanceAction(client, inst.region, inst.id, action);
         await upsertInstanceFromOci(c.env.DB, acc.id, updated);
         succeeded.push(id);
         touchedAccountIds.add(acc.id);
       } catch (err) {
-        failed.push({ id, error: err instanceof Error ? err.message : String(err) });
+        failed.push({
+          id,
+          error:
+            err instanceof OciSubrequestBudgetError
+              ? '本轮批量操作子请求预算已达上限，请分批重试'
+              : err instanceof Error
+                ? err.message
+                : String(err),
+        });
       }
     }
 
@@ -185,6 +239,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
       progress: 100,
       summary: `成功 ${succeeded.length} 台，失败 ${failed.length} 台`,
       result: { succeeded, failed },
+      budget,
     }))!;
 
     await writeAudit(c.env.DB, {
@@ -779,20 +834,42 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ ok: true });
   });
 
-  // 监控指标与本月实例流量
+  // 监控指标与本月实例流量（白名单校验 + 去重上限 <= 8 + 并发 3 + 预算 24 + 0 重试）
   app.get('/api/instances/:id/metrics', requireAuth, async (c) => {
-    const { inst, acc, client } = await requireInstanceAndAccount(c, c.req.param('id') ?? '');
+    const rawMetricsParam = c.req.query('metrics');
+    let reqMetrics: string[];
+    if (rawMetricsParam !== undefined && rawMetricsParam.trim() !== '') {
+      reqMetrics = [...new Set(rawMetricsParam.split(',').map((s) => s.trim()).filter(Boolean))];
+      if (reqMetrics.length === 0) {
+        reqMetrics = [...DEFAULT_INSTANCE_METRICS];
+      } else {
+        const invalid = reqMetrics.filter((m) => !ALLOWED_INSTANCE_METRICS.has(m));
+        if (invalid.length > 0) {
+          throw new ApiHttpError(
+            422,
+            'invalid_metrics',
+            `不支持的监控指标：${invalid.slice(0, 5).join(', ')}`,
+          );
+        }
+        if (reqMetrics.length > MAX_INSTANCE_METRICS) {
+          throw new ApiHttpError(
+            422,
+            'too_many_metrics',
+            `单次最多查询 ${MAX_INSTANCE_METRICS} 项监控指标`,
+          );
+        }
+      }
+    } else {
+      reqMetrics = [...DEFAULT_INSTANCE_METRICS];
+    }
+
+    const { inst, acc, client } = await requireInstanceAndAccount(c, c.req.param('id') ?? '', {
+      maxConcurrency: 3,
+      subrequestBudget: new SubrequestBudget(24),
+      maxRetries: 0,
+      timeoutMs: 8_000,
+    });
     const hours = Math.min(Math.max(Number(c.req.query('hours') ?? 6), 1), 168);
-    const reqMetrics = c.req.query('metrics')
-      ? c.req.query('metrics')!.split(',').map((s) => s.trim()).filter(Boolean)
-      : [
-          METRIC_CPU_UTILIZATION,
-          METRIC_MEMORY_UTILIZATION,
-          METRIC_NETWORK_BYTES_IN,
-          METRIC_NETWORK_BYTES_OUT,
-          METRIC_DISK_BYTES_READ,
-          METRIC_DISK_BYTES_WRITTEN,
-        ];
     const resolution = hours <= 6 ? '1m' : hours <= 24 ? '5m' : '1h';
     const end = new Date();
     const start = new Date(end.getTime() - hours * 3600 * 1000);
@@ -840,7 +917,11 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
   });
 
   app.get('/api/instances/:id/traffic', requireAuth, async (c) => {
-    const { inst, acc, client } = await requireInstanceAndAccount(c, c.req.param('id') ?? '');
+    const { inst, acc, client } = await requireInstanceAndAccount(c, c.req.param('id') ?? '', {
+      subrequestBudget: new SubrequestBudget(30),
+      maxRetries: 0,
+      timeoutMs: 8_000,
+    });
     const comp = inst.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
     const atts = await listVnicAttachments(client, inst.region, comp, inst.id);
     const vnics = atts

@@ -25,7 +25,7 @@ import {
   loadSession,
   parseJsonBody,
   requireAuth,
-  requireDangerTotp,
+  requireSelfDangerTotp,
   requireSession,
   requireTier2AdminPassword,
   resolveCryptoBox,
@@ -408,7 +408,7 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
     return c.json({ ok: true, message: '密码已更新，请使用新密码重新登录' });
   });
 
-  app.post('/api/auth/sessions/revoke-all', requireAuth, requireDangerTotp, async (c) => {
+  app.post('/api/auth/sessions/revoke-all', requireAuth, requireSelfDangerTotp, async (c) => {
     const user = c.get('user')!;
     await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
     clearSessionCookie(c);

@@ -153,6 +153,38 @@ const list = computed(() => scopedJobs.value.filter(j => {
 }))
 
 const finishedCount = computed(() => state.jobs.length - activeJobCount.value)
+const refreshing = ref(false)
+const pendingJobIds = reactive<Record<string, 'cancel' | 'remove'>>({})
+
+async function handleRefresh() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await loadJobs()
+  } finally {
+    refreshing.value = false
+  }
+}
+
+async function handleCancelJob(id: string) {
+  if (pendingJobIds[id]) return
+  pendingJobIds[id] = 'cancel'
+  try {
+    await cancelJob(id)
+  } finally {
+    delete pendingJobIds[id]
+  }
+}
+
+async function handleRemoveJob(id: string) {
+  if (pendingJobIds[id]) return
+  pendingJobIds[id] = 'remove'
+  try {
+    await removeJob(id)
+  } finally {
+    delete pendingJobIds[id]
+  }
+}
 
 /** 展开的任务。进行中的默认展开——那正是用户点进来想看的。 */
 const expanded = ref(new Set<string>())
@@ -208,8 +240,11 @@ function askClear() {
         </p>
       </div>
       <div class="head-actions">
-        <button class="btn" @click="loadJobs()">{{ t.common.refresh }}</button>
-        <button class="btn" :disabled="finishedCount === 0" @click="askClear()">{{ t.jobsPage.clearFinished }}</button>
+        <button type="button" class="btn" data-jobs-refresh :disabled="refreshing" @click="handleRefresh()">
+          <span v-if="refreshing" class="btn-spin" aria-hidden="true" />
+          <span>{{ refreshing ? (isEn ? 'Refreshing…' : '刷新中…') : t.common.refresh }}</span>
+        </button>
+        <button type="button" class="btn" :disabled="finishedCount === 0" @click="askClear()">{{ t.jobsPage.clearFinished }}</button>
       </div>
     </header>
 
@@ -351,10 +386,18 @@ function askClear() {
           </div>
 
           <div class="job__actions">
-            <button v-if="canOpenInstance(j)" class="btn btn--sm"
+            <button v-if="canOpenInstance(j)" type="button" class="btn btn--sm"
                     @click="openDrawer({ kind: 'instance', id: j.instanceId! })">{{ t.common.viewInstance }}</button>
-            <button v-if="j.status === 'queued'" class="btn btn--sm" @click="cancelJob(j.id)">{{ t.common.cancel }}</button>
-            <button v-if="!isActive(j)" class="btn btn--sm btn--ghost" @click="removeJob(j.id)">{{ t.jobsPage.remove }}</button>
+            <button v-if="j.status === 'queued'" type="button" class="btn btn--sm" data-job-cancel
+                    :disabled="Boolean(pendingJobIds[j.id])" @click="handleCancelJob(j.id)">
+              <span v-if="pendingJobIds[j.id] === 'cancel'" class="btn-spin" aria-hidden="true" />
+              <span>{{ pendingJobIds[j.id] === 'cancel' ? (isEn ? 'Canceling…' : '取消中…') : t.common.cancel }}</span>
+            </button>
+            <button v-if="!isActive(j)" type="button" class="btn btn--sm btn--ghost" data-job-remove
+                    :disabled="Boolean(pendingJobIds[j.id])" @click="handleRemoveJob(j.id)">
+              <span v-if="pendingJobIds[j.id] === 'remove'" class="btn-spin" aria-hidden="true" />
+              <span>{{ pendingJobIds[j.id] === 'remove' ? (isEn ? 'Removing…' : '移除中…') : t.jobsPage.remove }}</span>
+            </button>
           </div>
         </div>
       </div>

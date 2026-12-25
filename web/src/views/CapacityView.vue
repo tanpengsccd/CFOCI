@@ -63,15 +63,49 @@ async function load() {
   }
 }
 
-// 后台每 5 分钟查一轮，页面 30 秒刷一次就够跟上了。
+// 仅在存在启用中监控项且标签页可见时每 30 秒轮询，0 活跃监控或切后台完全停表不烧 CF 额度。
+const hasActiveWatches = computed(() => watches.value.some(w => w.enabled))
 let timer = 0
+
+function syncPolling() {
+  if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+  if (!hasActiveWatches.value) return
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  timer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && hasActiveWatches.value) {
+      void load()
+    }
+  }, 30_000)
+}
+
+function onVisibilityChange() {
+  if (typeof document === 'undefined') return
+  if (document.visibilityState === 'visible') {
+    syncPolling()
+  } else if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+}
+
+watch(hasActiveWatches, () => syncPolling())
+
 onMounted(() => {
   void load()
-  timer = window.setInterval(() => {
-    if (!document.hidden) void load()
-  }, 30_000)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+  syncPolling()
 })
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => {
+  if (timer) window.clearInterval(timer)
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+})
 
 /* ---------- 手动查询 ---------- */
 
@@ -160,10 +194,14 @@ watch(() => [form.value.accountId, probeRegion.value, form.value.shape], () => {
   probeError.value = ''
 })
 
-/** 把手动查出来的某个 AD 加入持续监控。 */
+/** 把手动查出来的某个 AD 加入持续监控（单飞锁防连点）。 */
+const watchingAd = ref('')
+const togglingId = ref('')
+
 async function watchThis(ad: string) {
   const p = probedWith.value
-  if (!p || !probeResult.value) return
+  if (!p || !probeResult.value || watchingAd.value) return
+  watchingAd.value = ad
   try {
     const res = await capApi.create({
       accountId: p.accountId,
@@ -177,6 +215,8 @@ async function watchThis(ad: string) {
     await load()
   } catch (err) {
     toastError(t.capNotify.cap.addFailed, err)
+  } finally {
+    watchingAd.value = ''
   }
 }
 
@@ -189,12 +229,16 @@ const alreadyWatched = (ad: string) =>
 /* ---------- 监控项操作 ---------- */
 
 async function toggle(w: CapacityWatchDTO) {
+  if (togglingId.value === w.id) return
+  togglingId.value = w.id
   try {
     const res = w.enabled ? await capApi.disable(w.id) : await capApi.enable(w.id)
     const i = watches.value.findIndex(x => x.id === w.id)
     if (i >= 0) watches.value[i] = res.watch
   } catch (err) {
     toastError(t.capNotify.cap.actionFailed, err)
+  } finally {
+    togglingId.value = ''
   }
 }
 
@@ -293,8 +337,11 @@ const availableCount = computed(() =>
               <input v-model.number="form.memoryGb" class="input mono" type="number" min="1" max="512" />
             </label>
           </template>
-          <button class="btn btn--primary" :disabled="probing || !form.accountId"
-                  @click="probe()">{{ probing ? t.capNotify.cap.probing : t.capNotify.cap.probe }}</button>
+          <button type="button" class="btn btn--primary" :disabled="probing || !form.accountId"
+                  @click="probe()">
+            <span v-if="probing" class="btn-spin" aria-hidden="true" />
+            <span>{{ probing ? t.capNotify.cap.probing : t.capNotify.cap.probe }}</span>
+          </button>
         </div>
         </AccountGuard>
 
@@ -318,10 +365,13 @@ const availableCount = computed(() =>
                     @click="openDrawer({ kind: 'create-instance', hunt: { ...probedWith, region: probeResult.region, ad: r.availabilityDomain } })">
               {{ locale === 'en' ? 'Start hunt setup' : '转抢机' }}
             </button>
-            <button v-if="!r.error" class="btn btn--xs"
-                    :disabled="alreadyWatched(r.availabilityDomain)"
+            <button v-if="!r.error" type="button" class="btn btn--xs" data-capacity-watch-btn
+                    :disabled="alreadyWatched(r.availabilityDomain) || Boolean(watchingAd)"
                     @click="watchThis(r.availabilityDomain)">
-              {{ alreadyWatched(r.availabilityDomain) ? t.capNotify.cap.watched : t.capNotify.cap.watch }}
+              <span v-if="watchingAd === r.availabilityDomain" class="btn-spin" aria-hidden="true" />
+              <span>{{ watchingAd === r.availabilityDomain
+                ? (locale === 'en' ? 'Adding…' : '加入中…')
+                : (alreadyWatched(r.availabilityDomain) ? t.capNotify.cap.watched : t.capNotify.cap.watch) }}</span>
             </button>
           </div>
         </div>
@@ -356,7 +406,10 @@ const availableCount = computed(() =>
         </span>
         <span class="mono t-2xs dim-3">{{ checkedText(w) }}</span>
 
-        <button class="btn btn--xs" @click="toggle(w)">{{ w.enabled ? t.capNotify.cap.pause : t.capNotify.cap.resume }}</button>
+        <button type="button" class="btn btn--xs" :disabled="togglingId === w.id" @click="toggle(w)">
+          <span v-if="togglingId === w.id" class="btn-spin" aria-hidden="true" />
+          <span>{{ w.enabled ? t.capNotify.cap.pause : t.capNotify.cap.resume }}</span>
+        </button>
         <button class="btn btn--xs btn--warning" @click="remove(w)">{{ t.common.delete }}</button>
       </div>
     </SectionCard>

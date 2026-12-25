@@ -13,6 +13,7 @@ import {
   saveFormTemplate
 } from '@/lib/formTemplate'
 import { markHuntDirty, markWorkspaceDirty } from '@/composables/usePageCache'
+import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import {
   capacity as capacityApi,
   errorText,
@@ -577,6 +578,11 @@ export function useLaunchDraft() {
 
   const osFilter = ref('')
   const imageSearch = ref('')
+  const {
+    debounced: debouncedImageSearch,
+    onCompositionStart: onImageSearchCompositionStart,
+    onCompositionEnd: onImageSearchCompositionEnd
+  } = useDebouncedRef(imageSearch, 180)
   const latestOnly = ref(true)
 
   function imageFamily(im: ImageDTO): string {
@@ -600,7 +606,7 @@ export function useLaunchDraft() {
       }
       base = [...newest.values()]
     }
-    const q = imageSearch.value.trim().toLowerCase()
+    const q = debouncedImageSearch.value.trim().toLowerCase()
     if (!q) return base
     return base.filter(im =>
       `${im.displayName} ${im.operatingSystem} ${im.operatingSystemVersion}`.toLowerCase().includes(q)
@@ -864,6 +870,8 @@ export function useLaunchDraft() {
     imageLabel,
     osFilter,
     imageSearch,
+    onImageSearchCompositionStart,
+    onImageSearchCompositionEnd,
     latestOnly,
     visibleImages,
     hiddenBuilds,

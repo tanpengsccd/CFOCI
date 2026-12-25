@@ -780,6 +780,8 @@ const advancedSectionOpen = ref(false)
               class="input ci-image-search"
               :placeholder="isEn ? 'Filter image by name or version…' : '按镜像名或版本快速过滤…'"
               :aria-label="isEn ? 'Filter OS images' : '过滤系统镜像'"
+              @compositionstart="d.onImageSearchCompositionStart"
+              @compositionend="d.onImageSearchCompositionEnd"
             />
             <SelectMenu
               v-model="d.form.imageId"
@@ -1109,7 +1111,7 @@ const advancedSectionOpen = ref(false)
 .ci-free-pill {
   padding: 1px 6px;
   border-radius: var(--radius-full);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--card);
   color: var(--primary);

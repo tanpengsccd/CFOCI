@@ -172,7 +172,7 @@ export async function listAuditLogs(
   filter: ListAuditFilter = {},
 ): Promise<{ entries: AuditLogEntry[]; hasMore: boolean }> {
   await ensureSchema(db);
-  const clauses: string[] = ['1=1'];
+  const clauses: string[] = ['id > 0'];
   const params: unknown[] = [];
 
   if (filter.userId) {

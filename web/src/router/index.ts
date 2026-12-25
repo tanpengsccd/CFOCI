@@ -3,6 +3,9 @@ import { watch } from 'vue'
 import { useStore } from '@/store'
 import { locale, t } from '@/i18n'
 import { sectionAliases, resolveBreadcrumbs, resolveDocumentTitle } from '@/lib/navigation'
+import { routeLoading } from './loading'
+
+export { routeLoading }
 
 /** hash 路由：适配 Cloudflare Workers Assets 与静态托管，无需额外服务端 rewrite */
 const router = createRouter({
@@ -48,6 +51,7 @@ export function resetAuthProbe(): void {
 }
 
 router.beforeEach(async (to) => {
+  routeLoading.value = true
   const key = String(to.query.section)
   if (to.path === '/settings' && Object.hasOwn(sectionAliases, key)) {
     return { path: to.path, query: { ...to.query, section: sectionAliases[key], focus: to.query.focus || 'section-' + key }, replace: true }
@@ -102,7 +106,13 @@ function applyTitle(): void {
   })
 }
 
-router.afterEach(() => applyTitle())
+router.afterEach(() => {
+  routeLoading.value = false
+  applyTitle()
+})
+router.onError(() => {
+  routeLoading.value = false
+})
 watch(locale, () => applyTitle())
 watch(() => useStore().state.setupRequired, () => applyTitle())
 

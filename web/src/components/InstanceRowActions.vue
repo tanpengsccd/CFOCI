@@ -262,9 +262,10 @@ function askTerminate() {
 .acts__menu .is-danger { color: var(--destructive); }
 .acts__hint { font-size: 12px; color: var(--text-tertiary); }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) {
   .acts { gap: 6px; }
   .acts__menu { width: 248px; }
-  .acts__menu button { height: 40px; font-size: 14px; }
+  .acts__menu button,
+  .acts__menu a { height: auto; min-height: 44px; font-size: 14px; }
 }
 </style>

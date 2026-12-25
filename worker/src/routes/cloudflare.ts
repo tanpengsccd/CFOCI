@@ -136,7 +136,7 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     }
   });
 
-  app.get('/api/cloudflare/zones', requireAuth, async (c) => {
+  app.get('/api/cloudflare/zones', requireAuth, requireAdmin, async (c) => {
     const box = await resolveCryptoBox(c.env);
     try {
       const { client } = await getSavedCfClient(c.env.DB, box);
@@ -147,7 +147,7 @@ export function registerCloudflareRoutes(app: Hono<OpsAppEnv>): void {
     }
   });
 
-  app.get('/api/cloudflare/zones/:zoneId/records', requireAuth, async (c) => {
+  app.get('/api/cloudflare/zones/:zoneId/records', requireAuth, requireAdmin, async (c) => {
     const box = await resolveCryptoBox(c.env);
     try {
       const { client } = await getSavedCfClient(c.env.DB, box);

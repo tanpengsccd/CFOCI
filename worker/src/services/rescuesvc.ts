@@ -1,7 +1,8 @@
-import { generateRescuePassword, utf8ToBase64, type CryptoBox } from '../crypto';
+import { generateRescuePassword, newId, utf8ToBase64, type CryptoBox } from '../crypto';
 import { ensureSchema } from '../db';
 import { ApiHttpError } from '../middleware/errors';
 import {
+  OciSubrequestBudgetError,
   SubrequestBudget,
   attachBootVolume,
   createBootVolume,
@@ -41,6 +42,7 @@ export const DEFAULT_RESCUE_BOOT_SIZE_GB = 47;
 export const DEFAULT_RESCUE_TEMP_SHAPE = 'VM.Standard.E2.1.Micro';
 export const RESCUE_LOCK_TTL_SEC = 90;
 export const RESCUE_STEP_MIN_BUDGET = 5;
+export const RESCUE_MAX_TRANSIENT_RETRIES = 5;
 
 export interface AutoRescueRequest {
   region?: string;
@@ -75,10 +77,12 @@ export interface RescueMachineState {
   keepBackupVolume: boolean;
   oldBootVolumeId?: string;
   oldBootAttachmentId?: string;
+  oldBootDetached?: boolean;
   backupId?: string;
   tempInstanceId?: string;
   newBootVolumeId?: string;
   backupKept: boolean;
+  transientRetries?: number;
 }
 
 const SSH_PUBKEY_PREFIX_RE = /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+[A-Za-z0-9+/=]{16,}/;
@@ -176,6 +180,8 @@ export async function startAutoRescueJob(
   const tempShape = req.tempShape?.trim() || DEFAULT_RESCUE_TEMP_SHAPE;
   const compartmentId = inst.compartmentId || acc.compartment_ocid || acc.tenancy_ocid;
 
+  // 预先生成 jobId 并一次性完成密码加密再原子落库，彻底消除 createJob + updateJob 两段写盘竞态
+  const jobId = newId();
   const initialState: RescueMachineState = {
     step: 1,
     substep: 'init',
@@ -193,24 +199,37 @@ export async function startAutoRescueJob(
     keepBackupVolume: keepBackup,
     backupKept: keepBackup,
     passwordClaimable: false,
+    transientRetries: 0,
   };
-
-  const job = await createJob(env, {
-    kind: JOB_KIND_AUTO_RESCUE,
-    title: `自动救砖/缩容（${inst.displayName}）`,
-    accountId: acc.id,
-    instanceId: inst.id,
-    status: 'running',
-    progress: 5,
-    steps: [{ at: new Date().toISOString(), text: '已受理 9 步步进自动救砖作业，准备执行第 1/9 步' }],
-    result: initialState,
-  });
 
   // 若为 random_password 模式，使用 20 位高熵随机密码并加密落盘（绝不写入明文、日志、步骤或广播）
   if (req.authMode === 'random_password') {
     const plainPwd = generateRescuePassword(20);
-    initialState.encryptedPassword = await box.encrypt(plainPwd, rescuePasswordAad(job.id));
-    await updateJob(env, job.id, { result: initialState });
+    initialState.encryptedPassword = await box.encrypt(plainPwd, rescuePasswordAad(jobId));
+  }
+
+  let job: JobDTO;
+  try {
+    job = await createJob(env, {
+      id: jobId,
+      kind: JOB_KIND_AUTO_RESCUE,
+      title: `自动救砖/缩容（${inst.displayName}）`,
+      accountId: acc.id,
+      instanceId: inst.id,
+      status: 'running',
+      progress: 5,
+      steps: [{ at: new Date().toISOString(), text: '已受理 9 步步进自动救砖作业，准备执行第 1/9 步' }],
+      result: initialState,
+    });
+  } catch (err) {
+    if (/UNIQUE constraint failed/i.test(String(err))) {
+      throw new ApiHttpError(
+        409,
+        'rescue_already_running',
+        '该实例已有进行中的自动救砖作业，请等待完成后再试',
+      );
+    }
+    throw err;
   }
 
   // 触发 EventHub DO Alarm 快速推进状态机（每分钟 Cron 亦会兜底推进）
@@ -278,6 +297,24 @@ export async function revealRescueJobPassword(
   };
 }
 
+function isRetryableRescueError(err: unknown): boolean {
+  if (err instanceof OciSubrequestBudgetError) return true;
+  if (isOciApiError(err)) {
+    return (
+      err.status === 0 ||
+      err.status === 429 ||
+      err.status === 409 ||
+      err.status >= 500 ||
+      err.errorClass === 'Throttled' ||
+      err.errorClass === 'Transient'
+    );
+  }
+  if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * 推进单个自动救砖作业状态机（CAS 租约锁防 DO Alarm + Cron 双驱动撞车；单次仅执行 1–2 个 OCI API 请求）。
  */
@@ -286,6 +323,7 @@ export async function advanceRescueJob(
   box: CryptoBox,
   jobId: string,
   budget?: SubrequestBudget,
+  opts?: { onBroadcast?: (event: Record<string, unknown>) => void },
 ): Promise<{ job: JobDTO | null; done: boolean }> {
   await ensureSchema(env.DB);
   const now = runtimeNowSec();
@@ -328,6 +366,7 @@ export async function advanceRescueJob(
         expectedLockedUntil: lockUntil,
         releaseLock: true,
         budget,
+        onBroadcast: opts?.onBroadcast,
       });
 
     const state = job.result as RescueMachineState | undefined;
@@ -357,7 +396,9 @@ export async function advanceRescueJob(
       let tempCleanupNote = '';
       if (state.tempInstanceId) {
         try {
-          await terminateInstance(client, state.region, state.tempInstanceId, false);
+          // 使用独立清理预算 SubrequestBudget(2)，绝不受主预算归零阻断而遗留孤儿临时实例
+          const cleanupClient = client.withSubrequestBudget(new SubrequestBudget(2), 0);
+          await terminateInstance(cleanupClient, state.region, state.tempInstanceId, false);
           tempCleanupNote = `；已自动发起回收临时实例 ${state.tempInstanceId}`;
         } catch (cleanupErr) {
           tempCleanupNote = `；尝试自动回收临时实例 ${state.tempInstanceId} 失败（${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}），请尽快手动终止避免计费`;
@@ -378,7 +419,7 @@ export async function advanceRescueJob(
         addStep: text,
         result: safeState,
       });
-      return { job: failed, done: true };
+      return { job: failed, done: failed !== null };
     };
 
     try {
@@ -427,6 +468,7 @@ export async function advanceRescueJob(
 
         state.step = 2;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 15,
           addStep: '（1/9）目标实例已停机，进入备份阶段',
@@ -445,6 +487,7 @@ export async function advanceRescueJob(
         state.backupId = backup.id;
         state.step = 3;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 25,
           addStep: `（2/9）已发起原引导卷全量备份：${backup.id}`,
@@ -453,17 +496,41 @@ export async function advanceRescueJob(
         return { job: updated, done: false };
       }
 
-      // STEP 3: 分离原引导卷并等待全量备份进入 AVAILABLE
+      // STEP 3: 分离原引导卷并等待分离完成（DETACHED）且全量备份进入 AVAILABLE
       if (state.step === 3) {
         if (state.substep !== 'waiting') {
           await detachBootVolume(client, state.region, state.oldBootAttachmentId!);
           state.substep = 'waiting';
+          state.oldBootDetached = false;
+          state.transientRetries = 0;
           const updated = await updateLocked({
             progress: 32,
-            addStep: '（3/9）已分离原引导卷，等待全量备份落盘进入 AVAILABLE',
+            addStep: '（3/9）已发起分离原引导卷，等待分离完成且全量备份进入 AVAILABLE',
             result: state,
           });
           return { job: updated, done: false };
+        }
+        if (!state.oldBootDetached) {
+          const atts = await listBootVolumeAttachments(
+            client,
+            state.region,
+            state.compartmentId,
+            state.availabilityDomain,
+            state.instanceId,
+            state.oldBootVolumeId,
+          );
+          const targetAtt = atts.find((a) => a.id === state.oldBootAttachmentId);
+          const stillAttached = targetAtt
+            ? targetAtt.lifecycleState.toUpperCase() !== 'DETACHED'
+            : atts.some(
+                (a) =>
+                  a.bootVolumeId === state.oldBootVolumeId &&
+                  a.lifecycleState.toUpperCase() !== 'DETACHED',
+              );
+          if (stillAttached) {
+            return { job: safeJob, done: false };
+          }
+          state.oldBootDetached = true;
         }
         const bk = await getBootVolumeBackup(client, state.region, state.backupId!);
         const bkState = bk.lifecycleState.toUpperCase();
@@ -471,13 +538,15 @@ export async function advanceRescueJob(
           return await failStep(3, '等待全量备份 AVAILABLE', new Error(`备份进入异常状态 ${bkState}`));
         }
         if (bkState !== 'AVAILABLE') {
-          return { job: safeJob, done: false };
+          const updated = await updateLocked({ result: state });
+          return { job: updated ?? safeJob, done: false };
         }
         state.step = 4;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 40,
-          addStep: '（3/9）原引导卷已分离且全量备份已进入 AVAILABLE',
+          addStep: '（3/9）原引导卷已确认 DETACHED 且全量备份已进入 AVAILABLE',
           result: state,
         });
         return { job: updated, done: false };
@@ -505,6 +574,7 @@ export async function advanceRescueJob(
         }
         state.step = 5;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 50,
           addStep: '（4/9）原引导卷已删除',
@@ -513,7 +583,7 @@ export async function advanceRescueJob(
         return { job: updated, done: false };
       }
 
-      // STEP 5: 同可用域拉起临时目标容量引导实例
+      // STEP 5: 同可用域拉起临时目标容量引导实例（显式 maxPages: 1 避免 20 页翻页打穿预算）
       if (state.step === 5) {
         if (state.substep !== 'waiting') {
           let images = await listImages(client, {
@@ -522,6 +592,7 @@ export async function advanceRescueJob(
             operatingSystem: 'Canonical Ubuntu',
             shape: state.tempShape,
             limit: 10,
+            maxPages: 1,
           });
           if (images.length === 0) {
             images = await listImages(client, {
@@ -529,6 +600,7 @@ export async function advanceRescueJob(
               region: state.region,
               shape: state.tempShape,
               limit: 10,
+              maxPages: 1,
             });
           }
           if (images.length === 0) {
@@ -575,6 +647,7 @@ export async function advanceRescueJob(
         }
         state.step = 6;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 65,
           addStep: `（5/9）临时实例 ${state.tempInstanceId} 已进入 RUNNING`,
@@ -622,6 +695,7 @@ export async function advanceRescueJob(
         }
         state.step = 7;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 78,
           addStep: `（6/9）新引导卷 ${state.newBootVolumeId} 已就绪`,
@@ -641,6 +715,7 @@ export async function advanceRescueJob(
         );
         state.step = 8;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 85,
           addStep: '（7/9）新引导卷已挂载至目标实例',
@@ -663,6 +738,7 @@ export async function advanceRescueJob(
         }
         state.step = 9;
         state.substep = 'init';
+        state.transientRetries = 0;
         const updated = await updateLocked({
           progress: 92,
           addStep: backupMsg,
@@ -734,11 +810,23 @@ export async function advanceRescueJob(
           );
         }
 
-        return { job: doneJob, done: true };
+        return { job: doneJob, done: doneJob !== null };
       }
 
       return { job: safeJob, done: true };
     } catch (err) {
+      if (isRetryableRescueError(err)) {
+        const nextRetry = (state.transientRetries ?? 0) + 1;
+        if (nextRetry <= RESCUE_MAX_TRANSIENT_RETRIES) {
+          state.transientRetries = nextRetry;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const updated = await updateLocked({
+            addStep: `（${state.step}/9）遇到瞬态/限流/预算波动，将在下轮自动重试（${nextRetry}/${RESCUE_MAX_TRANSIENT_RETRIES}）：${errMsg}`,
+            result: state,
+          });
+          return { job: updated ?? safeJob, done: false };
+        }
+      }
       return await failStep(state.step, `执行第 ${state.step} 步`, err);
     }
   } finally {

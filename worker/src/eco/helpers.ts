@@ -6,6 +6,8 @@ import { newId, sha256Hex } from '../crypto/tokens';
 import { ensureSchema, getSetting, nowUnixSec } from '../db';
 import {
   OciClient,
+  OciSubrequestBudgetError,
+  SubrequestBudget,
   alignDayUtc,
   alignMonthUtc,
   buildVnicMetricQuery,
@@ -735,10 +737,33 @@ export async function defaultBillingSummary(
   const now = new Date();
   const start = alignMonthUtc(now);
   const end = alignDayUtc(new Date(now.getTime() + 24 * 3600 * 1000));
+  const budget = new SubrequestBudget(36);
+  const box = hooks?.ociForAccount ? null : await CryptoBox.resolve(env, env.DB);
   const out: Record<string, unknown>[] = [];
   for (const acc of accounts) {
+    if (!budget.canSpend(1)) {
+      out.push({
+        accountId: acc.id,
+        accountAlias: acc.alias,
+        status: 'budget_skipped',
+        currency: 'USD',
+        totalAmount: 0,
+        error: '本轮账单查询子请求预算已达上限，请按单账号查询',
+      });
+      continue;
+    }
     try {
-      const client = await getOciClient(env, acc, hooks);
+      const client = hooks?.ociForAccount
+        ? (await hooks.ociForAccount(env, acc)).withOptions({
+            subrequestBudget: budget,
+            maxRetries: 0,
+            timeoutMs: 8_000,
+          })
+        : await buildOciClientForAccount(env, box!, acc, {
+            subrequestBudget: budget,
+            maxRetries: 0,
+            timeoutMs: 8_000,
+          });
       const items = await summarizeUsage(client, {
         tenantId: acc.tenancy_ocid,
         start,
@@ -746,6 +771,7 @@ export async function defaultBillingSummary(
         granularity: 'MONTHLY',
         queryType: 'COST',
         region: acc.home_region || acc.default_region,
+        maxPages: 5,
       });
       let totalAmount = 0;
       let currency = 'USD';
@@ -760,18 +786,31 @@ export async function defaultBillingSummary(
       out.push({
         accountId: acc.id,
         accountAlias: acc.alias,
+        status: totalAmount === 0 ? 'free' : 'ok',
         currency,
         totalAmount,
         itemsCount: items.length,
       });
     } catch (err) {
-      out.push({
-        accountId: acc.id,
-        accountAlias: acc.alias,
-        currency: 'USD',
-        totalAmount: 0,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (err instanceof OciSubrequestBudgetError) {
+        out.push({
+          accountId: acc.id,
+          accountAlias: acc.alias,
+          status: 'budget_skipped',
+          currency: 'USD',
+          totalAmount: 0,
+          error: '本轮账单查询子请求预算已达上限，请按单账号查询',
+        });
+      } else {
+        out.push({
+          accountId: acc.id,
+          accountAlias: acc.alias,
+          status: 'error',
+          currency: 'USD',
+          totalAmount: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   }
   return out;

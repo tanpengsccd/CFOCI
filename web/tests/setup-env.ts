@@ -533,15 +533,42 @@ const documentElement = new FakeElement('HTML')
 documentElement.appendChild(head)
 documentElement.appendChild(body)
 
+const documentListeners = new Map<string, ListenerEntry[]>()
+
 const documentShim = {
   documentElement,
   head,
   body,
   activeElement: body as FakeElement | null,
   visibilityState: 'visible',
+  get hidden() {
+    return this.visibilityState === 'hidden'
+  },
   title: '',
-  addEventListener: () => {},
-  removeEventListener: () => {},
+  addEventListener(type: string, fn: (ev: any) => void, opts?: boolean | { capture?: boolean }) {
+    const capture = typeof opts === 'boolean' ? opts : !!opts?.capture
+    const list = documentListeners.get(type) ?? []
+    list.push({ fn, capture })
+    documentListeners.set(type, list)
+  },
+  removeEventListener(type: string, fn: (ev: any) => void, opts?: boolean | { capture?: boolean }) {
+    const capture = typeof opts === 'boolean' ? opts : !!opts?.capture
+    const list = documentListeners.get(type) ?? []
+    documentListeners.set(
+      type,
+      list.filter(item => !(item.fn === fn && item.capture === capture))
+    )
+  },
+  dispatchEvent(ev: { type: string; immediateStopped?: boolean }) {
+    const list = [...(documentListeners.get(ev.type) ?? [])]
+    const captures = list.filter(l => l.capture)
+    const bubbles = list.filter(l => !l.capture)
+    for (const entry of [...captures, ...bubbles]) {
+      entry.fn(ev)
+      if (ev.immediateStopped) break
+    }
+    return true
+  },
   getElementById: <T = FakeElement>(id: string): T | null => documentElement.querySelector<T>(`#${id}`),
   querySelector: <T = FakeElement>(selector: string): T | null => documentElement.querySelector<T>(selector),
   querySelectorAll: <T = FakeElement>(selector?: string): T[] => documentElement.querySelectorAll<T>(selector),

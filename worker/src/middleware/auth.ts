@@ -306,26 +306,11 @@ export async function consumeTotpCounter(
   return Number(res.meta.changes ?? 0) === 1;
 }
 
-/**
- * Tier 1：当 requireTotpForDanger 开启时，校验 X-OCI-TOTP-Code 或 5 分钟内已提权状态。
- */
-export async function ensureDangerTotp(c: OpsContext): Promise<boolean> {
-  const settings = await getAppSettings(c.env.DB);
-  if (!settings.requireTotpForDanger) {
-    return true;
-  }
-  const user = c.get('user');
-  const session = c.get('session');
-  if (!user || !session) {
-    throw new ApiHttpError(401, 'unauthenticated', '请先登录');
-  }
-  if (user.role !== 'admin' || user.disabled !== 0) {
-    throw new ApiHttpError(403, 'admin_required', '需要活跃管理员权限');
-  }
-  if (user.totp_enabled !== 1) {
-    throw new ApiHttpError(403, 'danger_totp_not_enrolled', '已开启危险操作复核，但尚未绑定两步验证');
-  }
-
+async function verifyDangerTotpForUser(
+  c: OpsContext,
+  user: UserRow,
+  session: SessionRow,
+): Promise<boolean> {
   // 检查会话 5 分钟危险操作提权态（存储在 settings 临时键中，避免跨 Isolate 丢失）
   const now = runtimeNowSec();
   const elevKey = `security.danger_elev:${session.token_hash}`;
@@ -373,8 +358,58 @@ export async function ensureDangerTotp(c: OpsContext): Promise<boolean> {
   return true;
 }
 
+/**
+ * Tier 1（管理员专属高危操作）：当 requireTotpForDanger 开启时，校验活跃管理员身份与 X-OCI-TOTP-Code / 5 分钟提权态。
+ */
+export async function ensureDangerTotp(c: OpsContext): Promise<boolean> {
+  const settings = await getAppSettings(c.env.DB);
+  if (!settings.requireTotpForDanger) {
+    return true;
+  }
+  const user = c.get('user');
+  const session = c.get('session');
+  if (!user || !session) {
+    throw new ApiHttpError(401, 'unauthenticated', '请先登录');
+  }
+  if (user.role !== 'admin' || user.disabled !== 0) {
+    throw new ApiHttpError(403, 'admin_required', '需要活跃管理员权限');
+  }
+  if (user.totp_enabled !== 1) {
+    throw new ApiHttpError(403, 'danger_totp_not_enrolled', '已开启危险操作复核，但尚未绑定两步验证');
+  }
+  return verifyDangerTotpForUser(c, user, session);
+}
+
+/**
+ * Tier 1（自身账户安全操作，如撤销自身全部会话）：
+ * 允许活跃 viewer / admin 操作自身会话；若已绑定两步验证且全局开启 requireTotpForDanger 则复核 TOTP，未绑定时直接放行避免无法应急下线。
+ */
+export async function ensureSelfDangerTotp(c: OpsContext): Promise<boolean> {
+  const settings = await getAppSettings(c.env.DB);
+  if (!settings.requireTotpForDanger) {
+    return true;
+  }
+  const user = c.get('user');
+  const session = c.get('session');
+  if (!user || !session) {
+    throw new ApiHttpError(401, 'unauthenticated', '请先登录');
+  }
+  if (user.disabled !== 0) {
+    throw new ApiHttpError(403, 'account_disabled', '当前账号已被停用');
+  }
+  if (user.totp_enabled !== 1) {
+    return true;
+  }
+  return verifyDangerTotpForUser(c, user, session);
+}
+
 export const requireDangerTotp: MiddlewareHandler<OpsAppEnv> = async (c, next) => {
   await ensureDangerTotp(c);
+  await next();
+};
+
+export const requireSelfDangerTotp: MiddlewareHandler<OpsAppEnv> = async (c, next) => {
+  await ensureSelfDangerTotp(c);
   await next();
 };
 

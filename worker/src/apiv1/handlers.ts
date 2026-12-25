@@ -271,7 +271,7 @@ export class ApiV1Handlers {
   handleOpenApi(c: Context<EcoHonoEnv>): Response {
     applyV1CorsHeaders(c);
     c.header('Cache-Control', 'no-cache');
-    const origin = deriveCanonicalOrigin(c.req.raw);
+    const origin = deriveCanonicalOrigin(c.req.raw, c.env);
     const version = c.env?.APP_VERSION ?? '2.0.0';
     return c.json(buildOpenApiSpec(origin, version), 200);
   }
@@ -1058,7 +1058,9 @@ export class ApiV1Handlers {
 
   async handleListHunt(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
     await ensureSchema(c.env.DB);
-    const res = await c.env.DB.prepare('SELECT * FROM hunt_tasks ORDER BY created_at DESC').all<HuntTaskRow>();
+    const res = await c.env.DB.prepare(
+      'SELECT * FROM hunt_tasks WHERE created_at >= 0 ORDER BY created_at DESC',
+    ).all<HuntTaskRow>();
     const tasks = res.results
       .filter((t) => principalAllowsAccount(p, t.account_id))
       .map(toHuntTaskDTO);
@@ -1186,7 +1188,7 @@ export class ApiV1Handlers {
     const accountId = c.req.query('accountId')?.trim() || '';
     const state = c.req.query('state')?.trim() || '';
 
-    const clauses = ['kind = ?'];
+    const clauses = ['kind = ?', 'created_at >= 0'];
     const params: unknown[] = [kind];
     if (accountId) {
       clauses.push('account_id = ?');
@@ -1374,7 +1376,7 @@ export class ApiV1Handlers {
   async handleListCapacity(c: Context<EcoHonoEnv>, p: TokenPrincipal): Promise<Response> {
     await ensureSchema(c.env.DB);
     const res = await c.env.DB.prepare(
-      'SELECT * FROM capacity_watches ORDER BY created_at DESC',
+      'SELECT * FROM capacity_watches WHERE created_at >= 0 ORDER BY created_at DESC',
     ).all<CapacityWatchRow>();
     const watches = res.results
       .filter((w) => principalAllowsAccount(p, w.account_id))
@@ -1443,8 +1445,8 @@ export class ApiV1Handlers {
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 300) : 100;
 
     const sql = activeOnly
-      ? `SELECT * FROM jobs WHERE status IN ('queued', 'running') ORDER BY created_at DESC LIMIT ?`
-      : `SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?`;
+      ? `SELECT * FROM jobs WHERE status = 'queued' AND created_at >= 0 UNION ALL SELECT * FROM jobs WHERE status = 'running' AND created_at >= 0 ORDER BY created_at DESC LIMIT ?`
+      : `SELECT * FROM jobs WHERE created_at >= 0 ORDER BY created_at DESC LIMIT ?`;
 
     const res = await c.env.DB.prepare(sql).bind(limit).all<JobRow>();
     const restricted = p.accountIds.length > 0;
@@ -1601,14 +1603,27 @@ export class ApiV1Handlers {
 
     let resolvedBox: CryptoBox | undefined;
     for (const ch of channels) {
-      let cfg: Record<string, string> = {};
+      let cfg: Record<string, string>;
       try {
         if (ch.config.trim().startsWith('v2.') && !resolvedBox) {
           resolvedBox = await CryptoBox.resolve(c.env, c.env.DB);
         }
         cfg = await decryptChannelConfig(resolvedBox, ch.id, ch.config);
       } catch {
-        cfg = {};
+        const errMsg = '通知渠道凭据解密失败，请核对主密钥或重新保存渠道配置';
+        await c.env.DB.prepare(
+          'UPDATE notification_channels SET last_error = ?, last_sent_at = NULL, updated_at = ? WHERE id = ?',
+        )
+          .bind(errMsg, now, ch.id)
+          .run();
+        results.push({
+          channelId: ch.id,
+          name: ch.name,
+          kind: ch.kind,
+          ok: false,
+          error: errMsg,
+        });
+        continue;
       }
       let errMsg = '';
       try {

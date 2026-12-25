@@ -22,6 +22,7 @@ import {
   type ApiTokenScope
 } from '@/api'
 import { useStore } from '@/store'
+import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import {
   buildMcpHttpSnippet,
@@ -63,6 +64,11 @@ const busy = ref(false)
 const tokens = ref<ApiTokenDTO[]>([])
 const info = ref<ApiMcpInfoDTO | null>(null)
 const toolSearch = ref('')
+const {
+  debounced: debouncedToolSearch,
+  onCompositionStart: onToolSearchCompositionStart,
+  onCompositionEnd: onToolSearchCompositionEnd
+} = useDebouncedRef(toolSearch, 180)
 
 // 签发新令牌单层右侧 Sheet
 const issueDrawerOpen = ref(false)
@@ -168,7 +174,7 @@ const utoolsSnippet = computed(() => buildUtoolsConfigSnippet(DEFAULT_EXAMPLE_OR
 const openApiCurlSnippet = computed(() => buildOpenApiCurlSnippet(DEFAULT_EXAMPLE_ORIGIN, DEMO_TOKEN_PLACEHOLDER))
 
 const groupedTools = computed(() => {
-  const q = toolSearch.value.trim().toLowerCase()
+  const q = debouncedToolSearch.value.trim().toLowerCase()
   const rawTools = info.value?.tools ?? []
   const filtered = q
     ? rawTools.filter(tool =>
@@ -1099,6 +1105,8 @@ onBeforeUnmount(() => {
                 class="input h-9 w-full pl-9 text-xs"
                 :placeholder="isEn ? 'Filter MCP tools by name or description…' : '按工具名或说明筛选 MCP 工具…'"
                 :aria-label="isEn ? 'Filter MCP tools' : '筛选 MCP 工具'"
+                @compositionstart="onToolSearchCompositionStart"
+                @compositionend="onToolSearchCompositionEnd"
               >
             </div>
 

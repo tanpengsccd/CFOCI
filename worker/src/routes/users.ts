@@ -37,7 +37,7 @@ async function listAllUsers(db: D1Database): Promise<UserRow[]> {
   const res = await db
     .prepare(
       `SELECT id, username, password_hash, totp_secret, totp_enabled, totp_last_counter, role, disabled, created_at, updated_at
-       FROM users ORDER BY created_at ASC`,
+       FROM users WHERE created_at >= 0 ORDER BY created_at ASC`,
     )
     .all<UserRow>();
   return res.results;

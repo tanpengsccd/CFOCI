@@ -58,26 +58,32 @@ async function handleListAudit(c: OpsContext) {
 
   let total: number | undefined;
   if (!beforeId) {
-    const clauses = ['1=1'];
-    const params: unknown[] = [];
-    if (actorKind) {
-      clauses.push('actor_kind = ?');
-      params.push(actorKind);
+    if (!page.hasMore) {
+      // 首页已完整返回全部记录时直接复用条数，零额外全表 COUNT(*) 读行消耗
+      total = entries.length;
+    } else if (actorKind || accountId || action) {
+      // 仅在存在索引筛选条件时统计命中总数（走 idx_audit_actor_kind / idx_audit_account / idx_audit_action_id 覆盖索引）
+      const clauses: string[] = [];
+      const params: unknown[] = [];
+      if (actorKind) {
+        clauses.push('actor_kind = ?');
+        params.push(actorKind);
+      }
+      if (accountId) {
+        clauses.push('account_id = ?');
+        params.push(accountId);
+      }
+      if (action) {
+        clauses.push('action = ?');
+        params.push(action);
+      }
+      const row = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM audit_logs WHERE ${clauses.join(' AND ')}`,
+      )
+        .bind(...params)
+        .first<{ cnt: number }>();
+      total = row?.cnt ?? entries.length;
     }
-    if (accountId) {
-      clauses.push('account_id = ?');
-      params.push(accountId);
-    }
-    if (action) {
-      clauses.push('action = ?');
-      params.push(action);
-    }
-    const row = await c.env.DB.prepare(
-      `SELECT COUNT(*) AS cnt FROM audit_logs WHERE ${clauses.join(' AND ')}`,
-    )
-      .bind(...params)
-      .first<{ cnt: number }>();
-    total = row?.cnt ?? entries.length;
   }
 
   return c.json({ entries, hasMore: page.hasMore, ...(total !== undefined ? { total } : {}) });
@@ -250,11 +256,11 @@ export function registerSettingsAndOverviewRoutes(app: Hono<OpsAppEnv>): void {
     });
   });
 
-  // 审计日志与导出（兼容 /api/audit 与 /api/audit-logs 两组路径）
-  app.get('/api/audit', requireAuth, handleListAudit);
-  app.get('/api/audit-logs', requireAuth, handleListAudit);
-  app.get('/api/audit/export', requireAuth, handleExportAudit);
-  app.get('/api/audit-logs/export', requireAuth, handleExportAudit);
+  // 审计日志与导出（兼容 /api/audit 与 /api/audit-logs 两组路径，收口为管理员专属）
+  app.get('/api/audit', requireAuth, requireAdmin, handleListAudit);
+  app.get('/api/audit-logs', requireAuth, requireAdmin, handleListAudit);
+  app.get('/api/audit/export', requireAuth, requireAdmin, handleExportAudit);
+  app.get('/api/audit-logs/export', requireAuth, requireAdmin, handleExportAudit);
 
   // 全局已知区域列表
   app.get('/api/regions', requireAuth, (c) => c.json({ regions: knownRegions() }));

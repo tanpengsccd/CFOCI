@@ -30,7 +30,7 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     mf = new Miniflare({
       modules: true,
       script: 'export default { fetch() { return new Response("ok"); } }',
-      d1Databases: ['DB', 'MIGRATION_TEST_DB', 'UPGRADE_DB', 'RUNTIME_DB'],
+      d1Databases: ['DB', 'MIGRATION_TEST_DB', 'UPGRADE_DB', 'RUNTIME_DB', 'ENSURE_FIRST_DB'],
     });
     db = await mf.getD1Database('DB');
   });
@@ -119,12 +119,66 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     await migrate(target, '0001_init.sql');
     await migrate(target, '0002_hunt_repeat.sql');
     await migrate(target, '0003_workspace_cache.sql');
+    await migrate(target, '0004_audit_hardening.sql');
     resetSchemaCacheForTesting(target);
     await ensureSchema(target);
     expect((await target.prepare('SELECT * FROM hunt_tasks ORDER BY id').all()).results).toEqual(before.results);
     expect((await target.prepare('SELECT * FROM workspace_snapshots ORDER BY account_id').all()).results).toEqual(snapBefore.results);
     const tables = await target.prepare("SELECT name FROM sqlite_master WHERE type='table'").all<{name: string}>();
     expect(tables.results.map(row => row.name)).toEqual(expect.arrayContaining([...EXPECTED_TABLES]));
+  });
+
+  it('先运行期 ensureSchema 再执行 0001-0004 全量迁移零 duplicate column 报错且全部新索引生效（R2-BC-P1-04）', async () => {
+    const target = await mf.getD1Database('ENSURE_FIRST_DB');
+    await ensureSchema(target);
+
+    // 模拟存量库已运行过 ensureSchema 后执行 wrangler d1 migrations apply 0001..0004
+    await migrate(target, '0001_init.sql');
+    await migrate(target, '0002_hunt_repeat.sql');
+    await migrate(target, '0003_workspace_cache.sql');
+    await migrate(target, '0004_audit_hardening.sql');
+
+    // 二次重放 0004 依然 100% 幂等
+    await migrate(target, '0004_audit_hardening.sql');
+
+    const idxRows = await target
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+      .all<{ name: string }>();
+    const idxSet = new Set(idxRows.results.map((r) => r.name));
+    for (const expectedIdx of [
+      'idx_capacity_watches_created',
+      'idx_users_created',
+      'idx_auto_tasks_kind_created',
+      'idx_notify_channels_enabled_created',
+      'idx_jobs_status_locked',
+      'idx_jobs_status_created',
+      'idx_jobs_active_rescue_instance',
+    ]) {
+      expect(idxSet.has(expectedIdx), `missing index ${expectedIdx}`).toBe(true);
+    }
+
+    // 验证 idx_jobs_active_rescue_instance 唯一部分索引拦截同实例并发救砖，完成后可再发起
+    await target
+      .prepare(
+        `INSERT INTO jobs (id, kind, title, account_id, instance_id, status, progress, steps, created_at)
+         VALUES ('r1', 'instance.auto_rescue', 't1', 'a1', 'inst-1', 'running', 5, '[]', 100)`,
+      )
+      .run();
+    await expect(
+      target
+        .prepare(
+          `INSERT INTO jobs (id, kind, title, account_id, instance_id, status, progress, steps, created_at)
+           VALUES ('r2', 'instance.auto_rescue', 't2', 'a1', 'inst-1', 'running', 5, '[]', 101)`,
+        )
+        .run(),
+    ).rejects.toThrow(/UNIQUE constraint failed/i);
+    await target.prepare("UPDATE jobs SET status = 'succeeded' WHERE id = 'r1'").run();
+    await target
+      .prepare(
+        `INSERT INTO jobs (id, kind, title, account_id, instance_id, status, progress, steps, created_at)
+         VALUES ('r3', 'instance.auto_rescue', 't3', 'a1', 'inst-1', 'running', 5, '[]', 102)`,
+      )
+      .run();
   });
 
   it('supports plain, JSON, and row-AAD-encrypted settings plus auto_db master key resolution', async () => {
@@ -355,7 +409,41 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
         sql: "SELECT key, value FROM settings WHERE key >= '' ORDER BY key ASC",
       },
       {
-        sql: "SELECT * FROM capacity_watches WHERE id > '' ORDER BY created_at ASC",
+        sql: "SELECT * FROM capacity_watches WHERE created_at >= 0 ORDER BY created_at DESC",
+      },
+      {
+        sql: 'SELECT id, username, password_hash, totp_secret, totp_enabled, totp_last_counter, role, disabled, created_at, updated_at FROM users WHERE created_at >= 0 ORDER BY created_at ASC',
+      },
+      {
+        sql: 'SELECT * FROM automation_tasks WHERE kind = ? AND created_at >= 0 ORDER BY created_at DESC',
+        binds: ['ip_rotate'],
+      },
+      {
+        sql: 'SELECT id, kind, name, config, enabled FROM notification_channels WHERE enabled = 1 ORDER BY created_at ASC',
+      },
+      {
+        sql: 'SELECT * FROM jobs WHERE created_at >= 0 ORDER BY created_at DESC LIMIT ?',
+        binds: [100],
+      },
+      {
+        sql: "SELECT * FROM jobs WHERE status = 'queued' AND created_at >= 0 UNION ALL SELECT * FROM jobs WHERE status = 'running' AND created_at >= 0 ORDER BY created_at DESC LIMIT ?",
+        binds: [100],
+      },
+      {
+        sql: 'SELECT id, user_id, actor_kind, token_id, action, account_id, target, detail, ip, result, created_at FROM audit_logs WHERE id > 0 ORDER BY id DESC LIMIT ?',
+        binds: [101],
+      },
+      {
+        sql: 'SELECT COUNT(*) AS cnt FROM audit_logs WHERE account_id = ?',
+        binds: ['acc_1'],
+      },
+      {
+        sql: 'SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = ?',
+        binds: ['settings_update'],
+      },
+      {
+        sql: 'SELECT COUNT(*) AS cnt FROM audit_logs WHERE actor_kind = ?',
+        binds: ['session'],
       },
       {
         sql: "SELECT instance_id, note, updated_at FROM instance_notes WHERE instance_id > '' ORDER BY instance_id ASC",
@@ -367,8 +455,8 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
       const stmt = q.binds ? prepared.bind(...q.binds) : prepared;
       const plan = await stmt.all<{ detail: string }>();
       const detail = plan.results.map((r) => r.detail).join(' | ');
-      expect(detail, `Hot query must not SCAN or create AUTOMATIC index: ${q.sql}`).not.toMatch(
-        /\bSCAN\b|\bAUTOMATIC\b/,
+      expect(detail, `Hot query must not SCAN, AUTOMATIC, or TEMP B-TREE: ${q.sql} -> ${detail}`).not.toMatch(
+        /\bSCAN\b|\bAUTOMATIC\b|USE TEMP B-TREE/,
       );
     }
   });

@@ -72,6 +72,7 @@ async function loadZones() {
 }
 
 async function loadStatus() {
+  if (loading.value) return
   loading.value = true
   loadError.value = ''
   try {
@@ -92,6 +93,7 @@ async function loadStatus() {
 }
 
 async function runPermissionCheck() {
+  if (checking.value || saving.value) return
   checking.value = true
   try {
     const draftToken = tokenInput.value.trim()
@@ -127,6 +129,7 @@ async function runPermissionCheck() {
 }
 
 async function saveConfig() {
+  if (saving.value || clearing.value || checking.value) return
   const newToken = tokenInput.value.trim()
   const zone = defaultZoneId.value.trim()
   if (!newToken && !status.value?.configured) {
@@ -170,7 +173,7 @@ async function saveConfig() {
 }
 
 async function clearCredentials() {
-  if (!status.value?.configured) return
+  if (!status.value?.configured || clearing.value || saving.value) return
   const verified = await requestSecondaryPassword({
     title: isEn.value ? 'Clear Cloudflare Token (Tier 2)' : '清空 Cloudflare 主凭据（Tier 2 二次验密）',
     description: isEn.value
@@ -229,8 +232,8 @@ onMounted(() => { void loadStatus() })
     >
       <template #action>
         <button type="button" class="btn btn--sm" :disabled="loading" @click="loadStatus">
-          <Icon icon="tabler:refresh" width="14" height="14" />
-          <span>{{ isEn ? 'Refresh' : '刷新状态' }}</span>
+          <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': loading }" />
+          <span>{{ loading ? (isEn ? 'Refreshing…' : '刷新中…') : (isEn ? 'Refresh' : '刷新状态') }}</span>
         </button>
       </template>
 
@@ -367,9 +370,11 @@ onMounted(() => { void loadStatus() })
             >
               <span v-if="checking" class="btn-spin" aria-hidden="true" />
               <Icon v-else icon="tabler:stethoscope" width="15" height="15" />
-              <span>{{ tokenInput.trim()
-                ? (isEn ? 'Test Draft Token' : '无副作用草稿直测')
-                : (isEn ? 'Re-check Stored Token' : '复检存量权限') }}</span>
+              <span>{{ checking
+                ? (isEn ? 'Checking…' : '体检中…')
+                : (tokenInput.trim()
+                  ? (isEn ? 'Test Draft Token' : '无副作用草稿直测')
+                  : (isEn ? 'Re-check Stored Token' : '复检存量权限')) }}</span>
             </button>
 
             <button
@@ -380,7 +385,7 @@ onMounted(() => { void loadStatus() })
             >
               <span v-if="saving" class="btn-spin" aria-hidden="true" />
               <Icon v-else icon="tabler:shield-lock" width="15" height="15" />
-              <span>{{ isEn ? 'Verify & Save Credentials' : '验密保存凭据' }}</span>
+              <span>{{ saving ? (isEn ? 'Saving…' : '保存中…') : (isEn ? 'Verify & Save Credentials' : '验密保存凭据') }}</span>
             </button>
 
             <button
@@ -391,7 +396,7 @@ onMounted(() => { void loadStatus() })
               @click="clearCredentials"
             >
               <span v-if="clearing" class="btn-spin" aria-hidden="true" />
-              <span>{{ isEn ? 'Clear Token' : '清空凭据' }}</span>
+              <span>{{ clearing ? (isEn ? 'Clearing…' : '清空中…') : (isEn ? 'Clear Token' : '清空凭据') }}</span>
             </button>
 
             <button

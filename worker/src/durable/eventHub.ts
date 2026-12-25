@@ -110,6 +110,13 @@ export class EventHub {
         start: (controller) => {
           ctrlRef = controller;
           const timer = setTimeout(() => {
+            try {
+              controller.enqueue(
+                encoder.encode('event: rollover\ndata: {"reason":"lifecycle"}\n\n'),
+              );
+            } catch {
+              // stream already closed or errored
+            }
             this.closeSseController(controller);
           }, MAX_SSE_LIFETIME_MS);
           this.sseControllers.set(controller, timer);
@@ -201,7 +208,9 @@ export class EventHub {
         break;
       }
       try {
-        const res = await advanceRescueJob(this.env, box, jobId, budget);
+        const res = await advanceRescueJob(this.env, box, jobId, budget, {
+          onBroadcast: (ev) => this.broadcastLocal(ev),
+        });
         if (res.done) {
           await this.ctx.storage.delete(key);
         }
@@ -238,6 +247,11 @@ export class EventHub {
     } catch {
       // 忽略对端已断开或运行时已关闭导致的异常
     }
+  }
+
+  broadcastLocal(event: Record<string, unknown>): void {
+    const { eventType, payload } = sanitizeBroadcastPayload(JSON.stringify(event));
+    this.broadcast(eventType, payload);
   }
 
   broadcast(eventType: string, message: string): void {

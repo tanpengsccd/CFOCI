@@ -334,7 +334,13 @@ describe('CFOCI v3 工作台 L2 D1 快照缓存、OCI 节流冷却、429 退避�
       .run();
 
     const mock = installHealthyOciMock({ delayMs: 8 });
-    await call('workspace/summary');
+    const firstBatch = (await (await call('workspace/summary')).json()) as SummaryResponse;
+    // osa 含 2 个区域（动态预估成本 27），tyo 含 1 个区域（18），27+18=45 > 40 -> tyo 安全顺延为 pendingRefresh=true
+    expect(firstBatch.accounts.find((a) => a.id === 'osa')?.syncState).toBe('fresh');
+    expect(firstBatch.accounts.find((a) => a.id === 'tyo')?.pendingRefresh).toBe(true);
+    expect(firstBatch.accounts.find((a) => a.id === 'tyo')?.cooldownRemainingSec).toBe(0);
+    // 紧接补刷 tyo（不误锁 45s）使两号均入库，再验证全量 45s 冷却拦截
+    await call('workspace/summary?accountId=tyo');
     expect(mock.byCompMax.get('tenancy-osa') ?? 0).toBeLessThanOrEqual(WORKSPACE_OCI_CONCURRENCY);
     expect(mock.byCompMax.get('tenancy-tyo') ?? 0).toBeLessThanOrEqual(WORKSPACE_OCI_CONCURRENCY);
     const countAfterFirst = mock.calls.length;

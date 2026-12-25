@@ -33,6 +33,7 @@ const form = reactive({
 
 const testing = ref(false)
 const saving = ref(false)
+const parsingConfig = ref(false)
 const steps = ref<CheckStepDTO[]>([])
 const testError = ref('')
 const testAdvice = ref('')
@@ -150,8 +151,10 @@ function applyParsedProfile(idx: number, announce = true) {
 
 let parseVersion = 0
 async function parseConfig() {
+  if (parsingConfig.value || !form.paste.trim()) return
   const version = ++parseVersion
   const source = form.paste
+  parsingConfig.value = true
   try {
     const { profiles } = await accountsApi.parseConfig(source)
     if (version !== parseVersion || source !== form.paste) return
@@ -161,6 +164,8 @@ async function parseConfig() {
     applyParsedProfile(0, true)
   } catch (err) {
     toastError(t.addAcctProxy.add.parseFailed, err)
+  } finally {
+    if (version === parseVersion) parsingConfig.value = false
   }
 }
 
@@ -288,8 +293,13 @@ async function save() {
           <textarea v-model="form.paste" @paste="pasteConfig" class="textarea paste" spellcheck="false"
                     placeholder="[DEFAULT]&#10;user=ocid1.user.oc1..aaaa…&#10;fingerprint=20:3b:97:13:…&#10;tenancy=ocid1.tenancy.oc1..aaaa…&#10;region=ap-tokyo-1&#10;key_file=/path/to/key.pem" />
           <div class="row">
-            <button v-if="form.paste.trim()" class="btn btn--sm" style="border-color: var(--primary); color: var(--primary)"
-                    @click="parseConfig()">{{ t.addAcctProxy.add.parseFill }}</button>
+            <button v-if="form.paste.trim()" type="button" data-parse-config-btn class="btn btn--sm"
+                    style="border-color: var(--primary); color: var(--primary)"
+                    :disabled="parsingConfig"
+                    @click="parseConfig()">
+              <span v-if="parsingConfig" class="btn-spin" aria-hidden="true" />
+              <span>{{ parsingConfig ? (locale === 'en' ? 'Parsing…' : '解析中…') : t.addAcctProxy.add.parseFill }}</span>
+            </button>
           </div>
           <div v-if="parsedProfiles.length > 1" class="profile-switcher" data-profile-switcher>
             <p class="profile-switcher__hint">
@@ -380,9 +390,10 @@ async function save() {
         <template #action>
           <LockedControlGuard :block="false" :locked="!canTest"
             :reason="locale === 'en' ? 'Complete credentials and region first.' : '请先填写完整凭据与区域。'">
-          <button class="btn btn--sm" style="border-color: var(--primary); color: var(--primary)"
+          <button type="button" class="btn btn--sm" style="border-color: var(--primary); color: var(--primary)"
                   :disabled="testing" @click="runTest()">
-            {{ testing ? t.addAcctProxy.add.checking : steps.length ? t.addAcctProxy.add.retest : t.addAcctProxy.add.test }}
+            <span v-if="testing" class="btn-spin" aria-hidden="true" />
+            <span>{{ testing ? t.addAcctProxy.add.checking : steps.length ? t.addAcctProxy.add.retest : t.addAcctProxy.add.test }}</span>
           </button>
           </LockedControlGuard>
         </template>
@@ -404,8 +415,9 @@ async function save() {
       <button class="btn whitespace-nowrap shrink-0" @click="closeDrawer()">{{ t.common.cancel }}</button>
       <LockedControlGuard class="shrink-0" :block="false" :visible-reason="false" :locked="!canSave"
         :reason="locale === 'en' ? 'Enter credentials, alias and a unique code.' : '请补齐凭据、别名和唯一短代号。'">
-      <button class="btn btn--primary whitespace-nowrap shrink-0" :disabled="saving" @click="save()">
-        {{ saving ? t.common.saving : t.addAcctProxy.add.saveAccount }}
+      <button type="button" class="btn btn--primary whitespace-nowrap shrink-0" :disabled="saving" @click="save()">
+        <span v-if="saving" class="btn-spin" aria-hidden="true" />
+        <span>{{ saving ? t.common.saving : t.addAcctProxy.add.saveAccount }}</span>
       </button>
       </LockedControlGuard>
     </footer>

@@ -517,13 +517,15 @@ async function executeTool(
       const out: Record<string, unknown> = {};
 
       if (kind === 'all' || kind === 'hunt') {
-        const res = await db.prepare('SELECT * FROM hunt_tasks ORDER BY created_at DESC').all<HuntTaskRow>();
+        const res = await db
+          .prepare('SELECT * FROM hunt_tasks WHERE created_at >= 0 ORDER BY created_at DESC')
+          .all<HuntTaskRow>();
         out.huntTasks = res.results
           .filter((h) => principalAllowsAccount(p, h.account_id) && (!accId || h.account_id === accId))
           .map(toHuntTaskDTO);
       }
       if (kind === 'all' || kind === 'ip_rotate' || kind === 'resize') {
-        const clauses: string[] = ['1=1'];
+        const clauses: string[] = ['created_at >= 0'];
         const params: unknown[] = [];
         if (kind === 'ip_rotate' || kind === 'resize') {
           clauses.push('kind = ?');
@@ -543,7 +545,7 @@ async function executeTool(
       }
       if (kind === 'all' || kind === 'capacity') {
         const res = await db
-          .prepare('SELECT * FROM capacity_watches ORDER BY created_at DESC')
+          .prepare('SELECT * FROM capacity_watches WHERE created_at >= 0 ORDER BY created_at DESC')
           .all<CapacityWatchRow>();
         out.capacityWatches = res.results
           .filter((w) => principalAllowsAccount(p, w.account_id) && (!accId || w.account_id === accId))
@@ -556,8 +558,8 @@ async function executeTool(
       const activeOnly = boolArg(args, 'active_only');
       const limit = Math.min(Math.max(Math.floor(numArg(args, 'limit', 50)), 1), 300);
       const sql = activeOnly
-        ? `SELECT * FROM jobs WHERE status IN ('queued', 'running') ORDER BY created_at DESC LIMIT ?`
-        : `SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?`;
+        ? `SELECT * FROM jobs WHERE status = 'queued' AND created_at >= 0 UNION ALL SELECT * FROM jobs WHERE status = 'running' AND created_at >= 0 ORDER BY created_at DESC LIMIT ?`
+        : `SELECT * FROM jobs WHERE created_at >= 0 ORDER BY created_at DESC LIMIT ?`;
       const res = await db.prepare(sql).bind(limit).all<JobRow>();
       const restricted = p.accountIds.length > 0;
       return {
@@ -1052,14 +1054,20 @@ async function executeTool(
       const now = nowUnixSec();
       let resolvedBox: CryptoBox | undefined;
       for (const ch of channels) {
-        let cfg: Record<string, string> = {};
+        let cfg: Record<string, string>;
         try {
           if (ch.config.trim().startsWith('v2.') && !resolvedBox) {
             resolvedBox = await CryptoBox.resolve(ctx.env, db);
           }
           cfg = await decryptChannelConfig(resolvedBox, ch.id, ch.config);
         } catch {
-          cfg = {};
+          const errMsg = '通知渠道凭据解密失败，请核对主密钥或重新保存渠道配置';
+          await db
+            .prepare('UPDATE notification_channels SET last_error = ?, last_sent_at = NULL, updated_at = ? WHERE id = ?')
+            .bind(errMsg, now, ch.id)
+            .run();
+          results.push({ channelId: ch.id, name: ch.name, kind: ch.kind, ok: false, error: errMsg });
+          continue;
         }
         let errMsg = '';
         try {

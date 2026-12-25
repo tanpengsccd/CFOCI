@@ -8,6 +8,7 @@ import { ensureSchema, setEncryptedSetting, setSetting } from '../src/db';
 import { EventHub, MAX_SSE_CONNECTIONS, RESCUE_KEY_PREFIX } from '../src/durable/eventHub';
 import { computeOciKeyFingerprint } from '../src/oci';
 import { accountKeyAad } from '../src/services/accountsvc';
+import { encryptChannelConfig } from '../src/services/notify';
 import { advanceRescueJob } from '../src/services/rescuesvc';
 import { resetOpsRuntimeOverrides, setOpsRuntimeOverrides } from '../src/services/runtime';
 import type { Env } from '../src/types/env';
@@ -399,6 +400,7 @@ describe('CFOCI v3 Stage 2 — 无 EcoHooks 真实生产路径全链路回归套
     const launchPayloads: Array<{ body: Record<string, unknown>; retryToken: string }> = [];
     const ociRegionsHit: string[] = [];
     let tgCalls = 0;
+    const tgUrls: string[] = [];
     let cfZoneCalls = 0;
     let cfDnsRecordPayload: Record<string, unknown> | null = null;
 
@@ -413,6 +415,7 @@ describe('CFOCI v3 Stage 2 — 无 EcoHooks 真实生产路径全链路回归套
         // Telegram API (simulate failure containing bot token to verify scrubbing)
         if (host === 'api.telegram.org') {
           tgCalls++;
+          tgUrls.push(String(input));
           return new Response(
             JSON.stringify({ ok: false, description: `Forbidden: token ${fakeTgToken} rejected` }),
             { status: 403, headers: { 'Content-Type': 'application/json' } },
@@ -730,11 +733,11 @@ describe('CFOCI v3 Stage 2 — 无 EcoHooks 真实生产路径全链路回归套
     expect(cfZoneCalls).toBeGreaterThanOrEqual(1);
     expect(cfDnsRecordPayload).toMatchObject({ name: 'node.sub.example.com', content: '203.0.113.88', type: 'A' });
 
-    // Telegram 渠道真实发送并剥离错误里的 bot token
-    const tgCfgCipher = await box.encrypt(
-      JSON.stringify({ botToken: fakeTgToken, chatId: '999999' }),
-      'notify:ch_tg_1',
-    );
+    // Telegram 渠道真实加密/解密发送并剥离错误里的 bot token（R2-BO-P1-03：禁止错误 AAD 假绿）
+    const tgCfgCipher = await encryptChannelConfig(box, 'ch_tg_1', {
+      token: fakeTgToken,
+      chatId: '999999',
+    });
     await db.prepare(
       `INSERT INTO notification_channels (id, kind, name, config, events, enabled, created_at, updated_at)
        VALUES ('ch_tg_1', 'telegram', 'TG Alert', ?, '["test"]', 1, ?, ?)`,
@@ -747,8 +750,49 @@ describe('CFOCI v3 Stage 2 — 无 EcoHooks 真实生产路径全链路回归套
     expect(notifyTestRes.status).toBe(200);
     const notifyJson = (await notifyTestRes.json()) as { data: { results: Array<{ ok: boolean; error?: string }> } };
     expect(tgCalls).toBe(1);
+    expect(tgUrls[0]).toContain(`bot${fakeTgToken}`);
     expect(notifyJson.data.results[0]?.ok).toBe(false);
     expect(notifyJson.data.results[0]?.error ?? '').not.toContain('AAFakeTelegramSecretToken');
+    expect(notifyJson.data.results[0]?.error ?? '').not.toContain(fakeTgToken);
+
+    // 损坏密文 / AAD 不匹配负向用例：REST v1 与 MCP 均发出 0 次外部 HTTP 请求并准确报告解密失败
+    const badCipher = await box.encrypt(
+      JSON.stringify({ token: fakeTgToken, chatId: '999999' }),
+      'wrong-aad:ch_tg_corrupt',
+    );
+    await db.prepare(
+      `INSERT INTO notification_channels (id, kind, name, config, events, enabled, created_at, updated_at)
+       VALUES ('ch_tg_corrupt', 'telegram', 'Corrupt TG', ?, '["test"]', 1, ?, ?)`,
+    ).bind(badCipher, nowSec, nowSec).run();
+
+    const tgCallsBeforeCorrupt = tgCalls;
+    const v1CorruptRes = await workerApp.request('https://oci.example.com/api/v1/notifications/test', {
+      method: 'POST',
+      headers: bearerHeaders(fullApiToken),
+      body: JSON.stringify({ channelId: 'ch_tg_corrupt', title: 'Test', body: 'Hello' }),
+    }, env);
+    expect(v1CorruptRes.status).toBe(200);
+    const v1CorruptJson = (await v1CorruptRes.json()) as {
+      data: { results: Array<{ ok: boolean; error?: string }> };
+    };
+    expect(tgCalls).toBe(tgCallsBeforeCorrupt);
+    expect(v1CorruptJson.data.results[0]?.ok).toBe(false);
+    expect(v1CorruptJson.data.results[0]?.error).toContain('解密失败');
+
+    const mcpCorruptRes = await callMcp(fullApiToken, 'cfoci_send_test_notification', {
+      channel_id: 'ch_tg_corrupt',
+      title: 'Test',
+      body: 'Hello',
+    });
+    expect(mcpCorruptRes.json.error).toBeUndefined();
+    expect(tgCalls).toBe(tgCallsBeforeCorrupt);
+    const mcpCorruptText = JSON.stringify(mcpCorruptRes.json);
+    expect(mcpCorruptText).toContain('解密失败');
+    const corruptRow = await db
+      .prepare('SELECT last_error FROM notification_channels WHERE id = ?')
+      .bind('ch_tg_corrupt')
+      .first<{ last_error: string }>();
+    expect(corruptRow?.last_error).toContain('解密失败');
 
     // 3f. [M-P2-05] 受限令牌（accountIds=[account1Id]）隔离无账号全局作业/审计且拦截全局 CF/通知接口
     await db.prepare(

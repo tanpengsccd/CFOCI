@@ -832,9 +832,26 @@ function extractClientCredentials(
   return { clientId, clientSecret };
 }
 
+const OAUTH_TOKEN_IP_LIMIT = 30;
+const OAUTH_TOKEN_CLIENT_FAIL_LIMIT = 15;
+const OAUTH_TOKEN_RATE_WINDOW_SEC = 5 * 60;
+
 export async function handleOAuthToken(c: Context<EcoHonoEnv>): Promise<Response> {
   applyOAuthCorsHeaders(c);
   await ensureSchema(c.env.DB);
+
+  const ip = extractClientIp(c.req.raw, c.env);
+  const now = nowUnixSec();
+  const ipRl = await checkRateLimit(
+    c.env.DB,
+    `oauth-token:${ip}`,
+    OAUTH_TOKEN_IP_LIMIT,
+    OAUTH_TOKEN_RATE_WINDOW_SEC,
+    now,
+  );
+  if (!ipRl.allowed) {
+    return oauthError(c, 429, 'rate_limited', '令牌请求过于频繁，请 5 分钟后再试');
+  }
 
   const params = await parseTokenRequestParams(c.req.raw);
   if (!params) {
@@ -842,15 +859,45 @@ export async function handleOAuthToken(c: Context<EcoHonoEnv>): Promise<Response
   }
 
   const { clientId, clientSecret } = extractClientCredentials(c.req.raw, params);
-  const grantType = (params.get('grant_type') ?? '').trim();
+  if (clientId) {
+    const clientFailRow = await c.env.DB.prepare(
+      'SELECT count, expires_at FROM rate_limits WHERE bucket_key = ?',
+    )
+      .bind(`oauth-token-client:${clientId}`)
+      .first<{ count: number; expires_at: number }>();
+    if (
+      clientFailRow &&
+      clientFailRow.expires_at > now &&
+      clientFailRow.count >= OAUTH_TOKEN_CLIENT_FAIL_LIMIT
+    ) {
+      return oauthError(c, 429, 'rate_limited', '该客户端令牌失败次数过多，请 5 分钟后再试');
+    }
+  }
 
+  const grantType = (params.get('grant_type') ?? '').trim();
+  let resp: Response;
   if (grantType === 'authorization_code') {
-    return handleAuthCodeGrant(c, params, clientId, clientSecret);
+    resp = await handleAuthCodeGrant(c, params, clientId, clientSecret);
+  } else if (grantType === 'refresh_token') {
+    resp = await handleRefreshTokenGrant(c, params, clientId, clientSecret);
+  } else {
+    resp = oauthError(c, 400, 'unsupported_grant_type', '仅支持 authorization_code 与 refresh_token');
   }
-  if (grantType === 'refresh_token') {
-    return handleRefreshTokenGrant(c, params, clientId, clientSecret);
+
+  if (resp.status >= 400 && clientId) {
+    const failRl = await checkRateLimit(
+      c.env.DB,
+      `oauth-token-client:${clientId}`,
+      OAUTH_TOKEN_CLIENT_FAIL_LIMIT,
+      OAUTH_TOKEN_RATE_WINDOW_SEC,
+      now,
+    );
+    if (!failRl.allowed) {
+      return oauthError(c, 429, 'rate_limited', '该客户端令牌失败次数过多，请 5 分钟后再试');
+    }
   }
-  return oauthError(c, 400, 'unsupported_grant_type', '仅支持 authorization_code 与 refresh_token');
+
+  return resp;
 }
 
 async function handleAuthCodeGrant(

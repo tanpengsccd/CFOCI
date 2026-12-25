@@ -192,10 +192,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     steps       TEXT NOT NULL DEFAULT '[]',
     summary     TEXT NOT NULL DEFAULT '',
     error       TEXT NOT NULL DEFAULT '',
-    result      TEXT,
-    created_at  INTEGER NOT NULL,
-    started_at  INTEGER,
-    finished_at INTEGER
+    result       TEXT,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL,
+    started_at   INTEGER,
+    finished_at  INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_status  ON jobs(status);
@@ -250,7 +251,8 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
     user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     used           INTEGER NOT NULL DEFAULT 0,
     expires_at     INTEGER NOT NULL,
-    created_at     INTEGER NOT NULL
+    created_at     INTEGER NOT NULL,
+    resource       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_codes_expires ON oauth_codes(expires_at);
 

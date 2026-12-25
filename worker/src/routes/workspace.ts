@@ -42,17 +42,30 @@ const GIB = 1024 ** 3;
 
 /** 后端节流、冷却与超时分层常数（供测试与文档核验） */
 export const WORKSPACE_NORMAL_COOLDOWN_MS = 45_000;
-export const WORKSPACE_SYNCING_LEASE_MS = 15_000;
+export const WORKSPACE_SYNCING_LEASE_MS = 45_000;
+export const WORKSPACE_PROBE_OVERALL_TIMEOUT_MS = 35_000;
 export const WORKSPACE_RATE_LIMIT_COOLDOWN_MS = 120_000;
 export const WORKSPACE_RATE_LIMIT_MAX_COOLDOWN_MS = 300_000;
 export const WORKSPACE_OCI_CONCURRENCY = 2;
 export const WORKSPACE_ACCOUNT_CONCURRENCY = 2;
-export const WORKSPACE_MIN_ACCOUNT_BUDGET = 10;
+export const WORKSPACE_SINGLE_REGION_BUDGET = 18;
+export const WORKSPACE_EXTRA_REGION_BUDGET = 9;
+export const WORKSPACE_MAX_ACCOUNT_BUDGET = 36;
+export const WORKSPACE_MIN_ACCOUNT_BUDGET = WORKSPACE_SINGLE_REGION_BUDGET;
 export const WORKSPACE_MIN_QUOTA_BUDGET = 8;
 export const WORKSPACE_REGION_STAGGER_MS = 200;
 export const WORKSPACE_CORE_TIMEOUT_MS = 8_000;
 export const WORKSPACE_QUOTA_TIMEOUT_MS = 7_000;
 export const WORKSPACE_MONITORING_TIMEOUT_MS = 7_000;
+
+/** 按账号目标区域数动态估算单号探测最小子请求预算（单区 18，每增一区 +9，上限 36）。 */
+export function estimateAccountProbeBudget(regionCount: number): number {
+  const count = Math.max(1, Math.trunc(regionCount));
+  return Math.min(
+    WORKSPACE_MAX_ACCOUNT_BUDGET,
+    WORKSPACE_SINGLE_REGION_BUDGET + (count - 1) * WORKSPACE_EXTRA_REGION_BUDGET,
+  );
+}
 
 /**
  * 整个工作台单次批量只读 D1 快照：
@@ -252,6 +265,7 @@ function resolveTimeouts() {
     quotaMs: ov?.quotaMs ?? WORKSPACE_QUOTA_TIMEOUT_MS,
     monitoringMs: ov?.monitoringMs ?? WORKSPACE_MONITORING_TIMEOUT_MS,
     regionStaggerMs: ov?.regionStaggerMs ?? WORKSPACE_REGION_STAGGER_MS,
+    overallMs: ov?.overallMs ?? WORKSPACE_PROBE_OVERALL_TIMEOUT_MS,
   };
 }
 
@@ -379,6 +393,7 @@ async function probeRegionInventory(
   sameMonth: boolean,
   budget: SubrequestBudget,
   sharedStop: { rateLimited: boolean; authError: string },
+  probeSignal?: AbortSignal,
 ): Promise<FreshRegionResult> {
   const comp = acc.compartment_ocid || acc.tenancy_ocid;
   const warnings = new Set<string>();
@@ -391,6 +406,10 @@ async function probeRegionInventory(
     hasCachedFallback: boolean,
   ): Promise<{ ok: boolean; value: T | null }> => {
     if (sharedStop.rateLimited || sharedStop.authError) {
+      return { ok: false, value: null };
+    }
+    if (probeSignal?.aborted) {
+      warnings.add(`${region} ${label}查询超时${hasCachedFallback ? '，已沿用上次缓存' : ''}`);
       return { ok: false, value: null };
     }
     if (!budget.canSpend(1)) {
@@ -481,7 +500,7 @@ async function probeRegionInventory(
         async () => {
           const parts = [];
           for (const ad of domains) {
-            if (sharedStop.rateLimited || sharedStop.authError) break;
+            if (sharedStop.rateLimited || sharedStop.authError || probeSignal?.aborted) break;
             parts.push(...(await listBootVolumeAttachments(client, region, comp, ad)));
           }
           return parts;
@@ -524,7 +543,7 @@ async function probeRegionInventory(
   await Promise.all(
     Array.from({ length: WORKSPACE_OCI_CONCURRENCY }, async () => {
       while (taskIdx < tasks.length) {
-        if (sharedStop.rateLimited || sharedStop.authError) break;
+        if (sharedStop.rateLimited || sharedStop.authError || probeSignal?.aborted) break;
         const fn = tasks[taskIdx++]!;
         await fn();
       }
@@ -738,6 +757,13 @@ async function probeAccountAndPersist(
       : { ...regionVal, egress: null, traffic: {} };
   }
 
+  const probeAbort = new AbortController();
+  let probeOverallTimedOut = false;
+  const probeOverallTimer = setTimeout(() => {
+    probeOverallTimedOut = true;
+    probeAbort.abort();
+  }, timeouts.overallMs);
+
   let client: OciClient;
   try {
     client = await buildOciClientForAccount(env, box, acc, {
@@ -745,8 +771,10 @@ async function probeAccountAndPersist(
       maxRetries: 0,
       timeoutMs: timeouts.coreMs,
       maxConcurrency: WORKSPACE_OCI_CONCURRENCY,
+      signal: probeAbort.signal,
     });
   } catch (err) {
+    clearTimeout(probeOverallTimer);
     const authError =
       err instanceof OciKeyError
         ? `私钥格式或指纹异常：${err.message}`
@@ -794,118 +822,140 @@ async function probeAccountAndPersist(
   let mergedQuota: PersistedQuotaItem[] | undefined = effectivePrevPayload?.quota;
   let allFreshQuotaKnown = false;
 
-  // 多区域串行 + 200ms 错峰，严禁并发轰炸多个区域 OCI 端点
-  for (let idx = 0; idx < regions.length; idx++) {
-    if (sharedStop.rateLimited || sharedStop.authError) break;
-    if (idx > 0 && timeouts.regionStaggerMs > 0) {
-      await delay(timeouts.regionStaggerMs);
-    }
-    const region = regions[idx]!;
-    const prevRegion = effectivePrevPayload?.regions[region];
+  try {
+    // 多区域串行 + 200ms 错峰，严禁并发轰炸多个区域 OCI 端点；受 35s 总超时 AbortController 严格约束（< 45s 租约）
+    for (let idx = 0; idx < regions.length; idx++) {
+      if (sharedStop.rateLimited || sharedStop.authError || probeAbort.signal.aborted) break;
+      if (idx > 0 && timeouts.regionStaggerMs > 0) {
+        await delay(timeouts.regionStaggerMs);
+        if (probeAbort.signal.aborted) break;
+      }
+      const region = regions[idx]!;
+      const prevRegion = effectivePrevPayload?.regions[region];
 
-    const regionRes = await probeRegionInventory(
-      client,
-      acc,
-      region,
-      now,
-      month,
-      timeouts.monitoringMs,
-      prevRegion,
-      sameMonth,
-      budget,
-      sharedStop,
-    );
-    if (regionRes.hadAnySuccess) hadAnyFreshData = true;
-    warnings.push(...regionRes.warnings);
+      const regionRes = await probeRegionInventory(
+        client,
+        acc,
+        region,
+        now,
+        month,
+        timeouts.monitoringMs,
+        prevRegion,
+        sameMonth,
+        budget,
+        sharedStop,
+        probeAbort.signal,
+      );
+      if (regionRes.hadAnySuccess) hadAnyFreshData = true;
+      warnings.push(...regionRes.warnings);
 
-    if (sharedStop.authError) break;
+      if (sharedStop.authError) break;
 
-    nextRegions[region] = mergeRegionInventory(prevRegion, regionRes, sameMonth);
+      nextRegions[region] = mergeRegionInventory(prevRegion, regionRes, sameMonth);
 
-    // 主区域配额独立 7s 超时探测，超时立即通过 AbortSignal 取消在途配额子请求且绝不标红账号
-    if (region === home && !sharedStop.rateLimited && !sharedStop.authError) {
-      const hadCachedQuota = Boolean(effectivePrevPayload?.quota?.some((q) => q.known));
-      if (!budget.canSpend(WORKSPACE_MIN_QUOTA_BUDGET)) {
-        warnings.push(`${region} 配额查询受预算限制${hadCachedQuota ? '，已沿用上次缓存' : ''}`);
-      } else {
-        const knownAds =
-          prevRegion?.availabilityDomains && prevRegion.availabilityDomains.length > 0
-            ? prevRegion.availabilityDomains
-            : regionRes.discoveredAds.length >= 3
-              ? regionRes.discoveredAds
-              : undefined;
-        let discoveredQuotaAds: string[] | undefined = knownAds;
+      // 主区域配额独立 7s 超时探测，超时或单账号 35s 总超时立即通过 AbortSignal 取消在途配额子请求且绝不标红账号
+      if (region === home && !sharedStop.rateLimited && !sharedStop.authError && !probeAbort.signal.aborted) {
+        const hadCachedQuota = Boolean(effectivePrevPayload?.quota?.some((q) => q.known));
+        if (!budget.canSpend(WORKSPACE_MIN_QUOTA_BUDGET)) {
+          warnings.push(`${region} 配额查询受预算限制${hadCachedQuota ? '，已沿用上次缓存' : ''}`);
+        } else {
+          const knownAds =
+            prevRegion?.availabilityDomains && prevRegion.availabilityDomains.length > 0
+              ? prevRegion.availabilityDomains
+              : regionRes.discoveredAds.length >= 3
+                ? regionRes.discoveredAds
+                : undefined;
+          let discoveredQuotaAds: string[] | undefined = knownAds;
 
-        const quotaAbort = new AbortController();
-        const quotaClient = client.withOptions({
-          timeoutMs: timeouts.quotaMs,
-          maxRetries: 0,
-          signal: quotaAbort.signal,
-        });
-        let quotaTimedOut = false;
-        let quotaTransientFailed = false;
-        let quotaTimer: ReturnType<typeof setTimeout> | undefined;
+          const quotaAbort = new AbortController();
+          const onProbeAbortForQuota = () => {
+            quotaTimedOut = true;
+            quotaAbort.abort();
+          };
+          const quotaClient = client.withOptions({
+            timeoutMs: timeouts.quotaMs,
+            maxRetries: 0,
+            signal: quotaAbort.signal,
+          });
+          let quotaTimedOut = false;
+          let quotaTransientFailed = false;
+          let quotaTimer: ReturnType<typeof setTimeout> | undefined;
 
-        try {
-          const freshQuota = await Promise.race<PersistedQuotaItem[] | null>([
-            fetchAccountQuotaItems(quotaClient, acc, region, {
-              availabilityDomains: knownAds,
-              onAvailabilityDomains: (ads) => {
-                discoveredQuotaAds = ads;
-              },
-              shouldStop: () =>
-                sharedStop.rateLimited ||
-                Boolean(sharedStop.authError) ||
-                quotaTimedOut ||
-                quotaAbort.signal.aborted,
-              onError: (err) => {
-                if (quotaTimedOut || quotaAbort.signal.aborted) return;
-                const kind = classifyWorkspaceError(err);
-                if (kind === 'auth') {
-                  const statusCode = isOciApiError(err) ? err.status || 401 : 401;
-                  sharedStop.authError = `OCI 配额认证失败（${statusCode}），账号可能已失效，请检查凭据`;
-                } else if (kind === 'rate_limit') {
-                  sharedStop.rateLimited = true;
-                } else if (kind === 'timeout') {
-                  quotaTimedOut = true;
-                } else {
-                  quotaTransientFailed = true;
-                }
-              },
-            }),
-            new Promise<null>((resolve) => {
-              quotaTimer = setTimeout(() => {
-                quotaTimedOut = true;
-                quotaAbort.abort();
-                resolve(null);
-              }, timeouts.quotaMs);
-            }),
-          ]);
-
-          if (discoveredQuotaAds && discoveredQuotaAds.length > 0 && nextRegions[region]) {
-            nextRegions[region]!.availabilityDomains = discoveredQuotaAds;
-          }
-
-          if (freshQuota) {
-            if (freshQuota.some((item) => item.known)) hadAnyFreshData = true;
-            allFreshQuotaKnown = freshQuota.length > 0 && freshQuota.every((item) => item.known);
-            mergedQuota = mergeQuotaItems(effectivePrevPayload?.quota, freshQuota);
+          if (probeAbort.signal.aborted) {
+            onProbeAbortForQuota();
           } else {
-            mergedQuota = effectivePrevPayload?.quota;
+            probeAbort.signal.addEventListener('abort', onProbeAbortForQuota, { once: true });
           }
 
-          if (!sharedStop.authError && !sharedStop.rateLimited) {
-            if (quotaTimedOut) {
-              warnings.push(`${region} 配额查询超时${hadCachedQuota ? '，已沿用上次缓存' : ''}`);
-            } else if (quotaTransientFailed && !allFreshQuotaKnown) {
-              warnings.push(`${region} 部分配额查询失败${hadCachedQuota ? '，已沿用上次缓存' : ''}`);
+          try {
+            const freshQuota = await Promise.race<PersistedQuotaItem[] | null>([
+              fetchAccountQuotaItems(quotaClient, acc, region, {
+                availabilityDomains: knownAds,
+                onAvailabilityDomains: (ads) => {
+                  discoveredQuotaAds = ads;
+                },
+                shouldStop: () =>
+                  sharedStop.rateLimited ||
+                  Boolean(sharedStop.authError) ||
+                  quotaTimedOut ||
+                  quotaAbort.signal.aborted ||
+                  probeAbort.signal.aborted,
+                onError: (err) => {
+                  if (quotaTimedOut || quotaAbort.signal.aborted || probeAbort.signal.aborted) return;
+                  const kind = classifyWorkspaceError(err);
+                  if (kind === 'auth') {
+                    const statusCode = isOciApiError(err) ? err.status || 401 : 401;
+                    sharedStop.authError = `OCI 配额认证失败（${statusCode}），账号可能已失效，请检查凭据`;
+                  } else if (kind === 'rate_limit') {
+                    sharedStop.rateLimited = true;
+                  } else if (kind === 'timeout') {
+                    quotaTimedOut = true;
+                  } else {
+                    quotaTransientFailed = true;
+                  }
+                },
+              }),
+              new Promise<null>((resolve) => {
+                quotaTimer = setTimeout(() => {
+                  quotaTimedOut = true;
+                  quotaAbort.abort();
+                  resolve(null);
+                }, timeouts.quotaMs);
+              }),
+            ]);
+
+            if (discoveredQuotaAds && discoveredQuotaAds.length > 0 && nextRegions[region]) {
+              nextRegions[region]!.availabilityDomains = discoveredQuotaAds;
             }
+
+            if (freshQuota) {
+              if (freshQuota.some((item) => item.known)) hadAnyFreshData = true;
+              allFreshQuotaKnown = freshQuota.length > 0 && freshQuota.every((item) => item.known);
+              mergedQuota = mergeQuotaItems(effectivePrevPayload?.quota, freshQuota);
+            } else {
+              mergedQuota = effectivePrevPayload?.quota;
+            }
+
+            if (!sharedStop.authError && !sharedStop.rateLimited) {
+              if (quotaTimedOut) {
+                warnings.push(`${region} 配额查询超时${hadCachedQuota ? '，已沿用上次缓存' : ''}`);
+              } else if (quotaTransientFailed && !allFreshQuotaKnown) {
+                warnings.push(`${region} 部分配额查询失败${hadCachedQuota ? '，已沿用上次缓存' : ''}`);
+              }
+            }
+          } finally {
+            clearTimeout(quotaTimer);
+            probeAbort.signal.removeEventListener('abort', onProbeAbortForQuota);
           }
-        } finally {
-          clearTimeout(quotaTimer);
         }
       }
     }
+
+    if (probeOverallTimedOut && !sharedStop.authError && !sharedStop.rateLimited && warnings.length === 0) {
+      warnings.push(`单账号探测超时${effectivePrevPayload ? '，已沿用上次缓存' : ''}`);
+    }
+  } finally {
+    clearTimeout(probeOverallTimer);
   }
 
   const homeRows = rows.filter((r) => r.region === home);
@@ -1087,23 +1137,76 @@ function buildAccountOutput(
   };
 }
 
-interface WorkspaceBudgetGate {
-  tryReserve(minCost: number): boolean;
-  release(cost: number): void;
+class ScopedWorkspaceBudget extends SubrequestBudget {
+  private readonly parent: SubrequestBudget;
+  private localUsed = 0;
+
+  constructor(parent: SubrequestBudget) {
+    super(parent.limit);
+    this.parent = parent;
+  }
+
+  override get consumed(): number {
+    return this.parent.consumed;
+  }
+
+  override get remaining(): number {
+    return this.parent.remaining;
+  }
+
+  get localConsumed(): number {
+    return this.localUsed;
+  }
+
+  override canSpend(cost = 1): boolean {
+    return this.parent.canSpend(cost);
+  }
+
+  override consume(cost = 1): void {
+    this.parent.consume(cost);
+    this.localUsed += cost;
+  }
 }
 
-function createWorkspaceBudgetGate(budget: SubrequestBudget): WorkspaceBudgetGate {
-  let reserved = 0;
+interface WorkspaceBudgetLease {
+  readonly budget: SubrequestBudget;
+  release(): void;
+}
+
+interface WorkspaceBudgetGate {
+  tryReserve(estimatedCost: number): WorkspaceBudgetLease | null;
+}
+
+function createWorkspaceBudgetGate(parentBudget: SubrequestBudget): WorkspaceBudgetGate {
+  const active = new Set<{ reserved: number; scoped: ScopedWorkspaceBudget }>();
+
+  const totalRemainingReservation = (): number => {
+    let sum = 0;
+    for (const entry of active) {
+      sum += Math.max(0, entry.reserved - entry.scoped.localConsumed);
+    }
+    return sum;
+  };
+
   return {
-    tryReserve(minCost: number): boolean {
-      if (budget.remaining - reserved < minCost) {
-        return false;
+    tryReserve(estimatedCost: number): WorkspaceBudgetLease | null {
+      const reserved = Math.max(1, Math.trunc(estimatedCost));
+      const available = parentBudget.remaining - totalRemainingReservation();
+      if (available < reserved) {
+        return null;
       }
-      reserved += minCost;
-      return true;
-    },
-    release(cost: number): void {
-      reserved = Math.max(0, reserved - cost);
+      const scoped = new ScopedWorkspaceBudget(parentBudget);
+      const entry = { reserved, scoped };
+      active.add(entry);
+      let released = false;
+      return {
+        budget: scoped,
+        release(): void {
+          if (released) return;
+          released = true;
+          active.delete(entry);
+        },
+      };
     },
   };
 }
@@ -1115,7 +1218,6 @@ async function resolveAccountSummary(
   rows: InstanceDTO[],
   activeHuntCount: number,
   snapRow: WorkspaceSnapshotRow | null,
-  budget: SubrequestBudget,
   budgetGate: WorkspaceBudgetGate,
   now: number,
   month: number,
@@ -1260,8 +1362,11 @@ async function resolveAccountSummary(
     );
   }
 
-  // 2. 占槽前先预检最小子请求预算：预算不足时绝不占槽写 45s 冷却，直接返回已有缓存并标记 pendingRefresh
-  if (!budgetGate.tryReserve(WORKSPACE_MIN_ACCOUNT_BUDGET)) {
+  // 2. 占槽前按目标区域数动态预检子请求预算（单区 18，每增一区 +9，上限 36），并按活跃任务实时核减剩余预留额：
+  // 预算不足时绝不占槽写 45s 冷却，直接返回已有缓存并标记 pendingRefresh
+  const estimatedCost = estimateAccountProbeBudget(regions.length);
+  const budgetLease = budgetGate.tryReserve(estimatedCost);
+  if (!budgetLease) {
     return buildAccountOutput(
       acc,
       rows,
@@ -1279,7 +1384,7 @@ async function resolveAccountSummary(
   }
 
   try {
-    // 3. 原子抢占 D1 探测短租约槽（唯一并发闸门，完全隔离跨请求 I/O）
+    // 3. 原子抢占 D1 探测租约槽（45s 租约 > 35s 总超时，完全隔离跨请求 I/O 且在途探测绝不活过自身租约）
     const claimed = await claimWorkspaceProbeSlot(
       env.DB,
       acc.id,
@@ -1351,7 +1456,7 @@ async function resolveAccountSummary(
         home,
         snapRow,
         prevPayload,
-        budget,
+        budgetLease.budget,
         now,
         month,
       );
@@ -1361,7 +1466,7 @@ async function resolveAccountSummary(
       throw err;
     }
   } finally {
-    budgetGate.release(WORKSPACE_MIN_ACCOUNT_BUDGET);
+    budgetLease.release();
   }
 }
 
@@ -1439,7 +1544,6 @@ export function registerWorkspaceRoutes(app: Hono<OpsAppEnv>) {
             rows,
             counts.get(acc.id) ?? 0,
             snapshotMap.get(acc.id) ?? null,
-            budget,
             budgetGate,
             now,
             month,

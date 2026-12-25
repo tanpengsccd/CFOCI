@@ -11,6 +11,7 @@ import { useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useOverlayStack } from '@/composables/useOverlayStack'
+import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import { buildCommandCatalog, searchCommandCatalog, type CommandCatalogItem } from '@/lib/navigation'
 import { acctColor } from '@/lib/format'
 import MaskedText from '@/components/MaskedText.vue'
@@ -19,7 +20,13 @@ const router = useRouter()
 const { state, accountById, openDrawer, toast } = useStore()
 
 const query = ref('')
-const composing = ref(false)
+const {
+  debounced: debouncedQuery,
+  composing,
+  onCompositionStart,
+  onCompositionEnd,
+  flush: flushQuery
+} = useDebouncedRef(query, 180)
 const inputRef = ref<HTMLInputElement | null>(null)
 const palRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
@@ -42,7 +49,7 @@ watch(() => state.paletteOpen, open => {
   else query.value = ''
 }, { immediate: true })
 
-const q = computed(() => query.value.trim().toLowerCase())
+const q = computed(() => debouncedQuery.value.trim().toLowerCase())
 watch(q, () => { activeIndex.value = 0 })
 
 const navHits = computed(() => searchCommandCatalog(q.value, catalog, 8))
@@ -140,6 +147,10 @@ function onPaletteKeydown(e: KeyboardEvent) {
     return
   }
   if (e.key === 'Enter') {
+    if (debouncedQuery.value !== query.value) {
+      flushQuery()
+      activeIndex.value = 0
+    }
     const hit = flatHits.value[activeIndex.value]
     if (!hit) return
     e.preventDefault()
@@ -168,7 +179,7 @@ function onPaletteKeydown(e: KeyboardEvent) {
         class="w-full max-w-[38rem] overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl"
         @keydown="onPaletteKeydown"
       >
-          <div class="flex h-13 items-center gap-2.5 border-b border-border px-4">
+          <div class="flex h-13 items-center gap-2.5 rounded-t-2xl border-b border-border px-4 transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25 focus-within:ring-inset">
             <Icon icon="tabler:search" width="18" height="18" class="shrink-0 text-muted-foreground" />
             <input
               ref="inputRef"
@@ -176,8 +187,8 @@ function onPaletteKeydown(e: KeyboardEvent) {
               type="text"
               :placeholder="isEn ? 'Search views, settings, instances, IPs or accounts…' : '搜索页面、设置项、实例名、IP、OCID 或账号…'"
               class="h-full min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-              @compositionstart="composing = true"
-              @compositionend="composing = false"
+              @compositionstart="onCompositionStart"
+              @compositionend="onCompositionEnd"
             >
             <button
               v-if="query"

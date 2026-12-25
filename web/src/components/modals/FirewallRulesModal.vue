@@ -46,6 +46,7 @@ import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import AccountChip from '@/components/AccountChip.vue'
 import MaskedText from '@/components/MaskedText.vue'
+import LoadingBar from '@/components/LoadingBar.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SelectMenu, { type SelectGroup } from '@/components/SelectMenu.vue'
@@ -75,7 +76,39 @@ const selectedListId = ref<string>(props.request.securityListId ?? '')
 const loading = ref(false)
 const loadError = ref('')
 const busy = ref(false)
+const busyAction = ref('')
+const busyPhase = ref<'precheck' | 'submitting' | 'saving' | 'deleting' | ''>('')
 const conflictMessage = ref('')
+
+function beginBusy(action: string, phase: 'precheck' | 'submitting' | 'saving' | 'deleting') {
+  busy.value = true
+  busyAction.value = action
+  busyPhase.value = phase
+}
+
+function endBusy() {
+  busy.value = false
+  busyAction.value = ''
+  busyPhase.value = ''
+}
+
+function isActionBusy(action: string): boolean {
+  return busy.value && busyAction.value === action
+}
+
+function busyText(action: string, fallback: string): string {
+  if (!isActionBusy(action)) return fallback
+  switch (busyPhase.value) {
+    case 'precheck':
+      return isEn.value ? 'Checking…' : '预检中…'
+    case 'saving':
+      return isEn.value ? 'Saving…' : '保存中…'
+    case 'deleting':
+      return isEn.value ? 'Deleting…' : '删除中…'
+    default:
+      return isEn.value ? 'Submitting…' : '提交中…'
+  }
+}
 
 const selectedList = computed<SecurityListDTO | null>(() => {
   if (!lists.value.length) return null
@@ -234,7 +267,7 @@ async function triggerAllowAllIngress() {
     rulesVersion: list.rulesVersion,
     shared: sharedCount.value
   })
-  busy.value = true
+  beginBusy('allow_all', 'precheck')
   try {
     const dry = await network.addSecurityRuleDryRun(frozen.accountId, frozen.listId, {
       region: frozen.region,
@@ -271,7 +304,8 @@ async function triggerAllowAllIngress() {
       body: warnLines.join('\n'),
       okLabel: isEn.value ? 'Confirm Allow All' : '确认一键放行全部',
       onConfirm: async () => {
-        busy.value = true
+        if (busy.value) return
+        beginBusy('allow_all', 'submitting')
         try {
           const updated = await network.addSecurityRule(frozen.accountId, frozen.listId, {
             region: frozen.region,
@@ -289,14 +323,14 @@ async function triggerAllowAllIngress() {
         } catch (err) {
           handleMutationError(isEn.value ? 'Failed to allow all traffic' : '放行全部流量失败', err)
         } finally {
-          busy.value = false
+          endBusy()
         }
       }
     })
   } catch (err) {
     handleMutationError(isEn.value ? 'Dry-run precheck failed' : '预校验失败', err)
   } finally {
-    busy.value = false
+    endBusy()
   }
 }
 
@@ -347,7 +381,8 @@ async function applyQuickPort(chip: QuickPortChip) {
     etag: list.etag || undefined,
     rulesVersion: list.rulesVersion
   })
-  busy.value = true
+  const actionKey = `quick_${chip.key}`
+  beginBusy(actionKey, 'precheck')
   try {
     const dry = await network.addSecurityRuleDryRun(frozen.accountId, frozen.listId, {
       region: frozen.region,
@@ -372,7 +407,7 @@ async function applyQuickPort(chip: QuickPortChip) {
     const hasRiskWarning = riskWarnings.some(w => w.severity === 'high' || w.code === 'public_ssh_exposed')
 
     const commitQuick = async (confirm: boolean) => {
-      busy.value = true
+      beginBusy(actionKey, 'submitting')
       try {
         const updated = await network.addSecurityRule(frozen.accountId, frozen.listId, {
           region: frozen.region,
@@ -391,7 +426,7 @@ async function applyQuickPort(chip: QuickPortChip) {
       } catch (err) {
         handleMutationError(isEn.value ? `Failed to add ${chip.desc}` : `添加 ${chip.desc} 失败`, err)
       } finally {
-        busy.value = false
+        endBusy()
       }
     }
 
@@ -410,7 +445,7 @@ async function applyQuickPort(chip: QuickPortChip) {
   } catch (err) {
     handleMutationError(isEn.value ? `Failed to add ${chip.desc}` : `添加 ${chip.desc} 失败`, err)
   } finally {
-    busy.value = false
+    endBusy()
   }
 }
 
@@ -418,7 +453,7 @@ async function restoreDefaultEgress() {
   const list = selectedList.value
   if (!list || busy.value) return
   const egressRule = buildEgress('all', '0.0.0.0/0', t.networkPage.defaultEgressDesc)
-  busy.value = true
+  beginBusy('restore_egress', 'submitting')
   try {
     const updated = await network.addSecurityRule(props.request.accountId, list.id, {
       region: props.request.region,
@@ -432,7 +467,7 @@ async function restoreDefaultEgress() {
   } catch (err) {
     handleMutationError(t.networkPage.saveFailed, err)
   } finally {
-    busy.value = false
+    endBusy()
   }
 }
 
@@ -591,8 +626,10 @@ async function commitEdit() {
     egress: nextEgress
   })
 
+  const editActionKey = `edit_${editForm.dir}_${editForm.index}`
   const runSave = async (confirmed: boolean) => {
-    busy.value = true
+    if (busy.value) return
+    beginBusy(editActionKey, 'saving')
     try {
       const updated = await network.updateSecurityList(
         frozen.listId,
@@ -621,7 +658,7 @@ async function commitEdit() {
       }
       handleMutationError(t.networkPage.saveFailed, err)
     } finally {
-      busy.value = false
+      endBusy()
     }
   }
 
@@ -659,8 +696,9 @@ async function requestDeleteRow(row: DisplayRule) {
     label: `${t.networkPage.dir[row.dir]} ${row.protoLabel} ${row.cidr} ${row.ports}`
   })
 
+  const delActionKey = `delete_${row.dir}_${row.index}`
   let dryWarnings: string[] = []
-  busy.value = true
+  beginBusy(delActionKey, 'precheck')
   try {
     const dry = await network.deleteSecurityRuleDryRun(frozen.accountId, frozen.listId, {
       region: frozen.region,
@@ -674,7 +712,7 @@ async function requestDeleteRow(row: DisplayRule) {
     handleMutationError(isEn.value ? 'Delete precheck failed' : '删除预检失败', err)
     return
   } finally {
-    busy.value = false
+    endBusy()
   }
 
   const bodyLines = [t.networkPage.deleteRuleBody(frozen.label)]
@@ -694,7 +732,8 @@ async function requestDeleteRow(row: DisplayRule) {
     body: bodyLines.join('\n'),
     okLabel: t.networkPage.deleteRule,
     onConfirm: async () => {
-      busy.value = true
+      if (busy.value) return
+      beginBusy(delActionKey, 'deleting')
       try {
         const updated = await network.deleteSecurityRule(frozen.accountId, frozen.listId, {
           region: frozen.region,
@@ -710,7 +749,7 @@ async function requestDeleteRow(row: DisplayRule) {
       } catch (err) {
         handleMutationError(t.networkPage.saveFailed, err)
       } finally {
-        busy.value = false
+        endBusy()
       }
     }
   })
@@ -791,7 +830,7 @@ async function submitCustomRule() {
     payload
   })
 
-  busy.value = true
+  beginBusy('add', 'precheck')
   try {
     const dry = await network.addSecurityRuleDryRun(frozen.accountId, frozen.listId, frozen.payload)
     if (dry.unchanged || (dry.warnings ?? []).some(w => w.code === 'duplicate_rule')) {
@@ -800,7 +839,7 @@ async function submitCustomRule() {
     }
     const expectedEtag = frozen.payload.expectedEtag || dry.expectedEtag
     const commit = async (confirm: boolean) => {
-      busy.value = true
+      beginBusy('add', 'submitting')
       try {
         const updated = await network.addSecurityRule(frozen.accountId, frozen.listId, {
           ...frozen.payload,
@@ -815,7 +854,7 @@ async function submitCustomRule() {
       } catch (err) {
         handleMutationError(t.networkPage.saveFailed, err)
       } finally {
-        busy.value = false
+        endBusy()
       }
     }
 
@@ -837,7 +876,7 @@ async function submitCustomRule() {
   } catch (err) {
     handleMutationError(t.networkPage.saveFailed, err)
   } finally {
-    busy.value = false
+    endBusy()
   }
 }
 </script>
@@ -893,6 +932,7 @@ async function submitCustomRule() {
     </template>
 
     <div class="fw-body" data-firewall-modal>
+      <LoadingBar :active="busy" class="fw-loading-bar" data-firewall-loading-bar />
       <!-- 多安全列表切换器（仅当同区域存在多个安全列表时显示） -->
       <div v-if="lists.length > 1" class="fw-list-picker">
         <span class="t-xs font-medium dim shrink-0">
@@ -933,7 +973,8 @@ async function submitCustomRule() {
           {{ t.networkPage.noEgressWarn }} <strong>{{ t.networkPage.noInternet }}</strong>{{ t.networkPage.noEgressTail }}
         </span>
         <button type="button" class="btn btn--sm btn--warning" :disabled="busy" @click="restoreDefaultEgress()">
-          {{ t.networkPage.restoreEgress }}
+          <span v-if="isActionBusy('restore_egress')" class="btn-spin" aria-hidden="true" />
+          <span>{{ busyText('restore_egress', t.networkPage.restoreEgress) }}</span>
         </button>
       </div>
 
@@ -976,8 +1017,11 @@ async function submitCustomRule() {
             :disabled="busy || hasAllowAllIngress"
             @click="triggerAllowAllIngress()"
           >
-            <Icon icon="tabler:bolt" width="15" height="15" />
-            <span>{{ hasAllowAllIngress ? (isEn ? 'All Allowed' : '已放行全部') : (isEn ? 'Allow All Traffic' : '一键放行全部') }}</span>
+            <span v-if="isActionBusy('allow_all')" class="btn-spin" aria-hidden="true" />
+            <Icon v-else icon="tabler:bolt" width="15" height="15" />
+            <span>{{ hasAllowAllIngress
+              ? (isEn ? 'All Allowed' : '已放行全部')
+              : busyText('allow_all', isEn ? 'Allow All Traffic' : '一键放行全部') }}</span>
           </button>
         </section>
 
@@ -1004,8 +1048,11 @@ async function submitCustomRule() {
                 : undefined"
               @click="applyQuickPort(chip)"
             >
-              <Icon v-if="isQuickPortAllowed(chip)" icon="tabler:check" width="13" height="13" aria-hidden="true" />
-              <span>{{ isQuickPortAllowed(chip) ? (isEn ? `${chip.desc} Allowed` : `已放行 ${chip.desc}`) : chip.label }}</span>
+              <span v-if="isActionBusy(`quick_${chip.key}`)" class="btn-spin" aria-hidden="true" />
+              <Icon v-else-if="isQuickPortAllowed(chip)" icon="tabler:check" width="13" height="13" aria-hidden="true" />
+              <span>{{ isActionBusy(`quick_${chip.key}`)
+                ? busyText(`quick_${chip.key}`, chip.label)
+                : (isQuickPortAllowed(chip) ? (isEn ? `${chip.desc} Allowed` : `已放行 ${chip.desc}`) : chip.label) }}</span>
             </button>
           </div>
         </div>
@@ -1125,8 +1172,9 @@ async function submitCustomRule() {
                       <button type="button" class="btn btn--sm whitespace-nowrap" :disabled="busy" @click="cancelEdit()">
                         {{ t.common.cancel }}
                       </button>
-                      <button type="button" class="btn btn--sm btn--primary whitespace-nowrap" :disabled="busy || !!editError" @click="commitEdit()">
-                        {{ t.common.save }}
+                      <button type="button" class="btn btn--sm btn--primary whitespace-nowrap" data-firewall-edit-save :disabled="busy || !!editError" @click="commitEdit()">
+                        <span v-if="isActionBusy(`edit_${editForm.dir}_${editForm.index}`)" class="btn-spin" aria-hidden="true" />
+                        <span>{{ busyText(`edit_${editForm.dir}_${editForm.index}`, t.common.save) }}</span>
                       </button>
                     </div>
                   </div>
@@ -1166,7 +1214,8 @@ async function submitCustomRule() {
                       :disabled="busy"
                       @click="requestDeleteRow(row)"
                     >
-                      {{ t.common.delete }}
+                      <span v-if="isActionBusy(`delete_${row.dir}_${row.index}`)" class="btn-spin" aria-hidden="true" />
+                      <span>{{ busyText(`delete_${row.dir}_${row.index}`, t.common.delete) }}</span>
                     </button>
                   </div>
                 </div>
@@ -1188,7 +1237,8 @@ async function submitCustomRule() {
                   {{ isEn ? 'Edit' : '编辑' }}
                 </button>
                 <button type="button" class="btn btn--xs btn--danger" :disabled="busy" @click="requestDeleteRow(row)">
-                  {{ t.common.delete }}
+                  <span v-if="isActionBusy(`delete_${row.dir}_${row.index}`)" class="btn-spin" aria-hidden="true" />
+                  <span>{{ busyText(`delete_${row.dir}_${row.index}`, t.common.delete) }}</span>
                 </button>
               </div>
             </article>
@@ -1285,8 +1335,9 @@ async function submitCustomRule() {
                 :disabled="busy || !!customError"
                 @click="submitCustomRule()"
               >
-                <Icon icon="tabler:plus" width="14" height="14" />
-                <span>{{ isEn ? 'Add to Rule List' : '添加到规则列表' }}</span>
+                <span v-if="isActionBusy('add')" class="btn-spin" aria-hidden="true" />
+                <Icon v-else icon="tabler:plus" width="14" height="14" />
+                <span>{{ busyText('add', isEn ? 'Add to Rule List' : '添加到规则列表') }}</span>
               </button>
             </div>
           </div>
@@ -1341,6 +1392,9 @@ async function submitCustomRule() {
   flex-direction: column;
   gap: 14px;
   padding: 16px 18px;
+}
+.fw-loading-bar {
+  margin: -10px 0 -4px;
 }
 
 .fw-list-picker {
@@ -1399,7 +1453,7 @@ async function submitCustomRule() {
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--radius-full);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--card);
   color: var(--warning);
@@ -1525,7 +1579,7 @@ async function submitCustomRule() {
   align-items: center;
   padding: 2px 7px;
   border-radius: var(--radius-sm);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--muted);
   color: var(--foreground);
@@ -1542,7 +1596,7 @@ async function submitCustomRule() {
   gap: 4px;
   padding: 2px 6px;
   border-radius: var(--radius-sm);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--danger-soft);
   color: var(--destructive);

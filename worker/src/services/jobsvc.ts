@@ -184,8 +184,25 @@ async function fetchStubWithTimeout(
 export async function publishEvent(
   env: Env,
   event: ServerEventPayload,
-  opts?: { budget?: SubrequestBudget; timeoutMs?: number },
+  opts?: {
+    budget?: SubrequestBudget;
+    timeoutMs?: number;
+    onBroadcast?: (event: Record<string, unknown>) => void;
+  },
 ): Promise<void> {
+  const payload: ServerEventPayload = {
+    ...event,
+    ...(event.data !== undefined ? { data: sanitizeEventData(event.data) } : {}),
+    at: event.at ?? new Date().toISOString(),
+  };
+  if (opts?.onBroadcast) {
+    try {
+      opts.onBroadcast(payload as unknown as Record<string, unknown>);
+    } catch {
+      // 本地直连广播为旁路通知，不阻塞主链路。
+    }
+    return;
+  }
   if (!env.EVENT_HUB) return;
   if (opts?.budget) {
     if (!opts.budget.canSpend(1)) return;
@@ -194,11 +211,6 @@ export async function publishEvent(
   try {
     const id = env.EVENT_HUB.idFromName('global');
     const stub = env.EVENT_HUB.get(id);
-    const payload: ServerEventPayload = {
-      ...event,
-      ...(event.data !== undefined ? { data: sanitizeEventData(event.data) } : {}),
-      at: event.at ?? new Date().toISOString(),
-    };
     await fetchStubWithTimeout(
       stub,
       'https://event-hub.internal/broadcast',
@@ -246,6 +258,7 @@ export async function scheduleRescueAlarm(
 export async function createJob(
   env: Env,
   input: {
+    id?: string;
     kind: string;
     title: string;
     accountId?: string;
@@ -256,10 +269,11 @@ export async function createJob(
     summary?: string;
     result?: unknown;
     budget?: SubrequestBudget;
+    onBroadcast?: (event: Record<string, unknown>) => void;
   },
 ): Promise<JobDTO> {
   await ensureSchema(env.DB);
-  const id = newId();
+  const id = input.id?.trim() || newId();
   const now = runtimeNowSec();
   const status: JobStatus = input.status ?? 'running';
   const startedAt = status === 'queued' ? null : now;
@@ -295,7 +309,7 @@ export async function createJob(
       instanceId: job.instanceId,
       data: job,
     },
-    { budget: input.budget },
+    { budget: input.budget, onBroadcast: input.onBroadcast },
   );
   return job;
 }
@@ -340,25 +354,39 @@ export async function listJobs(
   opts: { activeOnly?: boolean; kind?: string; limit?: number } = {},
 ): Promise<JobDTO[]> {
   await ensureSchema(db);
-  const clauses: string[] = ['1=1'];
-  const params: unknown[] = [];
-  if (opts.activeOnly) {
-    clauses.push("status IN ('queued', 'running')");
-  }
-  if (opts.kind) {
-    clauses.push('kind = ?');
-    params.push(opts.kind);
-  }
   const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
-  params.push(limit);
+  const cols =
+    'id, kind, title, account_id, instance_id, status, progress, steps, summary, error, result, created_at, started_at, finished_at';
 
-  const rows = await db
-    .prepare(
-      `SELECT id, kind, title, account_id, instance_id, status, progress, steps, summary, error, result, created_at, started_at, finished_at
-       FROM jobs WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
-    )
-    .bind(...params)
-    .all<JobRow>();
+  let rows: D1Result<JobRow>;
+  if (opts.activeOnly) {
+    const kindClause = opts.kind ? ' AND kind = ?' : '';
+    const params = opts.kind ? [opts.kind, opts.kind, limit] : [limit];
+    rows = await db
+      .prepare(
+        `SELECT ${cols} FROM jobs WHERE status = 'queued' AND created_at >= 0${kindClause}
+         UNION ALL
+         SELECT ${cols} FROM jobs WHERE status = 'running' AND created_at >= 0${kindClause}
+         ORDER BY created_at DESC LIMIT ?`,
+      )
+      .bind(...params)
+      .all<JobRow>();
+  } else {
+    const clauses: string[] = ['created_at >= 0'];
+    const params: unknown[] = [];
+    if (opts.kind) {
+      clauses.push('kind = ?');
+      params.push(opts.kind);
+    }
+    params.push(limit);
+    rows = await db
+      .prepare(
+        `SELECT ${cols}
+         FROM jobs WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
+      )
+      .bind(...params)
+      .all<JobRow>();
+  }
 
   return rows.results.map((r) => rowToJobDto(r, false));
 }
@@ -377,6 +405,7 @@ export async function updateJob(
     expectedLockedUntil?: number;
     releaseLock?: boolean;
     budget?: SubrequestBudget;
+    onBroadcast?: (event: Record<string, unknown>) => void;
   },
 ): Promise<JobDTO | null> {
   await ensureSchema(env.DB);
@@ -473,7 +502,7 @@ export async function updateJob(
       instanceId: updated.instanceId,
       data: updated,
     },
-    { budget: patch.budget },
+    { budget: patch.budget, onBroadcast: patch.onBroadcast },
   );
   return updated;
 }

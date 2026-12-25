@@ -3,11 +3,12 @@ import { AUTH_REQUIRED_EVENT } from './http'
 import type { StatusDTO } from './types'
 
 /**
- * SSE 实时事件流。
- *
- * 生命周期转换要 30–90 秒，轮询既慢又浪费。后端用 SSE 单向推送，
- * 浏览器的 EventSource 自带断线重连——但重连后必须重新拉一次全量列表，
- * 因为后端不做历史事件补发（见 docs/API.md）。
+ * 实时事件流客户端（优先 Cloudflare DO WebSocket Hibernation，自动降级 SSE）：
+ * - WebSocket 通道空闲 0 GB-s 计费，无 55s 强断流；
+ * - 仅当反代未透传 Upgrade 或运行环境不支持 WebSocket 时优雅降级为 EventSource SSE；
+ * - SSE 收到后端例行 `event: rollover` 帧时静默平滑续连，不闪红、不触发全量刷新风暴；
+ * - 监听 document.visibilitychange：切后台超 60s 主动优雅断开，切回前台平滑重连；
+ * - 真实建连失败主动关闭旧实例并按 3s → 6s → 12s → 30s → 60s 带抖动指数退避重连。
  */
 
 export type ServerEventType =
@@ -30,25 +31,64 @@ export interface ServerEvent {
   data?: unknown
 }
 
+export type EventTransport = 'ws' | 'sse'
+export type EventOpenReason = 'initial' | 'reconnect' | 'rollover' | 'visibility'
+
+export interface EventOpenMeta {
+  reason: EventOpenReason
+  transport: EventTransport
+  hiddenDurationMs?: number
+}
+
 export interface EventHandlers {
   onEvent?: (event: ServerEvent) => void
-  /** 连接建立时触发。断线重连也会触发，此时应重新拉全量数据。 */
-  onOpen?: (reconnected: boolean) => void
+  /** 连接建立时触发。routine rollover 传 reconnected=false 且 meta.reason='rollover'。 */
+  onOpen?: (reconnected: boolean, meta?: EventOpenMeta) => void
   onError?: () => void
 }
+
+export interface ConnectEventsOptions {
+  /** 页面切入后台超过该毫秒数后优雅挂起连接，默认 60_000ms */
+  backgroundSuspendMs?: number
+  /** 退避阶梯，默认 [3000, 6000, 12000, 30000, 60000] */
+  backoffStepsMs?: readonly number[]
+  /** 随机数函数（单测可注入固定值消除抖动不确定性） */
+  random?: () => number
+  /** 时钟函数（单测可注入） */
+  now?: () => number
+}
+
+export const EVENT_BACKOFF_STEPS_MS = [3_000, 6_000, 12_000, 30_000, 60_000] as const
+export const BACKGROUND_SUSPEND_DELAY_MS = 60_000
 
 const ALL_TYPES: ServerEventType[] = [
   'instance.updated', 'instance.removed', 'instance.error', 'instance.network',
   'account.status', 'sync.started', 'sync.finished', 'job.updated'
 ]
 
+function buildWsUrl(lang: string): string | null {
+  if (typeof window === 'undefined' || !window.location?.host) return null
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${window.location.host}/api/events?lang=${encodeURIComponent(lang)}`
+}
+
+export function computeBackoffDelayMs(
+  attempt: number,
+  steps: readonly number[] = EVENT_BACKOFF_STEPS_MS,
+  random: () => number = Math.random
+): number {
+  const safeSteps = steps.length > 0 ? steps : EVENT_BACKOFF_STEPS_MS
+  const idx = Math.max(0, Math.min(attempt, safeSteps.length - 1))
+  const base = safeSteps[idx] ?? 60_000
+  return Math.round(base * (0.85 + random() * 0.3))
+}
+
 /**
- * 建立事件流连接，返回断开函数。
+ * 建立实时事件流连接，返回断开函数。
  *
- * 只在整个应用生命周期内连一条：SSE 在 HTTP/1.1 下占用一个连接，
- * 每个页面各连一条很容易撞上浏览器的并发连接上限。
+ * 只在整个应用生命周期内连一条，优先走 WebSocket Hibernation，不可用时自动降级 SSE。
  */
-export function connectEvents(handlers: EventHandlers): () => void {
+export function connectEvents(handlers: EventHandlers, options: ConnectEventsOptions = {}): () => void {
   // 演示站：事件来自浏览器里的模拟后端，见 @/demo/server。
   if (import.meta.env.VITE_DEMO === 'true') {
     let stop = () => {}
@@ -57,11 +97,25 @@ export function connectEvents(handlers: EventHandlers): () => void {
     return () => { closed = true; stop() }
   }
 
+  const backgroundSuspendMs = options.backgroundSuspendMs ?? BACKGROUND_SUSPEND_DELAY_MS
+  const backoffStepsMs = options.backoffStepsMs ?? EVENT_BACKOFF_STEPS_MS
+  const random = options.random ?? Math.random
+  const now = options.now ?? Date.now
+
+  let socket: WebSocket | null = null
   let source: EventSource | null = null
-  let opened = false
+  let openedOnce = false
   let closed = false
+  let wsDisabledForProxy = false
   let retryAttempt = 0
   let retryTimer = 0
+  let rolloverTimer = 0
+  let hiddenSuspendTimer = 0
+  let hiddenAt = 0
+  let lastHiddenDurationMs = 0
+  let suspendedByVisibility = false
+  let pendingRollover = false
+  let pendingVisibilityResume = false
   let probing = false
 
   const clearRetry = () => {
@@ -71,19 +125,77 @@ export function connectEvents(handlers: EventHandlers): () => void {
     }
   }
 
+  const clearRolloverTimer = () => {
+    if (rolloverTimer) {
+      window.clearTimeout(rolloverTimer)
+      rolloverTimer = 0
+    }
+  }
+
+  const clearHiddenSuspendTimer = () => {
+    if (hiddenSuspendTimer) {
+      window.clearTimeout(hiddenSuspendTimer)
+      hiddenSuspendTimer = 0
+    }
+  }
+
+  const closeActiveTransport = (reason = 'client_close') => {
+    if (socket) {
+      const ws = socket
+      socket = null
+      try { ws.close(1000, reason) } catch { /* ignore */ }
+    }
+    if (source) {
+      const es = source
+      source = null
+      try { es.close() } catch { /* ignore */ }
+    }
+  }
+
+  const emitOpen = (transport: EventTransport) => {
+    retryAttempt = 0
+    let reason: EventOpenReason = 'initial'
+    let reconnected = false
+    let hiddenDurationMs: number | undefined
+
+    if (pendingRollover) {
+      reason = 'rollover'
+      reconnected = false
+      pendingRollover = false
+    } else if (pendingVisibilityResume) {
+      reason = 'visibility'
+      reconnected = openedOnce
+      hiddenDurationMs = lastHiddenDurationMs
+      pendingVisibilityResume = false
+    } else if (openedOnce) {
+      reason = 'reconnect'
+      reconnected = true
+    }
+
+    openedOnce = true
+    handlers.onOpen?.(reconnected, { reason, transport, hiddenDurationMs })
+  }
+
   const scheduleReconnect = () => {
-    if (closed || retryTimer) return
-    const base = Math.min(30_000, 1_000 * (2 ** Math.min(retryAttempt, 5)))
-    const jittered = Math.round(base * (0.85 + Math.random() * 0.3))
+    if (closed || suspendedByVisibility || retryTimer) return
+    const delay = computeBackoffDelayMs(retryAttempt, backoffStepsMs, random)
     retryAttempt++
     retryTimer = window.setTimeout(() => {
       retryTimer = 0
-      if (!closed) open()
-    }, jittered)
+      if (!closed && !suspendedByVisibility) open()
+    }, delay)
+  }
+
+  const scheduleRolloverReconnect = () => {
+    if (closed || suspendedByVisibility || rolloverTimer) return
+    rolloverTimer = window.setTimeout(() => {
+      rolloverTimer = 0
+      if (!closed && !suspendedByVisibility) open()
+    }, 50)
   }
 
   const probeSessionOrReconnect = async () => {
-    if (closed || probing) return
+    if (closed || suspendedByVisibility || probing) return
     probing = true
     try {
       const resp = await fetch('/api/status', {
@@ -91,7 +203,7 @@ export function connectEvents(handlers: EventHandlers): () => void {
         headers: { Accept: 'application/json' },
         credentials: 'same-origin'
       })
-      if (closed) return
+      if (closed || suspendedByVisibility) return
       if (resp.ok) {
         const status = (await resp.json().catch(() => null)) as StatusDTO | null
         if (status && !status.authenticated) {
@@ -109,33 +221,67 @@ export function connectEvents(handlers: EventHandlers): () => void {
     scheduleReconnect()
   }
 
-  const open = () => {
-    if (closed) return
+  const openSse = (fromWsHandshakeFallback = false) => {
+    if (closed || suspendedByVisibility) return
+    if (typeof EventSource !== 'function') {
+      handlers.onError?.()
+      void probeSessionOrReconnect()
+      return
+    }
     clearRetry()
-    source?.close()
-    // EventSource 不能带自定义请求头，语言放在查询参数里。推送里的任务步骤、
-    // 错误信息由后端按这个语言写；切换语言时 store 会断开重连。
-    const es = new EventSource(`/api/events?lang=${encodeURIComponent(locale.value)}`, { withCredentials: true })
+    clearRolloverTimer()
+    closeActiveTransport('switch_sse')
+
+    let es: EventSource
+    try {
+      es = new EventSource(`/api/events?lang=${encodeURIComponent(locale.value)}`, { withCredentials: true })
+    } catch {
+      if (fromWsHandshakeFallback) wsDisabledForProxy = false
+      handlers.onError?.()
+      void probeSessionOrReconnect()
+      return
+    }
     source = es
+    let sseOpenedThisAttempt = false
 
     es.onopen = () => {
       if (closed || source !== es) return
-      retryAttempt = 0
-      const reconnected = opened
-      opened = true
-      handlers.onOpen?.(reconnected)
+      sseOpenedThisAttempt = true
+      if (fromWsHandshakeFallback) {
+        // SSE 成功而 WS 握手失败：说明上游反代未透传 Upgrade，本会话直接走 SSE
+        wsDisabledForProxy = true
+      }
+      emitOpen('sse')
     }
+
+    // 后端 55s 例行滚转帧：静默平滑续连，不闪红、不触发全量刷新风暴
+    es.addEventListener('rollover', () => {
+      if (closed || source !== es) return
+      pendingRollover = true
+      source = null
+      try { es.close() } catch { /* ignore */ }
+      scheduleRolloverReconnect()
+    })
 
     es.onerror = () => {
       if (closed || source !== es) return
-      handlers.onError?.()
-      // 规范规定非 200 响应（如网关 502/503 或会话失效 401）会直接把 readyState
-      // 置为 CLOSED 并永久放弃重连；此时必须主动核实会话并按退避重新建连。
-      if (es.readyState === EventSource.CLOSED) {
-        es.close()
+      // 若已收到例行 rollover 帧，忽略紧随其后的流结束 error
+      if (pendingRollover) {
         source = null
-        void probeSessionOrReconnect()
+        try { es.close() } catch { /* ignore */ }
+        scheduleRolloverReconnect()
+        return
       }
+      // 无论 readyState 是 CLOSED 还是 CONNECTING，一律主动关闭旧实例并切入指数退避，
+      // 彻底杜绝浏览器 EventSource 3s 死循环重连风暴。
+      source = null
+      try { es.close() } catch { /* ignore */ }
+      if (!sseOpenedThisAttempt && fromWsHandshakeFallback) {
+        // WS 与 SSE 同时建连失败说明是网络/后端故障而非反代限制，恢复后仍优先尝试 WS
+        wsDisabledForProxy = false
+      }
+      handlers.onError?.()
+      void probeSessionOrReconnect()
     }
 
     for (const type of ALL_TYPES) {
@@ -145,10 +291,134 @@ export function connectEvents(handlers: EventHandlers): () => void {
           const event = JSON.parse((raw as MessageEvent).data) as ServerEvent
           handlers.onEvent?.(event)
         } catch {
-          // 事件体解析失败没有补救办法，丢掉即可——
-          // 前端本来就有定期兜底刷新。
+          // 忽略损坏帧
         }
       })
+    }
+  }
+
+  const openWs = (): boolean => {
+    if (closed || suspendedByVisibility) return false
+    if (wsDisabledForProxy || typeof WebSocket !== 'function') return false
+    const wsUrl = buildWsUrl(locale.value)
+    if (!wsUrl) return false
+
+    clearRetry()
+    clearRolloverTimer()
+    closeActiveTransport('switch_ws')
+
+    let ws: WebSocket
+    try {
+      ws = new WebSocket(wsUrl)
+    } catch {
+      return false
+    }
+    socket = ws
+    let wsOpenedThisAttempt = false
+    let handledFailure = false
+
+    ws.onopen = () => {
+      if (closed || socket !== ws) return
+      wsOpenedThisAttempt = true
+      emitOpen('ws')
+    }
+
+    ws.onmessage = (ev: MessageEvent) => {
+      if (closed || socket !== ws) return
+      const raw = typeof ev.data === 'string' ? ev.data : ''
+      if (!raw || raw === 'pong') return
+      try {
+        const parsed = JSON.parse(raw) as (ServerEvent | { type?: string })
+        if (!parsed || typeof parsed !== 'object') return
+        if (parsed.type === 'rollover') {
+          pendingRollover = true
+          socket = null
+          try { ws.close(1000, 'rollover') } catch { /* ignore */ }
+          scheduleRolloverReconnect()
+          return
+        }
+        if (typeof parsed.type === 'string' && ALL_TYPES.includes(parsed.type as ServerEventType)) {
+          handlers.onEvent?.(parsed as ServerEvent)
+        }
+      } catch {
+        // 忽略非 JSON 控制帧
+      }
+    }
+
+    const fallbackOrReconnect = (isCleanRollover: boolean) => {
+      if (closed || socket !== ws || handledFailure) return
+      handledFailure = true
+      socket = null
+      if (suspendedByVisibility) return
+      if (isCleanRollover || pendingRollover) {
+        pendingRollover = true
+        scheduleRolloverReconnect()
+        return
+      }
+      if (!wsOpenedThisAttempt) {
+        // 握手阶段立即失败（如反代未透传 Upgrade 或 E2E 仅拦 HTTP）：无声降级到 SSE
+        try { ws.close() } catch { /* ignore */ }
+        openSse(true)
+        return
+      }
+      handlers.onError?.()
+      void probeSessionOrReconnect()
+    }
+
+    ws.onerror = () => {
+      if (!wsOpenedThisAttempt) {
+        fallbackOrReconnect(false)
+      }
+    }
+
+    ws.onclose = (ev: CloseEvent) => {
+      const cleanRollover = ev?.code === 1000 && ev?.reason === 'rollover'
+      fallbackOrReconnect(cleanRollover)
+    }
+
+    return true
+  }
+
+  const open = () => {
+    if (closed || suspendedByVisibility) return
+    if (!openWs()) {
+      openSse(false)
+    }
+  }
+
+  const onVisibilityChange = () => {
+    if (closed || typeof document === 'undefined') return
+    if (document.visibilityState === 'hidden') {
+      if (!hiddenAt) hiddenAt = now()
+      if (!hiddenSuspendTimer && !suspendedByVisibility) {
+        hiddenSuspendTimer = window.setTimeout(() => {
+          hiddenSuspendTimer = 0
+          if (closed || document.visibilityState !== 'hidden') return
+          suspendedByVisibility = true
+          clearRetry()
+          clearRolloverTimer()
+          closeActiveTransport('background')
+        }, backgroundSuspendMs)
+      }
+      return
+    }
+
+    // 切回前台 visible
+    clearHiddenSuspendTimer()
+    lastHiddenDurationMs = hiddenAt ? Math.max(0, now() - hiddenAt) : 0
+    hiddenAt = 0
+    if (suspendedByVisibility) {
+      suspendedByVisibility = false
+      pendingVisibilityResume = true
+      retryAttempt = 0
+      open()
+    }
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    if (document.visibilityState === 'hidden') {
+      onVisibilityChange()
     }
   }
 
@@ -157,7 +427,11 @@ export function connectEvents(handlers: EventHandlers): () => void {
   return () => {
     closed = true
     clearRetry()
-    source?.close()
-    source = null
+    clearRolloverTimer()
+    clearHiddenSuspendTimer()
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+    closeActiveTransport('disconnect')
   }
 }

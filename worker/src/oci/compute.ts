@@ -313,12 +313,15 @@ export interface ListImagesOptions {
   operatingSystemVersion?: string;
   shape?: string;
   limit?: number;
+  maxPages?: number;
 }
 
 export async function listImages(
   client: OciClient,
   opts: ListImagesOptions = {},
 ): Promise<OciImage[]> {
+  const maxPages =
+    opts.maxPages !== undefined ? Math.max(1, Math.trunc(opts.maxPages)) : 20;
   return client.listPages<OciImage>(
     {
       method: 'GET',
@@ -336,7 +339,7 @@ export async function listImages(
         shape: opts.shape,
       },
     },
-    { maxPages: 20 },
+    { maxPages, throwOnMaxPages: opts.maxPages === undefined },
   );
 }
 

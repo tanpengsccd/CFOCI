@@ -7,6 +7,7 @@ export interface WorkspaceTimeoutOverrides {
   quotaMs?: number;
   monitoringMs?: number;
   regionStaggerMs?: number;
+  overallMs?: number;
 }
 
 export interface OpsRuntimeOverrides {

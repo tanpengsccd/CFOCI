@@ -12,12 +12,15 @@ import {
   type OpsAppEnv,
 } from '../middleware';
 import {
+  OciSubrequestBudgetError,
+  SubrequestBudget,
   createCapacityReport,
   listAvailabilityDomains,
   listShapes,
   normalizeRegion,
+  type OciClient,
 } from '../oci';
-import { buildOciClientForAccount, getAccountRow } from '../services/accountsvc';
+import { buildOciClientForAccount, getAccountRow, type AccountRow } from '../services/accountsvc';
 import {
   claimAutomationTaskForRun,
   createAutomationTask,
@@ -213,7 +216,7 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     );
   });
 
-  // 批量抢机（留空 imageId 自动解析最新 Canonical Ubuntu 镜像，单条错误隔离）
+  // 批量抢机（留空 imageId 自动解析最新 Canonical Ubuntu 镜像；请求内按 (accountId, region, ad, shape) 缓存解析并注入共享 SubrequestBudget(36)）
   app.post('/api/hunt/batch', requireAuth, requireAdmin, requireDangerTotp, async (c) => {
     const user = c.get('user')!;
     const box = await resolveCryptoBox(c.env);
@@ -221,6 +224,13 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
     const items = Array.isArray(body.items) ? body.items : [];
     if (items.length === 0) throw new ApiHttpError(422, 'empty_items', 'items 不能为空');
     if (items.length > 50) throw new ApiHttpError(422, 'too_many_items', '单次批量抢机最多提交 50 条');
+
+    const budget = new SubrequestBudget(36);
+    const accountCache = new Map<string, AccountRow | null>();
+    const clientCache = new Map<string, OciClient>();
+    const adCache = new Map<string, string>();
+    const shapesCache = new Map<string, Set<string>>();
+    const imageCache = new Map<string, string>();
 
     const created = [];
     const errors: Array<{ index: number; accountId: string; code: string; error: string }> = [];
@@ -255,32 +265,63 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
       }
 
       try {
-        const acc = await getAccountRow(c.env.DB, accountId);
+        let acc = accountCache.get(accountId);
+        if (acc === undefined) {
+          acc = await getAccountRow(c.env.DB, accountId);
+          accountCache.set(accountId, acc);
+        }
         if (!acc) {
           errors.push({ index: i, accountId, code: 'account_not_found', error: '目标账号不存在' });
           continue;
         }
         const targetCount = huntTarget(item);
-        const client = await buildOciClientForAccount(c.env, box, acc);
+        let client = clientCache.get(acc.id);
+        if (!client) {
+          client = await buildOciClientForAccount(c.env, box, acc, {
+            subrequestBudget: budget,
+            maxRetries: 0,
+            timeoutMs: 8_000,
+          });
+          clientCache.set(acc.id, client);
+        }
         const region = normalizeRegion(item.region || '') || acc.default_region;
         const comp = acc.compartment_ocid || acc.tenancy_ocid;
 
         const ads = huntAds(item);
         let checkAd = ads[0] ?? '';
         if (!checkAd) {
-          const adList = await listAvailabilityDomains(client, region, comp);
-          if (adList.length === 0) throw new Error('当前区域未返回可用域');
-          checkAd = adList[0]!.name;
+          const adKey = `${acc.id}|${region}`;
+          let cachedAd = adCache.get(adKey);
+          if (!cachedAd) {
+            const adList = await listAvailabilityDomains(client, region, comp);
+            if (adList.length === 0) throw new Error('当前区域未返回可用域');
+            cachedAd = adList[0]!.name;
+            adCache.set(adKey, cachedAd);
+          }
+          checkAd = cachedAd;
         }
-        const shapes = await listShapes(client, region, comp, checkAd);
-        if (!shapes.some((s) => s.shape === shape)) {
+
+        const shapeKey = `${acc.id}|${region}|${checkAd}`;
+        let shapeSet = shapesCache.get(shapeKey);
+        if (!shapeSet) {
+          const shapes = await listShapes(client, region, comp, checkAd);
+          shapeSet = new Set(shapes.map((s) => s.shape));
+          shapesCache.set(shapeKey, shapeSet);
+        }
+        if (!shapeSet.has(shape)) {
           errors.push({ index: i, accountId: acc.id, code: 'invalid_shape', error: `可用域不支持规格 ${shape}` });
           continue;
         }
 
         let imageId = (item.imageId ?? '').trim();
         if (!imageId) {
-          imageId = await resolveDefaultUbuntuImage(client, comp, region, shape);
+          const imgKey = `${acc.id}|${region}|${shape}`;
+          let cachedImg = imageCache.get(imgKey);
+          if (!cachedImg) {
+            cachedImg = await resolveDefaultUbuntuImage(client, comp, region, shape);
+            imageCache.set(imgKey, cachedImg);
+          }
+          imageId = cachedImg;
         }
 
         const task = await createHuntTaskRow(c.env.DB, {
@@ -308,12 +349,21 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
         });
         created.push(rowToHuntDto(task));
       } catch (err) {
-        errors.push({
-          index: i,
-          accountId,
-          code: err instanceof ApiHttpError ? err.code : 'create_failed',
-          error: err instanceof Error ? err.message : String(err),
-        });
+        if (err instanceof OciSubrequestBudgetError) {
+          errors.push({
+            index: i,
+            accountId,
+            code: 'budget_exceeded',
+            error: '本轮批量抢机子请求预算已达上限，请缩小批次或分批提交',
+          });
+        } else {
+          errors.push({
+            index: i,
+            accountId,
+            code: err instanceof ApiHttpError ? err.code : 'create_failed',
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
 
@@ -441,7 +491,9 @@ export function registerAutomationAndHuntRoutes(app: Hono<OpsAppEnv>): void {
   /* ---------- 容量监控（/api/capacity） ---------- */
 
   app.get('/api/capacity', requireAuth, async (c) => {
-    const rows = await c.env.DB.prepare('SELECT * FROM capacity_watches ORDER BY created_at DESC').all<CapacityWatchRow>();
+    const rows = await c.env.DB.prepare(
+      'SELECT * FROM capacity_watches WHERE created_at >= 0 ORDER BY created_at DESC',
+    ).all<CapacityWatchRow>();
     return c.json({
       watches: rows.results.map(rowToCapacityDto),
       probeIntervalSeconds: CAPACITY_PROBE_INTERVAL_SEC,

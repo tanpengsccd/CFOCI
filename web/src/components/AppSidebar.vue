@@ -285,8 +285,8 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .side__sub {
-  font-size: 11.5px;
-  line-height: 15px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--muted-foreground);
   white-space: nowrap;
   overflow: hidden;

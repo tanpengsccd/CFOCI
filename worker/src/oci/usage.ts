@@ -12,6 +12,7 @@ export interface SummarizeUsageQuery {
   queryType?: UsageQueryType;
   groupBy?: string[];
   region?: string;
+  maxPages?: number;
 }
 
 export interface OciUsageItem {
@@ -58,12 +59,26 @@ export async function summarizeUsage(
     body.groupBy = q.groupBy;
   }
 
-  const resp = await client.request<{ items?: OciUsageItem[] }>({
-    method: 'POST',
-    service: OCI_SERVICES.usage,
-    path: '/usage',
-    region: q.region,
-    body,
-  });
-  return Array.isArray(resp.data?.items) ? resp.data.items : [];
+  const maxPages = Math.max(1, Math.trunc(q.maxPages ?? 5));
+  const all: OciUsageItem[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < maxPages; page++) {
+    const resp = await client.request<{ items?: OciUsageItem[] }>({
+      method: 'POST',
+      service: OCI_SERVICES.usage,
+      path: '/usage',
+      region: q.region,
+      query: pageToken ? { page: pageToken } : undefined,
+      body,
+    });
+    if (Array.isArray(resp.data?.items)) {
+      all.push(...resp.data.items);
+    }
+    if (!resp.nextPage) {
+      break;
+    }
+    pageToken = resp.nextPage;
+  }
+  return all;
 }

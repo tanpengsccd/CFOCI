@@ -1,5 +1,11 @@
 import type { Hono } from 'hono';
-import { getWorkspaceSnapshot, listWorkspaceSnapshots, writeAudit } from '../db';
+import {
+  getWorkspaceSnapshot,
+  listWorkspaceSnapshots,
+  saveWorkspaceSnapshot,
+  writeAudit,
+  type WorkspaceSnapshotRow,
+} from '../db';
 import {
   ApiHttpError,
   getClientIp,
@@ -13,6 +19,7 @@ import {
 } from '../middleware';
 import {
   FREE_EGRESS_QUOTA_BYTES,
+  OciSubrequestBudgetError,
   SubrequestBudget,
   alignDayUtc,
   alignMonthUtc,
@@ -51,12 +58,20 @@ import {
   queryVnicTrafficDatapoints,
 } from '../services/instancesvc';
 import { createJob, updateJob } from '../services/jobsvc';
+import { runtimeNowMs } from '../services/runtime';
 import { fetchAccountQuotaItems } from './accounts';
 import {
+  WORKSPACE_ACCOUNT_CONCURRENCY,
+  WORKSPACE_MIN_QUOTA_BUDGET,
+  WORKSPACE_NORMAL_COOLDOWN_MS,
   WORKSPACE_OCI_CONCURRENCY,
   WORKSPACE_QUOTA_TIMEOUT_MS,
+  WORKSPACE_RATE_LIMIT_COOLDOWN_MS,
+  classifyWorkspaceError,
   invalidateWorkspace,
+  mergeQuotaItems,
   parsePersistedPayload,
+  type PersistedAccountPayload,
 } from './workspace';
 
 const TRAFFIC_WINDOW_SEC: Record<string, number> = {
@@ -488,7 +503,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     });
   });
 
-  // 跨账号配额（/api/quota，默认 D1 工作台快照缓存优先，避免与 /api/workspace/summary 重复撞 OCI 限流）
+  // 跨账号配额（/api/quota，默认 D1 工作台快照缓存优先；refresh=true 遵循冷却、有界并发 <= 2、共享 SubrequestBudget(36) 并回写快照）
   app.get('/api/quota', requireAuth, async (c) => {
     const accountId = c.req.query('accountId')?.trim();
     const refreshRaw = (c.req.query('refresh') ?? '').trim().toLowerCase();
@@ -496,69 +511,221 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     const all = await listAccounts(c.env.DB);
     const targets = all.filter((a) => a.enabled !== 0 && (!accountId || a.id === accountId));
 
-    const snapMap = new Map<string, Awaited<ReturnType<typeof getWorkspaceSnapshot>>>();
-    if (!refresh) {
-      if (accountId) {
-        const snap = await getWorkspaceSnapshot(c.env.DB, accountId);
-        if (snap) snapMap.set(accountId, snap);
-      } else {
-        const snaps = await listWorkspaceSnapshots(c.env.DB);
-        for (const s of snaps) snapMap.set(s.account_id, s);
-      }
+    const snapMap = new Map<string, WorkspaceSnapshotRow>();
+    if (accountId) {
+      const snap = await getWorkspaceSnapshot(c.env.DB, accountId);
+      if (snap) snapMap.set(accountId, snap);
+    } else {
+      const snaps = await listWorkspaceSnapshots(c.env.DB);
+      for (const s of snaps) snapMap.set(s.account_id, s);
     }
 
     const box = await resolveCryptoBox(c.env);
-    const quotas = await Promise.all(
-      targets.map(async (acc) => {
-        const home = acc.home_region || acc.default_region;
-        if (!refresh) {
+    const now = runtimeNowMs();
+    const budget = new SubrequestBudget(36);
+    const activeReservations = new Set<{ reserved: number; startConsumed: number; localSpent: number }>();
+    const availableUnreserved = () => {
+      let reservedTotal = 0;
+      for (const r of activeReservations) {
+        reservedTotal += Math.max(0, r.reserved - r.localSpent);
+      }
+      return budget.remaining - reservedTotal;
+    };
+
+    type QuotaEntry = {
+      accountId: string;
+      region: string;
+      items: Awaited<ReturnType<typeof fetchAccountQuotaItems>> | null;
+      cached?: boolean;
+      pendingRefresh?: boolean;
+      cooldownRemainingSec?: number;
+      rateLimited?: boolean;
+      error?: string;
+      fetchedAt: string;
+    };
+
+    const quotas = new Array<QuotaEntry>(targets.length);
+    let cursor = 0;
+    const workerCount = Math.min(WORKSPACE_ACCOUNT_CONCURRENCY, Math.max(1, targets.length));
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < targets.length) {
+          const idx = cursor++;
+          const acc = targets[idx]!;
+          const home = acc.home_region || acc.default_region;
           const snap = snapMap.get(acc.id);
           const payload = parsePersistedPayload(snap?.payload_json);
-          if (payload?.quota?.some((q) => q.known)) {
-            return {
-              accountId: acc.id,
-              region: payload.homeRegion || home,
-              items: payload.quota,
-              cached: true,
-              fetchedAt: new Date(snap!.quota_synced_at || snap!.synced_at || Date.now()).toISOString(),
-            };
+          const sameCompartment = Boolean(
+            payload && (!payload.compartmentOcid || payload.compartmentOcid === acc.compartment_ocid),
+          );
+          const cachedQuota = sameCompartment ? payload?.quota : undefined;
+
+          if (!refresh) {
+            if (cachedQuota?.some((q) => q.known)) {
+              quotas[idx] = {
+                accountId: acc.id,
+                region: payload?.homeRegion || home,
+                items: cachedQuota,
+                cached: true,
+                fetchedAt: new Date(snap!.quota_synced_at || snap!.synced_at || now).toISOString(),
+              };
+              continue;
+            }
+            // 全量后台预加载（未传 accountId 且未显式 refresh）若无快照，交由工作台主流程按节流策略拉取，绝不双倍轰炸 OCI
+            if (!accountId) {
+              quotas[idx] = {
+                accountId: acc.id,
+                region: home,
+                items: null,
+                cached: true,
+                fetchedAt: new Date(now).toISOString(),
+              };
+              continue;
+            }
           }
-          // 全量后台预加载（未传 accountId 且未显式 refresh）若无快照，交由工作台主流程按节流策略拉取，绝不双倍轰炸 OCI
-          if (!accountId) {
-            return {
+
+          // 遵循 workspace_snapshots.cooldown_until 冷却窗口，绝不绕过 45s/429 冷却打 OCI
+          if (snap && now < snap.cooldown_until) {
+            const cooldownRemainingSec = Math.max(1, Math.ceil((snap.cooldown_until - now) / 1000));
+            quotas[idx] = {
+              accountId: acc.id,
+              region: (sameCompartment ? payload?.homeRegion : undefined) || home,
+              items: cachedQuota ?? null,
+              cached: true,
+              cooldownRemainingSec,
+              ...(snap.sync_state === 'cooldown' ? { rateLimited: true } : {}),
+              fetchedAt: new Date(snap.quota_synced_at || snap.synced_at || now).toISOString(),
+            };
+            continue;
+          }
+
+          // 预算门控：剩余未预留预算不足单号最小配额预算时返回 pendingRefresh=true，绝不崩溃或半途锁死
+          if (availableUnreserved() < WORKSPACE_MIN_QUOTA_BUDGET) {
+            quotas[idx] = {
+              accountId: acc.id,
+              region: (sameCompartment ? payload?.homeRegion : undefined) || home,
+              items: cachedQuota ?? null,
+              cached: true,
+              pendingRefresh: true,
+              fetchedAt: new Date(snap?.quota_synced_at || snap?.synced_at || now).toISOString(),
+            };
+            continue;
+          }
+
+          const reservation = {
+            reserved: WORKSPACE_MIN_QUOTA_BUDGET,
+            startConsumed: budget.consumed,
+            localSpent: 0,
+          };
+          activeReservations.add(reservation);
+          const scopedBudget = new (class extends SubrequestBudget {
+            override get consumed() {
+              return budget.consumed;
+            }
+            override get remaining() {
+              return budget.remaining;
+            }
+            override canSpend(cost = 1) {
+              return budget.canSpend(cost);
+            }
+            override consume(cost = 1) {
+              budget.consume(cost);
+              reservation.localSpent += cost;
+            }
+          })(budget.limit);
+
+          try {
+            let rateLimited = false;
+            const client = await buildOciClientForAccount(c.env, box, acc, {
+              maxConcurrency: WORKSPACE_OCI_CONCURRENCY,
+              subrequestBudget: scopedBudget,
+              timeoutMs: WORKSPACE_QUOTA_TIMEOUT_MS,
+              maxRetries: 0,
+            });
+            const knownAds = sameCompartment ? payload?.regions?.[home]?.availabilityDomains : undefined;
+            const items = await fetchAccountQuotaItems(client, acc, home, {
+              availabilityDomains: knownAds && knownAds.length >= 3 ? knownAds : undefined,
+              shouldStop: () => rateLimited || !budget.canSpend(1),
+              onError: (err) => {
+                if (classifyWorkspaceError(err) === 'rate_limit') {
+                  rateLimited = true;
+                }
+              },
+            });
+
+            const mergedQuota = mergeQuotaItems(cachedQuota, items) ?? items;
+            const hasFreshKnown = items.some((q) => q.known);
+            const date = new Date(now);
+            const month = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+            const basePayload: PersistedAccountPayload =
+              sameCompartment && payload
+                ? { ...payload, quota: mergedQuota }
+                : {
+                    v: 1,
+                    compartmentOcid: acc.compartment_ocid,
+                    homeRegion: home,
+                    month,
+                    regions: {},
+                    quota: mergedQuota,
+                    rateLimitStreak: 0,
+                    dirty: true, // 未探测过区域清单时保持 dirty=true，避免阻断后续工作台首探
+                    authError: '',
+                    syncLeaseUntil: 0,
+                  };
+            if (rateLimited) {
+              basePayload.rateLimitStreak = (basePayload.rateLimitStreak ?? 0) + 1;
+            }
+
+            const cooldownMs = rateLimited ? WORKSPACE_RATE_LIMIT_COOLDOWN_MS : WORKSPACE_NORMAL_COOLDOWN_MS;
+            const nextRow: WorkspaceSnapshotRow = {
+              account_id: acc.id,
+              payload_json: JSON.stringify(basePayload),
+              synced_at: sameCompartment ? (snap?.synced_at ?? 0) : 0,
+              quota_synced_at: hasFreshKnown ? now : (sameCompartment ? (snap?.quota_synced_at ?? 0) : 0),
+              last_attempt_at: now,
+              cooldown_until: now + cooldownMs,
+              sync_warning: rateLimited
+                ? 'OCI 配额查询触发限流，已自动进入冷却保护'
+                : (sameCompartment ? (snap?.sync_warning ?? '') : ''),
+              sync_state: rateLimited ? 'cooldown' : (sameCompartment ? (snap?.sync_state ?? 'cached') : 'cached'),
+            };
+            await saveWorkspaceSnapshot(c.env.DB, nextRow);
+
+            quotas[idx] = {
               accountId: acc.id,
               region: home,
-              items: null,
-              cached: true,
-              fetchedAt: new Date().toISOString(),
+              items: mergedQuota,
+              cached: false,
+              ...(rateLimited ? { rateLimited: true } : {}),
+              fetchedAt: new Date(now).toISOString(),
             };
+          } catch (err) {
+            if (err instanceof OciSubrequestBudgetError) {
+              quotas[idx] = {
+                accountId: acc.id,
+                region: home,
+                items: cachedQuota ?? null,
+                cached: true,
+                pendingRefresh: true,
+                fetchedAt: new Date(snap?.quota_synced_at || snap?.synced_at || now).toISOString(),
+              };
+            } else {
+              quotas[idx] = {
+                accountId: acc.id,
+                region: home,
+                items: cachedQuota ?? null,
+                error: err instanceof Error ? err.message : String(err),
+                fetchedAt: new Date(now).toISOString(),
+              };
+            }
+          } finally {
+            activeReservations.delete(reservation);
           }
-        }
-        try {
-          const client = await buildOciClientForAccount(c.env, box, acc, {
-            maxConcurrency: WORKSPACE_OCI_CONCURRENCY,
-            timeoutMs: WORKSPACE_QUOTA_TIMEOUT_MS,
-            maxRetries: 0,
-          });
-          const items = await fetchAccountQuotaItems(client, acc, home);
-          return {
-            accountId: acc.id,
-            region: home,
-            items,
-            cached: false,
-            fetchedAt: new Date().toISOString(),
-          };
-        } catch (err) {
-          return {
-            accountId: acc.id,
-            region: home,
-            items: null,
-            error: err instanceof Error ? err.message : String(err),
-            fetchedAt: new Date().toISOString(),
-          };
         }
       }),
     );
+
     return c.json({ quotas });
   });
 
@@ -657,7 +824,11 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
     const resolvedRegion = region || cached?.region || acc.default_region;
     const comp = cached?.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
-    const client = await buildOciClientForAccount(c.env, box, acc);
+    const client = await buildOciClientForAccount(c.env, box, acc, {
+      subrequestBudget: new SubrequestBudget(30),
+      maxRetries: 0,
+      timeoutMs: 8_000,
+    });
 
     const atts = await listVnicAttachments(client, resolvedRegion, comp, instanceId);
     const vnics = atts.filter((a) => a.vnicId && a.lifecycleState !== 'ATTACHING').map((a) => a.vnicId);
@@ -773,10 +944,11 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     });
   });
 
-  // 账单（兼容 /api/billing 与 /api/billing/summary）
+  // 账单（兼容 /api/billing 与 /api/billing/summary，共享 SubrequestBudget(36) 与 8s 超时）
   const billingListHandler = async (c: OpsContext) => {
     const accounts = await listAccounts(c.env.DB);
     const box = await resolveCryptoBox(c.env);
+    const budget = new SubrequestBudget(36);
     const now = new Date();
     const thisMonthStart = alignMonthUtc(now);
     const lastMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
@@ -784,7 +956,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
 
     const summaries: Array<{
       accountId: string;
-      status: 'ok' | 'free' | 'no_permission' | 'disabled' | 'error';
+      status: 'ok' | 'free' | 'no_permission' | 'disabled' | 'budget_skipped' | 'error';
       currency: string;
       thisMonth: number;
       lastMonth: number;
@@ -810,14 +982,32 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
         });
         continue;
       }
+      if (!budget.canSpend(1)) {
+        summaries.push({
+          accountId: acc.id,
+          status: 'budget_skipped',
+          currency: '',
+          thisMonth: 0,
+          lastMonth: 0,
+          region,
+          error: '本轮账单查询子请求预算已达上限，请按单账号查看明细',
+          fetchedAt: now.toISOString(),
+        });
+        continue;
+      }
       try {
-        const client = await buildOciClientForAccount(c.env, box, acc);
+        const client = await buildOciClientForAccount(c.env, box, acc, {
+          subrequestBudget: budget,
+          maxRetries: 0,
+          timeoutMs: 8_000,
+        });
         const items = await summarizeUsage(client, {
           region,
           start: lastMonthStart,
           end: tomorrow,
           granularity: 'MONTHLY',
           queryType: 'COST',
+          maxPages: 5,
         });
         let thisMonth = 0;
         let lastMonth = 0;
@@ -850,7 +1040,18 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
           byCurrency.set(currency, agg);
         }
       } catch (err) {
-        if (isOciApiError(err) && (err.status === 403 || err.status === 404)) {
+        if (err instanceof OciSubrequestBudgetError) {
+          summaries.push({
+            accountId: acc.id,
+            status: 'budget_skipped',
+            currency: '',
+            thisMonth: 0,
+            lastMonth: 0,
+            region,
+            error: '本轮账单查询子请求预算已达上限，请按单账号查看明细',
+            fetchedAt: now.toISOString(),
+          });
+        } else if (isOciApiError(err) && (err.status === 403 || err.status === 404)) {
           noPermissionCount++;
           summaries.push({
             accountId: acc.id,
@@ -897,7 +1098,11 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     const end = new Date(alignDayUtc(now).getTime() + 86400 * 1000);
     const start = new Date(end.getTime() - days * 86400 * 1000);
     const box = await resolveCryptoBox(c.env);
-    const client = await buildOciClientForAccount(c.env, box, acc);
+    const client = await buildOciClientForAccount(c.env, box, acc, {
+      subrequestBudget: new SubrequestBudget(10),
+      maxRetries: 0,
+      timeoutMs: 8_000,
+    });
 
     const items = await summarizeUsage(client, {
       region,

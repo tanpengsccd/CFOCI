@@ -242,7 +242,7 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
     await expect(input).toBeVisible()
     await input.fill('MCP')
     const firstOption = dialog.locator('[role="option"]').first()
-    await expect(firstOption).toBeVisible()
+    await expect(firstOption).toContainText(/MCP/i)
     await firstOption.click()
     await page.waitForURL('**/api-mcp', { timeout: 10_000 })
 

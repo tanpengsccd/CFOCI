@@ -40,7 +40,7 @@ npm run dev
 [Compose 编排](../docker-compose.yml)默认使用 GHCR 的 latest 标签。先确认镜像已发布为 v2。测试未发布的分支时，可在源码根目录取消 `build: .` 的注释，换成本地镜像标签，再使用 `docker compose up -d --build --pull never`。
 
 1. 在编排中取消两个密钥环境变量的注释，在本地受限的 `.env` 中赋值。默认端口映射会监听所有地址，宿主机反代时改成 `127.0.0.1:8080:8080`。
-2. 新建独立数据目录，确认挂载可写。升级已有实例前核对实际挂载并备份。
+2. 默认使用 Docker 命名卷 `cfoci_data:/data`（自动继承镜像内非 root `node` 用户 `UID 1000:1000` 属主，避免 Linux 宿主机 `EACCES` 权限错误）。若改用宿主机目录挂载（`./data:/data`），首次启动前务必执行 `mkdir -p ./data && chown -R 1000:1000 ./data`；升级已有实例前核对实际挂载并备份。
 3. 使用已发布镜像时执行以下命令，再访问[本地控制台](http://localhost:8080)。
 
 [GHCR 镜像构建流程](../.github/workflows/docker.yml)发布多个标签。默认使用 `ghcr.io/tanpengsccd/cfoci:latest`。测试用 `:beta`，生产可用 `:2.0` 锁定次版本线，固定补丁版本请指定完整版本号。
@@ -53,7 +53,7 @@ docker compose ps
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-[镜像构建工作流](../.github/workflows/docker.yml)面向 linux/amd64 与 linux/arm64。1Panel 或 NAS 可导入同一编排，将数据目录绑定到持久磁盘。HTTPS 反代需保留原始 Host，透传协议头并为 SSE 关闭响应缓冲。使用与登录一致的域名访问 Passkey 和 OAuth。
+[镜像构建工作流](../.github/workflows/docker.yml)面向 linux/amd64 与 linux/arm64。1Panel 或 NAS 可导入同一编排，使用命名卷或按 `1000:1000` 赋权后的持久磁盘目录挂载 `/data`。HTTPS 反代需保留原始 `Host`、透传 `Upgrade` / `Connection` 头以支持 WebSocket 实时推送，并为降级 SSE 关闭响应缓冲。使用与登录一致的域名访问 Passkey 和 OAuth。
 
 ### 容器变量
 

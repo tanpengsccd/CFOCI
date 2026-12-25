@@ -23,6 +23,7 @@ import {
   setPageCache
 } from '@/composables/usePageCache'
 import { useOverlayStack } from '@/composables/useOverlayStack'
+import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import { acctColor, copy } from '@/lib/format'
 import { safeStorageGetNullable, safeStorageSet } from '@/lib/safeStorage'
 import { isMobile } from '@/lib/columns'
@@ -53,6 +54,7 @@ import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import StickyPaginationBar from '@/components/cfsmx/StickyPaginationBar.vue'
 import RefreshControlBar from '@/components/cfsmx/RefreshControlBar.vue'
+import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -509,6 +511,11 @@ function setViewMode(val: string | number | boolean) {
 }
 
 const searchQuery = ref('')
+const {
+  debounced: debouncedSearch,
+  onCompositionStart: onSearchCompositionStart,
+  onCompositionEnd: onSearchCompositionEnd
+} = useDebouncedRef(searchQuery, 180)
 const statusFilter = ref<WorkspaceStatusFilter>('all')
 const sortKey = ref<WorkspaceSortKey>('default')
 const sortDir = ref<WorkspaceSortDir>('desc')
@@ -554,7 +561,7 @@ function pickSort(key: WorkspaceSortKey) {
 const filteredInstances = computed(() =>
   scopedInstances.value.filter(inst =>
     matchesStatusFilter(inst.state, statusFilter.value) &&
-    matchesWorkspaceSearch(inst, scopedAccountMap.value.get(inst.accountId), searchQuery.value)
+    matchesWorkspaceSearch(inst, scopedAccountMap.value.get(inst.accountId), debouncedSearch.value)
   )
 )
 
@@ -566,12 +573,12 @@ const groupedBuckets = computed(() => {
     else allByAccount.set(inst.accountId, [inst])
   }
   const matchedAccounts = scopedAccounts.value.filter(acc => {
-    if (!searchQuery.value.trim() && statusFilter.value === 'all') return true
+    if (!debouncedSearch.value.trim() && statusFilter.value === 'all') return true
     const accAll = allByAccount.get(acc.id) ?? []
     if (statusFilter.value !== 'all') {
       return filteredInstances.value.some(i => i.accountId === acc.id)
     }
-    return matchesAccountSearch(acc, accAll, searchQuery.value)
+    return matchesAccountSearch(acc, accAll, debouncedSearch.value)
   })
   return groupAndSortAccounts(matchedAccounts, filteredInstances.value, sortKey.value, sortDir.value)
 })
@@ -584,7 +591,7 @@ const flatPage = ref(1)
 const flatPageSize = ref<number>(20)
 const accountFilterKey = computed(() => [...state.accountFilter].sort().join(','))
 const regionFilterKey = computed(() => [...state.regionFilter].sort().join(','))
-watch([searchQuery, statusFilter, accountFilterKey, regionFilterKey], () => {
+watch([debouncedSearch, statusFilter, accountFilterKey, regionFilterKey], () => {
   flatPage.value = 1
 })
 
@@ -619,7 +626,7 @@ const SUBTABLE_COLS: ResizableColumnDef[] = [
   { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 150, minWidth: 124, maxWidth: 260, resizable: true },
   { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 148, minWidth: 124, maxWidth: 240, resizable: true },
   { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 98, minWidth: 84, maxWidth: 190, align: 'right', resizable: true, sortKey: 'egress' },
-  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 244, minWidth: 232, maxWidth: 320, align: 'right', resizable: false, fixed: true }
+  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 264, minWidth: 256, maxWidth: 340, align: 'right', resizable: false, fixed: true }
 ]
 const subWidths = ref<Record<string, number>>(loadPersistedWidths(SUBTABLE_KEY, SUBTABLE_COLS))
 const subGridTemplate = computed(() => buildGridTemplate(SUBTABLE_COLS, subWidths.value, new Set(['instance'])))
@@ -633,7 +640,7 @@ const FLATTABLE_COLS: ResizableColumnDef[] = [
   { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 146, minWidth: 124, maxWidth: 240, resizable: true },
   { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 96, minWidth: 82, maxWidth: 180, align: 'right', resizable: true, sortKey: 'egress' },
   { key: 'accountQuota', labelZh: '账号剩余额度', labelEn: 'Account Quota Left', defaultWidth: 148, minWidth: 132, maxWidth: 260, align: 'right', resizable: true, sortKey: 'remainingDisk' },
-  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 244, minWidth: 232, maxWidth: 320, align: 'right', resizable: false, fixed: true }
+  { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 264, minWidth: 256, maxWidth: 340, align: 'right', resizable: false, fixed: true }
 ]
 const flatWidths = ref<Record<string, number>>(loadPersistedWidths(FLATTABLE_KEY, FLATTABLE_COLS))
 
@@ -674,6 +681,21 @@ function loadHiddenSet(): Set<string> {
 const colPickerOpen = ref(false)
 const colPickerWrapRef = ref<HTMLElement | null>(null)
 const batchMode = ref(false)
+const bulkBusy = ref<'' | 'start' | 'stop' | 'restart'>('')
+
+async function runBulkAction(action: 'start' | 'stop' | 'restart') {
+  if (bulkBusy.value || state.selection.size === 0) return
+  bulkBusy.value = action
+  try {
+    await bulk(action)
+  } finally {
+    bulkBusy.value = ''
+  }
+}
+
+function isAccountCredentialBroken(acc: WorkspaceAccountModel): boolean {
+  return acc.status === 'error' || Boolean(acc.accountMayBeInvalid)
+}
 
 useOverlayStack({
   active: colPickerOpen,
@@ -1131,6 +1153,8 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
               class="input w-full !pl-9 !pr-8"
               :placeholder="isEn ? 'Search instance, public IP, account, region, port (e.g. 443)…' : '搜索机器名 / 公网 IP / 账号 / 区域 / 端口（如 443）'"
               :aria-label="isEn ? 'Search instances and accounts' : '搜索机器名、IP、账号、区域或端口'"
+              @compositionstart="onSearchCompositionStart"
+              @compositionend="onSearchCompositionEnd"
             >
             <button
               v-if="searchQuery"
@@ -1344,21 +1368,49 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
               >
                 {{ isEn ? 'Quotas & Idle' : '额度与闲置' }}
               </button>
-              <button
-                type="button"
-                class="btn btn--xs whitespace-nowrap"
-                @click="openCreateForAccount(bucket.account, 'hunt')"
+              <LockedControlGuard
+                v-if="isAccountCredentialBroken(bucket.account)"
+                data-account-broken-guard
+                :locked="true"
+                :block="false"
+                :visible-reason="false"
+                :reason="isEn ? 'Credentials error — fix credentials first before hunting or creating instances.' : '凭据异常，请先修复凭据后再操作'"
               >
-                {{ isEn ? 'Loop Hunt' : '循环抢机' }}
-              </button>
-              <button
-                type="button"
-                class="btn btn--xs wb-create-btn whitespace-nowrap"
-                @click="openCreateForAccount(bucket.account, 'now')"
-              >
-                <Icon icon="tabler:plus" width="13" height="13" />
-                <span>{{ isEn ? 'Create VM' : '创建实例' }}</span>
-              </button>
+                <div class="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="btn btn--xs whitespace-nowrap"
+                    @click="openCreateForAccount(bucket.account, 'hunt')"
+                  >
+                    {{ isEn ? 'Loop Hunt' : '循环抢机' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn--xs wb-create-btn whitespace-nowrap"
+                    @click="openCreateForAccount(bucket.account, 'now')"
+                  >
+                    <Icon icon="tabler:plus" width="13" height="13" />
+                    <span>{{ isEn ? 'Create VM' : '创建实例' }}</span>
+                  </button>
+                </div>
+              </LockedControlGuard>
+              <template v-else>
+                <button
+                  type="button"
+                  class="btn btn--xs whitespace-nowrap"
+                  @click="openCreateForAccount(bucket.account, 'hunt')"
+                >
+                  {{ isEn ? 'Loop Hunt' : '循环抢机' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--xs wb-create-btn whitespace-nowrap"
+                  @click="openCreateForAccount(bucket.account, 'now')"
+                >
+                  <Icon icon="tabler:plus" width="13" height="13" />
+                  <span>{{ isEn ? 'Create VM' : '创建实例' }}</span>
+                </button>
+              </template>
             </div>
           </header>
 
@@ -1588,7 +1640,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                     <!-- 6. 操作列（固定宽度、严格单行不折行零跳动） -->
                     <div class="wb-td wb-td--end" data-row-actions>
                       <div class="wb-acts">
-                        <button type="button" class="wb-act-btn" data-btn-firewall @click="openFirewall(inst)">
+                        <button type="button" class="wb-act-btn" :class="{ 'is-en': isEn }" data-btn-firewall @click="openFirewall(inst)">
                           {{ isEn ? 'Firewall' : '防火墙' }}<span v-if="firewallCountText(inst)" class="mono">({{ firewallCountText(inst) }})</span>
                         </button>
                         <button
@@ -1858,7 +1910,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                 <!-- 操作 -->
                 <div class="wb-td wb-td--end" data-row-actions>
                   <div class="wb-acts">
-                    <button type="button" class="wb-act-btn" data-btn-firewall @click="openFirewall(inst)">
+                    <button type="button" class="wb-act-btn" :class="{ 'is-en': isEn }" data-btn-firewall @click="openFirewall(inst)">
                       {{ isEn ? 'Firewall' : '防火墙' }}<span v-if="firewallCountText(inst)" class="mono">({{ firewallCountText(inst) }})</span>
                     </button>
                     <button type="button" class="wb-act-btn" @click="openDrawer({ kind: 'instance', id: inst.id, tab: 'storage' })">
@@ -1945,9 +1997,18 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
             <span class="font-semibold tabular-nums">
               {{ isEn ? `${state.selection.size} selected` : `已选 ${state.selection.size} 台` }}
             </span>
-            <button type="button" class="btn btn--xs" @click="bulk('start')">{{ t.instancesPage.bulkStart }}</button>
-            <button type="button" class="btn btn--xs" @click="bulk('stop')">{{ t.instancesPage.bulkStop }}</button>
-            <button type="button" class="btn btn--xs" @click="bulk('restart')">{{ t.instancesPage.bulkRestart }}</button>
+            <button type="button" class="btn btn--xs" data-wb-bulk-start :disabled="Boolean(bulkBusy)" @click="runBulkAction('start')">
+              <span v-if="bulkBusy === 'start'" class="btn-spin" aria-hidden="true" />
+              <span>{{ bulkBusy === 'start' ? (isEn ? 'Starting…' : '开机中…') : t.instancesPage.bulkStart }}</span>
+            </button>
+            <button type="button" class="btn btn--xs" data-wb-bulk-stop :disabled="Boolean(bulkBusy)" @click="runBulkAction('stop')">
+              <span v-if="bulkBusy === 'stop'" class="btn-spin" aria-hidden="true" />
+              <span>{{ bulkBusy === 'stop' ? (isEn ? 'Stopping…' : '提交中…') : t.instancesPage.bulkStop }}</span>
+            </button>
+            <button type="button" class="btn btn--xs" data-wb-bulk-restart :disabled="Boolean(bulkBusy)" @click="runBulkAction('restart')">
+              <span v-if="bulkBusy === 'restart'" class="btn-spin" aria-hidden="true" />
+              <span>{{ bulkBusy === 'restart' ? (isEn ? 'Restarting…' : '重启中…') : t.instancesPage.bulkRestart }}</span>
+            </button>
             <button type="button" class="btn btn--xs btn--ghost" @click="toggleBatchMode">{{ t.common.close }}</button>
           </div>
         </Transition>
@@ -2583,11 +2644,31 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-press, 120ms) var(--ease-out);
 }
 .wb-act-btn:hover {
   background: var(--bg-hover);
   border-color: var(--border-control);
+}
+.wb-act-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+@media (min-width: 768px) {
+  .wb-act-btn[data-btn-firewall] {
+    min-width: 96px;
+    justify-content: center;
+  }
+  .wb-act-btn[data-btn-firewall].is-en {
+    min-width: 104px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-act-btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+:global(:root[data-motion='reduced']) .wb-act-btn:active:not(:disabled) {
+  transform: none;
 }
 
 @media (max-width: 359px) {
