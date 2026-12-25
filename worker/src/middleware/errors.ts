@@ -170,6 +170,7 @@ export async function parseJsonBody<T = Record<string, unknown>>(
 
 export const securityHeadersMiddleware: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   await next();
+  if (c.res.status === 101) return;
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');
   c.header('Referrer-Policy', 'no-referrer');

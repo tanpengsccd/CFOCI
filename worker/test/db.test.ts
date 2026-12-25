@@ -30,7 +30,7 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
     mf = new Miniflare({
       modules: true,
       script: 'export default { fetch() { return new Response("ok"); } }',
-      d1Databases: ['DB', 'MIGRATION_TEST_DB', 'UPGRADE_DB', 'RUNTIME_DB', 'ENSURE_FIRST_DB'],
+      d1Databases: ['DB', 'MIGRATION_TEST_DB', 'UPGRADE_DB', 'RUNTIME_DB', 'ENSURE_FIRST_DB', 'LEGACY_UPGRADE_DB'],
     });
     db = await mf.getD1Database('DB');
   });
@@ -179,6 +179,82 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
          VALUES ('r3', 'instance.auto_rescue', 't3', 'a1', 'inst-1', 'running', 5, '[]', 102)`,
       )
       .run();
+  });
+
+  it('真实存量旧库升级（不含 jobs.locked_until / hunt_launch_names.token_minted_at / oauth_codes.resource）直跑 0004 零报错，再 ensureSchema 补齐 3 列与 idx_jobs_status_locked（R3-P1-01）', async () => {
+    const legacy = await mf.getD1Database('LEGACY_UPGRADE_DB');
+
+    // 按历史 0001..0003 构造真实存量旧库表结构（仅移除 jobs.locked_until、hunt_launch_names.token_minted_at、oauth_codes.resource）
+    const legacy0001 = fs
+      .readFileSync(path.resolve(process.cwd(), 'migrations', '0001_init.sql'), 'utf8')
+      .replace(
+        /(\s+result\s+TEXT,\n)\s+locked_until\s+INTEGER NOT NULL DEFAULT 0,\n(\s+created_at\s+INTEGER NOT NULL,\n\s+started_at)/,
+        '$1$2',
+      )
+      .replace(/,\s*\n\s*resource\s+TEXT NOT NULL DEFAULT ''\s*(?=\n\);)/, '');
+    const legacy0002 = fs
+      .readFileSync(path.resolve(process.cwd(), 'migrations', '0002_hunt_repeat.sql'), 'utf8')
+      .replace(/^\s*token_minted_at\s+INTEGER NOT NULL DEFAULT 0,\s*$/gm, '');
+    const execRawSql = async (sql: string) => {
+      const parts = sql.replace(/^--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
+      await legacy.batch(parts.map((s) => legacy.prepare(s)));
+    };
+    await execRawSql(legacy0001);
+    await execRawSql(legacy0002);
+    await migrate(legacy, '0003_workspace_cache.sql');
+
+    // 先验证 3 个新增列确实不存在（模拟从未运行过新版本 ensureSchema 的历史生产 D1 库）
+    const [preJobCols, preLaunchCols, preOauthCols] = await Promise.all([
+      legacy.prepare('PRAGMA table_info(jobs)').all<{ name: string }>(),
+      legacy.prepare('PRAGMA table_info(hunt_launch_names)').all<{ name: string }>(),
+      legacy.prepare('PRAGMA table_info(oauth_codes)').all<{ name: string }>(),
+    ]);
+    expect(preJobCols.results.map((r) => r.name)).not.toContain('locked_until');
+    expect(preLaunchCols.results.map((r) => r.name)).not.toContain('token_minted_at');
+    expect(preOauthCols.results.map((r) => r.name)).not.toContain('resource');
+
+    // 直接按 D1 标准顺序执行 0004_audit_hardening.sql：零 no such column 报错，且 18 条索引全部落地
+    await migrate(legacy, '0004_audit_hardening.sql');
+    const after0004IdxRows = await legacy
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+      .all<{ name: string }>();
+    const after0004IdxSet = new Set(after0004IdxRows.results.map((r) => r.name));
+    const expected18From0004 = [
+      'idx_accounts_created',
+      'idx_accounts_alias_id',
+      'idx_api_tokens_kind_created',
+      'idx_api_tokens_created',
+      'idx_instances_account_created',
+      'idx_instances_created',
+      'idx_instances_display_name',
+      'idx_users_disabled',
+      'idx_users_created',
+      'idx_passkey_user_created',
+      'idx_hunt_created',
+      'idx_capacity_watches_created',
+      'idx_auto_tasks_created',
+      'idx_auto_tasks_kind_created',
+      'idx_notify_channels_created',
+      'idx_notify_channels_enabled_created',
+      'idx_jobs_status_created',
+      'idx_jobs_active_rescue_instance',
+    ];
+    for (const idxName of expected18From0004) {
+      expect(after0004IdxSet.has(idxName), `0004 must create ${idxName}`).toBe(true);
+    }
+
+    // 再执行运行期 ensureSchema：自动幂等补齐 3 列并创建 idx_jobs_status_locked
+    await ensureSchema(legacy);
+    const [postJobCols, postLaunchCols, postOauthCols, postIdxRows] = await Promise.all([
+      legacy.prepare('PRAGMA table_info(jobs)').all<{ name: string }>(),
+      legacy.prepare('PRAGMA table_info(hunt_launch_names)').all<{ name: string }>(),
+      legacy.prepare('PRAGMA table_info(oauth_codes)').all<{ name: string }>(),
+      legacy.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all<{ name: string }>(),
+    ]);
+    expect(postJobCols.results.map((r) => r.name)).toContain('locked_until');
+    expect(postLaunchCols.results.map((r) => r.name)).toContain('token_minted_at');
+    expect(postOauthCols.results.map((r) => r.name)).toContain('resource');
+    expect(postIdxRows.results.map((r) => r.name)).toContain('idx_jobs_status_locked');
   });
 
   it('supports plain, JSON, and row-AAD-encrypted settings plus auto_db master key resolution', async () => {

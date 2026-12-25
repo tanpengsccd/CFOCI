@@ -1,7 +1,9 @@
 import type { Hono } from 'hono';
 import {
+  claimWorkspaceProbeSlot,
   getWorkspaceSnapshot,
   listWorkspaceSnapshots,
+  releaseWorkspaceProbeSlot,
   saveWorkspaceSnapshot,
   writeAudit,
   type WorkspaceSnapshotRow,
@@ -67,6 +69,7 @@ import {
   WORKSPACE_OCI_CONCURRENCY,
   WORKSPACE_QUOTA_TIMEOUT_MS,
   WORKSPACE_RATE_LIMIT_COOLDOWN_MS,
+  WORKSPACE_SYNCING_LEASE_MS,
   classifyWorkspaceError,
   invalidateWorkspace,
   mergeQuotaItems,
@@ -523,6 +526,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     const box = await resolveCryptoBox(c.env);
     const now = runtimeNowMs();
     const budget = new SubrequestBudget(36);
+    const QUOTA_UNCACHED_AD_MIN_BUDGET = 12;
     const activeReservations = new Set<{ reserved: number; startConsumed: number; localSpent: number }>();
     const availableUnreserved = () => {
       let reservedTotal = 0;
@@ -537,6 +541,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
       region: string;
       items: Awaited<ReturnType<typeof fetchAccountQuotaItems>> | null;
       cached?: boolean;
+      syncing?: boolean;
       pendingRefresh?: boolean;
       cooldownRemainingSec?: number;
       rateLimited?: boolean;
@@ -585,8 +590,20 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
             }
           }
 
-          // 遵循 workspace_snapshots.cooldown_until 冷却窗口，绝不绕过 45s/429 冷却打 OCI
+          // 遵循 workspace_snapshots 同步租约与 cooldown_until 冷却窗口，绝不绕过冷却双打 OCI
           if (snap && now < snap.cooldown_until) {
+            const isSyncing = Boolean(payload?.syncLeaseUntil && now < payload.syncLeaseUntil);
+            if (isSyncing) {
+              quotas[idx] = {
+                accountId: acc.id,
+                region: (sameCompartment ? payload?.homeRegion : undefined) || home,
+                items: cachedQuota ?? null,
+                cached: true,
+                syncing: true,
+                fetchedAt: new Date(snap.quota_synced_at || snap.synced_at || now).toISOString(),
+              };
+              continue;
+            }
             const cooldownRemainingSec = Math.max(1, Math.ceil((snap.cooldown_until - now) / 1000));
             quotas[idx] = {
               accountId: acc.id,
@@ -600,8 +617,15 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
             continue;
           }
 
-          // 预算门控：剩余未预留预算不足单号最小配额预算时返回 pendingRefresh=true，绝不崩溃或半途锁死
-          if (availableUnreserved() < WORKSPACE_MIN_QUOTA_BUDGET) {
+          // 无缓存 AD 时单号 3-AD 配额探测实耗可达 11–17 次，预算门控提至 12（有缓存 AD 时 8）
+          const initialKnownAds = sameCompartment ? payload?.regions?.[home]?.availabilityDomains : undefined;
+          const requiredQuotaBudget =
+            initialKnownAds && initialKnownAds.length >= 3
+              ? WORKSPACE_MIN_QUOTA_BUDGET
+              : QUOTA_UNCACHED_AD_MIN_BUDGET;
+
+          // 预算门控：剩余未预留预算不足单号最小配额预算时返回 pendingRefresh=true，绝不占槽误锁 45s
+          if (availableUnreserved() < requiredQuotaBudget) {
             quotas[idx] = {
               accountId: acc.id,
               region: (sameCompartment ? payload?.homeRegion : undefined) || home,
@@ -614,7 +638,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
           }
 
           const reservation = {
-            reserved: WORKSPACE_MIN_QUOTA_BUDGET,
+            reserved: requiredQuotaBudget,
             startConsumed: budget.consumed,
             localSpent: 0,
           };
@@ -635,32 +659,111 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
             }
           })(budget.limit);
 
+          let slotClaimed = false;
+          let slotSettled = false;
           try {
+            // 原子抢占工作台探测租约槽，防止并发 /api/quota 与 /api/workspace/summary 双打 OCI 或竞态覆写快照
+            slotClaimed = await claimWorkspaceProbeSlot(
+              c.env.DB,
+              acc.id,
+              now,
+              now + WORKSPACE_SYNCING_LEASE_MS,
+            );
+            if (!slotClaimed) {
+              const latest = (await getWorkspaceSnapshot(c.env.DB, acc.id)) ?? snap;
+              const latestPayload = parsePersistedPayload(latest?.payload_json);
+              const latestSameComp = Boolean(
+                latestPayload &&
+                  (!latestPayload.compartmentOcid || latestPayload.compartmentOcid === acc.compartment_ocid),
+              );
+              const latestQuota = latestSameComp ? latestPayload?.quota : undefined;
+              const isSyncing = Boolean(latestPayload?.syncLeaseUntil && now < latestPayload.syncLeaseUntil);
+              if (isSyncing) {
+                quotas[idx] = {
+                  accountId: acc.id,
+                  region: (latestSameComp ? latestPayload?.homeRegion : undefined) || home,
+                  items: latestQuota ?? null,
+                  cached: true,
+                  syncing: true,
+                  fetchedAt: new Date(latest?.quota_synced_at || latest?.synced_at || now).toISOString(),
+                };
+              } else if (latest && now < latest.cooldown_until) {
+                const cooldownRemainingSec = Math.max(1, Math.ceil((latest.cooldown_until - now) / 1000));
+                quotas[idx] = {
+                  accountId: acc.id,
+                  region: (latestSameComp ? latestPayload?.homeRegion : undefined) || home,
+                  items: latestQuota ?? null,
+                  cached: true,
+                  cooldownRemainingSec,
+                  ...(latest.sync_state === 'cooldown' ? { rateLimited: true } : {}),
+                  fetchedAt: new Date(latest.quota_synced_at || latest.synced_at || now).toISOString(),
+                };
+              } else {
+                quotas[idx] = {
+                  accountId: acc.id,
+                  region: (latestSameComp ? latestPayload?.homeRegion : undefined) || home,
+                  items: latestQuota ?? null,
+                  cached: true,
+                  fetchedAt: new Date(latest?.quota_synced_at || latest?.synced_at || now).toISOString(),
+                };
+              }
+              continue;
+            }
+
+            // 抢锁后重新读取最新快照再合并，避免覆写并发刚落库的全量区域清单
+            const freshSnap = (await getWorkspaceSnapshot(c.env.DB, acc.id)) ?? snap;
+            const freshPayload = parsePersistedPayload(freshSnap?.payload_json);
+            const freshSameComp = Boolean(
+              freshPayload &&
+                (!freshPayload.compartmentOcid || freshPayload.compartmentOcid === acc.compartment_ocid),
+            );
+            const freshCachedQuota = freshSameComp ? freshPayload?.quota : undefined;
+            const knownAds = freshSameComp ? freshPayload?.regions?.[home]?.availabilityDomains : undefined;
+
             let rateLimited = false;
+            let budgetHit = false;
             const client = await buildOciClientForAccount(c.env, box, acc, {
               maxConcurrency: WORKSPACE_OCI_CONCURRENCY,
               subrequestBudget: scopedBudget,
               timeoutMs: WORKSPACE_QUOTA_TIMEOUT_MS,
               maxRetries: 0,
             });
-            const knownAds = sameCompartment ? payload?.regions?.[home]?.availabilityDomains : undefined;
             const items = await fetchAccountQuotaItems(client, acc, home, {
               availabilityDomains: knownAds && knownAds.length >= 3 ? knownAds : undefined,
-              shouldStop: () => rateLimited || !budget.canSpend(1),
+              shouldStop: () => rateLimited || budgetHit || !budget.canSpend(1),
               onError: (err) => {
-                if (classifyWorkspaceError(err) === 'rate_limit') {
+                if (err instanceof OciSubrequestBudgetError) {
+                  budgetHit = true;
+                } else if (classifyWorkspaceError(err) === 'rate_limit') {
                   rateLimited = true;
                 }
               },
             });
 
-            const mergedQuota = mergeQuotaItems(cachedQuota, items) ?? items;
+            const hitBudget = budgetHit || items.some((q) => q.error === 'skipped_stopped');
             const hasFreshKnown = items.some((q) => q.known);
+
+            // 中途撞子请求预算且无新增 known 配额：立即释放租约槽并返回 pendingRefresh=true，绝不误锁 45s 冷却
+            if (hitBudget && !hasFreshKnown && !rateLimited) {
+              await releaseWorkspaceProbeSlot(c.env.DB, acc.id, now).catch(() => undefined);
+              slotSettled = true;
+              quotas[idx] = {
+                accountId: acc.id,
+                region: (freshSameComp ? freshPayload?.homeRegion : undefined) || home,
+                items: freshCachedQuota ?? null,
+                cached: true,
+                pendingRefresh: true,
+                fetchedAt: new Date(freshSnap?.quota_synced_at || freshSnap?.synced_at || now).toISOString(),
+              };
+              continue;
+            }
+
+            const mergedQuota = mergeQuotaItems(freshCachedQuota, items) ?? items;
             const date = new Date(now);
             const month = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
             const basePayload: PersistedAccountPayload =
-              sameCompartment && payload
-                ? { ...payload, quota: mergedQuota }
+              freshSameComp && freshPayload
+                ? { ...freshPayload, quota: mergedQuota, syncLeaseUntil: 0 }
                 : {
                     v: 1,
                     compartmentOcid: acc.compartment_ocid,
@@ -677,30 +780,42 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
               basePayload.rateLimitStreak = (basePayload.rateLimitStreak ?? 0) + 1;
             }
 
-            const cooldownMs = rateLimited ? WORKSPACE_RATE_LIMIT_COOLDOWN_MS : WORKSPACE_NORMAL_COOLDOWN_MS;
+            // 若因预算截断仅拿回部分配额（非 OCI 429 限流），不锁 45s 冷却并标记 pendingRefresh=true 供下轮补全
+            const nextCooldownUntil = rateLimited
+              ? now + WORKSPACE_RATE_LIMIT_COOLDOWN_MS
+              : hitBudget
+                ? 0
+                : now + WORKSPACE_NORMAL_COOLDOWN_MS;
             const nextRow: WorkspaceSnapshotRow = {
               account_id: acc.id,
               payload_json: JSON.stringify(basePayload),
-              synced_at: sameCompartment ? (snap?.synced_at ?? 0) : 0,
-              quota_synced_at: hasFreshKnown ? now : (sameCompartment ? (snap?.quota_synced_at ?? 0) : 0),
+              synced_at: freshSameComp ? (freshSnap?.synced_at ?? 0) : 0,
+              quota_synced_at: hasFreshKnown ? now : (freshSameComp ? (freshSnap?.quota_synced_at ?? 0) : 0),
               last_attempt_at: now,
-              cooldown_until: now + cooldownMs,
+              cooldown_until: nextCooldownUntil,
               sync_warning: rateLimited
                 ? 'OCI 配额查询触发限流，已自动进入冷却保护'
-                : (sameCompartment ? (snap?.sync_warning ?? '') : ''),
-              sync_state: rateLimited ? 'cooldown' : (sameCompartment ? (snap?.sync_state ?? 'cached') : 'cached'),
+                : (freshSameComp ? (freshSnap?.sync_warning ?? '') : ''),
+              sync_state: rateLimited ? 'cooldown' : (freshSameComp ? (freshSnap?.sync_state ?? 'cached') : 'cached'),
             };
-            await saveWorkspaceSnapshot(c.env.DB, nextRow);
+            // 乐观围栏回写（传 fencingLastAttemptAt = now）：若探测期间触发 invalidateWorkspace，绝不覆盖 dirty=true 与 cooldown_until=0
+            await saveWorkspaceSnapshot(c.env.DB, nextRow, now);
+            slotSettled = true;
 
             quotas[idx] = {
               accountId: acc.id,
               region: home,
               items: mergedQuota,
               cached: false,
+              ...(hitBudget && !rateLimited ? { pendingRefresh: true } : {}),
               ...(rateLimited ? { rateLimited: true } : {}),
               fetchedAt: new Date(now).toISOString(),
             };
           } catch (err) {
+            if (slotClaimed && !slotSettled) {
+              await releaseWorkspaceProbeSlot(c.env.DB, acc.id, now).catch(() => undefined);
+              slotSettled = true;
+            }
             if (err instanceof OciSubrequestBudgetError) {
               quotas[idx] = {
                 accountId: acc.id,
@@ -720,6 +835,9 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
               };
             }
           } finally {
+            if (slotClaimed && !slotSettled) {
+              await releaseWorkspaceProbeSlot(c.env.DB, acc.id, now).catch(() => undefined);
+            }
             activeReservations.delete(reservation);
           }
         }

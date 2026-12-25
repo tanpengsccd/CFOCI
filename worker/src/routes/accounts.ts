@@ -457,13 +457,19 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
   app.get('/api/accounts/:id/images', requireAuth, async (c) => {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
-    const client = await buildOciClientForAccount(c.env, box, acc);
+    const client = await buildOciClientForAccount(c.env, box, acc, {
+      subrequestBudget: new SubrequestBudget(10),
+      maxRetries: 0,
+      timeoutMs: 8_000,
+    });
     const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
     const images = await listImages(client, {
       region,
       compartmentId: acc.compartment_ocid || acc.tenancy_ocid,
       shape: c.req.query('shape')?.trim() || undefined,
       operatingSystem: c.req.query('os')?.trim() || undefined,
+      limit: 50,
+      maxPages: 3,
     });
     return c.json({ images });
   });
@@ -491,7 +497,12 @@ export function registerAccountRoutes(app: Hono<OpsAppEnv>): void {
   app.get('/api/accounts/:id/quota', requireAuth, async (c) => {
     const acc = await requireAccount(c, c.req.param('id'));
     const box = await resolveCryptoBox(c.env);
-    const client = await buildOciClientForAccount(c.env, box, acc);
+    const client = await buildOciClientForAccount(c.env, box, acc, {
+      maxConcurrency: 2,
+      subrequestBudget: new SubrequestBudget(24),
+      maxRetries: 0,
+      timeoutMs: 8_000,
+    });
     const region = normalizeRegion(c.req.query('region') || '') || acc.default_region;
     const items = await fetchAccountQuotaItems(client, acc, region);
     return c.json({

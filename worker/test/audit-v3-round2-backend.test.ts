@@ -18,6 +18,7 @@ import {
   WORKSPACE_PROBE_OVERALL_TIMEOUT_MS,
   WORKSPACE_SYNCING_LEASE_MS,
   estimateAccountProbeBudget,
+  invalidateWorkspace,
 } from '../src/routes/workspace';
 import { accountKeyAad, getAccountRow } from '../src/services/accountsvc';
 import {
@@ -959,5 +960,203 @@ describe('CFOCI v3 Round 2 后端专项清零回归测试（R2-BC-P1-01~04, R2-B
     );
     expect(ipLimited.status).toBe(429);
     expect(((await ipLimited.json()) as { error: string }).error).toBe('rate_limited');
+  });
+
+  it('R3-P2-01 + R3-P2-02: /api/quota?refresh=true 租约锁/乐观围栏/3-AD 中途撞预算不误锁 45s；/accounts/:id/images 与 /quota 免费额度护栏', async () => {
+    // 1. R3-P2-01a: 3-AD 多号中途撞预算不误锁 45s 冷却
+    // 构造 3 个无缓存 AD 账号：Acc1 耗 11（1 个 3-AD 指标 + 3 个 REGION 指标），Acc2 耗 13（2 个 3-AD + 2 个 REGION），
+    // 合计耗 24、剩余 12 刚好通过无缓存 AD 门控（12），Acc3 为全 3-AD（需 17 次 > 12），中途撞 OciSubrequestBudgetError / skipped_stopped，
+    // 断言 Acc3 返回 pendingRefresh=true 且绝不被锁入 45s 冷却（cooldown_until === 0）
+    await seedAccount('acc_r3_2', 'R32', 'ap-tokyo-1');
+    await seedAccount('acc_r3_3', 'R33', 'ap-tokyo-1');
+    await db.prepare('DELETE FROM workspace_snapshots').run();
+    try {
+      let totalQuotaCalls = 0;
+      setOpsRuntimeOverrides({
+        nowMs: () => nowMs,
+        fetchImpl: async (input) => {
+          const url = new URL(String(input));
+          const comp = url.searchParams.get('compartmentId') ?? '';
+          const name = url.searchParams.get('name') ?? '';
+          totalQuotaCalls++;
+          if (url.pathname.endsWith('/availabilityDomains')) {
+            return Response.json([{ name: 'AD-1' }, { name: 'AD-2' }, { name: 'AD-3' }]);
+          }
+          if (url.pathname.endsWith('/limitValues')) {
+            if (comp.includes('acc_r2_1')) {
+              return Response.json([{ name, scopeType: name.includes('micro') ? 'AD' : 'REGION', value: 2 }]);
+            }
+            if (comp.includes('acc_r3_2')) {
+              const isAd = name.includes('micro') || name.includes('core');
+              return Response.json([{ name, scopeType: isAd ? 'AD' : 'REGION', value: 2 }]);
+            }
+            // acc_r3_3：全部 4 项均为 AD 级（1 AD 列表 + 4 limitValues + 12 resourceAvailability = 17 > 12）
+            return Response.json([{ name, scopeType: 'AD', value: 2 }]);
+          }
+          if (url.pathname.includes('/resourceAvailability')) {
+            return Response.json({ used: 0, available: 2 });
+          }
+          return Response.json([]);
+        },
+      });
+
+      const r3QuotaRes = await workerApp.request(
+        'https://oci.example.com/api/quota?refresh=true',
+        { headers: adminHeaders() },
+        env,
+      );
+      expect(r3QuotaRes.status).toBe(200);
+      expect(totalQuotaCalls).toBeLessThanOrEqual(36);
+      const r3QuotaJson = (await r3QuotaRes.json()) as {
+        quotas: Array<{ accountId: string; pendingRefresh?: boolean; cached?: boolean }>;
+      };
+      const q3 = r3QuotaJson.quotas.find((q) => q.accountId === 'acc_r3_3')!;
+      expect(q3.pendingRefresh).toBe(true);
+      const snap3 = await getWorkspaceSnapshot(db, 'acc_r3_3');
+      // 绝不误锁 45s 冷却（未写库或 cooldown_until === 0）
+      expect(snap3?.cooldown_until ?? 0).toBe(0);
+
+      // 2. R3-P2-01b: 并发 /api/quota?refresh=true 租约互斥（返回 syncing=true，不双打 OCI）+ 乐观围栏防覆写 invalidateWorkspace
+      await db.prepare('DELETE FROM workspace_snapshots').run();
+      let releaseFirstQuota!: () => void;
+      let markQuotaInFlight!: () => void;
+      const quotaGate = new Promise<void>((r) => {
+        releaseFirstQuota = r;
+      });
+      const quotaEntered = new Promise<void>((r) => {
+        markQuotaInFlight = r;
+      });
+      let quotaProbeCalls = 0;
+
+      setOpsRuntimeOverrides({
+        nowMs: () => nowMs,
+        fetchImpl: async (input) => {
+          const url = new URL(String(input));
+          quotaProbeCalls++;
+          if (url.pathname.endsWith('/limitValues')) {
+            markQuotaInFlight();
+            await quotaGate;
+            return Response.json([{ name: url.searchParams.get('name'), scopeType: 'REGION', value: 200 }]);
+          }
+          if (url.pathname.includes('/resourceAvailability')) {
+            return Response.json({ used: 1, available: 3 });
+          }
+          return Response.json([]);
+        },
+      });
+
+      const p1 = workerApp.request(
+        'https://oci.example.com/api/quota?refresh=true&accountId=acc_r2_1',
+        { headers: adminHeaders() },
+        env,
+      );
+      await quotaEntered;
+
+      // 并发第二个请求命中同步租约，直接返 syncing=true 且绝不重复打 OCI
+      const concurrentRes = await workerApp.request(
+        'https://oci.example.com/api/quota?refresh=true&accountId=acc_r2_1',
+        { headers: adminHeaders() },
+        env,
+      );
+      expect(concurrentRes.status).toBe(200);
+      const concurrentJson = (await concurrentRes.json()) as {
+        quotas: Array<{ accountId: string; cached?: boolean; syncing?: boolean }>;
+      };
+      expect(concurrentJson.quotas[0]?.cached).toBe(true);
+      expect(concurrentJson.quotas[0]?.syncing).toBe(true);
+
+      // 在途期间触发写操作 invalidateWorkspace -> 乐观围栏必须阻断旧探测覆写 dirty=true 与 cooldown_until=0
+      await invalidateWorkspace(db, 'acc_r2_1');
+      releaseFirstQuota();
+      expect((await p1).status).toBe(200);
+      // 并发双请求仅执行单号 1 轮配额查询（8 次），绝非双打（16 次）
+      expect(quotaProbeCalls).toBe(8);
+      const fencedSnap = await getWorkspaceSnapshot(db, 'acc_r2_1');
+      expect(fencedSnap?.cooldown_until).toBe(0);
+      expect(JSON.parse(fencedSnap!.payload_json).dirty).toBe(true);
+    } finally {
+      await db.prepare("DELETE FROM accounts WHERE id IN ('acc_r3_2', 'acc_r3_3')").run();
+      await db.prepare('DELETE FROM workspace_snapshots').run();
+    }
+
+    // 3. R3-P2-02: GET /api/accounts/:id/images 强制 maxPages=3、limit=50、maxRetries=0
+    let imgPagesFetched = 0;
+    let imgLimitSeen = '';
+    setOpsRuntimeOverrides({
+      nowMs: () => nowMs,
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        imgPagesFetched++;
+        imgLimitSeen = url.searchParams.get('limit') ?? '';
+        return Response.json(
+          [{ id: `img-p-${imgPagesFetched}`, displayName: `Ubuntu-${imgPagesFetched}` }],
+          { headers: { 'opc-next-page': `page-${imgPagesFetched + 1}` } },
+        );
+      },
+    });
+    const imgRes = await workerApp.request(
+      'https://oci.example.com/api/accounts/acc_r2_1/images',
+      { headers: adminHeaders() },
+      env,
+    );
+    expect(imgRes.status).toBe(200);
+    expect(imgPagesFetched).toBe(3);
+    expect(imgLimitSeen).toBe('50');
+    const imgJson = (await imgRes.json()) as { images: Array<{ id: string }> };
+    expect(imgJson.images).toHaveLength(3);
+
+    // 验证 /images 遇 503 时 maxRetries=0（仅 1 次请求，不重试 3 次）
+    let img503Calls = 0;
+    setOpsRuntimeOverrides({
+      nowMs: () => nowMs,
+      fetchImpl: async () => {
+        img503Calls++;
+        return Response.json({ code: 'InternalError', message: 'boom' }, { status: 503 });
+      },
+    });
+    const imgFailRes = await workerApp.request(
+      'https://oci.example.com/api/accounts/acc_r2_1/images',
+      { headers: adminHeaders() },
+      env,
+    );
+    expect(imgFailRes.status).toBeGreaterThanOrEqual(500);
+    expect(img503Calls).toBe(1);
+
+    // 4. R3-P2-02: GET /api/accounts/:id/quota 强制 maxConcurrency=2、SubrequestBudget(24)、maxRetries=0
+    let accQuotaInFlight = 0;
+    let accQuotaMaxConc = 0;
+    let accQuotaCalls = 0;
+    setOpsRuntimeOverrides({
+      nowMs: () => nowMs,
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        accQuotaCalls++;
+        accQuotaInFlight++;
+        accQuotaMaxConc = Math.max(accQuotaMaxConc, accQuotaInFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 8));
+          if (url.pathname.endsWith('/availabilityDomains')) {
+            return Response.json([{ name: 'AD-1' }, { name: 'AD-2' }, { name: 'AD-3' }]);
+          }
+          if (url.pathname.endsWith('/limitValues')) {
+            return Response.json([{ name: url.searchParams.get('name'), scopeType: 'AD', value: 2 }]);
+          }
+          if (url.pathname.includes('/resourceAvailability')) {
+            return Response.json({ used: 0, available: 2 });
+          }
+          return Response.json([]);
+        } finally {
+          accQuotaInFlight--;
+        }
+      },
+    });
+    const accQuotaRes = await workerApp.request(
+      'https://oci.example.com/api/accounts/acc_r2_1/quota',
+      { headers: adminHeaders() },
+      env,
+    );
+    expect(accQuotaRes.status).toBe(200);
+    expect(accQuotaMaxConc).toBeLessThanOrEqual(2);
+    expect(accQuotaCalls).toBeLessThanOrEqual(24);
   });
 });
