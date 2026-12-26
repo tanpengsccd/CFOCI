@@ -258,16 +258,18 @@ onMounted(load)
 
 <template>
   <div :class="props.embedded ? 'space-y-4' : 'page'">
-    <header v-if="!formOpen" :class="props.embedded ? 'flex flex-wrap items-center justify-between gap-3' : 'page-head'">
+    <header v-if="!formOpen && !props.embedded" class="page-head">
       <div>
-        <h2 v-if="props.embedded" class="m-0 text-base font-semibold text-foreground">{{ t.capNotify.ntf.title }}</h2>
-        <h1 v-else class="page-title">{{ t.capNotify.ntf.title }}</h1>
+        <h1 class="page-title">{{ t.capNotify.ntf.title }}</h1>
         <p class="page-sub">{{ t.capNotify.ntf.subtitle }}</p>
       </div>
       <button class="btn" @click="openCreate()">{{ t.capNotify.ntf.addChannel }}</button>
     </header>
 
     <SectionCard v-if="!formOpen" :title="t.capNotify.ntf.channels + ' · ' + enabledChannels.length + '/' + channels.length" :note="t.capNotify.ntf.channelsNote">
+      <template v-if="props.embedded" #action>
+        <button class="btn btn--sm" @click="openCreate()">{{ t.capNotify.ntf.addChannel }}</button>
+      </template>
       <!-- 只在还没有数据时画骨架：每次保存后都会重拉，若一律显示骨架，列表会闪一下 -->
       <SkeletonRows v-if="loading && channels.length === 0" :rows="3" />
       <EmptyState v-else-if="channels.length === 0" :title="t.capNotify.ntf.emptyTitle"
@@ -411,8 +413,9 @@ onMounted(load)
     </SectionCard>
 
     <!-- 还没有启用的渠道时订阅矩阵没有列，整块不显示；但用户正是在这时候
-         决定要不要配渠道，得先让他知道能收到什么。 -->
+         决定要不要配渠道，得先让他知道能收到什么（静态参考清单默认折叠）。 -->
     <SectionCard v-if="!formOpen && !loading && enabledChannels.length === 0 && events.length > 0"
+                 :default-collapsed="true"
                  :title="t.capNotify.ntf.eventsTitle" :note="t.capNotify.ntf.eventsNote" class="mt">
       <CheckList :items="events.map(e => ({ tone: 'info', text: `${e.label} —— ${e.description}` }))" />
     </SectionCard>

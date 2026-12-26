@@ -44,6 +44,7 @@ import {
   validateIssueTokenForm
 } from '@/lib/wave4'
 import { formatTagSummary } from '@/lib/tagChips'
+import SectionCard from '@/components/SectionCard.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import Checkbox from '@/components/cfsmx/Checkbox.vue'
@@ -685,20 +686,15 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section class="card overflow-hidden">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
-          <div class="flex items-center gap-2">
-            <h2 class="m-0 text-sm font-semibold text-foreground">
-              {{ isEn ? 'Static API Tokens' : '静态 API 令牌' }}
-            </h2>
-            <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-              {{ partitioned.staticTokens.length }}
-            </span>
-          </div>
-          <span class="text-xs text-muted-foreground">
-            {{ isEn ? 'Accepts Authorization: Bearer or X-API-Key' : '支持 Authorization: Bearer 与 X-API-Key 双轨请求头' }}
+      <SectionCard
+        :title="isEn ? 'Static API Tokens' : '静态 API 令牌'"
+        :note="isEn ? 'Accepts Authorization: Bearer or X-API-Key' : '支持 Authorization: Bearer 与 X-API-Key 双轨请求头'"
+      >
+        <template #header-meta>
+          <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+            {{ partitioned.staticTokens.length }}
           </span>
-        </div>
+        </template>
 
         <SkeletonRows v-if="loading && partitioned.staticTokens.length === 0" :rows="4" />
         <EmptyState
@@ -829,24 +825,23 @@ onBeforeUnmount(() => {
             </article>
           </div>
         </template>
-      </section>
+      </SectionCard>
     </template>
 
     <!-- 分段 2：OAuth 2.1 授权客户端 -->
     <template v-else-if="activeTab === 'oauth'">
-      <section class="card card-pad space-y-4">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="space-y-1">
-            <h2 class="m-0 text-sm font-semibold text-foreground">
-              {{ isEn ? 'Zero-Secret Direct Connect for Claude Web & Gemini Web' : 'Claude Web / Gemini Web 零密钥直连（OAuth 2.1）' }}
-            </h2>
-            <p class="m-0 text-xs leading-5 text-muted-foreground">
-              {{ isEn
-                ? 'Paste the /mcp URL below into your Remote MCP connector. Discovery (RFC 9728/8414), dynamic registration (RFC 7591), and PKCE S256 happen automatically.'
-                : '在远程 MCP 连接器中直接填入下方 /mcp 地址，客户端自动完成发现（RFC 9728/8414）、动态注册（RFC 7591）与 PKCE S256 授权，无需复制静态密钥。' }}
-            </p>
-          </div>
-        </div>
+      <SectionCard
+        :title="isEn ? 'Zero-Secret Direct Connect for Claude Web & Gemini Web' : 'Claude Web / Gemini Web 零密钥直连（OAuth 2.1）'"
+        :note="isEn
+          ? 'Automatic discovery (RFC 9728/8414), dynamic registration (RFC 7591), and PKCE S256'
+          : '自动完成发现（RFC 9728/8414）、动态注册（RFC 7591）与 PKCE S256 授权，无需复制静态密钥'"
+      >
+        <div class="card-pad space-y-4">
+        <p class="m-0 text-xs leading-5 text-muted-foreground">
+          {{ isEn
+            ? 'Paste the /mcp URL below into your Remote MCP connector. Discovery (RFC 9728/8414), dynamic registration (RFC 7591), and PKCE S256 happen automatically.'
+            : '在远程 MCP 连接器中直接填入下方 /mcp 地址，客户端自动完成发现（RFC 9728/8414）、动态注册（RFC 7591）与 PKCE S256 授权，无需复制静态密钥。' }}
+        </p>
 
         <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
           <div class="rounded-lg border border-border bg-muted/40 p-3">
@@ -894,19 +889,17 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-      </section>
-
-      <section class="card overflow-hidden">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
-          <div class="flex items-center gap-2">
-            <h2 class="m-0 text-sm font-semibold text-foreground">
-              {{ isEn ? 'Authorized OAuth 2.1 Clients' : '已授权 OAuth 2.1 客户端记录' }}
-            </h2>
-            <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-              {{ partitioned.oauthTokens.length }}
-            </span>
-          </div>
         </div>
+      </SectionCard>
+
+      <SectionCard
+        :title="isEn ? 'Authorized OAuth 2.1 Clients' : '已授权 OAuth 2.1 客户端记录'"
+      >
+        <template #header-meta>
+          <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+            {{ partitioned.oauthTokens.length }}
+          </span>
+        </template>
 
         <SkeletonRows v-if="loading && partitioned.oauthTokens.length === 0" :rows="3" />
         <EmptyState
@@ -997,7 +990,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-      </section>
+      </SectionCard>
     </template>
 
     <!-- 分段 3：快速接入与工具清单（低频代码片段与清单默认折叠） -->

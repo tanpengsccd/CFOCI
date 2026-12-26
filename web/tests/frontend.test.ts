@@ -2184,7 +2184,7 @@ describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable p
     assert.equal(okGate.enrollLocked, false)
   })
 
-  it('renders SegmentedControl compact w-fit self-start single-line by default and supports explicit block mode', async () => {
+  it('renders SegmentedControl compact w-fit without self-start single-line by default and supports explicit block mode', async () => {
     const host = new FakeElement('div')
     const app = createApp(defineComponent({
       render: () => h(SegmentedControl, {
@@ -2206,7 +2206,7 @@ describe('Wave 5: Full-site dependency locking, collapsible gates & impeccable p
     const groupCls = group.getAttribute('class') || ''
     assert.ok(groupCls.includes('inline-flex'), `expected inline-flex, got: ${groupCls}`)
     assert.ok(groupCls.includes('w-fit'), `expected w-fit, got: ${groupCls}`)
-    assert.ok(groupCls.includes('self-start'), `expected self-start, got: ${groupCls}`)
+    assert.equal(groupCls.includes('self-start'), false, `SegmentedControl must not hardcode self-start: ${groupCls}`)
     assert.ok(groupCls.includes('shrink-0'), `expected shrink-0, got: ${groupCls}`)
     assert.ok(groupCls.includes('flex-nowrap'), `expected flex-nowrap, got: ${groupCls}`)
     assert.ok(groupCls.includes('whitespace-nowrap'), `expected whitespace-nowrap, got: ${groupCls}`)

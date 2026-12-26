@@ -457,7 +457,7 @@ export class OciClient {
     }
 
     let data: T;
-    if (rawText.length === 0) {
+    if (rawText.trim().length === 0) {
       data = undefined as T;
     } else {
       try {

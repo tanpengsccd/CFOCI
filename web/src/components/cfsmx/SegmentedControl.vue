@@ -65,7 +65,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
       variant === 'pills'
         ? 'gap-1.5 bg-transparent p-0'
         : 'gap-0.5 rounded-lg border border-border bg-muted p-0.5',
-      block ? 'w-full' : 'w-fit self-start',
+      block ? 'w-full' : 'w-fit',
       wrap ? 'flex-wrap' : 'flex-nowrap overflow-x-auto',
       disabled ? 'opacity-60' : ''
     ]"
@@ -81,7 +81,9 @@ function onKeydown(event: KeyboardEvent, index: number) {
       class="seg-opt shrink-0 cursor-pointer font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45"
       :class="[
         block ? 'flex-1' : '',
-        size === 'sm' ? 'seg-opt--sm h-7 px-2.5 text-xs' : 'h-8 px-3 text-xs',
+        variant === 'pills'
+          ? (size === 'sm' ? 'seg-opt--sm h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs')
+          : (size === 'sm' ? 'seg-opt--sm h-[26px] px-2.5 text-xs' : 'h-[30px] px-3 text-xs'),
         variant === 'pills'
           ? (modelValue === opt.value
             ? 'rounded-lg border border-primary bg-accent font-semibold text-accent-foreground'

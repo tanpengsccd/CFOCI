@@ -20,7 +20,7 @@ npm ci
 npm --prefix web ci
 npm run typecheck:worker
 npm run test:worker
-npm --prefix web test
+npm --prefix web test            # 含 150 条前端单测 + ipv6-fix / capacity-topbar-v3 / qa-systemic-gates 全仓静态 AST 门禁
 npm run build:frontend
 node docker/build-worker.mjs
 npx wrangler deploy --dry-run
@@ -28,7 +28,7 @@ node --test scripts/mcp-stdio-bridge.test.mjs scripts/release-meta.test.mjs
 python3 scripts/sanitize.py
 ```
 
-使用独立空目录启动集成环境，在另一个终端执行 Playwright。禁止将测试指向生产数据。
+使用独立空目录启动集成环境，在另一个终端执行双套 Playwright E2E（`smoke.spec.ts` 功能烟雾 + `geometry-all-routes.spec.ts` 全站 28 路由 × 7 视口真实几何门禁）。禁止将测试指向生产数据。
 
 ```bash
 HOST=127.0.0.1 PORT=18112 DATA_DIR="$(mktemp -d)" node docker/server.mjs

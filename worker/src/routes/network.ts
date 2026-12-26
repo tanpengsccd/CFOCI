@@ -31,6 +31,7 @@ import {
   detachVnic,
   getPublicIpByPrivateIp,
   getSecurityList,
+  getVnic,
   listIpv6s,
   listPublicIps,
   listSecurityLists,
@@ -55,12 +56,14 @@ import {
   securityRuleTemplates,
   unassignInstancePublicIp,
 } from '../services/instancesvc';
-import { createJob, publishEvent, updateJob } from '../services/jobsvc';
+import { createJob, publishEvent, updateJob, type JobStepDTO } from '../services/jobsvc';
 import {
   IPV6_ASSIGN_CONCURRENCY,
   IPV6_ASSIGN_SUBREQUEST_BUDGET,
   IPV6_STEP_TIMEOUT_MS,
+  Ipv6ProvisionError,
   assignInstanceIpv6,
+  ensureExistingSubnetIpv6Ready,
   ensurePublicSubnet,
   mergeIpv6Csv,
   removeIpv6Csv,
@@ -996,9 +999,14 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         { budget },
       );
 
+      const stepDtos: JobStepDTO[] = res.steps.map((text) => ({
+        at: new Date(now * 1000).toISOString(),
+        text,
+      }));
       const done = (await updateJob(c.env, job.id, {
         status: 'succeeded',
         progress: 100,
+        steps: stepDtos,
         summary: res.osHint,
         result: {
           address: res.address,
@@ -1008,6 +1016,8 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
           vcnId: res.vcnId,
           vcnIpv6Cidr: res.vcnIpv6Cidr,
           subnetIpv6Cidr: res.subnetIpv6Cidr,
+          ...(res.vcnWorkRequestId ? { vcnWorkRequestId: res.vcnWorkRequestId } : {}),
+          ...(res.subnetWorkRequestId ? { subnetWorkRequestId: res.subnetWorkRequestId } : {}),
           steps: res.steps,
           ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
           osHint: res.osHint,
@@ -1038,9 +1048,19 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         await invalidateWorkspace(c.env.DB, acc.id).catch(() => undefined);
       }
 
+      const failAtIso = new Date(runtimeNowSec() * 1000).toISOString();
+      const failSteps: JobStepDTO[] = [
+        ...ipv6Err.partialProgress.completedSteps.map((text) => ({ at: failAtIso, text })),
+        {
+          at: failAtIso,
+          text: `${ipv6Err.stepLabel}失败：${ipv6Err.ociMessage || ipv6Err.detailMessage || ipv6Err.message}`,
+        },
+      ];
+
       await updateJob(c.env, job.id, {
         status: 'failed',
         progress: 100,
+        steps: failSteps,
         summary: `${ipv6Err.stepLabel}失败`,
         error: ipv6Err.message,
         result: {
@@ -1050,6 +1070,12 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
           ociStatus: ipv6Err.ociStatus,
           ociMessage: ipv6Err.ociMessage,
           hint: ipv6Err.hint,
+          ...(ipv6Err.partialProgress.vcnWorkRequestId
+            ? { vcnWorkRequestId: ipv6Err.partialProgress.vcnWorkRequestId }
+            : {}),
+          ...(ipv6Err.partialProgress.subnetWorkRequestId
+            ? { subnetWorkRequestId: ipv6Err.partialProgress.subnetWorkRequestId }
+            : {}),
           partialProgress: ipv6Err.partialProgress,
         },
         budget,
@@ -1164,9 +1190,14 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         },
         { budget },
       );
+      const delStepIso = new Date(now * 1000).toISOString();
       const done = (await updateJob(c.env, job.id, {
         status: 'succeeded',
         progress: 100,
+        steps: [
+          { at: delStepIso, text: `已定位网卡 ${matchedVnicId} 上的目标 IPv6（${address}）` },
+          { at: delStepIso, text: `已从 OCI 删除 IPv6 ${address} 并同步实例记录与工作台缓存` },
+        ],
         summary: `已删除 IPv6 ${address}`,
         budget,
       }))!;
@@ -1216,9 +1247,17 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       assignPublicIp?: boolean;
       assignIpv6?: boolean;
     }>(c);
-    if (!body.subnetId?.trim()) throw new ApiHttpError(400, 'missing_fields', '缺少 subnetId');
+    const subnetId = body.subnetId?.trim() || '';
+    if (!subnetId) throw new ApiHttpError(400, 'missing_fields', '缺少 subnetId');
     const box = await resolveCryptoBox(c.env);
-    const client = await buildOciClientForAccount(c.env, box, acc);
+    const budget = new SubrequestBudget(IPV6_ASSIGN_SUBREQUEST_BUDGET);
+    const client = await buildOciClientForAccount(c.env, box, acc, {
+      subrequestBudget: budget,
+      maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
+      maxRetries: 0,
+      timeoutMs: IPV6_STEP_TIMEOUT_MS,
+    });
+    const comp = inst.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
 
     const job = await createJob(c.env, {
       kind: 'instance.attach_vnic',
@@ -1226,38 +1265,184 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       accountId: acc.id,
       instanceId: inst.id,
       status: 'running',
-      progress: 40,
+      progress: 25,
+      budget,
     });
-    const att = await attachVnic(
-      client,
-      inst.region,
-      inst.id,
-      {
-        subnetId: body.subnetId.trim(),
-        assignPublicIp: Boolean(body.assignPublicIp),
-        assignIpv6Ip: Boolean(body.assignIpv6),
-        displayName: body.displayName?.trim() || undefined,
-      },
-      body.displayName?.trim() || undefined,
-    );
-    await invalidateWorkspace(c.env.DB, acc.id);
-    const done = (await updateJob(c.env, job.id, {
-      status: 'succeeded',
-      progress: 100,
-      summary: '辅助网卡附加请求已提交',
-      result: { attachmentId: att.id, state: att.lifecycleState },
-    }))!;
-    await writeAudit(c.env.DB, {
-      userId: user.id,
-      actorKind: 'session',
-      action: 'instance_attach_vnic',
-      accountId: acc.id,
-      target: inst.display_name,
-      detail: `subnet=${body.subnetId.trim()} attId=${att.id}`,
-      ip: getClientIp(c),
-      result: 'ok',
-    });
-    return c.json({ job: done }, 202);
+
+    try {
+      const steps: string[] = [];
+      const warnings: string[] = [];
+      let readyIpv6: Awaited<ReturnType<typeof ensureExistingSubnetIpv6Ready>> | null = null;
+      if (Boolean(body.assignIpv6)) {
+        readyIpv6 = await ensureExistingSubnetIpv6Ready(client, inst.region, subnetId, {
+          fallbackCompartmentId: comp,
+          budget,
+          reserveBudgetForCaller: 4,
+          pollDelayMs: getRuntimeIpv6PollDelayMs(),
+          configureRouteAndSecurity: true,
+          autoCreateIgw: false,
+        });
+        steps.push(...readyIpv6.progress.completedSteps);
+        warnings.push(...readyIpv6.progress.warnings);
+      }
+
+      const att = await attachVnic(
+        client,
+        inst.region,
+        inst.id,
+        {
+          subnetId,
+          assignPublicIp: Boolean(body.assignPublicIp),
+          assignIpv6Ip: Boolean(body.assignIpv6),
+          displayName: body.displayName?.trim() || undefined,
+        },
+        body.displayName?.trim() || undefined,
+      );
+      steps.push(`已提交附加辅助网卡请求（attachment=${att.id}，state=${att.lifecycleState}）`);
+
+      // 勾选 IPv6 且附加后已拿到 vnicId 时，尽力同步读取已分配的辅助网卡 IPv6 回写 D1
+      const now = runtimeNowSec();
+      const assignedSecondaryIpv6: string[] = [];
+      if (Boolean(body.assignIpv6) && att.vnicId && budget.canSpend(3)) {
+        const attachedVnic = await getVnic(client, inst.region, att.vnicId).catch(() => null);
+        for (const addr of attachedVnic?.ipv6Addresses ?? []) {
+          const clean = addr.trim();
+          if (clean) assignedSecondaryIpv6.push(clean);
+        }
+        if (assignedSecondaryIpv6.length > 0) {
+          let nextSecondary = inst.secondary_ipv6 || '';
+          for (const addr of assignedSecondaryIpv6) {
+            nextSecondary = mergeIpv6Csv(nextSecondary, [], addr);
+          }
+          await c.env.DB.prepare('UPDATE instances SET secondary_ipv6 = ?, synced_at = ? WHERE id = ?')
+            .bind(nextSecondary, now, inst.id)
+            .run();
+          steps.push(`已同步辅助网卡 IPv6 至本地记录：${assignedSecondaryIpv6.join(', ')}`);
+        }
+      }
+
+      await invalidateWorkspace(c.env.DB, acc.id);
+      await publishEvent(
+        c.env,
+        {
+          type: 'instance.network',
+          accountId: acc.id,
+          instanceId: inst.id,
+          state: att.lifecycleState || 'ATTACHING',
+          data: {
+            attachmentId: att.id,
+            vnicId: att.vnicId,
+            ...(assignedSecondaryIpv6.length > 0 ? { ipv6: assignedSecondaryIpv6 } : {}),
+          },
+        },
+        { budget },
+      );
+
+      const stepIso = new Date(now * 1000).toISOString();
+      const done = (await updateJob(c.env, job.id, {
+        status: 'succeeded',
+        progress: 100,
+        steps: steps.map((text) => ({ at: stepIso, text })),
+        summary: '辅助网卡附加请求已提交',
+        result: {
+          attachmentId: att.id,
+          state: att.lifecycleState,
+          ...(att.vnicId ? { vnicId: att.vnicId } : {}),
+          ...(readyIpv6
+            ? {
+                vcnId: readyIpv6.vcn.id,
+                subnetId: readyIpv6.subnet.id,
+                vcnIpv6Cidr: readyIpv6.vcnIpv6Cidrs[0] ?? '',
+                subnetIpv6Cidr: readyIpv6.selectedSubnetCidr,
+                ...(readyIpv6.progress.vcnWorkRequestId
+                  ? { vcnWorkRequestId: readyIpv6.progress.vcnWorkRequestId }
+                  : {}),
+                ...(readyIpv6.progress.subnetWorkRequestId
+                  ? { subnetWorkRequestId: readyIpv6.progress.subnetWorkRequestId }
+                  : {}),
+                steps,
+              }
+            : {}),
+          ...(warnings.length > 0 ? { warnings } : {}),
+          ...(assignedSecondaryIpv6.length > 0 ? { ipv6: assignedSecondaryIpv6 } : {}),
+        },
+        budget,
+      }))!;
+      await writeAudit(c.env.DB, {
+        userId: user.id,
+        actorKind: 'session',
+        action: 'instance_attach_vnic',
+        accountId: acc.id,
+        target: inst.display_name,
+        detail: `subnet=${subnetId} attId=${att.id} ipv6=${Boolean(body.assignIpv6)}`,
+        ip: getClientIp(c),
+        result: 'ok',
+      });
+      return c.json({ job: done }, 202);
+    } catch (err) {
+      const failAtIso = new Date(runtimeNowSec() * 1000).toISOString();
+      if (err instanceof Ipv6ProvisionError) {
+        const ipv6Err = err.withJobId(job.id);
+        if (ipv6Err.partialProgress.mutatedCloudState) {
+          await invalidateWorkspace(c.env.DB, acc.id).catch(() => undefined);
+        }
+        await updateJob(c.env, job.id, {
+          status: 'failed',
+          progress: 100,
+          steps: [
+            ...ipv6Err.partialProgress.completedSteps.map((text) => ({ at: failAtIso, text })),
+            {
+              at: failAtIso,
+              text: `${ipv6Err.stepLabel}失败：${ipv6Err.ociMessage || ipv6Err.detailMessage || ipv6Err.message}`,
+            },
+          ],
+          summary: `附加辅助网卡（${ipv6Err.stepLabel}）失败`,
+          error: ipv6Err.message,
+          result: {
+            step: ipv6Err.step,
+            stepLabel: ipv6Err.stepLabel,
+            ociCode: ipv6Err.ociCode,
+            ociStatus: ipv6Err.ociStatus,
+            ociMessage: ipv6Err.ociMessage,
+            hint: ipv6Err.hint,
+            partialProgress: ipv6Err.partialProgress,
+          },
+          budget,
+        }).catch(() => undefined);
+        await writeAudit(c.env.DB, {
+          userId: user.id,
+          actorKind: 'session',
+          action: 'instance_attach_vnic',
+          accountId: acc.id,
+          target: inst.display_name,
+          detail: `subnet=${subnetId} step=${ipv6Err.step} ociCode=${ipv6Err.ociCode ?? ''}`,
+          ip: getClientIp(c),
+          result: 'fail',
+        }).catch(() => undefined);
+        throw ipv6Err;
+      }
+
+      const errMsg = err instanceof Error ? err.message : String(err);
+      await updateJob(c.env, job.id, {
+        status: 'failed',
+        progress: 100,
+        steps: [{ at: failAtIso, text: `附加辅助网卡失败：${errMsg}` }],
+        summary: '附加辅助网卡失败',
+        error: errMsg,
+        budget,
+      }).catch(() => undefined);
+      await writeAudit(c.env.DB, {
+        userId: user.id,
+        actorKind: 'session',
+        action: 'instance_attach_vnic',
+        accountId: acc.id,
+        target: inst.display_name,
+        detail: `subnet=${subnetId} err=${errMsg}`,
+        ip: getClientIp(c),
+        result: 'fail',
+      }).catch(() => undefined);
+      throw err;
+    }
   });
 
   app.delete('/api/instances/:id/vnics/:attachmentId', requireAuth, requireAdmin, requireDangerTotp, async (c) => {

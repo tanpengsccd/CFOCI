@@ -1,15 +1,22 @@
 import { build } from 'esbuild'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const webDir = path.resolve(__dirname, '..')
+const repoRoot = path.resolve(webDir, '..')
 const tmpDir = mkdtempSync(path.join(tmpdir(), 'cfoci-web-tests-'))
 const outfile = path.join(tmpDir, 'frontend.test.mjs')
+
+const VITEST_SUITES = [
+  'web/tests/ipv6-fix.test.ts',
+  'web/tests/capacity-topbar-v3.test.ts',
+  'web/tests/qa-systemic-gates.test.ts'
+]
 
 const vueSfcPlugin = {
   name: 'vue-sfc-test-loader',
@@ -84,7 +91,26 @@ try {
   const res = spawnSync(process.execPath, ['--test', outfile], {
     stdio: 'inherit'
   })
-  process.exitCode = res.status ?? 1
+  if ((res.status ?? 1) !== 0) {
+    process.exitCode = res.status ?? 1
+  } else {
+    const binName = process.platform === 'win32' ? 'vitest.cmd' : 'vitest'
+    const vitestBin = [
+      path.join(webDir, 'node_modules', '.bin', binName),
+      path.join(repoRoot, 'node_modules', '.bin', binName)
+    ].find(p => existsSync(p))
+
+    if (vitestBin) {
+      const vitestRes = spawnSync(vitestBin, ['run', ...VITEST_SUITES], {
+        cwd: repoRoot,
+        stdio: 'inherit'
+      })
+      process.exitCode = vitestRes.status ?? 1
+    } else {
+      console.warn('[cfoci-web test] root vitest binary not installed; skipped Vitest suites:', VITEST_SUITES.join(', '))
+      process.exitCode = 0
+    }
+  }
 } finally {
   rmSync(tmpDir, { recursive: true, force: true })
 }

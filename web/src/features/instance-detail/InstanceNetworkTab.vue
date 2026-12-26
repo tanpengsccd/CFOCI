@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { fmtDateTime, locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { ipv6LeaseHint } from '@/lib/adapt'
 import { copy } from '@/lib/format'
 import { mask } from '@/lib/mask'
-import { ApiError, formatDetailedErrorText, instances as instancesApi, network } from '@/api'
+import { markWorkspaceDirty } from '@/composables/usePageCache'
+import {
+  ApiError,
+  INSTANCE_DETAIL_COALESCE_MS,
+  formatDetailedErrorText,
+  instances as instancesApi,
+  invalidateInstanceDetailCache,
+  network
+} from '@/api'
 import type * as D from '@/api/types'
 import type { KvItem } from '@/types'
 import SectionCard from '@/components/SectionCard.vue'
@@ -28,9 +36,116 @@ const removingIpv6 = ref('')
 const addingIpv6Vnic = ref('')
 const changingIpKey = ref('')
 
+let isMounted = true
+let detailRefreshInFlight: Promise<void> | null = null
+let lastDetailRefreshAt = 0
+const stageTimers = new Map<string, ReturnType<typeof setTimeout>[]>()
+
+function clearStageTimers(vnicId?: string) {
+  if (vnicId) {
+    const timers = stageTimers.get(vnicId)
+    if (timers) {
+      timers.forEach((id) => clearTimeout(id))
+      stageTimers.delete(vnicId)
+    }
+    return
+  }
+  for (const timers of stageTimers.values()) {
+    timers.forEach((id) => clearTimeout(id))
+  }
+  stageTimers.clear()
+}
+
+onBeforeUnmount(() => {
+  isMounted = false
+  clearStageTimers()
+})
+
+watch(() => props.ctx.detailLoading.value, () => {
+  lastDetailRefreshAt = Date.now()
+})
+
+function scheduleDetailRefresh(opts?: { force?: boolean }): Promise<void> {
+  if (opts?.force) {
+    invalidateInstanceDetailCache(props.ctx.getId())
+  } else {
+    if (detailRefreshInFlight) return detailRefreshInFlight
+    if (props.ctx.detailLoading.value) return Promise.resolve()
+    if (Date.now() - lastDetailRefreshAt < INSTANCE_DETAIL_COALESCE_MS) return Promise.resolve()
+  }
+  lastDetailRefreshAt = Date.now()
+  const run = Promise.resolve(props.ctx.loadDetail()).finally(() => {
+    lastDetailRefreshAt = Date.now()
+    if (detailRefreshInFlight === run) {
+      detailRefreshInFlight = null
+    }
+  })
+  detailRefreshInFlight = run
+  return run
+}
+
+function sameIpv6Text(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+function applyOptimisticIpv6Add(instanceId: string, vnicId: string, isPrimary: boolean, address: string) {
+  const clean = address.trim()
+  if (!clean) return
+  const vnics = props.ctx.detail.value?.vnics
+  if (Array.isArray(vnics)) {
+    const targetVnic = vnics.find((item) => item.vnicId === vnicId)
+    if (targetVnic) {
+      const nextList = [...(targetVnic.ipv6 ?? [])]
+      if (!nextList.some((x) => sameIpv6Text(x, clean))) {
+        nextList.push(clean)
+        targetVnic.ipv6 = nextList
+      }
+      const nextInfo = [...(targetVnic.ipv6Info ?? [])]
+      if (!nextInfo.some((x) => sameIpv6Text(x.address, clean))) {
+        nextInfo.push({ address: clean, timeCreated: new Date().toISOString() })
+        targetVnic.ipv6Info = nextInfo
+      }
+      targetVnic.ipv6Degraded = false
+      targetVnic.ipv6FetchError = undefined
+    }
+  }
+  const storeInst = state.instances.find((item) => item.id === instanceId)
+  if (storeInst) {
+    if (isPrimary) {
+      if (!storeInst.ipv6.some((x) => sameIpv6Text(x, clean))) {
+        storeInst.ipv6 = [...storeInst.ipv6, clean]
+      }
+    } else if (!storeInst.secondaryIpv6.some((x) => sameIpv6Text(x, clean))) {
+      storeInst.secondaryIpv6 = [...storeInst.secondaryIpv6, clean]
+    }
+  }
+}
+
+function applyOptimisticIpv6Remove(instanceId: string, vnicId: string, isPrimary: boolean, address: string) {
+  const clean = address.trim()
+  if (!clean) return
+  const vnics = props.ctx.detail.value?.vnics
+  if (Array.isArray(vnics)) {
+    const targetVnic = vnics.find((item) => item.vnicId === vnicId)
+    if (targetVnic) {
+      targetVnic.ipv6 = (targetVnic.ipv6 ?? []).filter((x) => !sameIpv6Text(x, clean))
+      targetVnic.ipv6Info = (targetVnic.ipv6Info ?? []).filter((x) => !sameIpv6Text(x.address, clean))
+    }
+  }
+  const storeInst = state.instances.find((item) => item.id === instanceId)
+  if (storeInst) {
+    if (isPrimary) {
+      storeInst.ipv6 = storeInst.ipv6.filter((x) => !sameIpv6Text(x, clean))
+    } else {
+      storeInst.secondaryIpv6 = storeInst.secondaryIpv6.filter((x) => !sameIpv6Text(x, clean))
+    }
+  }
+}
+
 interface Ipv6FeedbackState {
   phase: 'running' | 'success' | 'error'
   title: string
+  stageIndex?: number
   detail?: string
   step?: string
   stepLabel?: string
@@ -38,16 +153,48 @@ interface Ipv6FeedbackState {
   hint?: string
   address?: string
   osHint?: string
+  workRequestIds?: string[]
   steps?: string[]
   warnings?: string[]
   completedSteps?: string[]
   command?: string
 }
 
+const ipv6RunningStages = computed(() =>
+  isEn.value
+    ? ['Check VCN /56', 'Enable Subnet /64', 'Allocate IPv6']
+    : ['检查 VCN /56', '开通子网 /64', '分配网卡 IPv6']
+)
+
 const ipv6Feedback = reactive<Record<string, Ipv6FeedbackState | undefined>>({})
 
 function clearIpv6Feedback(vnicId: string) {
+  clearStageTimers(vnicId)
   delete ipv6Feedback[vnicId]
+}
+
+function startIpv6StageProgress(vnicId: string) {
+  clearStageTimers(vnicId)
+  ipv6Feedback[vnicId] = {
+    phase: 'running',
+    stageIndex: 0,
+    title: isEn.value
+      ? 'Checking VCN /56 → Enabling Subnet /64 → Allocating IPv6…'
+      : '正在检查 VCN /56 → 开通子网 /64 → 分配 IPv6…'
+  }
+  const t1 = setTimeout(() => {
+    const cur = ipv6Feedback[vnicId]
+    if (cur && cur.phase === 'running' && (cur.stageIndex ?? 0) < 1) {
+      cur.stageIndex = 1
+    }
+  }, 1800)
+  const t2 = setTimeout(() => {
+    const cur = ipv6Feedback[vnicId]
+    if (cur && cur.phase === 'running' && (cur.stageIndex ?? 0) < 2) {
+      cur.stageIndex = 2
+    }
+  }, 4500)
+  stageTimers.set(vnicId, [t1, t2])
 }
 
 function stripRedundantHint(detail: string, hint?: string): string {
@@ -67,11 +214,27 @@ function toStringArray(raw: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined
 }
 
-function ipv6ErrorToastSummary(errState: Ipv6FeedbackState): string {
+function collectWorkRequestIds(...raw: unknown[]): string[] | undefined {
+  const out = new Set<string>()
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) out.add(item.trim())
+  }
+  return out.size > 0 ? [...out] : undefined
+}
+
+function ipv6ErrorToastSummary(errState: Ipv6FeedbackState, inlineVisible = true): string {
   const parts = [
     errState.stepLabel || errState.step,
     errState.ociCode ? `OCI ${errState.ociCode}` : ''
   ].filter(Boolean)
+  if (!inlineVisible) {
+    const fullParts = [
+      parts.join(' · '),
+      (errState.detail ?? '').trim(),
+      errState.hint ? `${isEn.value ? 'Suggestion: ' : '修复建议：'}${errState.hint}` : ''
+    ].filter(Boolean)
+    return fullParts.join('\n') || errState.title
+  }
   if (parts.length > 0) {
     return isEn.value
       ? `${parts.join(' · ')} — see inline diagnostics below.`
@@ -95,6 +258,10 @@ function extractIpv6ErrorState(err: unknown, fallbackTitle: string): Ipv6Feedbac
       stepLabel: err.stepLabel,
       ociCode: err.ociCode,
       hint,
+      workRequestIds: collectWorkRequestIds(
+        err.partialProgress?.vcnWorkRequestId,
+        err.partialProgress?.subnetWorkRequestId
+      ),
       completedSteps: toStringArray(err.partialProgress?.completedSteps),
       warnings: toStringArray(err.partialProgress?.warnings)
     }
@@ -134,6 +301,12 @@ function extractIpv6JobErrorState(job: D.JobDTO, fallbackTitle: string): Ipv6Fee
     stepLabel,
     ociCode,
     hint,
+    workRequestIds: collectWorkRequestIds(
+      res?.vcnWorkRequestId,
+      res?.subnetWorkRequestId,
+      partial?.vcnWorkRequestId,
+      partial?.subnetWorkRequestId
+    ),
     completedSteps: toStringArray(partial?.completedSteps),
     warnings: toStringArray(partial?.warnings)
   }
@@ -160,7 +333,16 @@ const shortDate = (d: Date) =>
 
 function ipv6Items(v: D.VnicInfoDTO): KvItem[] {
   const ipv6 = v.ipv6
-  if (!ipv6?.length) return [{ k: 'IPv6', v: t.instDrawer.notEnabled, tone: 'var(--muted-foreground)' }]
+  if (!ipv6?.length) {
+    if (v.ipv6Degraded) {
+      return [{
+        k: 'IPv6',
+        v: isEn.value ? 'Live lookup degraded (status unconfirmed)' : '实时读取受限（状态待重试确认）',
+        tone: 'var(--warning)'
+      }]
+    }
+    return [{ k: 'IPv6', v: t.instDrawer.notEnabled, tone: 'var(--muted-foreground)' }]
+  }
   const created = new Map((v.ipv6Info ?? []).map(e => [e.address, e.timeCreated]))
   return ipv6.map((ip, n) => {
     const at = created.get(ip)
@@ -211,17 +393,20 @@ function removeIpv6(address: string, primary: boolean, vnicId: string) {
       try {
         const { job } = await instancesApi.removeIpv6(i.id, address)
         const id = i.id
+        const accountId = i.accountId
         const hint = ipv6LeaseHint(i.osFamily, false, primary)
         trackJob(job, {
           onSuccess: done => {
-            if (props.ctx.getId() === id) {
+            applyOptimisticIpv6Remove(id, vnicId, primary, address)
+            markWorkspaceDirty(accountId)
+            if (isMounted && props.ctx.getId() === id) {
               ipv6Feedback[vnicId] = {
                 phase: 'success',
                 title: done.summary || t.instDrawer.v6Removed,
                 detail: hint.note,
                 command: hint.command
               }
-              void props.ctx.loadDetail()
+              void scheduleDetailRefresh()
             }
             toast(
               { tone: 'success', title: done.summary || t.instDrawer.v6Removed, body: hint.note, command: hint.command },
@@ -229,25 +414,29 @@ function removeIpv6(address: string, primary: boolean, vnicId: string) {
             )
           },
           onError: failed => {
-            if (props.ctx.getId() === id) {
-              const errState = extractIpv6JobErrorState(failed, t.instDrawer.removeV6Failed)
+            const errState = extractIpv6JobErrorState(failed, t.instDrawer.removeV6Failed)
+            const inlineVisible = isMounted && props.ctx.getId() === id
+            if (inlineVisible) {
               ipv6Feedback[vnicId] = errState
-              toast({
-                tone: 'danger',
-                title: t.instDrawer.removeV6Failed,
-                body: ipv6ErrorToastSummary(errState)
-              }, 9000)
-              return true
             }
+            toast({
+              tone: 'danger',
+              title: t.instDrawer.removeV6Failed,
+              body: ipv6ErrorToastSummary(errState, inlineVisible)
+            }, 9000)
+            return true
           }
         })
       } catch (err) {
         const errState = extractIpv6ErrorState(err, t.instDrawer.removeV6Failed)
-        ipv6Feedback[vnicId] = errState
+        const inlineVisible = isMounted && props.ctx.getId() === i.id
+        if (inlineVisible) {
+          ipv6Feedback[vnicId] = errState
+        }
         toast({
           tone: 'danger',
           title: t.instDrawer.removeV6Failed,
-          body: ipv6ErrorToastSummary(errState)
+          body: ipv6ErrorToastSummary(errState, inlineVisible)
         }, 9000)
       } finally {
         removingIpv6.value = ''
@@ -263,26 +452,28 @@ function addIpv6(v: D.VnicInfoDTO) {
   const where = v.isPrimary ? t.instDrawer.primaryVnic : t.instDrawer.secondaryVnic(v.displayName || '')
   ask({
     level: 2,
+    undoable: false,
     title: t.instDrawer.addV6Title(i.name, where),
     body: first ? t.instDrawer.addV6First : t.instDrawer.addV6More(v.ipv6?.length ?? 0),
     okLabel: t.instDrawer.addV6,
     onConfirm: async () => {
       if (addingIpv6Vnic.value) return
       addingIpv6Vnic.value = v.vnicId
-      ipv6Feedback[v.vnicId] = {
-        phase: 'running',
-        title: isEn.value
-          ? 'Checking VCN / subnet IPv6 prefix and allocating address…'
-          : '正在检查 VCN/子网并分配 IPv6…'
-      }
+      startIpv6StageProgress(v.vnicId)
       try {
         const { job } = await instancesApi.addIpv6(i.id, v.vnicId)
         const id = i.id
+        const accountId = i.accountId
         const name = i.name
         const hint = ipv6LeaseHint(i.osFamily, true, v.isPrimary)
         trackJob(job, {
           onSuccess: done => {
+            clearStageTimers(v.vnicId)
             const result = done.result as D.EnableIpv6DTO | undefined
+            if (result?.address) {
+              applyOptimisticIpv6Add(id, v.vnicId, v.isPrimary, result.address)
+            }
+            markWorkspaceDirty(accountId)
             const shownAddr = result?.address && state.privacyMode ? mask(result.address, 'ip') : result?.address
             const rawOsHint = result?.osHint?.trim() || ''
             const backendOsHint = rawOsHint && result?.address && state.privacyMode
@@ -290,19 +481,21 @@ function addIpv6(v: D.VnicInfoDTO) {
               : rawOsHint
             const warnings = toStringArray(result?.warnings)
             const filteredSteps = toStringArray(result?.steps)?.filter(s => s !== rawOsHint)
-            const sameModal = props.ctx.getId() === id
+            const workRequestIds = collectWorkRequestIds(result?.vcnWorkRequestId, result?.subnetWorkRequestId)
+            const sameModal = isMounted && props.ctx.getId() === id
             if (sameModal) {
               ipv6Feedback[v.vnicId] = {
                 phase: 'success',
                 title: t.instDrawer.v6Assigned(name),
                 address: result?.address,
                 osHint: backendOsHint || undefined,
+                workRequestIds,
                 steps: filteredSteps,
                 warnings,
                 detail: hint.note,
                 command: hint.command
               }
-              void props.ctx.loadDetail()
+              void scheduleDetailRefresh()
             }
             const warnPrefix = isEn.value ? 'Note: ' : '注意：'
             const toastParts = sameModal
@@ -328,27 +521,34 @@ function addIpv6(v: D.VnicInfoDTO) {
             }, 0)
           },
           onError: failed => {
-            if (props.ctx.getId() === id) {
-              const errState = extractIpv6JobErrorState(failed, t.instDrawer.addV6Failed)
+            clearStageTimers(v.vnicId)
+            const errState = extractIpv6JobErrorState(failed, t.instDrawer.addV6Failed)
+            const inlineVisible = isMounted && props.ctx.getId() === id
+            if (inlineVisible) {
               ipv6Feedback[v.vnicId] = errState
-              toast({
-                tone: 'danger',
-                title: t.instDrawer.addV6Failed,
-                body: ipv6ErrorToastSummary(errState)
-              }, 9000)
-              return true
             }
+            toast({
+              tone: 'danger',
+              title: t.instDrawer.addV6Failed,
+              body: ipv6ErrorToastSummary(errState, inlineVisible)
+            }, 9000)
+            return true
           }
         })
       } catch (err) {
+        clearStageTimers(v.vnicId)
         const errState = extractIpv6ErrorState(err, t.instDrawer.addV6Failed)
-        ipv6Feedback[v.vnicId] = errState
+        const inlineVisible = isMounted && props.ctx.getId() === i.id
+        if (inlineVisible) {
+          ipv6Feedback[v.vnicId] = errState
+        }
         toast({
           tone: 'danger',
           title: t.instDrawer.addV6Failed,
-          body: ipv6ErrorToastSummary(errState)
+          body: ipv6ErrorToastSummary(errState, inlineVisible)
         }, 9000)
       } finally {
+        clearStageTimers(v.vnicId)
         addingIpv6Vnic.value = ''
       }
     }
@@ -373,7 +573,7 @@ function changeIp(v: D.VnicInfoDTO) {
         expectPublicIp: v.publicIp || ''
       })
       const id = i.id
-      trackJob(job, { onSuccess: () => { if (props.ctx.getId() === id) void props.ctx.loadDetail() } })
+      trackJob(job, { onSuccess: () => { if (isMounted && props.ctx.getId() === id) void scheduleDetailRefresh() } })
     } catch (err) {
       toastError(assign ? t.instDrawer.assignIpFailed : t.instDrawer.changeIpFailed, err)
     } finally {
@@ -421,7 +621,7 @@ function changeSecondaryIp(v: D.VnicInfoDTO, sip: D.SecondaryIPInfoDTO) {
         expectPublicIp: sip.publicIp || ''
       })
       const id = i.id
-      trackJob(job, { onSuccess: () => { if (props.ctx.getId() === id) void props.ctx.loadDetail() } })
+      trackJob(job, { onSuccess: () => { if (isMounted && props.ctx.getId() === id) void scheduleDetailRefresh() } })
     } catch (err) {
       toastError(assign ? t.instDrawer.assignIpFailed : t.instDrawer.changeIpFailed, err)
     } finally {
@@ -594,7 +794,7 @@ function submitBindReserved() {
           onSuccess: finished => {
             const res = finished.result as D.BindReservedIpDTO | undefined
             toast({ tone: 'success', title: t.instDrawer.bindReservedDone(props.ctx.shownIp(res?.newIp || chosen.ipAddress)) })
-            if (props.ctx.getId() === id) void props.ctx.loadDetail()
+            if (isMounted && props.ctx.getId() === id) void scheduleDetailRefresh()
           }
         })
       } catch (err) {
@@ -739,7 +939,7 @@ function switchToEphemeral(v: D.VnicInfoDTO) {
           onSuccess: finished => {
             const res = finished.result as D.SwitchEphemeralIpDTO | undefined
             toast({ tone: 'success', title: t.instDrawer.switchEphemeralDone(props.ctx.shownIp(res?.newIp || '')) })
-            if (props.ctx.getId() === id) void props.ctx.loadDetail()
+            if (isMounted && props.ctx.getId() === id) void scheduleDetailRefresh()
           }
         })
       } catch (err) {
@@ -783,6 +983,9 @@ watch(() => props.ctx.inst.value?.id, () => {
   vnicSubnets.value = []
   addingIpv6Vnic.value = ''
   removingIpv6.value = ''
+  clearStageTimers()
+  detailRefreshInFlight = null
+  lastDetailRefreshAt = 0
   for (const k of Object.keys(ipv6Feedback)) delete ipv6Feedback[k]
 })
 
@@ -853,8 +1056,18 @@ function detachVnic(v: D.VnicInfoDTO) {
 <template>
   <div class="tab-stack">
     <Nlb500mCard :ctx="ctx" />
-    <SkeletonRows v-if="ctx.detailLoading.value" :rows="4" />
+    <SkeletonRows v-if="ctx.detailLoading.value && !ctx.detail.value" :rows="4" />
     <template v-else>
+      <div
+        v-if="ctx.detailLoading.value && ctx.detail.value"
+        class="detail-refresh-strip"
+        role="status"
+        aria-live="polite"
+        data-detail-refreshing
+      >
+        <span class="btn-spin" aria-hidden="true" />
+        <span>{{ isEn ? 'Refreshing VNIC status…' : '正在后台刷新网卡状态…' }}</span>
+      </div>
       <SectionCard v-for="v in ctx.orderedVnics.value" :key="v.vnicId" class="vnic-card"
                    :title="v.isPrimary ? t.instDrawer.primaryCard(v.displayName || t.common.unnamed) : t.instDrawer.secondaryCard(v.displayName || t.common.unnamed)"
                    :note="`nic ${v.nicIndex}`">
@@ -919,8 +1132,30 @@ function detachVnic(v: D.VnicInfoDTO) {
                 <Icon icon="tabler:copy" width="12" height="12" aria-hidden="true" />
               </button>
             </div>
+            <div v-if="ipv6Feedback[v.vnicId]!.phase === 'running'" class="ipv6-stage-wrap" data-ipv6-stage-bar>
+              <div class="ipv6-stage-bar" aria-hidden="true"><span class="ipv6-stage-bar__fill" /></div>
+              <ol class="ipv6-stage-steps">
+                <li
+                  v-for="(stage, idx) in ipv6RunningStages"
+                  :key="stage"
+                  class="ipv6-stage-step"
+                  :class="{
+                    'is-done': idx < (ipv6Feedback[v.vnicId]!.stageIndex ?? 0),
+                    'is-active': idx === (ipv6Feedback[v.vnicId]!.stageIndex ?? 0)
+                  }"
+                >
+                  <span class="ipv6-stage-step__dot" aria-hidden="true" />
+                  <span>{{ stage }}</span>
+                </li>
+              </ol>
+            </div>
             <div v-if="ipv6Feedback[v.vnicId]!.address" class="ipv6-banner__addr mono" data-ipv6-address>
               <MaskedText :value="ipv6Feedback[v.vnicId]!.address!" kind="ip" copyable />
+            </div>
+            <div v-if="ipv6Feedback[v.vnicId]!.workRequestIds?.length" class="ipv6-banner__wrs mono" data-ipv6-work-requests>
+              <span v-for="wr in ipv6Feedback[v.vnicId]!.workRequestIds" :key="wr" class="ipv6-banner__badge mono">
+                WR: {{ wr }}
+              </span>
             </div>
             <p v-if="ipv6Feedback[v.vnicId]!.osHint" class="ipv6-banner__oshint" data-ipv6-os-hint>
               {{ ipv6Feedback[v.vnicId]!.osHint }}
@@ -978,6 +1213,33 @@ function detachVnic(v: D.VnicInfoDTO) {
             @click="clearIpv6Feedback(v.vnicId)"
           >
             <Icon icon="tabler:x" width="14" height="14" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div
+          v-if="v.ipv6Degraded"
+          class="ipv6-degraded"
+          role="status"
+          data-ipv6-degraded
+        >
+          <Icon icon="tabler:alert-circle" class="ipv6-degraded__icon" aria-hidden="true" />
+          <div class="ipv6-degraded__body">
+            <strong class="ipv6-degraded__title">
+              {{ v.ipv6?.length
+                ? (isEn ? 'Live IPv6 list throttled — showing VNIC snapshot / cached address' : '实时读取 IPv6 列表受限，当前展示网卡快照与本地缓存')
+                : (isEn ? 'Live IPv6 list throttled — unable to confirm IPv6 status' : '实时读取 IPv6 列表受限，暂无法确认是否已启用') }}
+            </strong>
+            <p v-if="v.ipv6FetchError" class="ipv6-degraded__err mono">{{ v.ipv6FetchError }}</p>
+          </div>
+          <button
+            type="button"
+            class="btn btn--xs shrink-0"
+            data-ipv6-degraded-retry
+            :disabled="ctx.detailLoading.value"
+            @click="scheduleDetailRefresh({ force: true })"
+          >
+            <Icon icon="tabler:refresh" width="12" height="12" aria-hidden="true" />
+            <span>{{ isEn ? 'Retry' : '重新读取' }}</span>
           </button>
         </div>
 
@@ -1215,6 +1477,124 @@ function detachVnic(v: D.VnicInfoDTO) {
 
 <style scoped>
 .tab-stack { display: flex; flex-direction: column; gap: 12px; }
+.detail-refresh-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.ipv6-stage-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+.ipv6-stage-bar {
+  position: relative;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+.ipv6-stage-bar__fill {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  animation: ipv6-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes ipv6-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ipv6-stage-bar__fill {
+    width: 65%;
+    animation: none;
+  }
+}
+.ipv6-stage-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.ipv6-stage-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ipv6-stage-step__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--border-control);
+}
+.ipv6-stage-step.is-active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.ipv6-stage-step.is-active .ipv6-stage-step__dot {
+  background: var(--primary);
+}
+.ipv6-stage-step.is-done {
+  color: var(--success);
+}
+.ipv6-stage-step.is-done .ipv6-stage-step__dot {
+  background: var(--success);
+}
+.ipv6-banner__wrs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.ipv6-degraded {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--warning-soft);
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ipv6-degraded__icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--warning);
+}
+.ipv6-degraded__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ipv6-degraded__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warning);
+}
+.ipv6-degraded__err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
 .vnic-card :deep(.sec__head) { flex-wrap: wrap; row-gap: 8px; }
 .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .ipv6-banner {

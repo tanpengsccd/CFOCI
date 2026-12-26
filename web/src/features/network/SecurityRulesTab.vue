@@ -67,7 +67,7 @@ const listGroups = computed<SelectGroup[]>(() => {
 
 const templateTargetNote = computed(() => {
   const l = selectedList.value
-  if (!l) return t.networkPage.pickListFirst
+  if (!l) return isEn.value ? 'Select a security list above first.' : '请先在上方选择要编辑的安全列表。'
   return t.networkPage.appendTo(accountById(l.accountId).alias, l.region, l.item.displayName)
 })
 
@@ -323,19 +323,31 @@ function removeRule(row: RuleRow) {
 <template>
   <div>
     <!-- 顶部锚定上下文条：先选定目标账号 / 区域 / 安全列表，再操作下方模板与自定义规则 -->
-    <section class="card target-anchor mb-4" data-security-target-anchor>
+    <SectionCard
+      class="target-anchor mb-4"
+      data-security-target-anchor
+      :title="t.networkPage.editTarget"
+      :note="selectedList ? `${accountById(selectedList.accountId).code} · ${selectedList.region} · ${selectedList.item.displayName}` : t.networkPage.noEditable"
+    >
       <div class="picker">
-        <span class="t-xs font-semibold text-foreground shrink-0">{{ t.networkPage.editTarget }}</span>
-        <SelectMenu :model-value="ws.selectedListKey.value" :groups="listGroups" :min-width="340"
-                    :aria-label="t.networkPage.editTargetLabel" :placeholder="t.networkPage.noEditable"
-                    @update:model-value="ws.selectedListKey.value = $event" />
+        <div class="field picker__select">
+          <span class="lbl">{{ t.networkPage.editTargetLabel }}</span>
+          <SelectMenu
+            :model-value="ws.selectedListKey.value"
+            :groups="listGroups"
+            :min-width="320"
+            :aria-label="t.networkPage.editTargetLabel"
+            :placeholder="t.networkPage.noEditable"
+            @update:model-value="ws.selectedListKey.value = $event"
+          />
+        </div>
         <div v-if="selectedList" class="target-anchor__meta">
           <AccountChip :account="accountById(selectedList.accountId)" />
           <span class="mono t-xs dim">{{ selectedList.region }}</span>
           <span class="t-xs font-medium text-foreground truncate">{{ selectedList.item.displayName }}</span>
         </div>
       </div>
-    </section>
+    </SectionCard>
 
     <div v-if="selectedList?.item.noEgress" class="warn-bar">
       <span class="t-xs inline-flex items-start gap-1.5">
@@ -415,7 +427,6 @@ function removeRule(row: RuleRow) {
               <SegmentedControl
                 :model-value="manual.protocol"
                 :options="PROTOCOL_RADIO_OPTIONS"
-                wrap
                 :aria-label="t.networkPage.ruleProtocol"
                 @update:model-value="manual.protocol = String($event)"
               />
@@ -425,7 +436,7 @@ function removeRule(row: RuleRow) {
               <input id="rule-cidr" v-model="manual.cidr" class="input mono" placeholder="0.0.0.0/0" />
               <p class="field-help">{{ t.networkPage.cidrFormat }}</p>
             </div>
-            <div v-if="manualHasPorts" class="field">
+            <div v-if="manualHasPorts" class="field manual-ports">
               <label for="rule-ports">{{ t.networkPage.ports }}</label>
               <input id="rule-ports" v-model="manual.ports" class="input mono"
                      :disabled="manual.allowAllPorts"
@@ -548,8 +559,10 @@ function removeRule(row: RuleRow) {
   min-width: 0;
   margin-left: auto;
 }
-.picker { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--border-subtle); }
-.picker .input { max-width: 420px; height: 32px; }
+.picker { display: flex; align-items: flex-end; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border-subtle); }
+.picker__select { flex: 0 1 420px; min-width: 0; }
+.picker .lbl { font-size: 12px; color: var(--muted-foreground); }
+.picker .input { max-width: 420px; height: 36px; }
 .port-presets {
   display: flex;
   flex-wrap: wrap;
@@ -589,13 +602,17 @@ function removeRule(row: RuleRow) {
   line-height: 18px;
 }
 .manual {
-  display: grid; gap: 12px; padding: 16px 20px;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  display: grid; gap: 14px; padding: 16px 20px; align-items: start;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.manual-ports { grid-column: 1 / -1; }
 .manual-desc { grid-column: 1 / -1; }
-.manual .lbl { font-size: 12px; color: var(--muted-foreground); }
+.manual .lbl { font-size: 12px; font-weight: 500; color: var(--muted-foreground); line-height: 18px; }
 .manual :deep(.sm__trigger) { width: 100%; }
-.manual .input { height: 32px; }
+.manual .input { height: 36px; }
+@media (max-width: 1023px) {
+  .manual { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .manual-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 0 20px 16px;

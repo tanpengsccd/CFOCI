@@ -26,6 +26,7 @@ import {
 import { useOverlayStack } from '@/composables/useOverlayStack'
 import { useDebouncedRef } from '@/composables/useDebouncedRef'
 import { acctColor, copy } from '@/lib/format'
+import { mask } from '@/lib/mask'
 import { safeStorageGetNullable, safeStorageSet } from '@/lib/safeStorage'
 import { isMobile } from '@/lib/columns'
 import { isTransitional } from '@/lib/lifecycle'
@@ -320,6 +321,28 @@ const allAccounts = computed<WorkspaceAccountModel[]>(() => {
   })
 })
 
+function dedupeIpv6List(...sources: Array<string | readonly string[] | undefined | null>): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (raw: string) => {
+    const clean = raw.trim()
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(clean)
+  }
+  for (const src of sources) {
+    if (!src) continue
+    if (typeof src === 'string') {
+      for (const part of src.split(',')) push(part)
+    } else {
+      for (const part of src) push(part)
+    }
+  }
+  return out
+}
+
 const allInstances = computed<WorkspaceInstanceModel[]>(() => {
   const storeInstMap = new Map(state.instances.map(i => [i.id, i]))
   if (summary.value && summary.value.instances.length > 0) {
@@ -328,6 +351,8 @@ const allInstances = computed<WorkspaceInstanceModel[]>(() => {
       const adShort = i.availabilityDomain?.includes('AD-')
         ? `AD-${i.availabilityDomain.split('AD-').pop()}`
         : (i.availabilityDomain || '')
+      const liveIpv6 = live ? dedupeIpv6List(live.ipv6, live.secondaryIpv6) : []
+      const summaryIpv6 = dedupeIpv6List(i.ipv6, i.secondaryIpv6)
       return {
         id: i.id,
         accountId: i.accountId,
@@ -344,7 +369,7 @@ const allInstances = computed<WorkspaceInstanceModel[]>(() => {
         vpu: i.vpu ?? i.bootVolumeVpus ?? 10,
         publicIp: live?.publicIp && live.publicIp !== '—' ? live.publicIp : (i.publicIp || ''),
         privateIp: i.privateIp || '',
-        ipv6: i.ipv6 ? i.ipv6.split(',').map(s => s.trim()).filter(Boolean) : [],
+        ipv6: liveIpv6.length > 0 ? liveIpv6 : summaryIpv6,
         state: live?.state || i.lifecycleState,
         monthlyEgressGb: i.monthlyEgressGb ?? null,
         openPorts: i.openPorts ?? [],
@@ -382,7 +407,7 @@ const allInstances = computed<WorkspaceInstanceModel[]>(() => {
         vpu: i.vpu,
         publicIp: i.publicIp === '—' ? '' : i.publicIp,
         privateIp: i.privateIp === '—' ? '' : i.privateIp,
-        ipv6: i.ipv6,
+        ipv6: dedupeIpv6List(i.ipv6, i.secondaryIpv6),
         state: i.state,
         monthlyEgressGb: null,
         openPorts: [],
@@ -629,7 +654,7 @@ const SUBTABLE_COLS: ResizableColumnDef[] = [
   { key: 'instance', labelZh: '实例与区域', labelEn: 'Instance & AD', defaultWidth: 220, minWidth: 150, maxWidth: 420, resizable: true, fixed: true },
   { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 94, minWidth: 84, maxWidth: 160, resizable: true, fixed: true },
   { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 150, minWidth: 124, maxWidth: 260, resizable: true },
-  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 148, minWidth: 124, maxWidth: 240, resizable: true },
+  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 148, minWidth: 124, maxWidth: 320, resizable: true },
   { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 98, minWidth: 84, maxWidth: 190, align: 'right', resizable: true, sortKey: 'egress' },
   { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 264, minWidth: 256, maxWidth: 340, align: 'right', resizable: false, fixed: true }
 ]
@@ -642,7 +667,7 @@ const FLATTABLE_COLS: ResizableColumnDef[] = [
   { key: 'accountInstance', labelZh: '账号与实例', labelEn: 'Account & Instance', defaultWidth: 226, minWidth: 180, maxWidth: 460, resizable: true, fixed: true },
   { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 94, minWidth: 84, maxWidth: 160, resizable: true, fixed: true },
   { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 134, minWidth: 118, maxWidth: 240, resizable: true, sortKey: 'shape' },
-  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 146, minWidth: 124, maxWidth: 240, resizable: true },
+  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 146, minWidth: 124, maxWidth: 320, resizable: true },
   { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 96, minWidth: 82, maxWidth: 180, align: 'right', resizable: true, sortKey: 'egress' },
   { key: 'accountQuota', labelZh: '账号剩余额度', labelEn: 'Account Quota Left', defaultWidth: 148, minWidth: 132, maxWidth: 260, align: 'right', resizable: true, sortKey: 'remainingDisk' },
   { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 264, minWidth: 256, maxWidth: 340, align: 'right', resizable: false, fixed: true }
@@ -888,15 +913,24 @@ function openCreateForInstanceAccount(inst: WorkspaceInstanceModel) {
   })
 }
 
-async function copyIp(ip: string) {
+async function copyIp(ip: string, label: 'IPv4' | 'IPv6' = 'IPv4') {
   if (!ip) return
   const ok = await copy(ip)
   toast({
     tone: ok ? 'success' : 'warning',
     title: ok
-      ? (isEn.value ? 'IP copied' : '公网 IP 已复制')
+      ? (label === 'IPv6'
+        ? (isEn.value ? 'IPv6 copied' : 'IPv6 地址已复制')
+        : (isEn.value ? 'IP copied' : '公网 IP 已复制'))
       : (isEn.value ? 'Copy failed — please copy manually' : '复制失败，请手动复制')
   })
+}
+
+function ipv6Tooltip(ips: readonly string[]): string {
+  const rendered = ips.map((ip) => (state.privacyMode ? mask(ip, 'ip') : ip)).join(', ')
+  return isEn.value
+    ? `Click to copy IPv6: ${rendered}`
+    : `点击复制 IPv6：${rendered}`
 }
 
 function stateBadgeInfo(st: string): { label: string; tone: 'running' | 'stopped' | 'transition' | 'danger' } {
@@ -1620,19 +1654,32 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                       </span>
                     </div>
 
-                    <!-- 4. 公网 IP -->
-                    <div class="wb-td">
+                    <!-- 4. 公网 IP（IPv4 + IPv6 双栈回显，不撑破列宽） -->
+                    <div class="wb-td wb-td--col">
                       <button
                         v-if="inst.publicIp"
                         type="button"
                         class="wb-ip-chip mono"
                         :title="isEn ? 'Click to copy IP' : '点击复制公网 IP'"
-                        @click="copyIp(inst.publicIp)"
+                        @click="copyIp(inst.publicIp, 'IPv4')"
                       >
                         <span class="min-w-0 truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
                         <Icon icon="tabler:copy" width="12" height="12" class="shrink-0 opacity-60" />
                       </button>
-                      <span v-else class="mono text-xs text-muted-foreground">—</span>
+                      <button
+                        v-if="inst.ipv6.length"
+                        type="button"
+                        data-inst-ipv6
+                        class="wb-ip-chip wb-ip-chip--v6 mono"
+                        :title="ipv6Tooltip(inst.ipv6)"
+                        @click="copyIp(inst.ipv6[0]!, 'IPv6')"
+                      >
+                        <span class="wb-ip-v6-tag shrink-0">v6</span>
+                        <span class="min-w-0 truncate"><MaskedText :value="inst.ipv6[0]!" kind="ip" /></span>
+                        <span v-if="inst.ipv6.length > 1" class="wb-ip-v6-more shrink-0">+{{ inst.ipv6.length - 1 }}</span>
+                        <Icon icon="tabler:copy" width="12" height="12" class="shrink-0 opacity-60" />
+                      </button>
+                      <span v-if="!inst.publicIp && !inst.ipv6.length" class="mono text-xs text-muted-foreground">—</span>
                     </div>
 
                     <!-- 5. 本月流量（右对齐 tabular-nums） -->
@@ -1690,10 +1737,23 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                     <span v-if="inst.bootGb > 0">{{ inst.bootGb }}GB</span>
                     <span>{{ formatEgressGb(inst.monthlyEgressGb) }}</span>
                   </div>
-                  <div v-if="inst.publicIp" class="flex items-center gap-2">
-                    <button type="button" class="wb-ip-chip mono min-h-[44px]" @click="copyIp(inst.publicIp)">
-                      <MaskedText :value="inst.publicIp" kind="ip" />
-                      <Icon icon="tabler:copy" width="13" height="13" />
+                  <div v-if="inst.publicIp || inst.ipv6.length" class="flex flex-wrap items-center gap-2">
+                    <button v-if="inst.publicIp" type="button" class="wb-ip-chip mono min-h-[44px]" @click="copyIp(inst.publicIp, 'IPv4')">
+                      <span class="min-w-0 truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
+                      <Icon icon="tabler:copy" width="13" height="13" class="shrink-0" />
+                    </button>
+                    <button
+                      v-if="inst.ipv6.length"
+                      type="button"
+                      data-inst-ipv6
+                      class="wb-ip-chip wb-ip-chip--v6 mono min-h-[44px]"
+                      :title="ipv6Tooltip(inst.ipv6)"
+                      @click="copyIp(inst.ipv6[0]!, 'IPv6')"
+                    >
+                      <span class="wb-ip-v6-tag shrink-0">v6</span>
+                      <span class="min-w-0 truncate"><MaskedText :value="inst.ipv6[0]!" kind="ip" /></span>
+                      <span v-if="inst.ipv6.length > 1" class="wb-ip-v6-more shrink-0">+{{ inst.ipv6.length - 1 }}</span>
+                      <Icon icon="tabler:copy" width="13" height="13" class="shrink-0" />
                     </button>
                   </div>
                   <div class="flex flex-wrap items-center gap-1.5 pt-1">
@@ -1881,18 +1941,31 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
                   </span>
                 </div>
 
-                <!-- 公网 IP -->
-                <div v-if="!hiddenFlatCols.has('ip')" class="wb-td">
+                <!-- 公网 IP（IPv4 + IPv6 双栈回显，不撑破列宽） -->
+                <div v-if="!hiddenFlatCols.has('ip')" class="wb-td wb-td--col">
                   <button
                     v-if="inst.publicIp"
                     type="button"
                     class="wb-ip-chip mono"
-                    @click="copyIp(inst.publicIp)"
+                    @click="copyIp(inst.publicIp, 'IPv4')"
                   >
                     <span class="min-w-0 truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
                     <Icon icon="tabler:copy" width="12" height="12" class="shrink-0 opacity-60" />
                   </button>
-                  <span v-else class="mono text-xs text-muted-foreground">—</span>
+                  <button
+                    v-if="inst.ipv6.length"
+                    type="button"
+                    data-inst-ipv6
+                    class="wb-ip-chip wb-ip-chip--v6 mono"
+                    :title="ipv6Tooltip(inst.ipv6)"
+                    @click="copyIp(inst.ipv6[0]!, 'IPv6')"
+                  >
+                    <span class="wb-ip-v6-tag shrink-0">v6</span>
+                    <span class="min-w-0 truncate"><MaskedText :value="inst.ipv6[0]!" kind="ip" /></span>
+                    <span v-if="inst.ipv6.length > 1" class="wb-ip-v6-more shrink-0">+{{ inst.ipv6.length - 1 }}</span>
+                    <Icon icon="tabler:copy" width="12" height="12" class="shrink-0 opacity-60" />
+                  </button>
+                  <span v-if="!inst.publicIp && !inst.ipv6.length" class="mono text-xs text-muted-foreground">—</span>
                 </div>
 
                 <!-- 本月流量 -->
@@ -1955,10 +2028,23 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
               <span>{{ inst.ocpu }}C·{{ inst.memGb }}G · {{ inst.bootGb }}GB</span>
               <span>{{ formatEgressGb(inst.monthlyEgressGb) }}</span>
             </div>
-            <div v-if="inst.publicIp">
-              <button type="button" class="wb-ip-chip mono min-h-[44px]" @click="copyIp(inst.publicIp)">
-                <MaskedText :value="inst.publicIp" kind="ip" />
-                <Icon icon="tabler:copy" width="13" height="13" />
+            <div v-if="inst.publicIp || inst.ipv6.length" class="flex flex-wrap items-center gap-2">
+              <button v-if="inst.publicIp" type="button" class="wb-ip-chip mono min-h-[44px]" @click="copyIp(inst.publicIp, 'IPv4')">
+                <span class="min-w-0 truncate"><MaskedText :value="inst.publicIp" kind="ip" /></span>
+                <Icon icon="tabler:copy" width="13" height="13" class="shrink-0" />
+              </button>
+              <button
+                v-if="inst.ipv6.length"
+                type="button"
+                data-inst-ipv6
+                class="wb-ip-chip wb-ip-chip--v6 mono min-h-[44px]"
+                :title="ipv6Tooltip(inst.ipv6)"
+                @click="copyIp(inst.ipv6[0]!, 'IPv6')"
+              >
+                <span class="wb-ip-v6-tag shrink-0">v6</span>
+                <span class="min-w-0 truncate"><MaskedText :value="inst.ipv6[0]!" kind="ip" /></span>
+                <span v-if="inst.ipv6.length > 1" class="wb-ip-v6-more shrink-0">+{{ inst.ipv6.length - 1 }}</span>
+                <Icon icon="tabler:copy" width="13" height="13" class="shrink-0" />
               </button>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 pt-1">
@@ -2612,6 +2698,7 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   align-items: center;
   gap: 6px;
   max-width: 100%;
+  min-width: 0;
   padding: 3px 8px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -2623,6 +2710,27 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 }
 .wb-ip-chip:hover {
   border-color: var(--primary);
+  color: var(--primary);
+}
+.wb-ip-chip--v6 {
+  gap: 5px;
+  padding: 2px 7px;
+  border-color: var(--border-subtle);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+.wb-ip-chip--v6:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.wb-ip-v6-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.wb-ip-v6-more {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--primary);
 }
 

@@ -14,6 +14,7 @@ import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
 const emit = defineEmits<{
   stats: [payload: { total: number; running: number }]
@@ -217,15 +218,21 @@ const accountGroups = computed(() => [{
   }))
 }])
 
-const regionGroups = computed(() => {
+const accountRadioOptions = computed(() =>
+  validAccounts.value.map(a => ({ value: a.id, label: `${a.code} · ${a.alias}` }))
+)
+
+const regionOptions = computed(() => {
   const acc = validAccounts.value.find(a => a.id === form.accountId)
   const regions = new Set<string>(acc?.regions ?? [])
   state.instances.filter(i => i.accountId === form.accountId).forEach(i => regions.add(i.region))
-  return [{
-    label: isEn.value ? 'Regions' : '区域',
-    options: [...regions].sort().map(r => ({ value: r, label: r }))
-  }]
+  return [...regions].sort().map(r => ({ value: r, label: r }))
 })
+
+const regionGroups = computed(() => [{
+  label: isEn.value ? 'Regions' : '区域',
+  options: regionOptions.value
+}])
 
 const matchingInstances = computed(() =>
   state.instances.filter(i =>
@@ -483,12 +490,28 @@ defineExpose({
             <template v-else>
               <div class="field">
                 <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
-                <SelectMenu v-model="form.accountId" :groups="accountGroups" :min-width="220" :aria-label="isEn ? 'OCI Account' : 'OCI 账号'" />
+                <SegmentedControl
+                  v-if="accountRadioOptions.length > 0 && accountRadioOptions.length <= 4"
+                  wrap
+                  :model-value="form.accountId"
+                  :options="accountRadioOptions"
+                  :aria-label="isEn ? 'OCI Account' : 'OCI 账号'"
+                  @update:model-value="v => form.accountId = String(v)"
+                />
+                <SelectMenu v-else v-model="form.accountId" :groups="accountGroups" :min-width="220" :aria-label="isEn ? 'OCI Account' : 'OCI 账号'" />
               </div>
 
               <div class="field">
                 <label>{{ isEn ? 'Region' : '区域' }}</label>
-                <SelectMenu v-model="form.region" :groups="regionGroups" :min-width="220" :aria-label="isEn ? 'Region' : '区域'" />
+                <SegmentedControl
+                  v-if="regionOptions.length > 0 && regionOptions.length <= 4"
+                  wrap
+                  :model-value="form.region"
+                  :options="regionOptions"
+                  :aria-label="isEn ? 'Region' : '区域'"
+                  @update:model-value="v => form.region = String(v)"
+                />
+                <SelectMenu v-else v-model="form.region" :groups="regionGroups" :min-width="220" :aria-label="isEn ? 'Region' : '区域'" />
               </div>
 
               <div class="field">

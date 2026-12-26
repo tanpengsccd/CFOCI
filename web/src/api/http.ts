@@ -62,6 +62,8 @@ export interface ApiErrorPartialProgress {
   vcnId?: string
   vcnIpv6Cidr?: string
   subnetIpv6Cidr?: string
+  vcnWorkRequestId?: string
+  subnetWorkRequestId?: string
   mutatedCloudState?: boolean
 }
 

@@ -13,6 +13,8 @@ import { acctColor } from '@/lib/format'
 import ModalDialog from './cfsmx/ModalDialog.vue'
 import AccountChip from './AccountChip.vue'
 
+const MAX_VISIBLE_DOTS = 3
+
 const route = useRoute()
 const router = useRouter()
 const {
@@ -35,7 +37,10 @@ const recentJobs = computed(() => [
   ...state.jobs.filter(j => !['queued', 'running'].includes(j.status)).slice(0, 5)
 ])
 const jobsLabel = computed(() => locale.value === 'en' ? 'Background jobs' : '后台作业')
-const loadingLabel = computed(() => locale.value === 'en' ? 'Loading…' : '加载中…')
+const jobsAriaLabel = computed(() =>
+  activeJobCount.value > 0 ? `${jobsLabel.value} (${activeJobCount.value})` : jobsLabel.value
+)
+const loadingLabel = computed(() => locale.value === 'en' ? 'Loading…' : '加载中')
 const { themeMode, cycleThemeMode } = useTheme()
 
 type PopKind = 'account' | 'region' | 'filters' | 'user'
@@ -120,9 +125,13 @@ const hasActiveFilter = computed(() => !allSelected.value || state.regionFilter.
 const filterLabel = computed(() =>
   allSelected.value ? t.ui.allAccounts : t.ui.nAccounts(state.accountFilter.size)
 )
-const dots = computed(() =>
+const selectedDots = computed(() =>
   state.accounts.filter(a => state.accountFilter.has(a.id)).map(a => acctColor(a.colorIndex))
 )
+/** 严格封顶最多展示 3 个账号色点 + `+N` 溢出数字，防止多账号撑爆顶栏 */
+const visibleDots = computed(() => selectedDots.value.slice(0, MAX_VISIBLE_DOTS))
+const extraDotsCount = computed(() => Math.max(0, selectedDots.value.length - MAX_VISIBLE_DOTS))
+
 const regionLabel = computed(() =>
   state.regionFilter.size === 0 ? t.ui.allRegions : t.ui.nRegions(state.regionFilter.size)
 )
@@ -146,7 +155,7 @@ async function doLogout() {
 </script>
 
 <template>
-  <header class="top glass">
+  <header class="top glass" data-app-topbar>
     <!-- 移动端抽屉触发器 -->
     <button
       type="button"
@@ -155,10 +164,10 @@ async function doLogout() {
       :aria-expanded="state.mobileNavOpen"
       @click="state.mobileNavOpen = !state.mobileNavOpen"
     >
-      <Icon icon="tabler:menu-2" width="18" height="18" />
+      <Icon icon="tabler:menu-2" width="18" height="18" aria-hidden="true" />
     </button>
 
-    <!-- 全路径可点击面包屑（窄屏同步隐藏父节点与紧随的 `/` 分隔符，绝不出现孤立前导 `/`） -->
+    <!-- 全路径可点击面包屑（min-width: 0 + overflow: hidden，彻底杜绝溢出穿刺相邻按钮） -->
     <nav class="top__crumbs" :aria-label="t.ui.breadcrumb">
       <template v-for="(seg, idx) in breadcrumbs" :key="`${seg.label}-${idx}`">
         <RouterLink
@@ -198,12 +207,20 @@ async function doLogout() {
       </span>
     </nav>
 
-    <span class="top__spacer" />
-
-    <button class="top__icon-btn top__jobs relative" :aria-label="jobsLabel" @click="jobsOpen = true">
-      <Icon icon="tabler:list-details" width="18" />
-      <span v-if="activeJobCount" class="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-xs text-primary-foreground">{{ activeJobCount }}</span>
+    <!-- 后台作业自包含胶囊（计数角标严格内置于边框内，零绝对外溢穿刺） -->
+    <button
+      type="button"
+      class="top__jobs"
+      :class="{ 'is-active': activeJobCount > 0 }"
+      :title="jobsAriaLabel"
+      :aria-label="jobsAriaLabel"
+      @click="jobsOpen = true"
+    >
+      <Icon icon="tabler:list-details" width="15" height="15" class="shrink-0" aria-hidden="true" />
+      <span class="top__jobs-label">{{ jobsLabel }}</span>
+      <span v-if="activeJobCount" class="top__jobs-badge mono" data-jobs-badge>{{ activeJobCount }}</span>
     </button>
+
     <ModalDialog v-if="jobsOpen" size="sm" :title="jobsLabel" @close="jobsOpen = false">
       <p v-if="!recentJobs.length">{{ locale === 'en' ? 'No recent jobs' : '暂无近期作业' }}</p>
       <div v-for="job in recentJobs" :key="job.id" class="grid gap-1 text-sm">
@@ -221,19 +238,20 @@ async function doLogout() {
         </RouterLink>
       </template>
     </ModalDialog>
-    <!-- ⌘K 全局命令面板触发胶囊 -->
+
+    <!-- ⌘K 全局命令面板弹性收缩胶囊（放大镜 shrink-0 永不被遮挡） -->
     <button
       type="button"
       class="top__search"
       :aria-label="t.ui.paletteLabel"
       @click="state.paletteOpen = true"
     >
-      <Icon icon="tabler:search" width="15" height="15" class="shrink-0" />
+      <Icon icon="tabler:search" width="15" height="15" class="top__search-icon shrink-0" aria-hidden="true" />
       <span class="top__search-label">{{ t.ui.searchHint }}</span>
       <kbd class="top__kbd mono">⌘K</kbd>
     </button>
 
-    <!-- 移动端（< 640px）合并筛选图标按钮，避免两个下拉胶囊在 320/390px 被挤压成无字箭头 -->
+    <!-- 移动端（< 640px）合并筛选图标按钮 -->
     <div class="top__filter-wrap top__mobile-filter">
       <button
         ref="filterBtn"
@@ -246,12 +264,12 @@ async function doLogout() {
         :aria-expanded="openPop === 'filters'"
         @click="togglePop('filters')"
       >
-        <Icon icon="tabler:filter" width="16" height="16" />
+        <Icon icon="tabler:filter" width="16" height="16" aria-hidden="true" />
         <span v-if="hasActiveFilter" class="top__filter-badge" aria-hidden="true" />
       </button>
     </div>
 
-    <!-- 全局账号筛选（>= 640px 展开） -->
+    <!-- 全局账号筛选（>= 640px 展开；圆点严格封顶 3 个 + +N） -->
     <div class="top__filter-wrap top__desktop-filter">
       <button
         ref="accountBtn"
@@ -262,11 +280,17 @@ async function doLogout() {
         :aria-expanded="openPop === 'account'"
         @click="togglePop('account')"
       >
-        <span class="top__dots">
-          <span v-for="c in dots" :key="c" class="top__dot" :style="{ background: c }" />
+        <span v-if="visibleDots.length" class="top__dots" data-account-dots>
+          <span
+            v-for="(c, idx) in visibleDots"
+            :key="`${c}-${idx}`"
+            class="top__dot"
+            :style="{ background: c }"
+          />
+          <span v-if="extraDotsCount > 0" class="top__dots-more mono" data-account-dots-more>+{{ extraDotsCount }}</span>
         </span>
         <span class="top__control-label">{{ filterLabel }}</span>
-        <Icon icon="tabler:chevron-down" width="13" height="13" class="shrink-0 opacity-65" />
+        <Icon icon="tabler:chevron-down" width="13" height="13" class="shrink-0 opacity-65" aria-hidden="true" />
       </button>
     </div>
 
@@ -282,7 +306,7 @@ async function doLogout() {
         @click="togglePop('region')"
       >
         <span class="top__control-label">{{ regionLabel }}</span>
-        <Icon icon="tabler:chevron-down" width="13" height="13" class="shrink-0 opacity-65" />
+        <Icon icon="tabler:chevron-down" width="13" height="13" class="shrink-0 opacity-65" aria-hidden="true" />
       </button>
     </div>
 
@@ -293,12 +317,12 @@ async function doLogout() {
       class="top__transitions"
       @click="state.stateFilter = 'transition'; router.push('/instances')"
     >
-      <span class="top__pulse"><span /></span>
+      <span class="top__pulse" aria-hidden="true"><span /></span>
       <span class="mono">{{ transitioning.length }}</span>
       <span class="top__trans-label">{{ t.ui.transitioning }}</span>
     </button>
 
-    <span class="top__sep" />
+    <span class="top__sep" aria-hidden="true" />
 
     <!-- 隐私脱敏一键开关（防窥打码） -->
     <button
@@ -311,7 +335,7 @@ async function doLogout() {
       :aria-pressed="state.privacyMode"
       @click="state.privacyMode = !state.privacyMode"
     >
-      <Icon :icon="state.privacyMode ? 'tabler:eye-off' : 'tabler:eye'" width="16" height="16" />
+      <Icon :icon="state.privacyMode ? 'tabler:eye-off' : 'tabler:eye'" width="16" height="16" aria-hidden="true" />
     </button>
 
     <!-- 三态主题切换（system / light / dark） -->
@@ -323,7 +347,7 @@ async function doLogout() {
       :aria-label="themeMeta.label"
       @click="cycleThemeMode()"
     >
-      <Icon :icon="themeMeta.icon" width="16" height="16" />
+      <Icon :icon="themeMeta.icon" width="16" height="16" aria-hidden="true" />
     </button>
 
     <!-- 语言切换 -->
@@ -342,15 +366,15 @@ async function doLogout() {
       v-if="showTopAddAccount"
       type="button"
       data-top-add-account
-      class="btn btn--primary btn--sm top__add-btn hidden sm:inline-flex"
+      class="btn btn--primary btn--sm top__add-btn"
       @click="openDrawer({ kind: 'add-account' })"
     >
-      <Icon icon="tabler:plus" width="15" height="15" />
+      <Icon icon="tabler:plus" width="15" height="15" aria-hidden="true" />
       <span>{{ locale === 'en' ? 'Add OCI Account' : '添加 OCI 账号' }}</span>
     </button>
 
     <!-- 用户菜单 -->
-    <div class="top__filter-wrap shrink-0">
+    <div class="top__filter-wrap top__avatar-wrap">
       <button
         ref="userBtn"
         type="button"
@@ -480,7 +504,7 @@ async function doLogout() {
         class="top__pop-row top__pop-add-account-row min-h-[44px]"
         @click="closePop(); openDrawer({ kind: 'add-account' })"
       >
-        <Icon icon="tabler:plus" width="15" height="15" class="text-primary" />
+        <Icon icon="tabler:plus" width="15" height="15" class="text-primary" aria-hidden="true" />
         <span class="font-medium text-primary">{{ locale === 'en' ? 'Add OCI Account' : '添加 OCI 账号' }}</span>
       </button>
       <button
@@ -488,7 +512,7 @@ async function doLogout() {
         class="top__pop-row"
         @click="closePop(); router.push({ path: '/settings', query: { section: 'auth' } })"
       >
-        <Icon icon="tabler:shield-lock" width="15" height="15" />
+        <Icon icon="tabler:shield-lock" width="15" height="15" aria-hidden="true" />
         <span>{{ t.ui.settings }}</span>
       </button>
       <button
@@ -497,9 +521,9 @@ async function doLogout() {
         class="top__pop-row top__pop-jobs-row"
         @click="closePop(); jobsOpen = true"
       >
-        <Icon icon="tabler:list-details" width="15" height="15" />
+        <Icon icon="tabler:list-details" width="15" height="15" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">{{ jobsLabel }}</span>
-        <span v-if="activeJobCount" class="rounded-full bg-primary px-1.5 py-0.5 font-mono text-xs leading-none text-primary-foreground tabular-nums">{{ activeJobCount }}</span>
+        <span v-if="activeJobCount" class="top__jobs-badge mono">{{ activeJobCount }}</span>
       </button>
       <button
         type="button"
@@ -507,7 +531,7 @@ async function doLogout() {
         class="top__pop-row top__pop-theme-row"
         @click="cycleThemeMode()"
       >
-        <Icon :icon="themeMeta.icon" width="15" height="15" />
+        <Icon :icon="themeMeta.icon" width="15" height="15" aria-hidden="true" />
         <span>{{ themeMeta.label }}</span>
       </button>
       <button
@@ -517,7 +541,7 @@ async function doLogout() {
         :aria-pressed="state.privacyMode"
         @click="state.privacyMode = !state.privacyMode; closePop()"
       >
-        <Icon :icon="state.privacyMode ? 'tabler:eye-off' : 'tabler:eye'" width="15" height="15" />
+        <Icon :icon="state.privacyMode ? 'tabler:eye-off' : 'tabler:eye'" width="15" height="15" aria-hidden="true" />
         <span>{{ locale === 'en'
           ? (state.privacyMode ? 'Privacy Mask · On' : 'Privacy Mask · Off')
           : (state.privacyMode ? '隐私脱敏 · 已开启' : '隐私脱敏 · 已关闭') }}</span>
@@ -527,11 +551,11 @@ async function doLogout() {
         class="top__pop-row top__pop-lang-row"
         @click="setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN'); closePop()"
       >
-        <Icon icon="tabler:language" width="15" height="15" />
+        <Icon icon="tabler:language" width="15" height="15" aria-hidden="true" />
         <span>{{ t.common.language }} · {{ locale === 'zh-CN' ? 'EN' : '中文' }}</span>
       </button>
       <button type="button" class="top__pop-row top__pop-row--danger" @click="doLogout()">
-        <Icon icon="tabler:logout" width="15" height="15" />
+        <Icon icon="tabler:logout" width="15" height="15" aria-hidden="true" />
         <span>{{ t.ui.signOut }}</span>
       </button>
     </div>
@@ -544,7 +568,7 @@ async function doLogout() {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0 18px;
   border: 0;
   border-bottom: 1px solid var(--border);
@@ -552,6 +576,9 @@ async function doLogout() {
   top: 0;
   z-index: 20;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  overflow: clip;
 }
 .top__menu {
   display: none;
@@ -566,15 +593,21 @@ async function doLogout() {
   color: var(--foreground);
   cursor: pointer;
   padding: 0;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 .top__menu:hover { border-color: var(--border-control); background: var(--bg-hover); }
+.top__menu:active { transform: scale(0.97); }
 
+/* 全路径面包屑：min-width: 0 + overflow: hidden 彻底阻断溢出穿刺兄弟控件 */
 .top__crumbs {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: 13px;
+  flex: 1 1 88px;
   min-width: 0;
+  overflow: hidden;
+  margin-right: auto;
 }
 .top__crumb-link {
   color: var(--muted-foreground);
@@ -582,26 +615,32 @@ async function doLogout() {
   white-space: nowrap;
   border-radius: 5px;
   padding: 2px 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .top__crumb-link:hover {
   color: var(--foreground);
   background: var(--muted);
   text-decoration: none;
 }
-.top__sep-slash { color: var(--text-tertiary); font-size: 12px; }
+.top__sep-slash { color: var(--text-tertiary); font-size: 12px; flex: 0 0 auto; }
 .top__here {
   color: var(--foreground);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 .top__loading-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex: 0 0 auto;
-  height: 20px;
+  height: 22px;
   padding: 0 7px;
   margin-left: 4px;
   border-radius: var(--radius-full);
@@ -619,53 +658,141 @@ async function doLogout() {
   background: var(--primary);
   animation: pulse 0.9s ease-in-out infinite;
 }
-.top__spacer { flex: 1 1 auto; }
 
+/* 自包含后台作业胶囊：计数徽标内置于按钮内，彻底消灭绝对外溢 */
+.top__jobs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 9px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+.top__jobs:hover { color: var(--foreground); border-color: var(--border-control); background: var(--bg-hover); }
+.top__jobs:active { transform: scale(0.97); }
+.top__jobs.is-active {
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  color: var(--foreground);
+}
+.top__jobs-label { white-space: nowrap; }
+.top__jobs-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+/* 弹性收缩搜索胶囊：min-width: 0 + flex: 0 1 220px，放大镜永不被遮挡 */
 .top__search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  flex: 0 1 220px;
   width: 220px;
+  min-width: 0;
+  max-width: 220px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 9px;
+  overflow: hidden;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 12px;
   cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 .top__search:hover { border-color: var(--border-control); color: var(--foreground); }
-.top__search-label { flex: 1 1 auto; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top__search-icon { flex: 0 0 auto; }
+.top__search-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .top__kbd {
+  flex: 0 0 auto;
   font-size: 12px;
   padding: 1px 5px;
   border-radius: 5px;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--muted-foreground);
+  line-height: 16px;
 }
 
+/* 账号 / 区域筛选胶囊：明确 min-width: 0 + overflow: hidden，色点封顶 3 个 + +N */
+.top__filter-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+}
 .top__control {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 9px;
   max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--foreground);
   font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 .top__control:hover { border-color: var(--border-control); background: var(--bg-hover); }
-.top__control.is-active { border-color: var(--primary); background: var(--accent-surface); color: var(--accent-foreground); }
-.top__control-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.top__dots { display: flex; gap: 3px; }
-.top__dot { width: 6px; height: 6px; border-radius: var(--radius-full); }
+.top__control:active { transform: scale(0.97); }
+.top__control.is-active {
+  border-color: var(--primary);
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+}
+.top__control-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top__dots { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.top__dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex: 0 0 auto; }
+.top__dots-more {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  flex: 0 0 auto;
+}
+.top__control.is-active .top__dots-more {
+  background: var(--card);
+  color: var(--accent-foreground);
+}
 
 .top__icon-btn {
   display: inline-flex;
@@ -680,14 +807,16 @@ async function doLogout() {
   color: var(--muted-foreground);
   cursor: pointer;
   padding: 0;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 .top__icon-btn:hover { color: var(--foreground); border-color: var(--border-control); background: var(--bg-hover); }
+.top__icon-btn:active { transform: scale(0.97); }
 .top__icon-btn.is-active {
   border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
   background: var(--accent-surface);
   color: var(--accent-foreground);
 }
-.top__add-btn { height: 34px; padding: 0 12px; white-space: nowrap; }
+.top__add-btn { height: 34px; padding: 0 12px; white-space: nowrap; flex: 0 0 auto; }
 .top__lang-btn { font-size: 12px; font-weight: 600; }
 .top__mobile-filter { display: none; }
 .top__filter-btn { position: relative; }
@@ -715,7 +844,6 @@ async function doLogout() {
 .top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row, .top__pop-theme-row, .top__pop-jobs-row { display: none; }
 .top__avatar-jobs-dot { display: none; }
 
-.top__filter-wrap { position: relative; min-width: 0; }
 .top__scrim { position: fixed; inset: 0; z-index: 42; }
 .top__pop {
   position: fixed;
@@ -775,10 +903,11 @@ async function doLogout() {
 .top__transitions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 9px;
   flex: 0 0 auto;
+  overflow: hidden;
   border-radius: var(--radius-full);
   border: 1px solid var(--primary);
   background: var(--accent-surface);
@@ -799,15 +928,16 @@ async function doLogout() {
 .top__pulse::before { animation: pulse 2s ease-in-out infinite; }
 .top__pulse > span { animation: ring 2s ease-out infinite; }
 
-.top__sep { width: 1px; height: 22px; flex: 0 0 auto; background: var(--border); }
+.top__sep { width: 1px; height: 20px; flex: 0 0 1px; background: var(--border); }
 .top__pop--user { min-width: 176px; width: 196px; }
 .top__user { margin: 0; padding: 8px 10px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+.top__avatar-wrap { overflow: visible; }
 .top__avatar {
   width: 34px;
   height: 34px;
   flex: 0 0 auto;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-full);
   background: transparent;
   display: inline-flex;
   align-items: center;
@@ -828,11 +958,53 @@ async function doLogout() {
   justify-content: center;
 }
 
+/* =========================================================
+   阶梯断点：1200–1399px（紧凑桌面 / 13"-14" 笔记本）
+   ========================================================= */
+@media (max-width: 1399px) {
+  .top { padding: 0 14px; gap: 7px; }
+  .top__jobs-label { display: none; }
+  .top__jobs { height: 32px; padding: 0 8px; gap: 5px; }
+  .top__search { height: 32px; flex: 0 1 176px; width: 176px; }
+  .top__control { height: 32px; padding: 0 8px; gap: 5px; }
+  .top__transitions { height: 32px; padding: 0 8px; }
+  .top__add-btn { height: 32px; padding: 0 10px; }
+  .top__icon-btn, .top__avatar { width: 32px; height: 32px; }
+}
+
+@media (max-width: 1279px) {
+  .top__crumb-root { display: none; }
+  .top__kbd { display: none; }
+}
+
+/* =========================================================
+   阶梯断点：1024–1199px（侧栏展开 224px 下的 1150 / 1024px 笔记本）
+   ========================================================= */
+@media (max-width: 1199px) {
+  .top { padding: 0 12px; gap: 6px; }
+  .top__search { flex: 0 1 164px; width: 164px; padding: 0 8px; gap: 6px; }
+  .top__sep, .top__trans-label, .top__lang-btn { display: none; }
+  .top__pop-lang-row { display: flex; }
+  .top__add-btn { padding: 0 9px; font-size: 12px; }
+  .top__loading-pill { padding: 0 6px; }
+}
+
+@media (max-width: 1119px) {
+  .top { padding: 0 10px; gap: 6px; }
+  .top__crumb-mid { display: none; }
+  .top__search { flex: 0 1 148px; width: 148px; }
+}
+
+/* =========================================================
+   阶梯断点：768–1023px（平板与侧栏抽屉模式，44×44px 触控热区）
+   ========================================================= */
 @media (max-width: 1023px) {
   .top { padding: 0 10px; gap: 6px; }
   .top__menu { display: inline-flex; min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
-  .top__crumb-root, .top__crumb-mid { display: none; }
-  .top__search { width: 150px; min-height: 44px; height: 44px; }
+  .top__crumb-root, .top__crumb-mid, .top__kbd, .top__add-btn, .top__lang-btn, .top__sep { display: none; }
+  .top__pop-add-account-row, .top__pop-lang-row { display: flex; }
+  .top__jobs { min-width: 44px; min-height: 44px; height: 44px; padding: 0 8px; }
+  .top__search { flex: 0 1 150px; width: 150px; min-height: 44px; height: 44px; }
   .top__icon-btn { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
   .top__control { min-height: 44px; height: 44px; }
   .top__transitions { min-height: 44px; height: 44px; }
@@ -848,14 +1020,20 @@ async function doLogout() {
     left: 50%;
     transform: translate(-50%, -50%);
   }
-  .top__kbd { display: none; }
 }
 
+@media (max-width: 899px) {
+  .top__dots { display: none; }
+  .top__search { flex: 0 1 124px; width: 124px; }
+}
+
+/* =========================================================
+   阶梯断点：640–767px（窄平板与横屏手机）
+   ========================================================= */
 @media (max-width: 767px) {
-  .top { padding: 0 8px; gap: 4px; max-width: 100%; overflow: hidden; }
+  .top { padding: 0 8px; gap: 6px; max-width: 100%; overflow: hidden; }
   .top__crumbs { flex: 1 1 auto; min-width: 0; overflow: hidden; }
-  .top__spacer { display: none; }
-  .top__search { min-width: 44px; width: 44px; min-height: 44px; height: 44px; padding: 0; justify-content: center; flex: 0 0 auto; }
+  .top__search { min-width: 44px; width: 44px; min-height: 44px; height: 44px; padding: 0; justify-content: center; flex: 0 0 44px; overflow: visible; }
   .top__search-label { display: none; }
   .top__control { min-height: 44px; height: 44px; padding: 0 8px; gap: 4px; font-size: 12px; }
   .top__control-label { max-width: 72px; }
@@ -867,10 +1045,13 @@ async function doLogout() {
   .top__pop-row, .top__pop-all { min-height: 44px; font-size: 13px; }
 }
 
+/* =========================================================
+   阶梯断点：< 640px（390px / 320px 手机端：合并筛选 + 收纳低频项）
+   ========================================================= */
 @media (max-width: 639px) {
-  .top { padding: 0 6px; gap: 2px; }
+  .top { padding: 0 8px; gap: 6px; }
   .top__desktop-filter, .top__lang-btn, [data-privacy-toggle], [data-theme-toggle], .top__jobs { display: none; }
-  .top__mobile-filter { display: block; flex: 0 0 auto; }
+  .top__mobile-filter { display: block; flex: 0 0 auto; overflow: visible; }
   .top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row, .top__pop-theme-row, .top__pop-jobs-row { display: flex; }
   .top__avatar-jobs-dot {
     display: block;
@@ -896,7 +1077,18 @@ async function doLogout() {
   .top__menu, .top__search, .top__icon-btn, .top__avatar { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
   .top__transitions { min-height: 44px; height: 44px; padding: 0 8px; gap: 4px; font-size: 12px; }
 }
+
 @media (max-width: 359px) {
-  .top { padding: 0 4px; gap: 1px; }
+  .top { padding: 0 6px; gap: 6px; }
+}
+</style>
+
+<style>
+/* 非 scoped 样式：仅处理减弱动效与暗色覆盖，避免 scoped :global(...) 后代泄漏 */
+html[data-motion='reduced'] .top__menu:active,
+html[data-motion='reduced'] .top__jobs:active,
+html[data-motion='reduced'] .top__control:active,
+html[data-motion='reduced'] .top__icon-btn:active {
+  transform: none;
 }
 </style>

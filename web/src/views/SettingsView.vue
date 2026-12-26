@@ -723,7 +723,7 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
                 >
                 <button
                   type="button"
-                  class="btn btn--sm btn--primary"
+                  class="btn btn--primary"
                   :disabled="savingDelay || delayDraft === state.options.adminActionDelaySecs"
                   @click="saveDelaySecs()"
                 >
@@ -921,8 +921,9 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             </div>
           </SectionCard>
 
-          <!-- 高级工具与 v2 全量页面直达入口 -->
+          <!-- 高级工具与 v2 全量页面直达入口（低频默认折叠） -->
           <SectionCard
+            :default-collapsed="true"
             :title="isEn ? 'Advanced Tools & Classic Views' : '高级运维工具与全量页面直达'"
             :note="isEn ? 'All v2 panels remain 100% accessible via direct links or Cmd+K' : '所有高阶能力均保留直达入口与 ⌘K 快捷搜索'"
           >
@@ -1166,21 +1167,27 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
             </template>
 
             <div class="audit-filters">
-              <SelectMenu
-                :model-value="auditAccountFilter"
-                :groups="auditAccountGroups"
-                :min-width="180"
-                :aria-label="t.settingsPage.colAccount"
-                @update:model-value="v => auditAccountFilter = String(v)"
-              />
-              <SelectMenu
-                :model-value="auditActionFilter"
-                :groups="auditActionGroups"
-                :min-width="180"
-                :aria-label="t.settingsPage.colAction"
-                @update:model-value="v => auditActionFilter = String(v)"
-              />
-              <button v-if="hasAuditFilter" type="button" class="btn btn--sm btn--ghost" @click="clearAuditFilters">
+              <div class="field audit-filter-field">
+                <span class="audit-filter-field__lbl">{{ t.settingsPage.colAccount }}</span>
+                <SelectMenu
+                  :model-value="auditAccountFilter"
+                  :groups="auditAccountGroups"
+                  :min-width="180"
+                  :aria-label="t.settingsPage.colAccount"
+                  @update:model-value="v => auditAccountFilter = String(v)"
+                />
+              </div>
+              <div class="field audit-filter-field">
+                <span class="audit-filter-field__lbl">{{ t.settingsPage.colAction }}</span>
+                <SelectMenu
+                  :model-value="auditActionFilter"
+                  :groups="auditActionGroups"
+                  :min-width="180"
+                  :aria-label="t.settingsPage.colAction"
+                  @update:model-value="v => auditActionFilter = String(v)"
+                />
+              </div>
+              <button v-if="hasAuditFilter" type="button" class="btn btn--ghost" @click="clearAuditFilters">
                 {{ t.settingsPage.clearFilters }}
               </button>
             </div>
@@ -1348,9 +1355,11 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
 .more { display: flex; align-items: center; justify-content: center; padding: 14px 0 4px; }
 .audit-switch { display: flex; gap: 8px; flex-wrap: wrap; }
 .audit-filters {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 10px 16px; border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;
+  padding: 12px 16px; border-bottom: 1px solid var(--border-subtle);
 }
+.audit-filter-field { gap: 4px; }
+.audit-filter-field__lbl { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--muted-foreground); }
 .adv-links {
   display: grid;
   gap: 8px;

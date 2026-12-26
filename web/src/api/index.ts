@@ -154,6 +154,21 @@ export interface InstanceFilterInput {
 
 export type InstanceAction = 'START' | 'SOFTSTOP' | 'SOFTRESET' | 'STOP' | 'RESET'
 
+/** 实例详情短窗口合并去抖（1500ms），消除 HTTP 202 + WS instance.network + WS job.updated 3 连并发刷新风暴 */
+export const INSTANCE_DETAIL_COALESCE_MS = 1500
+const inFlightInstanceDetail = new Map<string, Promise<D.InstanceDetailDTO>>()
+const recentInstanceDetail = new Map<string, { data: D.InstanceDetailDTO; at: number }>()
+
+export function invalidateInstanceDetailCache(id?: string): void {
+  if (id) recentInstanceDetail.delete(id)
+  else recentInstanceDetail.clear()
+}
+
+export function resetInstanceDetailCoalesceForTesting(): void {
+  inFlightInstanceDetail.clear()
+  recentInstanceDetail.clear()
+}
+
 export const instances = {
   list: (filter: InstanceFilterInput = {}, opts?: { silent?: boolean }) =>
     http.get<{ instances: D.InstanceDTO[]; sync: D.SyncStatusDTO }>('/api/instances', {
@@ -167,33 +182,65 @@ export const instances = {
       }
     }),
 
-  detail: (id: string) => http.get<D.InstanceDetailDTO>(`/api/instances/${encodeURIComponent(id)}`),
+  detail: (id: string, opts?: { force?: boolean }): Promise<D.InstanceDetailDTO> => {
+    if (!opts?.force) {
+      const inflight = inFlightInstanceDetail.get(id)
+      if (inflight) return inflight
+      const cached = recentInstanceDetail.get(id)
+      if (cached && Date.now() - cached.at < INSTANCE_DETAIL_COALESCE_MS) {
+        return Promise.resolve(cached.data)
+      }
+    }
+    const req = http
+      .get<D.InstanceDetailDTO>(`/api/instances/${encodeURIComponent(id)}`)
+      .then((res) => {
+        recentInstanceDetail.set(id, { data: res, at: Date.now() })
+        return res
+      })
+      .finally(() => {
+        if (inFlightInstanceDetail.get(id) === req) {
+          inFlightInstanceDetail.delete(id)
+        }
+      })
+    inFlightInstanceDetail.set(id, req)
+    return req
+  },
 
   /** 同步在后台任务里跑，结果（D.SyncReportDTO）在任务的 result 里 */
-  sync: (accountId?: string) =>
-    http.post<D.JobAcceptedDTO>('/api/instances/sync', undefined, { query: { accountId } }),
+  sync: (accountId?: string) => {
+    invalidateInstanceDetailCache()
+    return http.post<D.JobAcceptedDTO>('/api/instances/sync', undefined, { query: { accountId } })
+  },
 
   /**
    * 返回的 lifecycleState 一定是过渡态（STARTING/STOPPING），不是终态。
    * 落定由 SSE 推送——这是后端刻意保证的语义，不要在前端"猜"成终态。
    */
-  action: (id: string, action: InstanceAction, force = false) =>
-    http.post<D.InstanceDTO>(
+  action: (id: string, action: InstanceAction, force = false) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.InstanceDTO>(
       `/api/instances/${encodeURIComponent(id)}/actions/${action}`,
       undefined,
       { query: { force: force ? 'true' : undefined } }
-    ),
+    )
+  },
 
-  rename: (id: string, displayName: string) =>
-    http.patch<D.InstanceDTO>(`/api/instances/${encodeURIComponent(id)}`, { displayName }),
+  rename: (id: string, displayName: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.patch<D.InstanceDTO>(`/api/instances/${encodeURIComponent(id)}`, { displayName })
+  },
 
-  setNote: (id: string, note: string) =>
-    http.patch<D.InstanceDTO>(`/api/instances/${encodeURIComponent(id)}/note`, { note }),
+  setNote: (id: string, note: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.patch<D.InstanceDTO>(`/api/instances/${encodeURIComponent(id)}/note`, { note })
+  },
 
   /** baseline 留空表示不改突发设置；改回独占传 BASELINE_1_1。 */
-  reshape: (id: string, ocpus: number, memoryInGbs: number, baselineOcpuUtilization?: string) =>
-    http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/reshape`,
-      { ocpus, memoryInGbs, baselineOcpuUtilization }),
+  reshape: (id: string, ocpus: number, memoryInGbs: number, baselineOcpuUtilization?: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/reshape`,
+      { ocpus, memoryInGbs, baselineOcpuUtilization })
+  },
 
   /** 用镜像替换引导卷（重装系统）。confirm 必须等于实例名。 */
   replaceBootVolume: (id: string, body: {
@@ -203,20 +250,26 @@ export const instances = {
     sshPublicKey?: string
     cloudInit?: string
     confirm: string
-  }) =>
-    http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/replace-boot-volume`, body),
+  }) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/replace-boot-volume`, body)
+  },
 
   /** 终止需回传实例名。preserveBootVolume 决定引导卷是否保留。 */
-  terminate: (id: string, confirmName: string, preserveBootVolume = false) =>
-    http.del<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}`, {
+  terminate: (id: string, confirmName: string, preserveBootVolume = false) => {
+    invalidateInstanceDetailCache(id)
+    return http.del<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}`, {
       query: {
         confirm: confirmName,
         preserveBootVolume: preserveBootVolume ? 'true' : undefined
       }
-    }),
+    })
+  },
 
-  dismissError: (id: string) =>
-    http.post<{ ok: boolean }>(`/api/instances/${encodeURIComponent(id)}/dismiss-error`),
+  dismissError: (id: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<{ ok: boolean }>(`/api/instances/${encodeURIComponent(id)}/dismiss-error`)
+  },
 
   /** 后台任务，结果（D.ChangeIpDTO）在任务的 result 里 */
   /** vnicId 留空为主网卡，privateIpId 留空为主私网 IP；还没有公网 IP 时就是新分配一个 */
@@ -228,6 +281,7 @@ export const instances = {
     expectPublicIpId?: string
     expectPublicIp?: string
   }) => {
+    invalidateInstanceDetailCache(id)
     const params = typeof opts === 'string' ? { vnicId: opts } : (opts ?? {})
     const body: { expectPublicIpId?: string; expectPublicIp?: string } = {}
     if (params.expectPublicIpId !== undefined) body.expectPublicIpId = params.expectPublicIpId
@@ -253,10 +307,12 @@ export const instances = {
     privateIpId?: string
     expectPublicIpId?: string
     expectPublicIp?: string
-  }) =>
-    http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/bind-reserved-ip`, body, {
+  }) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/bind-reserved-ip`, body, {
       query: { confirm: 'true' }
-    }),
+    })
+  },
 
   /** 将网卡的主私网 IP 槽切回临时公网 IP（预留 IP 会无损解绑回空闲池，后台任务，结果 D.SwitchEphemeralIpDTO） */
   switchEphemeralIp: (id: string, body?: {
@@ -264,10 +320,12 @@ export const instances = {
     privateIpId?: string
     expectPublicIpId?: string
     expectPublicIp?: string
-  }) =>
-    http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/switch-ephemeral-ip`, body ?? {}, {
+  }) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/switch-ephemeral-ip`, body ?? {}, {
       query: { confirm: 'true' }
-    }),
+    })
+  },
 
   /** 取消绑定实例指定私网 IP 槽的公网 IP（临时 IP 删除释放，预留 IP 无损解绑回空闲池） */
   unassignIp: (id: string, body?: {
@@ -275,48 +333,64 @@ export const instances = {
     privateIpId?: string
     expectPublicIpId?: string
     expectPublicIp?: string
-  }) =>
-    http.post<D.UnassignIpDTO>(`/api/instances/${encodeURIComponent(id)}/unassign-ip`, body ?? {}, {
+  }) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.UnassignIpDTO>(`/api/instances/${encodeURIComponent(id)}/unassign-ip`, body ?? {}, {
       query: { confirm: 'true' }
-    }),
+    })
+  },
 
   /** 为指定网卡创建一个辅助私网 IPv4 槽位（ipAddress 留空则自动分配） */
-  createPrivateIp: (id: string, vnicId: string, body?: { displayName?: string; ipAddress?: string }) =>
-    http.post<D.CreatePrivateIpDTO>(
+  createPrivateIp: (id: string, vnicId: string, body?: { displayName?: string; ipAddress?: string }) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.CreatePrivateIpDTO>(
       `/api/instances/${encodeURIComponent(id)}/vnics/${encodeURIComponent(vnicId)}/private-ips`,
       body ?? {}
-    ),
+    )
+  },
 
   /** 释放（删除）指定网卡上的辅助私网 IP（如有预留公网 IP 会先无损解绑回空闲池） */
-  deletePrivateIp: (id: string, vnicId: string, privateIpId: string) =>
-    http.del<D.DeletePrivateIpDTO>(
+  deletePrivateIp: (id: string, vnicId: string, privateIpId: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.del<D.DeletePrivateIpDTO>(
       `/api/instances/${encodeURIComponent(id)}/vnics/${encodeURIComponent(vnicId)}/private-ips/${encodeURIComponent(privateIpId)}`,
       { query: { confirm: 'true' } }
-    ),
+    )
+  },
 
   /** 给指定网卡再分配一个 IPv6，已有地址也照样新分配。结果（D.EnableIpv6DTO）在任务里 */
-  addIpv6: (id: string, vnicId: string) =>
-    http.post<D.JobAcceptedDTO>(
-      `/api/instances/${encodeURIComponent(id)}/vnics/${encodeURIComponent(vnicId)}/ipv6`),
+  addIpv6: (id: string, vnicId: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.JobAcceptedDTO>(
+      `/api/instances/${encodeURIComponent(id)}/vnics/${encodeURIComponent(vnicId)}/ipv6`)
+  },
 
   /** 删除实例网卡上的一个 IPv6 地址，后台任务 */
-  removeIpv6: (id: string, address: string) =>
-    http.del<{ job: D.JobDTO }>(`/api/instances/${encodeURIComponent(id)}/ipv6`, {
+  removeIpv6: (id: string, address: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.del<{ job: D.JobDTO }>(`/api/instances/${encodeURIComponent(id)}/ipv6`, {
       query: { address, confirm: 'true' }
-    }),
+    })
+  },
 
-  enableIpv6: (id: string) =>
-    http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/enable-ipv6`),
+  enableIpv6: (id: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/enable-ipv6`)
+  },
 
   /** 添加附属网卡。后台任务会一直等到网卡落定，期间仍会推 instance.network */
-  attachVnic: (id: string, body: D.AttachVnicRequest) =>
-    http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/vnics`, body),
+  attachVnic: (id: string, body: D.AttachVnicRequest) => {
+    invalidateInstanceDetailCache(id)
+    return http.post<D.JobAcceptedDTO>(`/api/instances/${encodeURIComponent(id)}/vnics`, body)
+  },
 
   /** 分离附属网卡。网卡上的临时公网 IP 随之释放，后端要求 confirm=true */
-  detachVnic: (id: string, attachmentId: string) =>
-    http.del<D.JobAcceptedDTO>(
+  detachVnic: (id: string, attachmentId: string) => {
+    invalidateInstanceDetailCache(id)
+    return http.del<D.JobAcceptedDTO>(
       `/api/instances/${encodeURIComponent(id)}/vnics/${encodeURIComponent(attachmentId)}`,
-      { query: { confirm: 'true' } }),
+      { query: { confirm: 'true' } })
+  },
 
   metrics: (id: string, hours = 6, metrics?: string[]) =>
     http.get<D.MetricsDTO>(`/api/instances/${encodeURIComponent(id)}/metrics`, {
@@ -335,8 +409,10 @@ export const instances = {
       { publicKey }
     ),
 
-  bulk: (ids: string[], action: InstanceAction, force = false) =>
-    http.post<D.JobAcceptedDTO>('/api/instances/bulk', { instanceIds: ids, action, force })
+  bulk: (ids: string[], action: InstanceAction, force = false) => {
+    ids.forEach(invalidateInstanceDetailCache)
+    return http.post<D.JobAcceptedDTO>('/api/instances/bulk', { instanceIds: ids, action, force })
+  }
 }
 
 /* ---------- 创建实例 ---------- */

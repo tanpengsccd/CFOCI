@@ -18,6 +18,7 @@ import {
   getSubnet,
   getVcn,
   getVnic,
+  isOciApiError,
   listBootVolumeAttachments,
   listInstances as ociListInstances,
   listIpv6s,
@@ -29,6 +30,7 @@ import {
   type OciClient,
   type OciIngressSecurityRule,
   type OciInstance,
+  type OciIpv6,
   type OciSecurityList,
 } from '../oci';
 import type { Env } from '../types/env';
@@ -40,7 +42,7 @@ import {
 } from './accountsvc';
 import { ALWAYS_FREE_LIMITS } from './freeTier';
 import { publishEvent } from './jobsvc';
-import { selectPrimaryVnicAttachment } from './networksvc';
+import { sameIpv6Address, selectPrimaryVnicAttachment } from './networksvc';
 import { runtimeNowSec } from './runtime';
 
 export interface InstanceRow {
@@ -528,7 +530,12 @@ export async function fetchInstanceDetail(
   acc: AccountRow,
   clientOverride?: OciClient,
 ): Promise<Record<string, unknown>> {
-  const client = clientOverride ?? (await buildOciClientForAccount(env, box, acc));
+  const baseClient = clientOverride ?? (await buildOciClientForAccount(env, box, acc));
+  const detailBudget = baseClient.subrequestBudget ?? new SubrequestBudget(36);
+  const client = baseClient.withOptions({
+    subrequestBudget: detailBudget,
+    maxConcurrency: 2,
+  });
   const compartment = instRow.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
   const warnings: string[] = [];
 
@@ -550,6 +557,17 @@ export async function fetchInstanceDetail(
   }
 
   const vnics: Array<Record<string, unknown>> = [];
+  let anyIpv6Degraded = false;
+  let firstIpv6FetchError = '';
+  let primaryVnicRead = false;
+  let primaryIpv6Degraded = false;
+  let primaryVnicIdSynced = '';
+  let primarySubnetIdSynced = '';
+  const syncedPrimaryIpv6s: string[] = [];
+  let secondaryVnicRead = false;
+  let anySecondaryIpv6Degraded = false;
+  const syncedSecondaryIpv6s: string[] = [];
+
   try {
     const atts = await listVnicAttachments(client, instRow.region, compartment, instRow.id);
     for (const att of atts) {
@@ -582,7 +600,69 @@ export async function fetchInstanceDetail(
             publicIpType: pub?.lifetime,
           });
         }
-        const ipv6Objs = await listIpv6s(client, instRow.region, vnic.id).catch(() => []);
+
+        let ipv6Objs: OciIpv6[] = [];
+        let ipv6Degraded = false;
+        let ipv6FetchError = '';
+        try {
+          ipv6Objs = await listIpv6s(client, instRow.region, vnic.id);
+        } catch (err) {
+          ipv6Degraded = true;
+          anyIpv6Degraded = true;
+          ipv6FetchError = isOciApiError(err)
+            ? `OCI ${err.code || `HTTP${err.status}`} (${err.status}): ${err.rawMessage || err.message}`
+            : err instanceof Error
+              ? err.message
+              : String(err);
+          if (!firstIpv6FetchError) firstIpv6FetchError = ipv6FetchError;
+          warnings.push(
+            `网卡 ${vnic.displayName || vnic.id} 实时读取 IPv6 列表受限（${ipv6FetchError}），已回退展示网卡快照与本地缓存记录`,
+          );
+        }
+
+        const resolvedIpv6s: string[] = [];
+        const resolvedIpv6Info: Array<{ address: string; timeCreated?: string }> = [];
+        const pushIpv6 = (addr: string | undefined, timeCreated?: string) => {
+          const clean = (addr ?? '').trim();
+          if (!clean) return;
+          if (resolvedIpv6s.some((existing) => sameIpv6Address(existing, clean))) return;
+          resolvedIpv6s.push(clean);
+          resolvedIpv6Info.push(timeCreated ? { address: clean, timeCreated } : { address: clean });
+        };
+
+        if (!ipv6Degraded) {
+          for (const obj of ipv6Objs) {
+            pushIpv6(obj.ipAddress, obj.timeCreated);
+          }
+          if (resolvedIpv6s.length === 0 && Array.isArray(vnic.ipv6Addresses)) {
+            for (const addr of vnic.ipv6Addresses) pushIpv6(addr);
+          }
+        } else {
+          for (const addr of vnic.ipv6Addresses ?? []) pushIpv6(addr);
+          const cachedCsv = vnic.isPrimary ? instRow.ipv6 : instRow.secondary_ipv6;
+          for (const addr of (cachedCsv || '').split(',')) pushIpv6(addr);
+        }
+
+        if (vnic.isPrimary) {
+          primaryVnicRead = true;
+          if (ipv6Degraded) primaryIpv6Degraded = true;
+          primaryVnicIdSynced = vnic.id;
+          primarySubnetIdSynced = vnic.subnetId;
+          for (const addr of resolvedIpv6s) {
+            if (!syncedPrimaryIpv6s.some((x) => sameIpv6Address(x, addr))) {
+              syncedPrimaryIpv6s.push(addr);
+            }
+          }
+        } else {
+          secondaryVnicRead = true;
+          if (ipv6Degraded) anySecondaryIpv6Degraded = true;
+          for (const addr of resolvedIpv6s) {
+            if (!syncedSecondaryIpv6s.some((x) => sameIpv6Address(x, addr))) {
+              syncedSecondaryIpv6s.push(addr);
+            }
+          }
+        }
+
         const subnet = await getSubnet(client, instRow.region, vnic.subnetId).catch(() => null);
         const vcn = subnet?.vcnId ? await getVcn(client, instRow.region, subnet.vcnId).catch(() => null) : null;
 
@@ -598,8 +678,9 @@ export async function fetchInstanceDetail(
           publicIpType: primaryPubType || undefined,
           privateIpId: primaryPriv?.id,
           secondaryIps,
-          ipv6: ipv6Objs.map((x) => x.ipAddress),
-          ipv6Info: ipv6Objs.map((x) => ({ address: x.ipAddress, timeCreated: x.timeCreated })),
+          ipv6: resolvedIpv6s,
+          ipv6Info: resolvedIpv6Info,
+          ...(ipv6Degraded ? { ipv6Degraded: true, ipv6FetchError } : {}),
           macAddress: vnic.macAddress ?? '',
           subnetId: vnic.subnetId,
           subnetName: subnet?.displayName,
@@ -612,6 +693,44 @@ export async function fetchInstanceDetail(
     }
   } catch (err) {
     warnings.push(`读取网卡列表失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // 将非降级实查到的 IPv6 同步回写 D1 instances 表（降级态绝不覆盖清空已有 IPv6）
+  const nowSec = runtimeNowSec();
+  if (primaryVnicRead && !primaryIpv6Degraded) {
+    const nextPrimaryCsv = syncedPrimaryIpv6s.join(',');
+    if (
+      nextPrimaryCsv !== (instRow.ipv6 || '') ||
+      (primaryVnicIdSynced && primaryVnicIdSynced !== instRow.vnic_id) ||
+      (primarySubnetIdSynced && primarySubnetIdSynced !== instRow.subnet_id)
+    ) {
+      await env.DB.prepare(
+        `UPDATE instances
+         SET ipv6 = ?,
+             vnic_id = CASE WHEN ? != '' THEN ? ELSE vnic_id END,
+             subnet_id = CASE WHEN ? != '' THEN ? ELSE subnet_id END,
+             synced_at = ?
+         WHERE id = ?`,
+      )
+        .bind(
+          nextPrimaryCsv,
+          primaryVnicIdSynced,
+          primaryVnicIdSynced,
+          primarySubnetIdSynced,
+          primarySubnetIdSynced,
+          nowSec,
+          instRow.id,
+        )
+        .run();
+    }
+  }
+  if (secondaryVnicRead && !anySecondaryIpv6Degraded) {
+    const nextSecondaryCsv = syncedSecondaryIpv6s.join(',');
+    if (nextSecondaryCsv !== (instRow.secondary_ipv6 || '')) {
+      await env.DB.prepare('UPDATE instances SET secondary_ipv6 = ?, synced_at = ? WHERE id = ?')
+        .bind(nextSecondaryCsv, nowSec, instRow.id)
+        .run();
+    }
   }
 
   let bootVolume: Record<string, unknown> | null = null;
@@ -676,6 +795,7 @@ export async function fetchInstanceDetail(
     blockVolumes,
     metadata: liveInst?.metadata ?? null,
     maxVnics: liveInst?.shapeConfig?.maxVnicAttachments ?? 0,
+    ...(anyIpv6Degraded ? { ipv6Degraded: true, ipv6FetchError: firstIpv6FetchError } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }

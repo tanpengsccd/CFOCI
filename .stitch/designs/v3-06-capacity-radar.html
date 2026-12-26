@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>容量雷达 · CFOCI v3</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "primary": "#005d42",
+            "info": "#027dbc",
+            "secondary-fixed": "#d5e4f8",
+            "background-dark": "#090c12",
+            "tertiary-fixed": "#ffdad6",
+            "surface-dark": "#121720",
+            "outline-variant": "#bdc9c1",
+            "tertiary-container": "#a45049",
+            "border": "#e2e5eb",
+            "surface-tint": "#006c4e",
+            "primary-hover": "#065f46",
+            "on-accent": "#065f46",
+            "surface-variant": "#dfe4df",
+            "surface-dim": "#d7dbd6",
+            "on-tertiary-fixed-variant": "#792f2a",
+            "outline": "#6e7a73",
+            "primary-fixed-dim": "#7bd8b1",
+            "surface-container-low": "#f0f5f0",
+            "on-secondary": "#ffffff",
+            "on-primary": "#ffffff",
+            "border-control-dark": "#536278",
+            "on-surface": "#181d1a",
+            "tertiary-fixed-dim": "#ffb4ac",
+            "error-dark": "#ff6362",
+            "warning": "#92400e",
+            "on-tertiary-container": "#ffe4e0",
+            "error": "#cd1526",
+            "on-error": "#ffffff",
+            "on-surface-variant": "#3e4943",
+            "on-primary-dark": "#04241a",
+            "success": "#047857",
+            "border-dark": "#222936",
+            "on-error-container": "#93000a",
+            "border-control": "#8b97a8",
+            "surface-container-lowest": "#ffffff",
+            "secondary-container": "#d2e1f5",
+            "on-secondary-fixed-variant": "#3a4858",
+            "on-tertiary-fixed": "#3e0405",
+            "accent": "#eef7f3",
+            "primary-dark": "#10b981",
+            "inverse-primary": "#7bd8b1",
+            "primary-container": "#047857",
+            "surface-bright": "#f6fbf5",
+            "popover-dark": "#161c27",
+            "inverse-surface": "#2c322e",
+            "primary-fixed": "#97f5cc",
+            "surface": "#ffffff",
+            "tertiary": "#863933",
+            "on-primary-container": "#9ffdd3",
+            "on-primary-fixed-variant": "#00513a",
+            "surface-container-highest": "#dfe4df",
+            "surface-container": "#ebefea",
+            "surface-container-high": "#e5e9e4",
+            "error-container": "#ffdad6",
+            "on-secondary-container": "#566475",
+            "secondary-fixed-dim": "#b9c8db",
+            "secondary": "#526071",
+            "warning-dark": "#fbbf24",
+            "on-primary-fixed": "#002115",
+            "inverse-on-surface": "#edf2ed",
+            "background": "#fbfcfd",
+            "on-tertiary": "#ffffff",
+            "on-secondary-fixed": "#0e1d2b",
+            "on-background": "#181d1a"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "gutter": "16px",
+            "space-sm": "8px",
+            "space-xl": "32px",
+            "margin": "24px",
+            "space-xs": "4px",
+            "space-lg": "24px",
+            "space-md": "16px"
+          },
+          "fontFamily": {
+            "headline-lg": ["Geist", "PingFang SC", "sans-serif"],
+            "title-lg": ["Geist", "PingFang SC", "sans-serif"],
+            "headline-sm": ["Geist", "PingFang SC", "sans-serif"],
+            "headline-md": ["Geist", "PingFang SC", "sans-serif"],
+            "label-sm": ["Geist", "PingFang SC", "sans-serif"],
+            "mono-sm": ["JetBrains Mono", "monospace"],
+            "display-lg": ["Geist", "PingFang SC", "sans-serif"],
+            "body-md": ["Geist", "PingFang SC", "sans-serif"],
+            "body-sm": ["Geist", "PingFang SC", "sans-serif"]
+          },
+          "fontSize": {
+            "headline-lg": ["32px", {"lineHeight": "1.25", "fontWeight": "700"}],
+            "title-lg": ["20px", {"lineHeight": "1.3", "fontWeight": "600"}],
+            "headline-sm": ["24px", {"lineHeight": "1.3", "fontWeight": "600"}],
+            "headline-md": ["28px", {"lineHeight": "1.25", "fontWeight": "600"}],
+            "label-sm": ["12px", {"lineHeight": "1.5", "fontWeight": "500"}],
+            "mono-sm": ["12px", {"lineHeight": "1.5", "fontWeight": "400"}],
+            "display-lg": ["48px", {"lineHeight": "1.2", "fontWeight": "700"}],
+            "body-md": ["14px", {"lineHeight": "1.5", "fontWeight": "400"}],
+            "body-sm": ["13px", {"lineHeight": "1.5", "fontWeight": "400"}]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      font-family: "Geist", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background min-h-screen overflow-x-hidden">
+<!-- Thin full-width emerald progress indicator track along the very top edge -->
+<div class="fixed top-0 left-0 right-0 h-0.5 bg-surface-container z-50">
+<div class="h-full bg-primary-container w-2/5 transition-all duration-300"></div>
+</div>
+<div class="flex min-h-screen">
+<!-- 1. Left Vertical Navigation Rail (Single-Axis Sidebar, 224px) -->
+<aside class="fixed left-0 top-0 h-screen w-56 bg-surface border-r border-border z-40 flex flex-col justify-between py-4 px-3 transition-all duration-200" id="sidebar">
+<div>
+<!-- Brand Header -->
+<div class="flex items-center gap-2.5 px-2.5 py-2 mb-4">
+<div class="w-8 h-8 rounded-lg bg-primary-container text-on-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[18px]">cloud</span>
+</div>
+<div class="sidebar-text min-w-0">
+<div class="font-title-lg text-title-lg font-semibold text-on-surface leading-tight tracking-tight">CFOCI v3</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant truncate">多账号工作台</div>
+</div>
+</div>
+<!-- Navigation Items -->
+<nav class="space-y-1">
+<a class="flex items-center justify-between px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-150" href="#">
+<span class="flex items-center gap-2.5 min-w-0">
+<span class="material-symbols-outlined text-[18px] shrink-0">dns</span>
+<span class="sidebar-text font-body-sm text-body-sm truncate">账号与机器</span>
+</span>
+<span class="sidebar-text font-mono-sm text-mono-sm tabular-nums px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant">14</span>
+</a>
+<a class="flex items-center justify-between px-3 py-2 rounded-lg bg-accent text-primary font-semibold border-l-2 border-primary transition-colors duration-150" href="#">
+<span class="flex items-center gap-2.5 min-w-0">
+<span class="material-symbols-outlined text-[18px] shrink-0">monitoring</span>
+<span class="sidebar-text font-body-sm text-body-sm truncate">任务队列</span>
+</span>
+<span class="sidebar-text font-mono-sm text-mono-sm tabular-nums px-1.5 py-0.5 rounded bg-surface text-primary border border-border">3</span>
+</a>
+<a class="flex items-center justify-between px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-150" href="#">
+<span class="flex items-center gap-2.5 min-w-0">
+<span class="material-symbols-outlined text-[18px] shrink-0">hub</span>
+<span class="sidebar-text font-body-sm text-body-sm truncate">API / MCP</span>
+</span>
+</a>
+<a class="flex items-center justify-between px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-150" href="#">
+<span class="flex items-center gap-2.5 min-w-0">
+<span class="material-symbols-outlined text-[18px] shrink-0">notifications</span>
+<span class="sidebar-text font-body-sm text-body-sm truncate">通知</span>
+</span>
+</a>
+<a class="flex items-center justify-between px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-150" href="#">
+<span class="flex items-center gap-2.5 min-w-0">
+<span class="material-symbols-outlined text-[18px] shrink-0">settings</span>
+<span class="sidebar-text font-body-sm text-body-sm truncate">系统设置</span>
+</span>
+</a>
+</nav>
+</div>
+<!-- Bottom Utility Footer -->
+<div class="pt-3 border-t border-border space-y-2">
+<div class="sidebar-text px-2.5">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-container-low border border-border font-mono-sm text-mono-sm text-on-surface-variant">
+<span class="w-1.5 h-1.5 rounded-full bg-primary-container"></span>
+            v3.0.0 Beta
+          </span>
+</div>
+<button class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-150" id="collapse-sidebar-btn" type="button">
+<span class="material-symbols-outlined text-[18px] shrink-0" id="collapse-icon">chevron_left</span>
+<span class="sidebar-text font-body-sm text-body-sm">收起侧栏</span>
+</button>
+</div>
+</aside>
+<!-- Main Content Shell -->
+<div class="flex-1 pl-56 flex flex-col min-w-0 transition-all duration-200" id="main-shell">
+<!-- 2. Sticky Zero-Collision Top Header Bar -->
+<header class="sticky top-0 z-30 h-14 bg-surface/85 backdrop-blur-md border-b border-border px-6 flex items-center justify-between gap-4">
+<!-- Left Group: Breadcrumb + Inline Status Pill -->
+<div class="flex items-center gap-2.5 min-w-0 shrink-0">
+<nav class="flex items-center gap-1.5 font-body-sm text-body-sm text-on-surface-variant whitespace-nowrap">
+<span class="font-semibold text-on-surface">CFOCI</span>
+<span class="text-outline">/</span>
+<span>任务队列</span>
+<span class="text-outline">/</span>
+<span class="font-semibold text-on-surface">容量雷达</span>
+</nav>
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent border border-border font-label-sm text-label-sm text-primary whitespace-nowrap">
+<span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>
+            加载中
+          </span>
+</div>
+<!-- Right Group: Clean Separation, Zero Overlap -->
+<div class="flex items-center gap-2 shrink-0">
+<!-- Background Jobs Button with Internal Counter Badge -->
+<button class="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low text-on-surface font-label-sm text-label-sm transition-colors whitespace-nowrap" type="button">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">work_history</span>
+<span>后台作业</span>
+<span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded bg-accent text-primary font-mono-sm text-mono-sm tabular-nums font-semibold">1</span>
+</button>
+<!-- Flexible Command Search Bar -->
+<div class="relative flex items-center w-52 xl:w-64">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant absolute left-2.5 pointer-events-none">search</span>
+<input class="w-full h-8 pl-8 pr-11 rounded-lg border border-border bg-background text-on-surface placeholder:text-outline font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" placeholder="搜索实例 · OCID · IP" type="text"/>
+<kbd class="absolute right-2 px-1.5 py-0.5 rounded bg-surface-container border border-border font-mono-sm text-[11px] text-on-surface-variant pointer-events-none">⌘K</kbd>
+</div>
+<!-- Account Scope Filter Pill -->
+<button class="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low text-on-surface font-label-sm text-label-sm transition-colors whitespace-nowrap" type="button">
+<span class="flex items-center -space-x-1">
+<span class="w-2 h-2 rounded-full bg-primary-container ring-1 ring-surface"></span>
+<span class="w-2 h-2 rounded-full bg-info ring-1 ring-surface"></span>
+<span class="w-2 h-2 rounded-full bg-warning ring-1 ring-surface"></span>
+</span>
+<span class="font-mono-sm text-[11px] text-on-surface-variant tabular-nums">+3</span>
+<span>全部账号</span>
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">expand_more</span>
+</button>
+<!-- Region Scope Filter Pill -->
+<button class="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low text-on-surface font-label-sm text-label-sm transition-colors whitespace-nowrap" type="button">
+<span>全部区域</span>
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">expand_more</span>
+</button>
+<!-- Compact Icon Buttons: Privacy Masking, Theme Toggle, Admin Avatar -->
+<div class="flex items-center gap-1 pl-1 border-l border-border">
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors" title="隐私脱敏" type="button">
+<span class="material-symbols-outlined text-[18px]">visibility_off</span>
+</button>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors" title="切换主题" type="button">
+<span class="material-symbols-outlined text-[18px]">dark_mode</span>
+</button>
+<button class="w-8 h-8 rounded-lg bg-primary-container text-on-primary font-label-sm text-label-sm font-semibold flex items-center justify-center ml-0.5" title="管理员" type="button">
+              A
+            </button>
+</div>
+</div>
+</header>
+<!-- 3. Main Workspace Canvas -->
+<main class="flex-1 px-6 py-6 max-w-[1440px] w-full mx-auto space-y-5">
+<!-- Sub-navigation Segmented Pill Bar -->
+<div class="inline-flex items-center p-1 rounded-xl bg-surface-container border border-border gap-1">
+<a class="px-3 py-1.5 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap" href="#">抢机队列</a>
+<a class="px-3 py-1.5 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap" href="#">自动换 IP / DDNS</a>
+<a class="px-3 py-1.5 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap" href="#">定时升配</a>
+<a class="px-3 py-1.5 rounded-lg font-label-sm text-label-sm bg-surface text-on-surface font-semibold border border-border shadow-none whitespace-nowrap" href="#">容量雷达</a>
+<a class="px-3 py-1.5 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap" href="#">后台作业与救砖</a>
+</div>
+<!-- Page Header Row -->
+<div class="flex items-start justify-between gap-4">
+<div>
+<h1 class="font-headline-sm text-headline-sm text-on-surface tracking-tight">容量雷达</h1>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1">
+              Oracle 官方只读容量报告 · 6 账号 10 个订阅区域 · 2 项持续监控，1 项有容量
+            </p>
+</div>
+<button class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border-control bg-surface hover:bg-surface-container-low text-on-surface font-label-sm text-label-sm transition-colors shrink-0" type="button">
+<span class="material-symbols-outlined text-[16px]">refresh</span>
+<span>刷新监控状态</span>
+</button>
+</div>
+<!-- Compact Single-Line Advisory Strip -->
+<div class="flex items-center justify-between gap-4 px-4 py-2.5 rounded-xl bg-surface border border-border">
+<div class="flex items-center gap-2 min-w-0">
+<span class="material-symbols-outlined text-[16px] text-info shrink-0">info</span>
+<p class="font-body-sm text-body-sm text-on-surface-variant truncate">
+              只读接口不消耗配额；显示「有容量」代表宿主机池有余量，实际创建仍受瞬时争抢影响。
+            </p>
+<button class="font-label-sm text-label-sm text-primary hover:underline shrink-0" type="button">更多说明</button>
+</div>
+<a class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-low border border-border font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface shrink-0 whitespace-nowrap" href="#">
+<span>推送未开启 · 去订阅容量告警 ↗</span>
+</a>
+</div>
+<!-- 4. Vertical Dependent Step Spine Connecting Two Collapsible Containers (Step 01 -> Step 02) -->
+<div class="relative pl-6 space-y-5">
+<!-- Vertical Connector Spine -->
+<div class="absolute left-[11px] top-6 bottom-6 w-px bg-border"></div>
+<!-- STEP 01 -->
+<section class="relative">
+<!-- Step 01 Badge on Spine -->
+<div class="absolute -left-6 top-5 w-6 h-6 rounded-full bg-primary-container text-on-primary font-mono-sm text-[11px] font-semibold flex items-center justify-center tabular-nums z-10">
+              01
+            </div>
+<div class="bg-surface border border-border rounded-xl overflow-hidden">
+<!-- Collapsible Card Header -->
+<div class="px-5 py-4 flex items-center justify-between gap-4 border-b border-border">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-8 h-8 rounded-lg bg-accent text-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[18px]">radar</span>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2.5 flex-wrap">
+<h2 class="font-body-md text-body-md font-semibold text-on-surface">立即探测 · 账号 × 订阅区域平铺矩阵</h2>
+<div class="flex items-center gap-1.5">
+<span class="px-2 py-0.5 rounded bg-surface-container-low border border-border font-label-sm text-[11px] text-on-surface-variant tabular-nums">6 账号 · 10 个订阅区</span>
+<span class="px-2 py-0.5 rounded bg-accent border border-border font-label-sm text-[11px] text-primary font-medium tabular-nums">2 处有容量</span>
+<span class="px-2 py-0.5 rounded bg-surface-container-low border border-border font-label-sm text-[11px] text-warning font-medium tabular-nums">1 处 429 冷却</span>
+</div>
+</div>
+<p class="font-label-sm text-label-sm text-on-surface-variant mt-0.5 truncate">
+                      一屏查看全部已订阅区域与可用域库存，探测后一键加入监控或转抢机
+                    </p>
+</div>
+</div>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-low transition-colors shrink-0" data-collapse-target="step1-body" type="button">
+<span class="material-symbols-outlined text-[20px]">expand_less</span>
+</button>
+</div>
+<!-- Step 01 Body -->
+<div class="p-5 space-y-4" id="step1-body">
+<!-- Single-Row Flush Spec & Action Toolbar -->
+<div class="flex items-end justify-between gap-3 flex-wrap xl:flex-nowrap">
+<div class="flex items-end gap-3 flex-wrap">
+<!-- 目标机型 Segmented Toggle -->
+<div>
+<label class="block font-label-sm text-label-sm text-on-surface-variant mb-1.5">目标机型</label>
+<div class="inline-flex p-0.5 rounded-lg bg-surface-container border border-border h-9 items-center">
+<button class="shape-btn px-2.5 h-7 rounded bg-surface text-on-surface font-label-sm text-label-sm font-semibold border border-border whitespace-nowrap" data-shape="A1.Flex" type="button">A1.Flex (ARM)</button>
+<button class="shape-btn px-2.5 h-7 rounded text-on-surface-variant hover:text-on-surface font-label-sm text-label-sm whitespace-nowrap" data-shape="E2.1.Micro" type="button">E2.1.Micro (AMD)</button>
+</div>
+</div>
+<!-- OCPU Numeric Input + Quick-Preset Chips -->
+<div>
+<div class="flex items-center gap-1.5 mb-1.5">
+<label class="font-label-sm text-label-sm text-on-surface-variant">OCPU</label>
+<div class="flex items-center gap-1">
+<button class="ocpu-chip px-1.5 py-0 rounded border border-border bg-surface text-on-surface-variant hover:text-on-surface font-mono-sm text-[11px] tabular-nums" data-ocpu="1" type="button">1</button>
+<button class="ocpu-chip px-1.5 py-0 rounded border border-primary bg-accent text-primary font-mono-sm text-[11px] font-semibold tabular-nums" data-ocpu="2" type="button">2</button>
+<button class="ocpu-chip px-1.5 py-0 rounded border border-border bg-surface text-on-surface-variant hover:text-on-surface font-mono-sm text-[11px] tabular-nums" data-ocpu="4" type="button">4</button>
+</div>
+</div>
+<div class="relative flex items-center w-24">
+<input class="w-full h-9 px-2.5 rounded-lg border border-border-control bg-surface font-mono-sm text-mono-sm text-on-surface tabular-nums focus:outline-none focus:border-primary" id="ocpu-input" type="text" value="2 核"/>
+</div>
+</div>
+<!-- 内存 Numeric Input + Quick-Preset Chips -->
+<div>
+<div class="flex items-center gap-1.5 mb-1.5">
+<label class="font-label-sm text-label-sm text-on-surface-variant">内存</label>
+<div class="flex items-center gap-1">
+<button class="mem-chip px-1.5 py-0 rounded border border-border bg-surface text-on-surface-variant hover:text-on-surface font-mono-sm text-[11px] tabular-nums" data-mem="6" type="button">6</button>
+<button class="mem-chip px-1.5 py-0 rounded border border-primary bg-accent text-primary font-mono-sm text-[11px] font-semibold tabular-nums" data-mem="12" type="button">12</button>
+<button class="mem-chip px-1.5 py-0 rounded border border-border bg-surface text-on-surface-variant hover:text-on-surface font-mono-sm text-[11px] tabular-nums" data-mem="24" type="button">24</button>
+</div>
+</div>
+<div class="relative flex items-center w-24">
+<input class="w-full h-9 px-2.5 rounded-lg border border-border-control bg-surface font-mono-sm text-mono-sm text-on-surface tabular-nums focus:outline-none focus:border-primary" id="mem-input" type="text" value="12 GB"/>
+</div>
+</div>
+<!-- 快速筛选 Search Input -->
+<div>
+<label class="block font-label-sm text-label-sm text-on-surface-variant mb-1.5">快速筛选</label>
+<div class="relative flex items-center w-52">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant absolute left-2.5 pointer-events-none">search</span>
+<input class="w-full h-9 pl-8 pr-3 rounded-lg border border-border-control bg-surface text-on-surface placeholder:text-outline font-body-sm text-body-sm focus:outline-none focus:border-primary" id="matrix-filter" placeholder="搜代号 / 别名 / 区域" type="text"/>
+</div>
+</div>
+</div>
+<!-- Right-Aligned Single Primary CTA on the Entire Page -->
+<div class="flex flex-col items-end shrink-0">
+<span class="font-label-sm text-[11px] text-on-surface-variant mb-1 tabular-nums">并发 ≤ 2 · 防 429</span>
+<button class="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-primary-container hover:bg-primary-hover text-on-primary font-label-sm text-label-sm font-semibold transition-colors whitespace-nowrap" type="button">
+<span class="material-symbols-outlined text-[16px]">radar</span>
+<span>串行探测全部</span>
+</button>
+</div>
+</div>
+<!-- Compact Spec Summary Line -->
+<div class="px-3 py-1.5 rounded-lg bg-surface-container-low border border-border font-mono-sm text-mono-sm text-on-surface-variant tabular-nums">
+                  当前探测规格：<span class="text-on-surface font-medium" id="spec-summary">VM.Standard.A1.Flex (2C / 12G)</span> · 逐区间隔 1.5s 防触发 OCI 限流
+                </div>
+<!-- 2-Column Tiled Matrix of 10 Account × Subscribed Region Cards -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4" id="region-matrix">
+<!-- Card 1: OSK ap-osaka-1 (Home, 有容量) -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="OSK 大阪主力号 ap-osaka-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-primary-container"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">OSK 大阪主力号</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-mono-sm text-[11px] font-medium">Home</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>ap-osaka-1</span>
+<span>·</span>
+<span>2 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container-low">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-label-sm text-[11px] font-medium tabular-nums">有容量 · 可用 3</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="watch-toggle font-label-sm text-[11px] text-primary font-medium" type="button">✓ 已监控</button>
+<a class="font-label-sm text-[11px] text-on-surface-variant hover:text-on-surface" href="#">去抢机 ↗</a>
+</div>
+</div>
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-2</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">无余量</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 2: TYO ap-tokyo-1 (Home, 429 冷却) -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="TYO 东京核心号 ap-tokyo-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-warning"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">TYO 东京核心号</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-mono-sm text-[11px] font-medium">Home</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>ap-tokyo-1</span>
+<span>·</span>
+<span>沿用缓存 · 避让限流</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface-container text-on-surface-variant font-mono-sm text-[11px] tabular-nums cursor-not-allowed shrink-0" disabled="" type="button">冷却 40s</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-tertiary-fixed/40 border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface text-warning font-mono-sm text-[11px] font-medium tabular-nums">429 冷却 40s</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-2</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">无余量</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 3: ICN ap-seoul-1 (Home, 无余量) -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="ICN 首尔备用号 ap-seoul-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-info"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">ICN 首尔备用号</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-mono-sm text-[11px] font-medium">Home</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>ap-seoul-1</span>
+<span>·</span>
+<span>5 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">无余量</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 4: SIN ap-singapore-1 (Home, 有容量) -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="SIN 新加坡节点 ap-singapore-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-primary-container"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">SIN 新加坡节点</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-mono-sm text-[11px] font-medium">Home</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>ap-singapore-1</span>
+<span>·</span>
+<span>1 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container-low">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-label-sm text-[11px] font-medium tabular-nums">有容量 · 可用 2</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+<a class="font-label-sm text-[11px] text-on-surface-variant hover:text-on-surface" href="#">去抢机 ↗</a>
+</div>
+</div>
+</div>
+</div>
+<!-- Card 5: SJC us-san-jose-1 (Home, 3 ADs) -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="SJC 美西圣何塞 us-san-jose-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-secondary"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">SJC 美西圣何塞</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-mono-sm text-[11px] font-medium">Home</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>us-san-jose-1</span>
+<span>·</span>
+<span>4 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">无余量</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-2</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">未探测</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 6: FRA eu-frankfurt-1 (Home, 已监控) -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="FRA 法兰克福欧区 eu-frankfurt-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-secondary"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">FRA 法兰克福欧区</span>
+<span class="px-1.5 py-0.5 rounded bg-accent text-primary font-mono-sm text-[11px] font-medium">Home</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>eu-frankfurt-1</span>
+<span>·</span>
+<span>3 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">无余量</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-primary font-medium" type="button">✓ 已监控</button>
+</div>
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-3</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">未探测</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 7: OSK ap-tokyo-1 (Cross-region subscription) -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="OSK 大阪主力号 ap-tokyo-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-primary-container"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">OSK 大阪主力号</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>ap-tokyo-1</span>
+<span>·</span>
+<span>6 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">无余量</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 8: TYO ap-osaka-1 -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="TYO 东京核心号 ap-osaka-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-warning"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">TYO 东京核心号</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>ap-osaka-1</span>
+<span>·</span>
+<span>8 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">未探测</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 9: ICN ap-chuncheon-1 -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="ICN 首尔备用号 ap-chuncheon-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-info"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">ICN 首尔备用号</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>ap-chuncheon-1</span>
+<span>·</span>
+<span>10 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">无余量</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+<!-- Card 10: SJC us-phoenix-1 -->
+<div class="region-card relative bg-surface border border-border rounded-xl p-4 pl-5 hover:border-border-control transition-colors" data-search="SJC 美西圣何塞 us-phoenix-1">
+<div class="absolute left-0 top-3 bottom-3 w-1 rounded-r bg-secondary"></div>
+<div class="flex items-start justify-between gap-2 mb-3">
+<div>
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm font-semibold text-on-surface">SJC 美西圣何塞</span>
+</div>
+<div class="flex items-center gap-2 mt-0.5 font-mono-sm text-[11px] text-on-surface-variant tabular-nums">
+<span>us-phoenix-1</span>
+<span>·</span>
+<span>12 分钟前 · L1 缓存</span>
+</div>
+</div>
+<button class="h-7 px-2.5 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface transition-colors shrink-0" type="button">立即探测</button>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-background border border-border">
+<div class="flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm font-medium text-on-surface">AD-1</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px]">未探测</span>
+</div>
+<button class="watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary" type="button">+ 加入监控</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- STEP 02 -->
+<section class="relative">
+<!-- Step 02 Badge on Spine -->
+<div class="absolute -left-6 top-5 w-6 h-6 rounded-full bg-surface border border-border-control text-on-surface font-mono-sm text-[11px] font-semibold flex items-center justify-center tabular-nums z-10">
+              02
+            </div>
+<div class="bg-surface border border-border rounded-xl overflow-hidden">
+<!-- Collapsible Card Header -->
+<div class="px-5 py-4 flex items-center justify-between gap-4 border-b border-border">
+<div class="min-w-0">
+<div class="flex items-center gap-2.5 flex-wrap">
+<h2 class="font-body-md text-body-md font-semibold text-on-surface">持续监控 · 下游订阅列表</h2>
+<div class="flex items-center gap-1.5">
+<span class="px-2 py-0.5 rounded bg-surface-container-low border border-border font-label-sm text-[11px] text-on-surface-variant tabular-nums">已监控 2 项</span>
+<span class="px-2 py-0.5 rounded bg-accent border border-border font-label-sm text-[11px] text-primary font-medium tabular-nums">有容量 1 项</span>
+<span class="px-2 py-0.5 rounded bg-surface-container-low border border-border font-label-sm text-[11px] text-on-surface-variant tabular-nums">每 5 分钟复查</span>
+</div>
+</div>
+<p class="font-label-sm text-label-sm text-on-surface-variant mt-0.5 truncate">
+                    由 Step 01 探测结果加入 · 后台每 5 分钟低频复查，仅在库存状态变化时推送通知
+                  </p>
+</div>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-low transition-colors shrink-0" data-collapse-target="step2-body" type="button">
+<span class="material-symbols-outlined text-[20px]">expand_less</span>
+</button>
+</div>
+<!-- Step 02 Body: Structured Compact List -->
+<div class="divide-y divide-border" id="step2-body">
+<!-- Watch Row 1 -->
+<div class="px-5 py-3 flex items-center justify-between gap-4 hover:bg-surface-container-low/50 transition-colors">
+<div class="flex items-center gap-3 min-w-0 flex-wrap">
+<span class="px-2 py-0.5 rounded bg-accent text-primary font-label-sm text-[11px] font-semibold">有容量</span>
+<span class="font-mono-sm text-mono-sm font-semibold text-on-surface">OSK</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">ap-osaka-1 · AD-1</span>
+<span class="px-2 py-0.5 rounded bg-surface-container-low border border-border font-mono-sm text-[11px] text-on-surface-variant tabular-nums">A1.Flex · 2C / 12G</span>
+<span class="font-label-sm text-[11px] text-outline tabular-nums">上次复查：2 分钟前</span>
+</div>
+<div class="flex items-center gap-2 shrink-0">
+<a class="px-2.5 py-1 rounded-lg bg-accent text-primary font-label-sm text-[11px] font-medium hover:underline" href="#">去抢机 ↗</a>
+<button class="px-2.5 py-1 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface-variant" type="button">暂停</button>
+<button class="px-2.5 py-1 rounded-lg border border-border bg-surface hover:bg-error-container hover:text-error font-label-sm text-[11px] text-on-surface-variant transition-colors" type="button">移除</button>
+</div>
+</div>
+<!-- Watch Row 2 -->
+<div class="px-5 py-3 flex items-center justify-between gap-4 hover:bg-surface-container-low/50 transition-colors">
+<div class="flex items-center gap-3 min-w-0 flex-wrap">
+<span class="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm text-[11px] font-medium">无余量</span>
+<span class="font-mono-sm text-mono-sm font-semibold text-on-surface">FRA</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">eu-frankfurt-1 · AD-1</span>
+<span class="px-2 py-0.5 rounded bg-surface-container-low border border-border font-mono-sm text-[11px] text-on-surface-variant tabular-nums">A1.Flex · 2C / 12G</span>
+<span class="font-label-sm text-[11px] text-outline tabular-nums">上次复查：3 分钟前</span>
+</div>
+<div class="flex items-center gap-2 shrink-0">
+<a class="px-2.5 py-1 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface-variant" href="#">去抢机 ↗</a>
+<button class="px-2.5 py-1 rounded-lg border border-border bg-surface hover:bg-surface-container-low font-label-sm text-[11px] text-on-surface-variant" type="button">暂停</button>
+<button class="px-2.5 py-1 rounded-lg border border-border bg-surface hover:bg-error-container hover:text-error font-label-sm text-[11px] text-on-surface-variant transition-colors" type="button">移除</button>
+</div>
+</div>
+</div>
+</div>
+</section>
+</div>
+</main>
+</div>
+</div>
+<script>
+    // Sidebar collapse toggle
+    const sidebar = document.getElementById('sidebar');
+    const mainShell = document.getElementById('main-shell');
+    const collapseBtn = document.getElementById('collapse-sidebar-btn');
+    const collapseIcon = document.getElementById('collapse-icon');
+    let isCollapsed = false;
+
+    collapseBtn.addEventListener('click', () => {
+      isCollapsed = !isCollapsed;
+      if (isCollapsed) {
+        sidebar.classList.replace('w-56', 'w-16');
+        mainShell.classList.replace('pl-56', 'pl-16');
+        document.querySelectorAll('.sidebar-text').forEach(el => el.classList.add('hidden'));
+        collapseIcon.textContent = 'chevron_right';
+      } else {
+        sidebar.classList.replace('w-16', 'w-56');
+        mainShell.classList.replace('pl-16', 'pl-56');
+        document.querySelectorAll('.sidebar-text').forEach(el => el.classList.remove('hidden'));
+        collapseIcon.textContent = 'chevron_left';
+      }
+    });
+
+    // Collapsible Step 01 & Step 02 cards
+    document.querySelectorAll('[data-collapse-target]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = document.getElementById(btn.getAttribute('data-collapse-target'));
+        const icon = btn.querySelector('.material-symbols-outlined');
+        const hidden = target.classList.toggle('hidden');
+        icon.textContent = hidden ? 'expand_more' : 'expand_less';
+      });
+    });
+
+    // Spec toolbar interactions
+    let currentShape = 'A1.Flex';
+    let currentOcpu = '2';
+    let currentMem = '12';
+    const specSummary = document.getElementById('spec-summary');
+
+    function updateSpecSummary() {
+      specSummary.textContent = `VM.Standard.${currentShape} (${currentOcpu}C / ${currentMem}G)`;
+    }
+
+    document.querySelectorAll('.shape-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.shape-btn').forEach(b => {
+          b.className = 'shape-btn px-2.5 h-7 rounded text-on-surface-variant hover:text-on-surface font-label-sm text-label-sm whitespace-nowrap';
+        });
+        btn.className = 'shape-btn px-2.5 h-7 rounded bg-surface text-on-surface font-label-sm text-label-sm font-semibold border border-border whitespace-nowrap';
+        currentShape = btn.getAttribute('data-shape');
+        updateSpecSummary();
+      });
+    });
+
+    document.querySelectorAll('.ocpu-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('.ocpu-chip').forEach(c => {
+          c.className = 'ocpu-chip px-1.5 py-0 rounded border border-border bg-surface text-on-surface-variant hover:text-on-surface font-mono-sm text-[11px] tabular-nums';
+        });
+        chip.className = 'ocpu-chip px-1.5 py-0 rounded border border-primary bg-accent text-primary font-mono-sm text-[11px] font-semibold tabular-nums';
+        currentOcpu = chip.getAttribute('data-ocpu');
+        document.getElementById('ocpu-input').value = `${currentOcpu} 核`;
+        updateSpecSummary();
+      });
+    });
+
+    document.querySelectorAll('.mem-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('.mem-chip').forEach(c => {
+          c.className = 'mem-chip px-1.5 py-0 rounded border border-border bg-surface text-on-surface-variant hover:text-on-surface font-mono-sm text-[11px] tabular-nums';
+        });
+        chip.className = 'mem-chip px-1.5 py-0 rounded border border-primary bg-accent text-primary font-mono-sm text-[11px] font-semibold tabular-nums';
+        currentMem = chip.getAttribute('data-mem');
+        document.getElementById('mem-input').value = `${currentMem} GB`;
+        updateSpecSummary();
+      });
+    });
+
+    // Matrix quick filter
+    document.getElementById('matrix-filter').addEventListener('input', (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll('.region-card').forEach(card => {
+        const text = card.getAttribute('data-search').toLowerCase();
+        card.classList.toggle('hidden', q !== '' && !text.includes(q));
+      });
+    });
+
+    // Watch toggle
+    document.querySelectorAll('.watch-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const isWatched = btn.textContent.includes('已监控');
+        if (isWatched) {
+          btn.textContent = '+ 加入监控';
+          btn.className = 'watch-toggle font-label-sm text-[11px] text-on-surface-variant hover:text-primary';
+        } else {
+          btn.textContent = '✓ 已监控';
+          btn.className = 'watch-toggle font-label-sm text-[11px] text-primary font-medium';
+        }
+      });
+    });
+  </script>
+</body></html>

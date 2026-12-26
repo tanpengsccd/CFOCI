@@ -22,6 +22,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import SelectMenu, { type SelectGroup } from '@/components/SelectMenu.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import type { NetworkWorkspace } from './useNetworkWorkspace'
 
 interface ReservedIpRow {
@@ -90,6 +91,13 @@ const reservedGroups = computed(() =>
 const createReservedOpen = ref(false)
 const creatingReserved = ref(false)
 const createReservedForm = reactive({ targetKey: '', displayName: '' })
+
+const targetRadioOptions = computed(() =>
+  props.ws.targets.value.map(trg => {
+    const a = accountById(trg.accountId)
+    return { value: `${trg.accountId}|${trg.region}`, label: `${a.code} · ${trg.region}` }
+  })
+)
 
 const targetMenuGroups = computed<SelectGroup[]>(() => {
   const byAcct = new Map<string, string[]>()
@@ -374,19 +382,27 @@ function submitBindReserved() {
     </template>
 
     <div v-if="createReservedOpen" class="inline-form">
-      <label class="field">
+      <div class="field">
         <span class="lbl">{{ t.networkPage.createReservedTarget }}</span>
-        <SelectMenu v-model="createReservedForm.targetKey" :groups="targetMenuGroups" :aria-label="t.networkPage.createReservedTarget" />
-      </label>
+        <SegmentedControl
+          v-if="targetRadioOptions.length > 0 && targetRadioOptions.length <= 4"
+          wrap
+          :model-value="createReservedForm.targetKey"
+          :options="targetRadioOptions"
+          :aria-label="t.networkPage.createReservedTarget"
+          @update:model-value="v => createReservedForm.targetKey = String(v)"
+        />
+        <SelectMenu v-else v-model="createReservedForm.targetKey" :groups="targetMenuGroups" :aria-label="t.networkPage.createReservedTarget" />
+      </div>
       <label class="field">
         <span class="lbl">{{ t.networkPage.createReservedName }}</span>
         <input v-model="createReservedForm.displayName" class="input" :placeholder="t.networkPage.createReservedNamePlaceholder" />
       </label>
       <div class="inline-form__actions">
-        <button class="btn btn--sm btn--primary" :disabled="creatingReserved || !createReservedForm.targetKey" @click="submitCreateReserved">
+        <button class="btn btn--primary" :disabled="creatingReserved || !createReservedForm.targetKey" @click="submitCreateReserved">
           {{ creatingReserved ? t.networkPage.creating : t.networkPage.createAction }}
         </button>
-        <button class="btn btn--sm" @click="createReservedOpen = false">{{ t.common.cancel }}</button>
+        <button class="btn" @click="createReservedOpen = false">{{ t.common.cancel }}</button>
       </div>
     </div>
 
@@ -394,21 +410,21 @@ function submitBindReserved() {
       <div class="inline-form__head t-xs">{{ t.networkPage.bindPanelTitle(shownIp(bindingReserved.ipAddress)) }}</div>
       <p v-if="(bindInstOptions[0]?.options.length ?? 0) === 0" class="t-xs dim">{{ t.networkPage.noInstancesInRegion }}</p>
       <template v-else>
-        <label class="field">
+        <div class="field">
           <span class="lbl">{{ t.networkPage.pickInstance }}</span>
           <SelectMenu v-model="bindInstId" :groups="bindInstOptions" :aria-label="t.networkPage.pickInstance" />
-        </label>
-        <label class="field field--wide">
+        </div>
+        <div class="field field--wide">
           <span class="lbl">{{ t.networkPage.pickPrivateSlot }}</span>
           <span v-if="bindSlotsLoading" class="t-xs dim">{{ t.networkPage.loadingSlots }}</span>
           <SelectMenu v-else v-model="bindSlotKey" :groups="bindSlotGroups" :aria-label="t.networkPage.pickPrivateSlot" />
-        </label>
+        </div>
       </template>
       <div class="inline-form__actions">
-        <button class="btn btn--sm btn--primary" :disabled="submittingBind || bindSlotsLoading || !bindSlotKey" @click="submitBindReserved">
+        <button class="btn btn--primary" :disabled="submittingBind || bindSlotsLoading || !bindSlotKey" @click="submitBindReserved">
           {{ t.networkPage.confirmBind }}
         </button>
-        <button class="btn btn--sm" @click="bindingReserved = null">{{ t.common.cancel }}</button>
+        <button class="btn" @click="bindingReserved = null">{{ t.common.cancel }}</button>
       </div>
     </div>
 

@@ -583,26 +583,27 @@ function unassignPublicIp(row: PublicIpRow) {
           ? t.networkPage.bindConfirmReserved(shownIp(switchingReservedRow.ipAddress))
           : t.networkPage.bindConfirmEphemeral(shownIp(switchingReservedRow.ipAddress)) }}
       </p>
-      <label class="field">
+      <div class="field">
         <span class="lbl">{{ t.networkPage.pickFreeReservedIp }}</span>
         <SelectMenu v-if="freeReservedForSwitch.length > 0" v-model="switchReservedId"
                     :groups="freeReservedSwitchGroups" :aria-label="t.networkPage.pickFreeReservedIp" />
         <span v-else class="t-xs dim">{{ t.networkPage.noFreeReservedInRegion }}</span>
-      </label>
-      <button class="btn btn--sm" :disabled="quickCreatingSwitchReserved" @click="quickCreateSwitchReserved">
+      </div>
+      <button class="btn" :disabled="quickCreatingSwitchReserved" @click="quickCreateSwitchReserved">
         {{ quickCreatingSwitchReserved ? t.networkPage.creatingReserved : t.networkPage.quickCreateReserved }}
       </button>
       <div class="inline-form__actions">
-        <button class="btn btn--sm btn--primary" :disabled="submittingSwitchReserved || !switchReservedId" @click="submitSwitchReserved">
+        <button class="btn btn--primary" :disabled="submittingSwitchReserved || !switchReservedId" @click="submitSwitchReserved">
           {{ t.networkPage.confirmBind }}
         </button>
-        <button class="btn btn--sm" @click="switchingReservedRow = null">{{ t.common.cancel }}</button>
+        <button class="btn" @click="switchingReservedRow = null">{{ t.common.cancel }}</button>
       </div>
     </div>
 
     <SkeletonRows v-if="ws.publicIpsLoading.value && !ws.publicIpLoaded.value" :rows="2" />
     <EmptyState v-else-if="publicIps.length === 0" :title="t.networkPage.noIps" />
     <template v-else-if="!isMobile">
+      <div class="table-scroll"><div class="table-scroll__inner" style="min-width: 960px">
       <div class="head" :class="ipBatchMode ? 'cols-ip cols-ip--batch' : 'cols-ip'">
         <span v-if="ipBatchMode" class="ip-check">
           <Checkbox :checked="allPublicIpsSelected" :indeterminate="somePublicIpsSelected"
@@ -661,6 +662,7 @@ function unassignPublicIp(row: PublicIpRow) {
           </span>
         </div>
       </template>
+      </div></div>
     </template>
     <template v-else>
       <template v-for="g in ipGroups" :key="g.key">

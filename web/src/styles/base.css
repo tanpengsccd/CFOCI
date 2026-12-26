@@ -510,3 +510,8 @@ body.is-col-resizing {
 :root[data-motion='reduced'] .pill:active:not(:disabled) {
   transform: none !important;
 }
+:root[data-motion='reduced'] .sec__fold,
+:root[data-motion='reduced'] .sec__chevron,
+:root[data-motion='reduced'] .fold {
+  transition: none !important;
+}

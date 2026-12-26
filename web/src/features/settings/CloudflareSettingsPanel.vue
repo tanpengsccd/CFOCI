@@ -13,6 +13,7 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
 const router = useRouter()
 const { toast, toastError } = useStore()
@@ -42,6 +43,11 @@ const lastCheckedText = computed(() => {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : fmtDateTime(d).replace(/\//g, '-')
 })
+
+const zoneRadioOptions = computed(() => [
+  { value: '', label: isEn.value ? 'None' : '不指定默认' },
+  ...zones.value.map(z => ({ value: z.id, label: z.name }))
+])
 
 const zoneGroups = computed(() => [{
   label: isEn.value ? 'Cloudflare Zones' : '已读取的 Cloudflare 域名区域',
@@ -340,8 +346,16 @@ onMounted(() => { void loadStatus() })
 
           <div class="field">
             <label for="cf-default-zone">{{ isEn ? 'Default Zone ID (Optional)' : '默认域名区域 Default Zone ID（可选）' }}</label>
+            <SegmentedControl
+              v-if="zones.length > 0 && zoneRadioOptions.length <= 5"
+              wrap
+              :model-value="defaultZoneId"
+              :options="zoneRadioOptions"
+              :aria-label="isEn ? 'Default Zone' : '选择默认 Zone'"
+              @update:model-value="v => defaultZoneId = String(v)"
+            />
             <SelectMenu
-              v-if="zones.length > 0"
+              v-else-if="zones.length > 0"
               v-model="defaultZoneId"
               :groups="zoneGroups"
               :min-width="260"

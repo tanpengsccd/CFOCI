@@ -25,6 +25,7 @@ import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips from '@/components/cfsmx/DependencyChips.vue'
 import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import TagChipInput from '@/components/cfsmx/TagChipInput.vue'
 
 const props = defineProps<{ account: Account }>()
@@ -46,9 +47,10 @@ const savingSettings = ref(false)
 const actingUserId = ref('')
 const resetResult = ref<{ userName: string; tempPassword: string } | null>(null)
 
+const regionOptions = computed(() => props.account.regions.map(r => ({ value: r, label: r })))
 const regionGroups = computed(() => [{
   label: isEn.value ? 'Region' : '查询区域',
-  options: props.account.regions.map(r => ({ value: r, label: r }))
+  options: regionOptions.value
 }])
 
 const guard = computed(() => evaluateIdentityDomainsGuard(permReport.value, locale.value))
@@ -210,15 +212,25 @@ async function copyResetTempPassword(pw: string) {
     <!-- 前置条件芯片与区域切换 -->
     <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-muted/40 p-3.5">
       <DependencyChips :items="guard.chips" />
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          v-if="account.regions.length > 1 && account.regions.length <= 5"
+          size="sm"
+          wrap
+          :model-value="selectedRegion"
+          :options="regionOptions"
+          :aria-label="isEn ? 'IAM region' : '身份域区域'"
+          @update:model-value="v => selectedRegion = String(v)"
+        />
         <SelectMenu
-          v-if="account.regions.length > 1"
+          v-else-if="account.regions.length > 5"
           v-model="selectedRegion"
+          size="sm"
           :groups="regionGroups"
           :min-width="150"
           :aria-label="isEn ? 'IAM region' : '身份域区域'"
         />
-        <button type="button" class="btn btn--xs" :disabled="loading" @click="loadData">
+        <button type="button" class="btn btn--sm" :disabled="loading" @click="loadData">
           <span v-if="loading" class="btn-spin" aria-hidden="true" />
           <span>{{ t.common.refresh }}</span>
         </button>

@@ -66,9 +66,64 @@ describe('多台抢机、全通规则与工作台聚合', () => {
   afterEach(resetOpsRuntimeOverrides);
   afterAll(async () => { await mf.dispose(); });
 
+  function mockDualStackSubnetRead(input: RequestInfo | URL, method?: string): Response | null {
+    if ((method ?? 'GET').toUpperCase() !== 'GET') return null;
+    const url = String(input);
+    if (url.includes('/subnets/')) {
+      return Response.json({
+        id: 'subnet',
+        compartmentId: 'a',
+        vcnId: 'vcn-1',
+        displayName: 'dual-stack-subnet',
+        cidrBlock: '10.0.0.0/24',
+        ipv6CidrBlocks: ['2001:db8::/64'],
+        routeTableId: 'rt-1',
+        securityListIds: ['sl-1'],
+        lifecycleState: 'AVAILABLE',
+      });
+    }
+    if (url.includes('/vcns/')) {
+      return Response.json({
+        id: 'vcn-1',
+        compartmentId: 'a',
+        displayName: 'dual-stack-vcn',
+        cidrBlock: '10.0.0.0/16',
+        ipv6CidrBlocks: ['2001:db8::/56'],
+        defaultRouteTableId: 'rt-1',
+        defaultSecurityListId: 'sl-1',
+        lifecycleState: 'AVAILABLE',
+      });
+    }
+    if (url.includes('/internetGateways')) {
+      return Response.json([{ id: 'igw-1', compartmentId: 'a', vcnId: 'vcn-1', isEnabled: true, lifecycleState: 'AVAILABLE' }]);
+    }
+    if (url.includes('/routeTables/')) {
+      return Response.json({
+        id: 'rt-1',
+        compartmentId: 'a',
+        vcnId: 'vcn-1',
+        routeRules: [{ destination: '::/0', networkEntityId: 'igw-1' }],
+        lifecycleState: 'AVAILABLE',
+      });
+    }
+    if (url.includes('/securityLists/')) {
+      return Response.json({
+        id: 'sl-1',
+        compartmentId: 'a',
+        vcnId: 'vcn-1',
+        ingressSecurityRules: [],
+        egressSecurityRules: [{ protocol: 'all', destination: '::/0' }],
+        lifecycleState: 'AVAILABLE',
+      });
+    }
+    return null;
+  }
+
   function launchMock() {
     const launches: Array<typeof config & { metadata: object }> = [];
     setOpsRuntimeOverrides({ nowMs: () => now, fetchImpl: async (input, init) => {
+      const subRead = mockDualStackSubnetRead(input, init?.method);
+      if (subRead) return subRead;
       if (String(input).includes('/shapes')) return Response.json([{ shape: config.shape }]);
       if (init?.method !== 'POST' || !String(input).endsWith('/instances')) return new Response(null, { status: 400 });
       const payload = JSON.parse(new TextDecoder().decode(init.body as Uint8Array));
@@ -196,7 +251,9 @@ describe('多台抢机、全通规则与工作台聚合', () => {
 
   it('建机响应丢失后沿用 AD、名称和重试令牌，恢复备份后从已成功台数继续', async () => {
     const attempts: Array<{ ad: string; name: string; token: string | null }> = [];
-    setOpsRuntimeOverrides({ nowMs: () => now, fetchImpl: async (_, init) => {
+    setOpsRuntimeOverrides({ nowMs: () => now, fetchImpl: async (input, init) => {
+      const subRead = mockDualStackSubnetRead(input, init?.method);
+      if (subRead) return subRead;
       const req = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
       attempts.push({ ad: req.availabilityDomain, name: req.displayName, token: new Headers(init?.headers).get('opc-retry-token') });
       if (attempts.length === 1) throw new Error('连接中断');
@@ -227,7 +284,9 @@ describe('多台抢机、全通规则与工作台聚合', () => {
   it('明确无货失败轮换重试令牌并允许删除后释放未用名称，网络未知失败保留令牌', async () => {
     const tokens: string[] = [];
     let mode: 'ooc' | 'uncertain' | 'ok' = 'ooc';
-    setOpsRuntimeOverrides({ nowMs: () => now, fetchImpl: async (_, init) => {
+    setOpsRuntimeOverrides({ nowMs: () => now, fetchImpl: async (input, init) => {
+      const subRead = mockDualStackSubnetRead(input, init?.method);
+      if (subRead) return subRead;
       const req = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
       tokens.push(new Headers(init?.headers).get('opc-retry-token') ?? '');
       if (mode === 'ooc') return Response.json({ code: 'InternalError', message: 'Out of host capacity.' }, { status: 500 });

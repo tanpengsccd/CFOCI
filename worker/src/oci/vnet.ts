@@ -298,13 +298,19 @@ export async function deleteVcn(
   });
 }
 
+export interface OciAsyncActionReceipt {
+  opcWorkRequestId: string;
+  opcRequestId: string;
+  status: number;
+}
+
 export async function addVcnIpv6Cidr(
   client: OciClient,
   region: string | undefined,
   vcnId: string,
   opts?: { noConflictRetry?: boolean },
-): Promise<void> {
-  await client.request<void>({
+): Promise<OciAsyncActionReceipt> {
+  const resp = await client.request<void>({
     method: 'POST',
     service: OCI_SERVICES.core,
     path: `/vcns/${encodeURIComponent(vcnId)}/actions/addIpv6Cidr`,
@@ -312,6 +318,11 @@ export async function addVcnIpv6Cidr(
     body: { isOracleGuaAllocationEnabled: true },
     noConflictRetry: opts?.noConflictRetry,
   });
+  return {
+    opcWorkRequestId: resp.opcWorkRequestId,
+    opcRequestId: resp.opcRequestId,
+    status: resp.status,
+  };
 }
 
 /* ---- Subnets ---- */
@@ -396,12 +407,12 @@ export async function addSubnetIpv6Cidr(
   subnetId: string,
   ipv6CidrBlock: string,
   opts?: { noConflictRetry?: boolean },
-): Promise<void> {
+): Promise<OciAsyncActionReceipt> {
   const cidr = ipv6CidrBlock.trim();
   if (!cidr) {
     throw new Error('oci: addSubnetIpv6Cidr 必须提供合法的 ipv6CidrBlock（/64）');
   }
-  await client.request<void>({
+  const resp = await client.request<void>({
     method: 'POST',
     service: OCI_SERVICES.core,
     path: `/subnets/${encodeURIComponent(subnetId)}/actions/addIpv6Cidr`,
@@ -409,6 +420,11 @@ export async function addSubnetIpv6Cidr(
     body: { ipv6CidrBlock: cidr },
     noConflictRetry: opts?.noConflictRetry,
   });
+  return {
+    opcWorkRequestId: resp.opcWorkRequestId,
+    opcRequestId: resp.opcRequestId,
+    status: resp.status,
+  };
 }
 
 /* ---- Gateways & Route Tables ---- */
@@ -748,7 +764,7 @@ export async function deletePublicIp(
 }
 
 export interface CreateIpv6Options {
-  /** 子网存在多个 IPv6 前缀时必填；单 `/64` 子网也可显式传入合法 `/64` */
+  /** 子网存在多个 IPv6 前缀时必填；单 `/64` 子网默认省略以兼容旧版/非弹性 CIDR 子网 */
   ipv6SubnetCidr?: string;
   /** 可选指定具体 IPv6 地址，留空由 Oracle 自动分配 */
   ipAddress?: string;

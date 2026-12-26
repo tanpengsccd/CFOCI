@@ -18,9 +18,9 @@ import type { Env } from '../types/env';
 import { buildOciClientForAccount, getAccountRow } from './accountsvc';
 import { upsertInstanceFromOci } from './instancesvc';
 import { publishEvent } from './jobsvc';
-import { ensurePublicSubnet } from './networksvc';
+import { ensureExistingSubnetIpv6Ready, ensurePublicSubnet } from './networksvc';
 import { dispatchNotification, NOTIFY_EVENTS } from './notify';
-import { runtimeNowSec } from './runtime';
+import { getRuntimeIpv6PollDelayMs, runtimeNowSec } from './runtime';
 
 export const MIN_HUNT_INTERVAL_SEC = 60;
 export const DEFAULT_HUNT_INTERVAL_SEC = 60;
@@ -42,6 +42,8 @@ export interface HuntSpec {
   autoCreateNetwork?: boolean;
   assignPublicIp?: boolean;
   enableIpv6?: boolean;
+  /** 已通过 ensureExistingSubnetIpv6Ready 核验/开通的已有子网 OCID（避免多轮抢机重复消耗子请求预算） */
+  ipv6PreparedSubnetId?: string;
   sshPublicKey?: string;
   cloudInit?: string;
 }
@@ -456,7 +458,8 @@ export async function runClaimedHunt(
         return latest();
       }
     }
-    // 自动准备公网子网：当未指定 subnetId 且开启 autoCreateNetwork 时，幂等查/建公网子网并回写 spec
+    // 自动准备公网子网：当未指定 subnetId 且开启 autoCreateNetwork 时，幂等查/建公网子网并回写 spec；
+    // 当已指定已有子网且勾选 enableIpv6 时，统一复用 ensureExistingSubnetIpv6Ready 前置开通 VCN/子网/路由/安全列表。
     if (!spec.subnetId?.trim()) {
       if (!spec.autoCreateNetwork) {
         return stop('failed', '未配置 subnetId 且未启用 autoCreateNetwork');
@@ -469,6 +472,24 @@ export async function runClaimedHunt(
         { budget },
       );
       spec.subnetId = prepared.subnetId;
+      if (spec.enableIpv6) {
+        spec.ipv6PreparedSubnetId = prepared.subnetId;
+      }
+      await db
+        .prepare('UPDATE hunt_tasks SET spec = ?, updated_at = ? WHERE id = ? AND locked_until = ?')
+        .bind(JSON.stringify(spec), now, task.id, task.locked_until)
+        .run();
+    } else if (spec.enableIpv6 && spec.ipv6PreparedSubnetId !== spec.subnetId.trim()) {
+      const targetSubnetId = spec.subnetId.trim();
+      await ensureExistingSubnetIpv6Ready(client, task.region, targetSubnetId, {
+        fallbackCompartmentId: compartmentId,
+        budget,
+        reserveBudgetForCaller: 4,
+        pollDelayMs: getRuntimeIpv6PollDelayMs(),
+        configureRouteAndSecurity: true,
+        autoCreateIgw: false,
+      });
+      spec.ipv6PreparedSubnetId = targetSubnetId;
       await db
         .prepare('UPDATE hunt_tasks SET spec = ?, updated_at = ? WHERE id = ? AND locked_until = ?')
         .bind(JSON.stringify(spec), now, task.id, task.locked_until)

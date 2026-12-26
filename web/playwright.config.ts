@@ -17,6 +17,17 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: [['list']],
+  projects: [
+    {
+      name: 'smoke',
+      testMatch: /smoke\.spec\.ts/
+    },
+    {
+      name: 'geometry',
+      testMatch: /geometry-all-routes\.spec\.ts/,
+      dependencies: ['smoke']
+    }
+  ],
   use: {
     baseURL,
     browserName: 'chromium',

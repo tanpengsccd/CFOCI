@@ -50,15 +50,27 @@ export {
   sameIpv6Address,
 } from './ipv6Cidr';
 
-/** Cloudflare Workers 免费额度防击穿预算（单请求硬顶 50，IPv6 开通链路硬封顶 <= 30，并发 <= 2） */
-export const IPV6_ASSIGN_SUBREQUEST_BUDGET = 30;
+/** Cloudflare Workers 免费额度防击穿预算（单请求硬顶 50，IPv6 开通链路封顶 <= 36，并发 <= 2） */
+export const IPV6_ASSIGN_SUBREQUEST_BUDGET = 36;
 export const IPV6_ASSIGN_CONCURRENCY = 2;
 /** IPv6 开通与网络准备单步 OCI 请求超时（8 秒，避免单步卡死击穿 Workers Cron 30s 墙钟上限） */
 export const IPV6_STEP_TIMEOUT_MS = 8_000;
-const DEFAULT_POLL_DELAY_MS = 500;
-const DEFAULT_VCN_POLL_ATTEMPTS = 4;
-const DEFAULT_SUBNET_POLL_ATTEMPTS = 3;
+const DEFAULT_POLL_DELAY_MS = 1_000;
+const DEFAULT_VCN_POLL_ATTEMPTS = 6;
+const DEFAULT_SUBNET_POLL_ATTEMPTS = 5;
+const VCN_POLL_DELAY_MULTIPLIERS = [1, 2, 2, 3, 3, 4] as const;
+const SUBNET_POLL_DELAY_MULTIPLIERS = [1, 1.5, 2, 2, 2.5] as const;
 const MAX_SECURITY_LISTS_TO_INSPECT = 5;
+
+function resolvePollDelayMs(
+  baseMs: number,
+  multipliers: readonly number[],
+  attempt1Based: number,
+): number {
+  if (baseMs <= 0) return 0;
+  const idx = Math.min(Math.max(attempt1Based - 1, 0), multipliers.length - 1);
+  return Math.round(baseMs * (multipliers[idx] ?? attempt1Based));
+}
 
 /**
  * 按 128-bit IPv6 语义合并去重逗号分隔列表（可选剔除已删除地址）。
@@ -133,6 +145,8 @@ export interface Ipv6PartialProgress {
   vcnId?: string;
   vcnIpv6Cidr?: string;
   subnetIpv6Cidr?: string;
+  vcnWorkRequestId?: string;
+  subnetWorkRequestId?: string;
   mutatedCloudState: boolean;
 }
 
@@ -623,7 +637,10 @@ export async function ensureSubnetIpv6Ready(
   if (vcnIpv6Cidrs.length === 0) {
     let deferredConflictErr: unknown = null;
     try {
-      await addVcnIpv6Cidr(client, region, vcn.id, { noConflictRetry: true });
+      const receipt = await addVcnIpv6Cidr(client, region, vcn.id, { noConflictRetry: true });
+      if (receipt.opcWorkRequestId) {
+        progress.vcnWorkRequestId = receipt.opcWorkRequestId;
+      }
       progress.mutatedCloudState = true;
     } catch (err) {
       if (isOciApiError(err) && err.status === 409) {
@@ -634,14 +651,16 @@ export async function ensureSubnetIpv6Ready(
       }
     }
 
+    let vcnPollsRun = 0;
     for (let attempt = 1; attempt <= vcnPollMax; attempt++) {
       if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
         break;
       }
-      await sleep(pollDelayMs * attempt, signal);
+      await sleep(resolvePollDelayMs(pollDelayMs, VCN_POLL_DELAY_MULTIPLIERS, attempt), signal);
       if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
         break;
       }
+      vcnPollsRun++;
       try {
         vcn = await getVcn(client, region, vcn.id);
       } catch (err) {
@@ -664,18 +683,23 @@ export async function ensureSubnetIpv6Ready(
           isPrivateSubnet,
         });
       }
+      const wrTag = progress.vcnWorkRequestId
+        ? `（opc-work-request-id: ${progress.vcnWorkRequestId}）`
+        : '';
+      const budgetSuffix = vcnPollsRun < vcnPollMax ? '（受单次请求安全预算约束提前收口）' : '';
       throw new Ipv6ProvisionError({
         status: 409,
         code: 'ipv6_vcn_cidr_pending',
         step: 'poll_vcn_ipv6',
-        detailMessage: `已提交 VCN (${vcn.id}) IPv6 /56 开通请求，但轮询 ${vcnPollMax} 次后仍未返回 ipv6CidrBlocks`,
+        detailMessage: `已提交 VCN (${vcn.id}) IPv6 /56 开通请求${wrTag}，轮询 ${vcnPollsRun}/${vcnPollMax} 次后仍未返回 ipv6CidrBlocks${budgetSuffix}`,
         hint: buildHintForStep('poll_vcn_ipv6'),
         partialProgress: progress,
       });
     }
 
     progress.vcnIpv6Cidr = vcnIpv6Cidrs[0];
-    progress.completedSteps.push(`已为 VCN ${vcn.displayName || vcn.id} 开通 IPv6 前缀 ${vcnIpv6Cidrs[0]}`);
+    const wrSuffix = progress.vcnWorkRequestId ? `（WorkRequest ${progress.vcnWorkRequestId}）` : '';
+    progress.completedSteps.push(`已为 VCN ${vcn.displayName || vcn.id} 开通 IPv6 前缀 ${vcnIpv6Cidrs[0]}${wrSuffix}`);
   } else {
     progress.vcnIpv6Cidr = vcnIpv6Cidrs[0];
     progress.completedSteps.push(`VCN 已有 IPv6 前缀 ${vcnIpv6Cidrs[0]}（跳过重复开通）`);
@@ -727,7 +751,7 @@ export async function ensureSubnetIpv6Ready(
     }
 
     let addedCidr = '';
-    const maxAddAttempts = 2;
+    const maxAddAttempts = 4;
     for (let tryIdx = 0; tryIdx < maxAddAttempts; tryIdx++) {
       const candidate = deriveAvailableSubnetIpv6Cidr(vcnIpv6Cidrs, usedCidrs);
       if (!candidate) {
@@ -742,7 +766,12 @@ export async function ensureSubnetIpv6Ready(
       }
 
       try {
-        await addSubnetIpv6Cidr(client, region, subnet.id, candidate, { noConflictRetry: true });
+        const receipt = await addSubnetIpv6Cidr(client, region, subnet.id, candidate, {
+          noConflictRetry: true,
+        });
+        if (receipt.opcWorkRequestId) {
+          progress.subnetWorkRequestId = receipt.opcWorkRequestId;
+        }
         progress.mutatedCloudState = true;
         addedCidr = candidate;
         break;
@@ -760,7 +789,11 @@ export async function ensureSubnetIpv6Ready(
             }
           }
           // 若 OCI 提示 CIDR 重叠，记入已占用列表并重试下一个空闲 /64
-          if (looksLikeCidrOverlapError(err) && tryIdx + 1 < maxAddAttempts) {
+          if (
+            looksLikeCidrOverlapError(err) &&
+            tryIdx + 1 < maxAddAttempts &&
+            canSpendWithReserve(budget, 1, reserve + 1)
+          ) {
             usedCidrs.push(candidate);
             continue;
           }
@@ -771,7 +804,7 @@ export async function ensureSubnetIpv6Ready(
             !signal?.aborted &&
             canSpendWithReserve(budget, 1, reserve + 1)
           ) {
-            await sleep(pollDelayMs * (tryIdx + 1), signal);
+            await sleep(resolvePollDelayMs(pollDelayMs, SUBNET_POLL_DELAY_MULTIPLIERS, tryIdx + 1), signal);
             if (signal?.aborted) {
               throw toIpv6ProvisionError('enable_subnet_ipv6', createAbortError(), progress, {
                 isPrivateSubnet,
@@ -784,18 +817,18 @@ export async function ensureSubnetIpv6Ready(
       }
     }
 
-    // 有界短轮询等待子网 IPv6 前缀在 OCI 侧落定
+    // 有界退避轮询等待子网 IPv6 前缀在 OCI 侧落定（首次查询前也先等待，避免 0ms 空打浪费预算）
+    let subnetPollsRun = 0;
     if (subnetIpv6Cidrs.length === 0) {
       for (let attempt = 1; attempt <= subnetPollMax; attempt++) {
         if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
           break;
         }
-        if (attempt > 1) {
-          await sleep(pollDelayMs * (attempt - 1), signal);
-          if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
-            break;
-          }
+        await sleep(resolvePollDelayMs(pollDelayMs, SUBNET_POLL_DELAY_MULTIPLIERS, attempt), signal);
+        if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
+          break;
         }
+        subnetPollsRun++;
         try {
           subnet = await getSubnet(client, region, subnet.id);
         } catch (err) {
@@ -814,11 +847,15 @@ export async function ensureSubnetIpv6Ready(
           isPrivateSubnet,
         });
       }
+      const wrTag = progress.subnetWorkRequestId
+        ? `（opc-work-request-id: ${progress.subnetWorkRequestId}）`
+        : '';
+      const budgetSuffix = subnetPollsRun < subnetPollMax ? '（受单次请求安全预算约束提前收口）' : '';
       throw new Ipv6ProvisionError({
         status: 409,
         code: 'ipv6_subnet_cidr_pending',
         step: 'poll_subnet_ipv6',
-        detailMessage: `已提交子网 (${subnet.id}) 添加 IPv6 前缀 ${addedCidr}，但轮询 ${subnetPollMax} 次后尚未生效`,
+        detailMessage: `已提交子网 (${subnet.id}) 添加 IPv6 前缀 ${addedCidr}${wrTag}，轮询 ${subnetPollsRun}/${subnetPollMax} 次后尚未生效${budgetSuffix}`,
         hint: buildHintForStep('poll_subnet_ipv6'),
         partialProgress: progress,
       });
@@ -826,7 +863,8 @@ export async function ensureSubnetIpv6Ready(
 
     const chosen = selectPreferredSubnetIpv6Cidr(subnetIpv6Cidrs);
     progress.subnetIpv6Cidr = chosen;
-    progress.completedSteps.push(`已为子网 ${subnet.displayName || subnet.id} 分配 IPv6 前缀 ${chosen}`);
+    const subWrSuffix = progress.subnetWorkRequestId ? `（WorkRequest ${progress.subnetWorkRequestId}）` : '';
+    progress.completedSteps.push(`已为子网 ${subnet.displayName || subnet.id} 分配 IPv6 前缀 ${chosen}${subWrSuffix}`);
   } else {
     const chosen = selectPreferredSubnetIpv6Cidr(subnetIpv6Cidrs);
     progress.subnetIpv6Cidr = chosen;
@@ -1108,11 +1146,56 @@ export interface AssignInstanceIpv6Result {
   vcnId: string;
   vcnIpv6Cidr: string;
   subnetIpv6Cidr: string;
+  vcnWorkRequestId?: string;
+  subnetWorkRequestId?: string;
   existingIpv6Addresses: string[];
   steps: string[];
   warnings: string[];
   osHint: string;
   subrequestsUsed: number;
+}
+
+/**
+ * 面向次级入口（附加辅助网卡、建机选已有子网、抢机选已有子网）的统一前置开通助手：
+ * 读取已有子网 OCID 并幂等调用 `ensureSubnetIpv6Ready`，共享预算、并发信号量与结构化报错。
+ */
+export async function ensureExistingSubnetIpv6Ready(
+  rawClient: OciClient,
+  region: string,
+  subnetId: string,
+  opts: Omit<EnsureSubnetIpv6ReadyOptions, 'vcn'> & { timeoutMs?: number } = {},
+): Promise<EnsureSubnetIpv6ReadyResult> {
+  const cleanSubnetId = subnetId.trim();
+  const budget =
+    opts.budget ??
+    rawClient.subrequestBudget ??
+    new SubrequestBudget(IPV6_ASSIGN_SUBREQUEST_BUDGET);
+  const signal = opts.signal;
+  const client = rawClient.withOptions({
+    subrequestBudget: budget,
+    maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
+    maxRetries: 0,
+    timeoutMs: opts.timeoutMs ?? IPV6_STEP_TIMEOUT_MS,
+    ...(signal ? { signal } : {}),
+  });
+  const progress: Ipv6PartialProgress = opts.progress ?? {
+    completedSteps: [],
+    warnings: [],
+    subnetId: cleanSubnetId,
+    mutatedCloudState: false,
+  };
+  let subnet: OciSubnet;
+  try {
+    subnet = await getSubnet(client, region, cleanSubnetId);
+  } catch (err) {
+    throw toIpv6ProvisionError('load_subnet', err, progress);
+  }
+  return ensureSubnetIpv6Ready(client, region, subnet, {
+    ...opts,
+    budget,
+    signal,
+    progress,
+  });
 }
 
 /**
@@ -1243,11 +1326,11 @@ export async function assignInstanceIpv6(
     throw toIpv6ProvisionError('load_subnet', err, progress);
   }
 
-  // 3. 幂等确保 VCN /56、子网 /64、路由表 ::/0、安全列表 IPv6 出站全部就绪（为最终 CreateIpv6 预留 2 次子请求预算）
+  // 3. 幂等确保 VCN /56、子网 /64、路由表 ::/0、安全列表 IPv6 出站全部就绪（为最终 CreateIpv6 + 广播预留 4 次子请求预算）
   const ready = await ensureSubnetIpv6Ready(client, params.region, subnet, {
     fallbackCompartmentId: params.compartmentId,
     budget,
-    reserveBudgetForCaller: 2,
+    reserveBudgetForCaller: 4,
     pollDelayMs,
     configureRouteAndSecurity: true,
     autoCreateIgw: false,
@@ -1261,15 +1344,22 @@ export async function assignInstanceIpv6(
     });
   }
 
-  // 4. 调用 POST /20160918/ipv6 为 VNIC 分配 IPv6 地址（绝不混传 subnetId）
-  const targetSubnetCidr = params.ipv6SubnetCidr?.trim() || ready.selectedSubnetCidr;
+  // 4. 调用 POST /20160918/ipv6 为 VNIC 分配 IPv6 地址（严守 oracle/oci-go-sdk CreateIpv6Details 契约）：
+  // - 严格单数路径 /20160918/ipv6，绝不混传 subnetId；
+  // - 单前缀子网默认不强塞 ipv6SubnetCidr（避免旧版/非弹性 CIDR 子网拒收报 400）；
+  // - 多前缀子网或显式指定时精确传递优选 GUA ipv6SubnetCidr；遇 400 自动做双向兼容重试一次。
+  const explicitSubnetCidr = params.ipv6SubnetCidr?.trim() || '';
+  const targetSubnetCidr = explicitSubnetCidr || ready.selectedSubnetCidr;
+  const isMultiPrefixSubnet = ready.subnetIpv6Cidrs.length > 1;
+  let includeSubnetCidr = Boolean(explicitSubnetCidr || isMultiPrefixSubnet);
+  let cidrFallbackUsed = false;
   let created: Awaited<ReturnType<typeof createIpv6>> | null = null;
   const maxCreateAttempts = 3;
 
   for (let attempt = 1; attempt <= maxCreateAttempts; attempt++) {
     try {
       created = await createIpv6(client, params.region, vnic.id, {
-        ...(targetSubnetCidr ? { ipv6SubnetCidr: targetSubnetCidr } : {}),
+        ...(includeSubnetCidr && targetSubnetCidr ? { ipv6SubnetCidr: targetSubnetCidr } : {}),
         ...(params.ipAddress?.trim() ? { ipAddress: params.ipAddress.trim() } : {}),
         ...(params.displayName?.trim() ? { displayName: params.displayName.trim() } : {}),
         noConflictRetry: true,
@@ -1277,6 +1367,30 @@ export async function assignInstanceIpv6(
       progress.mutatedCloudState = true;
       break;
     } catch (err) {
+      // 单/多前缀参数双向兼容回退：
+      // (a) 单前缀默认省略 ipv6SubnetCidr 若遇 OCI 400 要求显式指定，则自动补传重试一次；
+      // (b) 单前缀显式传了 ipv6SubnetCidr 若遇 OCI 400 拒收，则自动去掉参数重试一次。
+      if (
+        !cidrFallbackUsed &&
+        isOciApiError(err) &&
+        err.status === 400 &&
+        attempt < maxCreateAttempts &&
+        !signal?.aborted &&
+        budget.canSpend(1)
+      ) {
+        if (!includeSubnetCidr && targetSubnetCidr) {
+          cidrFallbackUsed = true;
+          includeSubnetCidr = true;
+          progress.warnings.push('OCI 要求显式指定 ipv6SubnetCidr，已自动附带子网 /64 前缀重试');
+          continue;
+        }
+        if (includeSubnetCidr && !isMultiPrefixSubnet) {
+          cidrFallbackUsed = true;
+          includeSubnetCidr = false;
+          progress.warnings.push('单前缀子网拒绝显式 ipv6SubnetCidr，已自动省略该字段兼容重试');
+          continue;
+        }
+      }
       // 子网刚添加 /64 后 OCI 偶尔短瞬返回 409 Conflict / IncorrectState，做有界短退避重试
       if (
         isOciApiError(err) &&
@@ -1285,7 +1399,7 @@ export async function assignInstanceIpv6(
         !signal?.aborted &&
         budget.canSpend(1)
       ) {
-        await sleep(pollDelayMs * attempt, signal);
+        await sleep(resolvePollDelayMs(pollDelayMs, SUBNET_POLL_DELAY_MULTIPLIERS, attempt), signal);
         if (signal?.aborted) {
           throw toIpv6ProvisionError('create_ipv6', createAbortError(), progress, {
             isPrivateSubnet: ready.isPrivateSubnet,
@@ -1323,6 +1437,8 @@ export async function assignInstanceIpv6(
     vcnId: ready.vcn.id,
     vcnIpv6Cidr: ready.vcnIpv6Cidrs[0] ?? '',
     subnetIpv6Cidr: targetSubnetCidr,
+    ...(progress.vcnWorkRequestId ? { vcnWorkRequestId: progress.vcnWorkRequestId } : {}),
+    ...(progress.subnetWorkRequestId ? { subnetWorkRequestId: progress.subnetWorkRequestId } : {}),
     existingIpv6Addresses: [...(vnic.ipv6Addresses ?? [])],
     steps: progress.completedSteps,
     warnings: progress.warnings,
@@ -1341,6 +1457,8 @@ export interface EnsurePublicSubnetResult {
   warnings?: string[];
   vcnIpv6Cidr?: string;
   subnetIpv6Cidr?: string;
+  vcnWorkRequestId?: string;
+  subnetWorkRequestId?: string;
 }
 
 export interface EnsurePublicSubnetOptions {
@@ -1392,45 +1510,56 @@ export async function ensurePublicSubnet(
   const vcnCompartmentId = vcn.compartmentId || compartmentId;
   const pollDelayMs = getRuntimeIpv6PollDelayMs() ?? DEFAULT_POLL_DELAY_MS;
 
-  // 若开启 IPv6 且 VCN 尚无 IPv6 前缀，先开通并短轮询直至拿到 /56（轮询前严格校验预算与截止信号）
+  // 若开启 IPv6 且 VCN 尚无 IPv6 前缀，先开通并有界退避轮询直至拿到 /56（轮询前严格校验预算与截止信号）
   let vcnIpv6Cidrs = (vcn.ipv6CidrBlocks ?? []).map((s) => s.trim()).filter(Boolean);
+  let vcnWorkRequestId: string | undefined;
+  let subnetWorkRequestId: string | undefined;
   if (enableIpv6 && vcnIpv6Cidrs.length === 0) {
     try {
-      await addVcnIpv6Cidr(client, region, vcn.id, { noConflictRetry: true });
+      const receipt = await addVcnIpv6Cidr(client, region, vcn.id, { noConflictRetry: true });
+      if (receipt.opcWorkRequestId) {
+        vcnWorkRequestId = receipt.opcWorkRequestId;
+      }
     } catch (err) {
       if (!isOciApiError(err) || err.status !== 409) {
         throw toIpv6ProvisionError('enable_vcn_ipv6', err, {
           completedSteps: steps,
           warnings,
           vcnId: vcn.id,
+          vcnWorkRequestId,
           mutatedCloudState: created,
         });
       }
     }
+    let pollsRun = 0;
     for (let attempt = 1; attempt <= DEFAULT_VCN_POLL_ATTEMPTS; attempt++) {
       if (signal?.aborted || !budget.canSpend(1)) break;
-      await sleep(pollDelayMs * attempt, signal);
+      await sleep(resolvePollDelayMs(pollDelayMs, VCN_POLL_DELAY_MULTIPLIERS, attempt), signal);
       if (signal?.aborted || !budget.canSpend(1)) break;
+      pollsRun++;
       vcn = await getVcn(client, region, vcn.id);
       vcnIpv6Cidrs = (vcn.ipv6CidrBlocks ?? []).map((s) => s.trim()).filter(Boolean);
       if (vcnIpv6Cidrs.length > 0) break;
     }
     if (vcnIpv6Cidrs.length === 0) {
+      const wrTag = vcnWorkRequestId ? `（opc-work-request-id: ${vcnWorkRequestId}）` : '';
       throw new Ipv6ProvisionError({
         status: 409,
         code: 'ipv6_vcn_cidr_pending',
         step: 'poll_vcn_ipv6',
-        detailMessage: `已为 VCN (${vcn.id}) 提交 IPv6 /56 分配请求，但尚未传播就绪`,
+        detailMessage: `已为 VCN (${vcn.id}) 提交 IPv6 /56 分配请求${wrTag}，轮询 ${pollsRun}/${DEFAULT_VCN_POLL_ATTEMPTS} 次后尚未传播就绪`,
         hint: buildHintForStep('poll_vcn_ipv6'),
         partialProgress: {
           completedSteps: steps,
           warnings,
           vcnId: vcn.id,
+          vcnWorkRequestId,
           mutatedCloudState: true,
         },
       });
     }
-    steps.push(`已为 VCN 分配 IPv6 前缀 ${vcnIpv6Cidrs[0]}`);
+    const wrSuffix = vcnWorkRequestId ? `（WorkRequest ${vcnWorkRequestId}）` : '';
+    steps.push(`已为 VCN 分配 IPv6 前缀 ${vcnIpv6Cidrs[0]}${wrSuffix}`);
   }
 
   const igws = await listInternetGateways(client, region, vcnCompartmentId, vcn.id);
@@ -1507,6 +1636,8 @@ export async function ensurePublicSubnet(
       });
       subnet = ready.subnet;
       subnetIpv6Cidr = ready.selectedSubnetCidr || subnetIpv6Cidr;
+      subnetWorkRequestId = ready.progress.subnetWorkRequestId ?? subnetWorkRequestId;
+      vcnWorkRequestId = vcnWorkRequestId ?? ready.progress.vcnWorkRequestId;
       steps.push(...ready.progress.completedSteps);
       warnings.push(...ready.progress.warnings);
     }
@@ -1525,6 +1656,8 @@ export async function ensurePublicSubnet(
     });
     subnet = ready.subnet;
     subnetIpv6Cidr = ready.selectedSubnetCidr || undefined;
+    subnetWorkRequestId = ready.progress.subnetWorkRequestId ?? subnetWorkRequestId;
+    vcnWorkRequestId = vcnWorkRequestId ?? ready.progress.vcnWorkRequestId;
     steps.push(...ready.progress.completedSteps);
     warnings.push(...ready.progress.warnings);
   }
@@ -1539,5 +1672,7 @@ export async function ensurePublicSubnet(
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(vcnIpv6Cidrs[0] ? { vcnIpv6Cidr: vcnIpv6Cidrs[0] } : {}),
     ...(subnetIpv6Cidr ? { subnetIpv6Cidr } : {}),
+    ...(vcnWorkRequestId ? { vcnWorkRequestId } : {}),
+    ...(subnetWorkRequestId ? { subnetWorkRequestId } : {}),
   };
 }

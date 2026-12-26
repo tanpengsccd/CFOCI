@@ -120,6 +120,7 @@ onMounted(() => {
           :model-value="selectedAccountId"
           :groups="accountGroups"
           :min-width="172"
+          size="sm"
           :aria-label="isEn ? 'Filter traffic by account' : '按账号筛选流量'"
           @update:model-value="v => selectedAccountId = String(v)"
         />

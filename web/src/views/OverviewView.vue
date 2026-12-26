@@ -355,12 +355,11 @@ const timeline = computed(() =>
     </div>
 
     <!-- 无异常时整块隐藏 -->
-    <section v-if="alerts.length" class="card alerts reveal" style="--i: 2">
-      <header class="alerts__head">
+    <SectionCard v-if="alerts.length" :title="t.overviewHunt.ov.attention" class="alerts reveal" style="--i: 2">
+      <template #header-meta>
         <span class="alerts__dot" />
-        <h2 class="t-lg alerts__title">{{ t.overviewHunt.ov.attention }}</h2>
         <span class="mono t-2xs dim-3">{{ t.overviewHunt.ov.items(alerts.length) }}</span>
-      </header>
+      </template>
       <button v-for="(a, n) in alerts" :key="n" class="alerts__row" @click="a.go()">
         <span class="acct-bar" :style="{ background: acctColor(accountById(a.accountId).colorIndex) }" />
         <span class="alerts__code mono" :style="{ color: severityTone(a.severity) }">{{ a.code }}</span>
@@ -371,7 +370,7 @@ const timeline = computed(() =>
         <span class="alerts__detail mono">{{ a.detail }}</span>
         <Icon icon="tabler:chevron-right" width="14" height="14" class="dim-3 shrink-0" aria-hidden="true" />
       </button>
-    </section>
+    </SectionCard>
 
     <div class="grid-6-4 reveal" style="--i: 3">
       <div class="col-left">

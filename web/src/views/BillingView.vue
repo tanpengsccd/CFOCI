@@ -503,7 +503,7 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
             :aria-label="isEn ? 'Billing range' : '账单时间范围'"
             @update:model-value="v => days = Number(v)"
           />
-          <button class="btn btn--xs" :disabled="detailLoading || egressLoading" @click="refreshDetail()">
+          <button class="btn btn--sm" :disabled="detailLoading || egressLoading" @click="refreshDetail()">
             <span v-if="detailLoading || egressLoading" class="btn-spin" aria-hidden="true" />{{ t.common.refresh }}
           </button>
         </div>

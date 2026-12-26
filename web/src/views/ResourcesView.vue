@@ -59,7 +59,10 @@ const account = computed(() => (accountId.value ? accountById(accountId.value) :
 const accountGroups = computed(() => [{
   label: '',
   options: usableAccounts.value.map(a => ({
-    value: a.id, label: `${a.code} · ${a.alias}`, dot: acctColor(a.colorIndex)
+    value: a.id,
+    label: `${a.code} · ${a.alias}`,
+    dot: acctColor(a.colorIndex),
+    keywords: `${a.code} ${a.alias} ${a.regions.join(' ')}`
   }))
 }])
 const regionGroups = computed(() => [{
@@ -383,13 +386,29 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
         </p>
       </div>
       <div class="head-actions">
-        <SelectMenu v-model="accountId" :groups="accountGroups" :placeholder="t.resources.pickAccount"
-                    :aria-label="t.resources.account" :min-width="200" />
-        <SelectMenu v-model="region" :groups="regionGroups" :aria-label="t.resources.region" :min-width="180" />
+        <div class="field head-field">
+          <span class="head-field__lbl">{{ t.resources.account }}</span>
+          <SelectMenu
+            v-model="accountId"
+            :groups="accountGroups"
+            :placeholder="t.resources.pickAccount"
+            :aria-label="t.resources.account"
+            :min-width="180"
+          />
+        </div>
+        <div class="field head-field">
+          <span class="head-field__lbl">{{ t.resources.region }}</span>
+          <SelectMenu
+            v-model="region"
+            :groups="regionGroups"
+            :aria-label="t.resources.region"
+            :min-width="160"
+          />
+        </div>
         <AccountGuard>
-        <button class="btn" :disabled="loading || !accountId" @click="load(true)">
-          <span v-if="loading" class="btn-spin" aria-hidden="true" />{{ loading ? t.resources.loadingShort : t.common.refresh }}
-        </button>
+          <button class="btn" :disabled="loading || !accountId" @click="load(true)">
+            <span v-if="loading" class="btn-spin" aria-hidden="true" />{{ loading ? t.resources.loadingShort : t.common.refresh }}
+          </button>
         </AccountGuard>
       </div>
     </header>
@@ -713,7 +732,12 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
 </template>
 
 <style scoped>
-.head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.head-actions { display: flex; align-items: flex-end; gap: 10px; flex-wrap: nowrap; }
+.head-field { gap: 4px; }
+.head-field__lbl { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--muted-foreground); }
+@media (max-width: 1023px) {
+  .head-actions { flex-wrap: wrap; }
+}
 .warn {
   margin: 0 0 12px; padding: 10px 14px; border-radius: var(--radius-md);
   border: 1px solid var(--warning); background: var(--warning-soft);

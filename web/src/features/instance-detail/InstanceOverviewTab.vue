@@ -2,14 +2,103 @@
 import { Icon } from '@iconify/vue'
 import { computed } from 'vue'
 import { locale, t } from '@/i18n'
+import type { KvItem } from '@/types'
 import SectionCard from '@/components/SectionCard.vue'
 import KeyValueList from '@/components/KeyValueList.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import type { InstanceDetailWorkspace } from './useInstanceDetail'
 
-defineProps<{ ctx: InstanceDetailWorkspace }>()
+const props = defineProps<{ ctx: InstanceDetailWorkspace }>()
 const emit = defineEmits<{ navigateTab: [tab: string] }>()
 const isEn = computed(() => locale.value === 'en')
+
+function dedupeIps(list: readonly string[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of list) {
+    const clean = raw.trim()
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+  }
+  return out
+}
+
+const primaryIpv6List = computed(() => {
+  const vnic = props.ctx.primaryVnic.value
+  const inst = props.ctx.inst.value
+  const live = vnic?.ipv6?.length ? dedupeIps(vnic.ipv6) : []
+  if (live.length > 0) return live
+  if (vnic && !vnic.ipv6Degraded) return []
+  return dedupeIps(inst?.ipv6 ?? [])
+})
+
+const secondaryIpv6List = computed(() => {
+  const secVnics = props.ctx.secondaryVnics.value
+  const inst = props.ctx.inst.value
+  const live = dedupeIps(secVnics.flatMap(v => v.ipv6 ?? []))
+  if (live.length > 0) return live
+  if (secVnics.length > 0 && secVnics.every(v => !v.ipv6Degraded)) return []
+  return dedupeIps(inst?.secondaryIpv6 ?? [])
+})
+
+const networkItems = computed<KvItem[]>(() => {
+  const inst = props.ctx.inst.value
+  if (!inst) return []
+  const vnic = props.ctx.primaryVnic.value
+  const pubV4 = vnic?.publicIp || (inst.publicIp && inst.publicIp !== '—' ? inst.publicIp : '')
+  const privV4 = vnic?.privateIp || (inst.privateIp && inst.privateIp !== '—' ? inst.privateIp : '')
+  const items: KvItem[] = [
+    pubV4
+      ? { k: t.instDrawer.publicV4, v: pubV4, mono: true, copyable: true, secret: 'ip' }
+      : { k: t.instDrawer.publicV4, v: t.instDrawer.unassigned, tone: 'var(--muted-foreground)' },
+    privV4
+      ? { k: t.instDrawer.privateV4, v: privV4, mono: true, copyable: true, secret: 'ip' }
+      : { k: t.instDrawer.privateV4, v: '—', tone: 'var(--muted-foreground)' }
+  ]
+
+  const p6 = primaryIpv6List.value
+  if (p6.length > 0) {
+    p6.forEach((ip, idx) => {
+      items.push({
+        k: p6.length > 1 ? `IPv6 #${idx + 1}` : 'IPv6',
+        v: ip,
+        mono: true,
+        copyable: true,
+        secret: 'ip'
+      })
+    })
+  } else if (vnic?.ipv6Degraded || props.ctx.detail.value?.ipv6Degraded) {
+    items.push({
+      k: 'IPv6',
+      v: isEn.value ? 'Live lookup degraded — check Network tab' : '实时读取受限，请前往「网络」页重试',
+      tone: 'var(--warning)'
+    })
+  } else {
+    items.push({
+      k: 'IPv6',
+      v: t.instDrawer.notEnabled,
+      tone: 'var(--muted-foreground)'
+    })
+  }
+
+  const s6 = secondaryIpv6List.value
+  s6.forEach((ip, idx) => {
+    items.push({
+      k: s6.length > 1
+        ? (isEn.value ? `Secondary IPv6 #${idx + 1}` : `附属 IPv6 #${idx + 1}`)
+        : (isEn.value ? 'Secondary IPv6' : '附属 IPv6'),
+      v: ip,
+      mono: true,
+      copyable: true,
+      secret: 'ip'
+    })
+  })
+
+  return items
+})
 </script>
 
 <template>
@@ -22,6 +111,22 @@ const isEn = computed(() => locale.value === 'en')
         { k: t.instDrawer.kUptime, v: ctx.uptimeDetail.value, mono: true },
         { k: t.instDrawer.kAccount, v: `${ctx.account.value.alias} · ${ctx.account.value.code}`, tone: ctx.color.value }
       ]" />
+    </SectionCard>
+
+    <SectionCard
+      data-overview-network
+      :title="isEn ? 'Network & IP Addresses' : '网络与 IP 地址'"
+    >
+      <template #action>
+        <button
+          type="button"
+          class="btn btn--sm"
+          @click="emit('navigateTab', 'network')"
+        >
+          {{ isEn ? 'Manage IP / IPv6' : '管理 IP / IPv6' }}
+        </button>
+      </template>
+      <KeyValueList :items="networkItems" />
     </SectionCard>
 
     <SectionCard :title="t.instDrawer.computeConfig">

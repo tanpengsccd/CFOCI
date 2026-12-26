@@ -405,12 +405,11 @@ onMounted(() => { void loadAll() })
 <template>
   <div class="space-y-4">
     <!-- 前置权限芯片栏 -->
-    <section class="card card-pad space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 text-sm font-semibold">
-          <Icon icon="tabler:world-bolt" width="18" height="18" class="text-primary" />
-          <span>Cloudflare DNS</span>
-        </div>
+    <SectionCard
+      title="Cloudflare DNS"
+      :note="isEn ? 'Primary credential and DNS permission readiness' : '主凭据与 DNS 读写权限就绪状态'"
+    >
+      <template #action>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" class="btn btn--sm" :disabled="statusLoading || zonesLoading" @click="loadAll">
             <Icon icon="tabler:refresh" width="14" height="14" :class="{ 'animate-spin': statusLoading || zonesLoading }" />
@@ -421,14 +420,16 @@ onMounted(() => { void loadAll() })
             <span>{{ isEn ? 'CF Credentials' : 'Cloudflare 凭据设置' }}</span>
           </button>
         </div>
+      </template>
+
+      <div class="card-pad space-y-3">
+        <DependencyChips :items="guard.chips" />
+
+        <p v-if="statusError" role="alert" class="m-0 text-xs text-destructive">
+          {{ statusError }}
+        </p>
       </div>
-
-      <DependencyChips :items="guard.chips" />
-
-      <p v-if="statusError" role="alert" class="m-0 text-xs text-destructive">
-        {{ statusError }}
-      </p>
-    </section>
+    </SectionCard>
 
     <!-- 读权限未就绪时在主体展示单一显性前置门禁区（零双锁套娃）；读通写缺时在操作栏单点锁定 -->
     <SectionCard
@@ -497,6 +498,7 @@ onMounted(() => { void loadAll() })
               v-model="selectedZoneId"
               :groups="zoneGroups"
               :min-width="210"
+              size="sm"
               :placeholder="zonesLoading ? t.common.loading : (isEn ? 'Select Zone' : '选择 Zone')"
               :aria-label="isEn ? 'Cloudflare Zone' : 'Cloudflare 区域'"
             />
@@ -512,11 +514,11 @@ onMounted(() => { void loadAll() })
             <input
               v-model="filterName"
               type="search"
-              class="input h-8 w-full max-w-[260px] text-xs"
+              class="input !h-8 w-full max-w-[260px] text-xs"
               :placeholder="isEn ? 'Filter by record name…' : '按域名关键词筛选…'"
               @keydown.enter.prevent="loadRecords"
             >
-            <button type="button" class="btn btn--xs" :disabled="recordsLoading" @click="loadRecords">
+            <button type="button" class="btn btn--sm" :disabled="recordsLoading" @click="loadRecords">
               <span v-if="recordsLoading" class="btn-spin" aria-hidden="true" />
               <span>{{ recordsLoading ? (isEn ? 'Filtering…' : '查询中…') : (isEn ? 'Filter' : '查询') }}</span>
             </button>

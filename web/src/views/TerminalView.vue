@@ -21,6 +21,7 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import DependencyChips, { type DepChipItem } from '@/components/cfsmx/DependencyChips.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
 const route = useRoute()
 const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
@@ -63,6 +64,14 @@ const availableRegions = computed(() => {
     .map(i => i.region)
   return [...new Set<string>([...(acct?.regions ?? []), ...fromInst])].filter(Boolean)
 })
+
+const accountRadioOptions = computed(() =>
+  validAccounts.value.map(a => ({ value: a.id, label: `${a.code} · ${a.alias}` }))
+)
+
+const regionRadioOptions = computed(() =>
+  availableRegions.value.map(r => ({ value: r, label: r }))
+)
 
 const regionGroups = computed(() => [{
   label: isEn.value ? 'Subscribed Regions' : '订阅区域',
@@ -301,12 +310,14 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- 顶栏状态概览芯片 -->
-    <section class="card card-pad flex flex-wrap items-center justify-between gap-3">
-      <DependencyChips :items="depChips" />
-      <span class="text-xs text-muted-foreground">
-        {{ isEn ? 'Native Workers mode · Zero heavy browser terminal bundles' : 'Workers 轻量原生架构 · 直连官方 Cloud Shell 与 OCI 控制台 API' }}
-      </span>
-    </section>
+    <SectionCard
+      :title="isEn ? 'Environment & Readiness' : '运行环境与前置就绪状态'"
+      :note="isEn ? 'Native Workers mode · Zero heavy browser terminal bundles' : 'Workers 轻量原生架构 · 直连官方 Cloud Shell 与 OCI 控制台 API'"
+    >
+      <div class="card-pad">
+        <DependencyChips :items="depChips" />
+      </div>
+    </SectionCard>
 
     <!-- 区块 A：OCI Cloud Shell 区域直达 -->
     <SectionCard
@@ -379,10 +390,19 @@ onBeforeUnmount(() => {
     >
       <div class="space-y-4 p-4 sm:p-5">
         <!-- 目标账号 / 区域 / 实例联动选择器 -->
-        <div v-if="hasAccounts" class="grid gap-3 md:grid-cols-3">
+        <div v-if="hasAccounts" class="grid items-start gap-3 md:grid-cols-3">
           <div class="field">
             <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
+            <SegmentedControl
+              v-if="accountRadioOptions.length > 0 && accountRadioOptions.length <= 4"
+              wrap
+              :model-value="selectedAccountId"
+              :options="accountRadioOptions"
+              :aria-label="isEn ? 'OCI Account' : 'OCI 账号'"
+              @update:model-value="v => selectedAccountId = String(v)"
+            />
             <SelectMenu
+              v-else
               :model-value="selectedAccountId"
               :groups="accountGroups"
               :placeholder="isEn ? 'No accounts' : '暂无账号'"
@@ -392,7 +412,16 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="availableRegions.length" class="field">
             <label>{{ isEn ? 'Region' : '目标区域' }}</label>
+            <SegmentedControl
+              v-if="regionRadioOptions.length > 0 && regionRadioOptions.length <= 4"
+              wrap
+              :model-value="selectedRegion"
+              :options="regionRadioOptions"
+              :aria-label="isEn ? 'Region' : '目标区域'"
+              @update:model-value="v => selectedRegion = String(v)"
+            />
             <SelectMenu
+              v-else
               :model-value="selectedRegion"
               :groups="regionGroups"
               :placeholder="isEn ? 'No regions' : '暂无区域'"

@@ -24,6 +24,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import InstanceRowActions from '@/components/InstanceRowActions.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
+import SectionCard from '@/components/SectionCard.vue'
 import ColumnPicker from '@/components/ColumnPicker.vue'
 import Checkbox from '@/components/cfsmx/Checkbox.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
@@ -486,7 +487,8 @@ function onHoverInstanceTab(val: unknown) {
       </div>
     </div>
 
-    <div v-if="!isMobile" class="card inst-table">
+    <SectionCard v-if="!isMobile" :title="t.instancesPage.title" :note="subtitle">
+      <div class="inst-table">
       <div class="table-head cols" :style="{ gridTemplateColumns: displayTemplate }">
         <span v-for="c in displayColumns" :key="c.key" class="th"
               :class="{ table__right: c.key === 'actions' || c.key === 'boot' || c.key === 'uptime' }"
@@ -648,7 +650,8 @@ function onHoverInstanceTab(val: unknown) {
         <EmptyState v-else :title="t.instancesPage.emptyFiltered"
                     :action-label="t.instancesPage.clearFilter" @action="clearAllFilters()" />
       </template>
-    </div>
+      </div>
+    </SectionCard>
 
     <!-- 移动端专属实例卡片流：PC 表格分支完全独立，避免改坏桌面端列宽拖拽与密度 -->
     <div v-else class="m-insts">
@@ -833,15 +836,16 @@ function onHoverInstanceTab(val: unknown) {
 /* 本次会话里换过 IP 的行：新 IP 用强调色，下方带一行原 IP，方便核对 DNS */
 .ip.is-changed .ip__v { color: var(--primary); }
 /* 竖排：IPv4 在上，原 IP、IPv6 各占一行 */
-.ip__v { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; overflow: hidden; }
+.ip__v { display: flex; flex-direction: column; justify-content: center; min-width: 0; min-height: 20px; line-height: 20px; overflow: hidden; }
 .ip__v > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ip__old { color: var(--text-tertiary); text-decoration: line-through; }
+.ip__old { color: var(--text-tertiary); text-decoration: line-through; line-height: 1.35; }
 /* 地址可以被截断，但"+N"不能——它是唯一提示还有别的地址的地方 */
-.ip__v6 { display: flex; gap: 4px; color: var(--text-tertiary); }
+.ip__v6 { display: flex; gap: 4px; color: var(--text-tertiary); line-height: 1.35; }
 .ip__v6-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ip__v6-more { flex: none; }
 .ip__copy {
   flex: 0 0 auto; width: 20px; height: 20px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
   border: 0; border-radius: var(--radius-sm); background: transparent;
   color: var(--text-tertiary); font-size: 12px; line-height: 1; cursor: pointer;
   /* 常驻会让这一列很吵，完全隐藏又没人知道它存在。默认压暗，悬停行时点亮。 */
@@ -851,10 +855,14 @@ function onHoverInstanceTab(val: unknown) {
 .ip__copy:hover { background: var(--bg-hover); color: var(--foreground); }
 .ip__copy:focus-visible { opacity: 1; }
 
-.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.toolbar { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .toolbar__filters-wrap { position: relative; min-width: 0; max-width: 100%; }
-.toolbar__filters, .toolbar__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
-.toolbar__spacer { flex: 1 1 auto; }
+.toolbar__filters, .toolbar__tools { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
+.toolbar .pill { padding: 0 10px; }
+.toolbar__spacer { flex: 1 1 auto; min-width: 8px; }
+@media (max-width: 1180px) {
+  .toolbar__filters, .toolbar__tools { flex-wrap: wrap; }
+}
 .head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .offline {
   font-size: 12px; padding: 3px 9px; border-radius: var(--radius-full);

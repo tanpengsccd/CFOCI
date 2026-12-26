@@ -279,27 +279,34 @@ const form = reactive({
   maxAttempts: 0
 })
 
+const accountRadioOptions = computed(() =>
+  validAccounts.value.map(a => ({ value: a.id, label: `${a.code} · ${a.alias}` }))
+)
+
 const accountGroups = computed(() => [{
   label: isEn.value ? 'OCI Accounts' : '选择 OCI 账号',
   options: validAccounts.value.map(a => ({
     value: a.id,
     label: `${a.code} · ${a.alias}`,
-    dot: acctColor(a.colorIndex)
+    dot: acctColor(a.colorIndex),
+    keywords: `${a.code} ${a.alias} ${a.regions.join(' ')}`
   }))
 }])
 
 const selectedAccount = computed(() => validAccounts.value.find(a => a.id === form.accountId))
 
-const regionGroups = computed(() => {
+const regionOptions = computed(() => {
   const regions = new Set<string>(selectedAccount.value?.regions ?? [])
   for (const inst of state.instances) {
     if (inst.accountId === form.accountId) regions.add(inst.region)
   }
-  return [{
-    label: isEn.value ? 'Subscribed Regions' : '选择区域',
-    options: [...regions].sort().map(r => ({ value: r, label: r }))
-  }]
+  return [...regions].sort().map(r => ({ value: r, label: r }))
 })
+
+const regionGroups = computed(() => [{
+  label: isEn.value ? 'Subscribed Regions' : '选择区域',
+  options: regionOptions.value
+}])
 
 const matchingInstances = computed(() =>
   state.instances.filter(i =>
@@ -316,6 +323,11 @@ const instanceGroups = computed(() => [{
     label: `${i.name} · ${i.publicIp !== '—' ? i.publicIp : i.privateIp}`
   }))
 }])
+
+const zoneRadioOptions = computed(() => [
+  { value: '', label: isEn.value ? 'Auto / Default' : '自动/默认' },
+  ...cfZones.value.map(z => ({ value: z.id, label: z.name }))
+])
 
 const zoneGroups = computed(() => [{
   label: isEn.value ? 'Cloudflare Zones' : '目标域名 Zone',
@@ -604,14 +616,9 @@ async function submitTask() {
     <LoadingBar :active="refreshing" />
 
     <!-- 显性前置条件栏 -->
-    <section class="card card-pad space-y-2.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 text-xs font-semibold">
-          <Icon icon="tabler:checklist" width="16" height="16" class="text-primary" />
-          <span>{{ isEn ? 'Prerequisite Readiness' : '前置依赖与 Cloudflare 权限状态' }}</span>
-        </div>
+    <SectionCard :title="isEn ? 'Prerequisite Readiness' : '前置依赖与 Cloudflare 权限状态'">
+      <template v-if="!cfGuard.canWriteDns" #action>
         <button
-          v-if="!cfGuard.canWriteDns"
           type="button"
           class="btn btn--xs btn--ghost text-primary"
           @click="goCfSettings"
@@ -619,9 +626,11 @@ async function submitTask() {
           <span>{{ isEn ? 'Configure Cloudflare DNS:Write' : '前往补齐 Cloudflare DNS 写入权限' }}</span>
           <Icon icon="tabler:arrow-up-right" width="13" height="13" aria-hidden="true" />
         </button>
+      </template>
+      <div class="card-pad">
+        <DependencyChips :items="depChips" />
       </div>
-      <DependencyChips :items="depChips" />
-    </section>
+    </SectionCard>
 
     <p v-if="loadError" role="alert" class="m-0 rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-3 text-xs text-destructive">
       {{ loadError }}
@@ -841,10 +850,19 @@ async function submitTask() {
             </div>
 
             <template v-else>
-              <div class="grid gap-3 sm:grid-cols-2">
+              <div class="grid items-start gap-3 sm:grid-cols-2">
                 <div class="field">
                   <label>{{ isEn ? 'OCI Account' : 'OCI 账号' }}</label>
+                  <SegmentedControl
+                    v-if="accountRadioOptions.length > 0 && accountRadioOptions.length <= 4"
+                    wrap
+                    :model-value="form.accountId"
+                    :options="accountRadioOptions"
+                    :aria-label="isEn ? 'OCI Account' : 'OCI 账号'"
+                    @update:model-value="v => form.accountId = String(v)"
+                  />
                   <SelectMenu
+                    v-else
                     v-model="form.accountId"
                     :groups="accountGroups"
                     :min-width="200"
@@ -854,7 +872,16 @@ async function submitTask() {
 
                 <div class="field">
                   <label>{{ isEn ? 'Region' : '目标区域' }}</label>
+                  <SegmentedControl
+                    v-if="regionOptions.length > 0 && regionOptions.length <= 4"
+                    wrap
+                    :model-value="form.region"
+                    :options="regionOptions"
+                    :aria-label="isEn ? 'Region' : '目标区域'"
+                    @update:model-value="v => form.region = String(v)"
+                  />
                   <SelectMenu
+                    v-else
                     v-model="form.region"
                     :groups="regionGroups"
                     :min-width="200"
@@ -999,7 +1026,15 @@ async function submitTask() {
 
                     <div v-if="cfZones.length > 0" class="field">
                       <label>{{ isEn ? 'Cloudflare Zone' : '目标 Zone（可选）' }}</label>
-                      <SelectMenu v-model="form.dnsZoneId" :groups="zoneGroups" :min-width="240" :aria-label="isEn ? 'Cloudflare Zone' : 'Cloudflare Zone'" />
+                      <SegmentedControl
+                        v-if="zoneRadioOptions.length <= 5"
+                        wrap
+                        :model-value="form.dnsZoneId"
+                        :options="zoneRadioOptions"
+                        :aria-label="isEn ? 'Cloudflare Zone' : 'Cloudflare Zone'"
+                        @update:model-value="v => form.dnsZoneId = String(v)"
+                      />
+                      <SelectMenu v-else v-model="form.dnsZoneId" :groups="zoneGroups" :min-width="240" :aria-label="isEn ? 'Cloudflare Zone' : 'Cloudflare Zone'" />
                     </div>
 
                     <Checkbox v-model="form.dnsProxied">

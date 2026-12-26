@@ -16,11 +16,12 @@ import { useSecondTicker } from '@/lib/clock'
 import { copy } from '@/lib/format'
 import { mask } from '@/lib/mask'
 import { jobs as jobsApi } from '@/api'
-import type { JobDTO, JobStatus, RescueJobResultDTO } from '@/api/types'
+import type { Ipv6JobResultDTO, JobDTO, JobStatus, RescueJobResultDTO } from '@/api/types'
 import SectionCard from '@/components/SectionCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import AccountChip from '@/components/AccountChip.vue'
+import MaskedText from '@/components/MaskedText.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), {
@@ -218,6 +219,112 @@ function canOpenInstance(j: JobDTO): boolean {
   return !!j.instanceId && state.instances.some(i => i.id === j.instanceId)
 }
 
+interface JobStructuredDiagnostics {
+  address?: string
+  subnetIpv6Cidr?: string
+  vcnIpv6Cidr?: string
+  stepLabel?: string
+  step?: string
+  ociCode?: string
+  ociStatus?: number
+  ociMessage?: string
+  hint?: string
+  osHint?: string
+  workRequestIds: string[]
+  resultSteps: string[]
+  partialCompletedSteps: string[]
+  warnings: string[]
+}
+
+function toCleanStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map(s => s.trim())
+}
+
+function jobDiagnosticsOf(j: JobDTO): JobStructuredDiagnostics | null {
+  if (!j.result || typeof j.result !== 'object' || Array.isArray(j.result)) return null
+  const r = j.result as Ipv6JobResultDTO
+  const partial = r.partialProgress && typeof r.partialProgress === 'object' ? r.partialProgress : undefined
+  const address = typeof r.address === 'string' && r.address.trim() ? r.address.trim() : undefined
+  const subnetIpv6Cidr = typeof r.subnetIpv6Cidr === 'string' && r.subnetIpv6Cidr.trim()
+    ? r.subnetIpv6Cidr.trim()
+    : (typeof partial?.subnetIpv6Cidr === 'string' && partial.subnetIpv6Cidr.trim() ? partial.subnetIpv6Cidr.trim() : undefined)
+  const vcnIpv6Cidr = typeof r.vcnIpv6Cidr === 'string' && r.vcnIpv6Cidr.trim()
+    ? r.vcnIpv6Cidr.trim()
+    : (typeof partial?.vcnIpv6Cidr === 'string' && partial.vcnIpv6Cidr.trim() ? partial.vcnIpv6Cidr.trim() : undefined)
+  const step = typeof r.step === 'string' && r.step.trim() ? r.step.trim() : undefined
+  const stepLabel = typeof r.stepLabel === 'string' && r.stepLabel.trim() ? r.stepLabel.trim() : undefined
+  const ociCode = typeof r.ociCode === 'string' && r.ociCode.trim() ? r.ociCode.trim() : undefined
+  const ociStatus = typeof r.ociStatus === 'number' && Number.isFinite(r.ociStatus) ? r.ociStatus : undefined
+  const ociMessage = typeof r.ociMessage === 'string' && r.ociMessage.trim() ? r.ociMessage.trim() : undefined
+  const hint = (typeof r.hint === 'string' && r.hint.trim() ? r.hint.trim() : undefined) ||
+    (typeof r.advice === 'string' && r.advice.trim() ? r.advice.trim() : undefined)
+  const rawOsHint = typeof r.osHint === 'string' && r.osHint.trim() ? r.osHint.trim() : undefined
+  const osHint = rawOsHint && address && state.privacyMode
+    ? rawOsHint.replaceAll(address, mask(address, 'ip'))
+    : rawOsHint
+
+  const wrSet = new Set<string>()
+  for (const wr of [r.vcnWorkRequestId, r.subnetWorkRequestId, partial?.vcnWorkRequestId, partial?.subnetWorkRequestId]) {
+    if (typeof wr === 'string' && wr.trim()) wrSet.add(wr.trim())
+  }
+  const workRequestIds = [...wrSet]
+  const resultSteps = toCleanStringList(r.steps).filter(s => s !== rawOsHint)
+  const partialCompletedSteps = toCleanStringList(partial?.completedSteps)
+
+  const warnSet = new Set<string>([
+    ...toCleanStringList(r.warnings),
+    ...toCleanStringList(partial?.warnings)
+  ])
+  const warnings = [...warnSet]
+
+  const hasAny = Boolean(
+    address ||
+    stepLabel ||
+    step ||
+    ociCode ||
+    ociMessage ||
+    hint ||
+    osHint ||
+    workRequestIds.length ||
+    resultSteps.length ||
+    partialCompletedSteps.length ||
+    warnings.length
+  )
+  if (!hasAny) return null
+  return {
+    address,
+    subnetIpv6Cidr,
+    vcnIpv6Cidr,
+    stepLabel,
+    step,
+    ociCode,
+    ociStatus,
+    ociMessage,
+    hint,
+    osHint,
+    workRequestIds,
+    resultSteps,
+    partialCompletedSteps,
+    warnings
+  }
+}
+
+function shouldRenderResultStepsInDiag(j: JobDTO, diag: JobStructuredDiagnostics): boolean {
+  if (!diag.resultSteps.length) return false
+  if (!j.steps.length) return true
+  const existing = new Set(j.steps.map(s => s.text.trim()))
+  return diag.resultSteps.some(s => !existing.has(s))
+}
+
+async function copyDiagText(text: string) {
+  const ok = await copy(text)
+  toast(ok
+    ? { tone: 'success', title: t.common.copied, body: text }
+    : { tone: 'warning', title: isEn.value ? 'Copy failed' : '复制失败' }
+  )
+}
+
 function askClear() {
   ask({
     level: 2,
@@ -306,9 +413,91 @@ function askClear() {
               <span class="t-xs step__text">{{ s.text }}</span>
             </li>
           </ol>
-          <p v-else class="t-xs dim-3 job__empty">
+          <p v-else-if="!jobDiagnosticsOf(j)" class="t-xs dim-3 job__empty">
             {{ j.status === 'queued' ? t.jobsPage.waitingQueue : t.jobsPage.noSteps }}
           </p>
+
+          <!-- 结构化 IPv6 / 网络作业步骤与排错诊断区 -->
+          <div v-if="jobDiagnosticsOf(j)" class="job__diag" data-job-ipv6-details>
+            <div
+              v-if="jobDiagnosticsOf(j)!.stepLabel || jobDiagnosticsOf(j)!.step || jobDiagnosticsOf(j)!.ociCode || jobDiagnosticsOf(j)!.workRequestIds.length"
+              class="job__diag-head"
+            >
+              <span
+                v-if="jobDiagnosticsOf(j)!.stepLabel || jobDiagnosticsOf(j)!.step"
+                class="job__diag-badge"
+                data-job-step-label
+              >
+                {{ jobDiagnosticsOf(j)!.stepLabel || jobDiagnosticsOf(j)!.step }}
+              </span>
+              <button
+                v-if="jobDiagnosticsOf(j)!.ociCode"
+                type="button"
+                class="job__diag-code mono"
+                data-job-oci-code
+                :title="t.common.copy"
+                @click="copyDiagText(jobDiagnosticsOf(j)!.ociCode!)"
+              >
+                <span>{{ jobDiagnosticsOf(j)!.ociCode }}{{ jobDiagnosticsOf(j)!.ociStatus ? ` (${jobDiagnosticsOf(j)!.ociStatus})` : '' }}</span>
+                <Icon icon="tabler:copy" width="12" height="12" aria-hidden="true" />
+              </button>
+              <span
+                v-for="wr in jobDiagnosticsOf(j)!.workRequestIds"
+                :key="wr"
+                class="job__diag-badge mono"
+                data-job-work-request
+              >
+                WR: {{ wr }}
+              </span>
+            </div>
+
+            <div v-if="jobDiagnosticsOf(j)!.address" class="job__diag-addr mono" data-job-ipv6-address>
+              <span class="t-xs muted">IPv6:</span>
+              <MaskedText :value="jobDiagnosticsOf(j)!.address!" kind="ip" copyable />
+              <span v-if="jobDiagnosticsOf(j)!.subnetIpv6Cidr" class="job__diag-badge mono">
+                {{ jobDiagnosticsOf(j)!.subnetIpv6Cidr }}
+              </span>
+            </div>
+
+            <p v-if="jobDiagnosticsOf(j)!.ociMessage" class="job__diag-oci-msg mono" data-job-oci-message>
+              {{ jobDiagnosticsOf(j)!.ociMessage }}
+            </p>
+
+            <p v-if="jobDiagnosticsOf(j)!.osHint" class="job__diag-oshint" data-job-os-hint>
+              <Icon icon="tabler:terminal-2" width="14" height="14" class="shrink-0 text-primary" aria-hidden="true" />
+              <span>{{ jobDiagnosticsOf(j)!.osHint }}</span>
+            </p>
+
+            <p v-if="jobDiagnosticsOf(j)!.hint" class="job__diag-hint" data-job-hint>
+              <strong>{{ isEn ? 'Suggestion: ' : '排错建议：' }}</strong>{{ jobDiagnosticsOf(j)!.hint }}
+            </p>
+
+            <ul v-if="jobDiagnosticsOf(j)!.warnings.length" class="job__diag-warnings" data-job-warnings>
+              <li v-for="(w, wIdx) in jobDiagnosticsOf(j)!.warnings" :key="wIdx">
+                <Icon icon="tabler:alert-circle" width="14" height="14" class="shrink-0" aria-hidden="true" />
+                <span>{{ w }}</span>
+              </li>
+            </ul>
+
+            <ul
+              v-if="jobDiagnosticsOf(j)!.partialCompletedSteps.length"
+              class="job__diag-steps"
+              data-job-partial-steps
+            >
+              <li class="job__diag-steps-label">
+                {{ isEn ? 'Completed before failure (preserved on cloud):' : '失败前已完成步骤（云端已保留，重试将自动跳过）：' }}
+              </li>
+              <li v-for="(s, sIdx) in jobDiagnosticsOf(j)!.partialCompletedSteps" :key="sIdx">· {{ s }}</li>
+            </ul>
+
+            <ul
+              v-else-if="shouldRenderResultStepsInDiag(j, jobDiagnosticsOf(j)!)"
+              class="job__diag-steps"
+              data-job-result-steps
+            >
+              <li v-for="(s, sIdx) in jobDiagnosticsOf(j)!.resultSteps" :key="sIdx">· {{ s }}</li>
+            </ul>
+          </div>
 
           <p v-if="j.error" class="job__errbox">{{ j.error }}</p>
           <p v-if="j.status === 'interrupted'" class="t-xs dim-3">
@@ -473,6 +662,100 @@ function askClear() {
 .job__errbox {
   margin: 0; padding: 10px 12px; border-radius: var(--radius-md);
   border: 1px solid var(--destructive); color: var(--destructive); font-size: 12px; white-space: pre-line; word-break: break-word;
+}
+.job__diag {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.job__diag-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.job__diag-badge {
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+.job__diag-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--destructive) 35%, var(--border));
+  background: var(--card);
+  color: var(--destructive);
+  font-size: 12px;
+  cursor: pointer;
+}
+.job__diag-addr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.job__diag-oci-msg {
+  margin: 0;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.job__diag-oshint {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.job__diag-hint {
+  margin: 0;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.job__diag-warnings {
+  list-style: none;
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+  background: var(--warning-soft);
+  color: var(--warning);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.job__diag-warnings li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.job__diag-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  color: var(--muted-foreground);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.job__diag-steps-label {
+  font-weight: 600;
+  color: var(--foreground);
 }
 .job__rescue-box {
   display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;

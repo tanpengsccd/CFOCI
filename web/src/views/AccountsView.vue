@@ -9,6 +9,7 @@ import { acctColor, pct, usageTone } from '@/lib/format'
 import { safeStorageGet, safeStorageSet } from '@/lib/safeStorage'
 import { accountAgeText, accountStatusText, relativeTime, trialDaysLeft } from '@/lib/adapt'
 import type { Account } from '@/types'
+import SectionCard from '@/components/SectionCard.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
@@ -275,7 +276,8 @@ function accountDepChips(a: Account): DepChipItem[] {
       </article>
     </div>
 
-    <div v-else class="card acct-table reveal">
+    <SectionCard v-else :title="t.accountsPage.title" class="reveal">
+      <div class="acct-table">
       <div class="table-head acols">
         <span>{{ t.accountsPage.colAccount }}</span><span>{{ t.accountsPage.colTier }}</span><span class="col-region">{{ t.accountsPage.colRegion }}</span>
         <span class="col-count num-col">{{ t.accountsPage.colInstances }}</span><span class="col-quota num-col">{{ t.accountsPage.colQuota }}</span>
@@ -351,7 +353,8 @@ function accountDepChips(a: Account): DepChipItem[] {
           </button>
         </span>
       </div>
-    </div>
+      </div>
+    </SectionCard>
   </div>
 </template>
 

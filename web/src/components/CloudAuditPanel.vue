@@ -26,6 +26,7 @@ import { acctColor, copy } from '@/lib/format'
 import { auditTarget } from '@/lib/audit'
 import SectionCard from '@/components/SectionCard.vue'
 import SelectMenu, { type SelectGroup } from '@/components/SelectMenu.vue'
+import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import MaskedText from '@/components/MaskedText.vue'
 import CodeBlock from '@/components/CodeBlock.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -123,21 +124,30 @@ const revealedJson = ref<Set<string>>(new Set())
 
 /* ---------- 下拉选项 ---------- */
 
+const accountRadioOptions = computed(() =>
+  usableAccounts.value.map(a => ({ value: a.id, label: `${a.code} · ${a.alias}` }))
+)
+
 const accountGroups = computed<SelectGroup[]>(() => [{
   label: '',
   options: usableAccounts.value.map(a => ({
     value: a.id,
     label: `${a.code} · ${a.alias}`,
-    dot: acctColor(a.colorIndex)
+    dot: acctColor(a.colorIndex),
+    keywords: `${a.code} ${a.alias}`
   }))
 }])
 
-const regionGroups = computed<SelectGroup[]>(() => [{
-  label: '',
-  options: regions.value.map(r => ({
+const regionRadioOptions = computed(() =>
+  regions.value.map(r => ({
     value: r.regionName,
     label: r.isHomeRegion ? `${r.regionName} (${t.cloudAudit.homeTag})` : r.regionName
   }))
+)
+
+const regionGroups = computed<SelectGroup[]>(() => [{
+  label: '',
+  options: regionRadioOptions.value
 }])
 
 const compartmentGroups = computed<SelectGroup[]>(() => [{
@@ -604,14 +614,30 @@ onMounted(() => {
         <div class="ca-controls">
           <div class="ca-control">
             <span class="ca-control__label">{{ t.cloudAudit.accountLabel }}</span>
-            <SelectMenu :model-value="accountId" :groups="accountGroups" :min-width="190"
+            <SegmentedControl
+              v-if="accountRadioOptions.length > 0 && accountRadioOptions.length <= 4"
+              wrap
+              :model-value="accountId"
+              :options="accountRadioOptions"
+              :aria-label="t.cloudAudit.accountLabel"
+              @update:model-value="v => onAccountChange(String(v))"
+            />
+            <SelectMenu v-else :model-value="accountId" :groups="accountGroups" :min-width="190"
                         :aria-label="t.cloudAudit.accountLabel"
                         @update:model-value="onAccountChange" />
           </div>
 
           <div class="ca-control">
             <span class="ca-control__label">{{ t.cloudAudit.regionLabel }}</span>
-            <SelectMenu :model-value="region" :groups="regionGroups" :min-width="200"
+            <SegmentedControl
+              v-if="!metaLoading && regionRadioOptions.length > 0 && regionRadioOptions.length <= 4"
+              wrap
+              :model-value="region"
+              :options="regionRadioOptions"
+              :aria-label="t.cloudAudit.regionLabel"
+              @update:model-value="v => onRegionChange(String(v))"
+            />
+            <SelectMenu v-else :model-value="region" :groups="regionGroups" :min-width="200"
                         :disabled="metaLoading || regions.length === 0"
                         :aria-label="t.cloudAudit.regionLabel"
                         @update:model-value="onRegionChange" />
@@ -1075,7 +1101,7 @@ onMounted(() => {
   gap: 8px 10px;
 }
 .ca-presets { display: flex; flex-wrap: wrap; gap: 6px; }
-.ca-pill { height: 28px; padding: 0 10px; font-size: 12px; }
+.ca-pill { height: 32px; padding: 0 10px; font-size: 12px; }
 
 .ca-custom {
   display: flex;
@@ -1092,7 +1118,7 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
 }
-.ca-dt { height: 30px; font-size: 12px; padding: 0 8px; }
+.ca-dt { height: 32px; font-size: 12px; padding: 0 8px; }
 .ca-custom__err { color: var(--destructive); }
 
 .ca-filters {
@@ -1105,7 +1131,7 @@ onMounted(() => {
   flex: 1 1 240px;
   min-width: min(200px, 100%);
   max-width: 380px;
-  height: 30px;
+  height: 32px;
   font-size: 12px;
 }
 .ca-count { margin-left: auto; }

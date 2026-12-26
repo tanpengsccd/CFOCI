@@ -279,6 +279,9 @@ export interface VnicInfoDTO {
   ipv6: string[] | null
   /** 与 ipv6 一一对应，多带创建时间（旧后端没有这个字段） */
   ipv6Info?: { address: string; timeCreated?: string }[] | null
+  /** listIpv6s 遇 429/超时/权限受限降级，已回退采用 VNIC 快照与本地缓存 */
+  ipv6Degraded?: boolean
+  ipv6FetchError?: string
   macAddress: string
   subnetId: string
   subnetName?: string
@@ -333,6 +336,9 @@ export interface InstanceDetailDTO {
   metadata: Record<string, string> | null
   /** 当前规格与配置允许的网卡数上限；0 表示读不到 */
   maxVnics?: number
+  /** 存在至少一张网卡实时读取 IPv6 列表降级（已回退快照与本地缓存） */
+  ipv6Degraded?: boolean
+  ipv6FetchError?: string
   warnings?: string[]
 }
 
@@ -834,6 +840,8 @@ export interface Ipv6PartialProgressDTO {
   vcnId?: string
   vcnIpv6Cidr?: string
   subnetIpv6Cidr?: string
+  vcnWorkRequestId?: string
+  subnetWorkRequestId?: string
   mutatedCloudState?: boolean
 }
 
@@ -845,10 +853,36 @@ export interface EnableIpv6DTO {
   vcnId?: string
   vcnIpv6Cidr?: string
   subnetIpv6Cidr?: string
+  vcnWorkRequestId?: string
+  subnetWorkRequestId?: string
   steps: string[] | null
   warnings?: string[]
   osHint?: string
   subrequestsUsed?: number
+}
+
+export interface Ipv6JobResultDTO {
+  address?: string
+  ipv6Id?: string
+  vnicId?: string
+  subnetId?: string
+  vcnId?: string
+  vcnIpv6Cidr?: string
+  subnetIpv6Cidr?: string
+  vcnWorkRequestId?: string
+  subnetWorkRequestId?: string
+  steps?: string[] | null
+  warnings?: string[]
+  osHint?: string
+  subrequestsUsed?: number
+  step?: string
+  stepLabel?: string
+  ociCode?: string
+  ociStatus?: number
+  ociMessage?: string
+  hint?: string
+  advice?: string
+  partialProgress?: Ipv6PartialProgressDTO
 }
 
 export interface ConsoleConnectionDTO {
