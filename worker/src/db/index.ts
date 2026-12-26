@@ -640,7 +640,7 @@ export const STALE_RUNNING_JOB_ERROR =
 /**
  * 自动回收超过阈值且未持有有效租约锁的僵尸 running 任务。
  *
- * - 使用 idx_jobs_status_locked(status, locked_until) 索引检索候选 ID，再按主键条件更新，
+ * - 使用 idx_jobs_status_created 索引检索候选 ID，再按主键条件更新，
  *   保证 EXPLAIN QUERY PLAN 严格 0 SCAN / 0 TEMP B-TREE；
  * - 对仍持锁（locked_until >= now）的活跃 9 步救砖/同步任务绝不误杀；
  * - 返回实际被回收的 job ID 列表，供调用方广播 job.updated 令前端顶栏角标即刻归零。

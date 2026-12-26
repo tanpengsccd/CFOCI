@@ -641,4 +641,85 @@ describe('Live Fix #3: 前后端构建期通道真源（scripts/build-meta.mjs�
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it('.dockerignore 精准放行 scripts/build-meta.{mjs,d.mts} 且自动校验所有构建脚本引用的 scripts/ 文件不被误排', () => {
+    const dockerignoreLines = fs
+      .readFileSync(path.join(REPO_ROOT, '.dockerignore'), 'utf8')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+
+    // 按 Docker BuildKit .dockerignore 规则求值（含祖先目录放行与目录前缀匹配）
+    function globToRegExp(pattern) {
+      const clean = pattern.replace(/\/+$/, '');
+      const escaped = clean
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*\//g, '__GLOBSTAR_SLASH__')
+        .replace(/\*\*/g, '__GLOBSTAR__')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\?/g, '[^/]')
+        .replace(/__GLOBSTAR_SLASH__/g, '(?:.+/)?')
+        .replace(/__GLOBSTAR__/g, '.*');
+      return new RegExp(`^${escaped}$`);
+    }
+
+    function isExcludedPath(relPath) {
+      const normalized = relPath.replace(/^\/+|\/+$/g, '');
+      let excluded = false;
+      for (const line of dockerignoreLines) {
+        const neg = line.startsWith('!');
+        const pat = (neg ? line.slice(1) : line).replace(/^\/+/, '');
+        const cleanPat = pat.replace(/\/+$/, '');
+        const re = globToRegExp(pat);
+        // Docker patternmatcher：目录模式（不含通配符）也会匹配其后代路径，除非后续规则再覆写
+        const prefixMatch = !/[*?]/.test(cleanPat) && normalized.startsWith(`${cleanPat}/`);
+        if (re.test(normalized) || prefixMatch) {
+          excluded = !neg;
+        }
+      }
+      return excluded;
+    }
+
+    function isIncludedInDockerContext(relPath) {
+      const parts = relPath.split('/').filter(Boolean);
+      // 任一父目录被排除且未显式放行时，BuildKit 不会进入该目录
+      for (let i = 1; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join('/');
+        if (isExcludedPath(dir)) return false;
+      }
+      return !isExcludedPath(relPath);
+    }
+
+    // 1. 必须精准放行 scripts/build-meta.mjs 与 scripts/build-meta.d.mts
+    assert.equal(isIncludedInDockerContext('scripts/build-meta.mjs'), true, 'scripts/build-meta.mjs must be included in Docker context');
+    assert.equal(isIncludedInDockerContext('scripts/build-meta.d.mts'), true, 'scripts/build-meta.d.mts must be included in Docker context');
+
+    // 2. 其他无关测试/运维脚本仍保持排除，不膨胀镜像构建上下文
+    assert.equal(isIncludedInDockerContext('scripts/sanitize.py'), false, 'scripts/sanitize.py should stay excluded');
+    assert.equal(isIncludedInDockerContext('scripts/release-meta.test.mjs'), false, 'scripts/release-meta.test.mjs should stay excluded');
+    assert.equal(isIncludedInDockerContext('scripts/mcp-stdio-bridge.mjs'), false, 'scripts/mcp-stdio-bridge.mjs should stay excluded');
+
+    // 3. 动态扫描 web/vite.config.ts 与 docker/build-worker.mjs 中引用的所有 ../scripts/* 文件（含同名 .d.mts），确保永不漏放行
+    for (const buildFile of ['web/vite.config.ts', 'docker/build-worker.mjs']) {
+      const src = fs.readFileSync(path.join(REPO_ROOT, buildFile), 'utf8');
+      const matches = [...src.matchAll(/from\s+['"]\.\.\/(scripts\/[^'"]+)['"]/g)];
+      assert.ok(matches.length > 0, `${buildFile} should reference scripts/build-meta.mjs`);
+      for (const m of matches) {
+        const targetRel = m[1];
+        assert.equal(
+          isIncludedInDockerContext(targetRel),
+          true,
+          `${buildFile} imports ${targetRel} which is excluded by .dockerignore`,
+        );
+        const dMts = targetRel.replace(/\.mjs$/, '.d.mts');
+        if (dMts !== targetRel && fs.existsSync(path.join(REPO_ROOT, dMts))) {
+          assert.equal(
+            isIncludedInDockerContext(dMts),
+            true,
+            `Declaration ${dMts} for ${targetRel} is excluded by .dockerignore`,
+          );
+        }
+      }
+    }
+  });
 });

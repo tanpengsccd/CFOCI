@@ -5,6 +5,10 @@
 !worker/src/**
 !docker/
 !docker/*.mjs
+!scripts/
+scripts/**
+!scripts/build-meta.mjs
+!scripts/build-meta.d.mts
 !web/
 !web/package*.json
 !web/tsconfig*.json
