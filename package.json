@@ -1,8 +1,8 @@
 {
   "name": "cfoci",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "CFOCI v2 — Multi-account Oracle Cloud Infrastructure management console on Cloudflare Workers + D1 + Durable Objects",
+  "description": "CFOCI v3 — Multi-account Oracle Cloud Infrastructure management console on Cloudflare Workers + D1 + Durable Objects",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",

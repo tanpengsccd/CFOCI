@@ -18,6 +18,7 @@ import { useTheme, type ThemeMode } from '@/composables/useTheme'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { focusSettingTarget, normalizeSettingsSection, type SettingsSectionId } from '@/lib/navigation'
 import { acctColor, copy, formatDisplayVersion, selectElementText } from '@/lib/format'
+import { formatReleaseVersion, RELEASES_URL } from '@/lib/buildInfo'
 import { auth, insights, http, type AuditEntryDTO } from '@/api'
 import { actionLabel, actorKindLabel, auditDetail, auditTarget } from '@/lib/audit'
 import MaskedText from '@/components/MaskedText.vue'
@@ -309,9 +310,25 @@ function confirmRetention(days: number) {
 }
 
 const displayVersion = computed(() => formatDisplayVersion(state.version))
+const releaseVersionLabel = computed(() => formatReleaseVersion(state.version))
+const fullVersionLabel = computed(() =>
+  releaseVersionLabel.value ? `CFOCI ${releaseVersionLabel.value}` : (isEn.value ? 'Self-Hosted' : '自托管发行版')
+)
+const isBetaChannel = computed(() => state.channel === 'beta')
+const aboutBadgeText = computed(() => {
+  if (!releaseVersionLabel.value) return isEn.value ? 'Self-Hosted' : '自托管'
+  return isBetaChannel.value ? `CFOCI ${releaseVersionLabel.value} · Beta` : `CFOCI ${releaseVersionLabel.value}`
+})
 
 const aboutItems = computed(() => [
-  { k: t.settingsPage.kVersion, v: displayVersion.value || (isEn.value ? 'Self-Hosted' : '自托管发行版'), mono: Boolean(displayVersion.value) },
+  { k: t.settingsPage.kVersion, v: fullVersionLabel.value, mono: Boolean(displayVersion.value), copyable: Boolean(displayVersion.value) },
+  {
+    k: t.settingsPage.kChannel,
+    v: isBetaChannel.value ? t.settingsPage.vChannelBeta : t.settingsPage.vChannelStable,
+    tone: isBetaChannel.value ? 'var(--warning)' : 'var(--success)'
+  },
+  ...(state.commit ? [{ k: t.settingsPage.kCommit, v: state.commit, mono: true, copyable: true }] : []),
+  { k: t.settingsPage.kReleases, v: 'GitHub Releases', href: RELEASES_URL },
   { k: isEn.value ? 'Tech Stack' : '技术栈', v: 'Cloudflare Workers + D1 + Vue 3 (Emerald)' },
   { k: t.settingsPage.kDb, v: 'Cloudflare D1', mono: true },
   { k: t.settingsPage.kSync, v: t.settingsPage.vSync(state.options.syncIntervalMinutes) },
@@ -918,11 +935,34 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
           <CollapsibleSection
             id="setting-about"
             :title="t.settingsPage.about"
-            :subtitle="isEn ? 'Runtime version, storage engine, and SSE stream status' : '版本信息、存储引擎与实时通道状态（低频信息默认折叠）'"
+            :subtitle="isEn ? 'Runtime version, release channel, storage engine, and live stream status' : '版本与发布通道、存储引擎与实时通道状态（低频信息默认折叠）'"
             icon="tabler:info-circle"
-            :badge="displayVersion || (isEn ? 'Self-Hosted' : '自托管')"
+            :badge="aboutBadgeText"
             :default-open="false"
           >
+            <div class="about-bar" data-about-release-bar>
+              <div class="about-bar__meta">
+                <span class="about-bar__ver mono">{{ fullVersionLabel }}</span>
+                <span
+                  v-if="isBetaChannel"
+                  class="about-bar__beta"
+                  data-about-channel-badge="beta"
+                >
+                  Beta
+                </span>
+                <span v-if="state.commit" class="about-bar__sha mono">{{ state.commit }}</span>
+              </div>
+              <a
+                :href="RELEASES_URL"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="about-bar__link"
+                data-about-releases-link
+              >
+                <span>GitHub Releases</span>
+                <Icon icon="tabler:external-link" width="14" height="14" aria-hidden="true" />
+              </a>
+            </div>
             <KeyValueList :items="aboutItems" />
           </CollapsibleSection>
         </template>
@@ -1324,6 +1364,68 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
 .adv-link:hover {
   border-color: var(--primary);
   background: var(--primary-soft);
+}
+
+.about-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+}
+.about-bar__meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.about-bar__ver {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.about-bar__beta {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.about-bar__sha {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.about-bar__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.about-bar__link:hover {
+  background: var(--primary-soft);
+  text-decoration: underline;
+}
+.about-bar__link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 @media (max-width: 767px) {

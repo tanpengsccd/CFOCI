@@ -3,9 +3,17 @@ name: CI
 on:
   push:
     branches: [main, beta, 'feat/**']
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: '可选目标分支、标签或提交哈希（供 Promote Release 复用）'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -13,9 +21,12 @@ permissions:
 jobs:
   worker:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -29,9 +40,12 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -55,41 +69,56 @@ jobs:
 
   mcp-bridge:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           package-manager-cache: false
-      - run: node --test scripts/mcp-stdio-bridge.test.mjs
+      - run: node --test scripts/mcp-stdio-bridge.test.mjs scripts/release-meta.test.mjs
 
   sanitize:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
       - run: python3 scripts/sanitize.py
 
   docker-smoke:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
       - name: 构建 Docker 镜像并冒烟校验 /api/health 与优雅停机
         run: |
           set -euo pipefail
-          docker build --build-arg VERSION=ci-smoke -t cfoci:ci-smoke .
+          short_sha=$(git rev-parse --short=7 HEAD)
+          pkg_ver=$(node -p "require('./package.json').version")
+          docker build \
+            --build-arg "VERSION=${pkg_ver}" \
+            --build-arg "CHANNEL=beta" \
+            --build-arg "COMMIT_SHA=${short_sha}" \
+            -t cfoci:ci-smoke .
           docker run -d --name cfoci-smoke -p 127.0.0.1:18080:8080 -e CFOCI_DISABLE_CRON=true cfoci:ci-smoke
           trap 'docker rm -f cfoci-smoke >/dev/null 2>&1 || true' EXIT
           ok=0
           for _ in $(seq 1 30); do
             if body=$(curl -fsS http://127.0.0.1:18080/api/health 2>/dev/null); then
               echo "health: $body"
-              if echo "$body" | grep -q '"ok":true'; then
+              if echo "$body" | grep -q '"ok":true' && echo "$body" | grep -q '"channel":"beta"'; then
                 ok=1
                 break
               fi
@@ -103,3 +132,36 @@ jobs:
           docker stop -t 20 cfoci-smoke
           code=$(docker inspect -f '{{.State.ExitCode}}' cfoci-smoke)
           test "$code" = "0"
+
+  # 仅上游主仓 push 到 main / beta / v* 且全部 5 路门禁绿灯后触发发镜（Fork 与 PR / feat 分支自动跳过）
+  publish-docker:
+    name: 发布多架构 Docker 镜像
+    needs: [worker, frontend, mcp-bridge, sanitize, docker-smoke]
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'tanpengsccd/CFOCI' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      ref: ${{ github.ref }}
+      channel: ${{ (github.ref == 'refs/heads/beta' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-'))) && 'beta' || 'stable' }}
+    secrets: inherit
+
+  # 仅在镜像发布完成后触发：beta 分支滚动更新 beta-latest Pre-release，v* 标签发布对应 Release
+  publish-release:
+    name: 发布 GitHub Release
+    needs: [publish-docker]
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'tanpengsccd/CFOCI' &&
+      (github.ref == 'refs/heads/beta' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ github.ref }}
+      channel: ${{ (github.ref == 'refs/heads/beta' || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-'))) && 'beta' || 'stable' }}
+    secrets: inherit

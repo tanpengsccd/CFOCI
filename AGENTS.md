@@ -4,7 +4,7 @@
 
 ## 1. 项目定位与技术栈
 
-CFOCI v2 是基于 TypeScript 的 Oracle Cloud 多账号运维控制台。
+CFOCI v3 是基于 TypeScript 的 Oracle Cloud 多账号运维控制台。
 
 - [Worker](worker/src/index.ts)统一装配 Hono 面板、REST v1、OAuth 2.1、MCP、Passkey 和 Cron。
 - [Vue 前端](web/README.md)由 Vite 构建至根目录 dist，Cloudflare Assets 与 Docker 共用。
@@ -24,7 +24,7 @@ npm --prefix web test
 npm run build:frontend
 node docker/build-worker.mjs
 npx wrangler deploy --dry-run
-node --test scripts/mcp-stdio-bridge.test.mjs
+node --test scripts/mcp-stdio-bridge.test.mjs scripts/release-meta.test.mjs
 python3 scripts/sanitize.py
 ```
 
@@ -81,3 +81,14 @@ E2E_BASE_URL=http://127.0.0.1:18112 npm --prefix web run test:e2e
 
 - **严禁提交**：真实个人域名、真实公网 IP、真实 OCI OCID、私钥原文（`BEGIN PRIVATE KEY` / `BEGIN RSA PRIVATE KEY`）、API 指纹、个人邮箱/手机号、真实 Token/Webhook URL 或本机用户绝对路径。
 - **统一占位符**：域名使用 `example.com` / `oci.example.com`（RFC 2606）；IPv4 使用 `192.0.2.x` / `198.51.100.x` / `203.0.113.x`（RFC 5737）；密钥与令牌示例统一使用 `demo_token_placeholder`。
+
+## 6. 双通道开源发布纪律
+
+本仓库采用 **Beta 滚动测试通道 + Main 正式稳定通道** 双轨发布体系，所有贡献者与 AI Agent 必须严格遵守：
+
+1. **先推 `beta`、严禁直推 `main`**：所有新功能与修复先合入/推送至 `beta` 分支完成实测验证，未经维护者明确放行严禁直接合并或推送 `main`。
+2. **CI 5 路全绿硬门控**：Docker 镜像构建（`.github/workflows/docker.yml`）与 GitHub Release 发布（`.github/workflows/release.yml`）仅作为可复用工作流由 `.github/workflows/ci.yml`（5 路门禁全绿后）或 `.github/workflows/promote-release.yml` 受控触发，禁止绕过 CI 直接发镜。
+3. **滚动 `beta-latest` 零冲突、零邮件轰炸**：`beta` 分支自动更新单一滚动标签 `beta-latest`（严禁创建与 `beta` 分支同名的 Git Tag），并通过 `gh release edit` 原地更新 Pre-release，避免反复建删向 Watch 用户轰炸邮件。
+4. **预发布严禁污染 `:latest` 与 `:X.Y`**：`beta` 分支仅发布 `:beta` 与 `:sha-xxxxxx`；预发布标签（`vX.Y.Z-...`）仅发布 `:beta`、`:X.Y.Z-...` 与 `:sha-xxxxxx`，严禁任何情况下覆写 `:latest` 或 `:major.minor`。
+5. **一键晋升正式版**：正式发版统一通过 `Promote Release (Beta → Main)` 完成 Semver 校验、祖先防分叉检查、全链路 CI 复检、快进合入 `main`、原子打标 `vX.Y.Z` 及 `Latest` Release 发布；若包含 `.github/workflows/` 改动且无 `RELEASE_PAT`，遵循自动创建的 Release PR 合并后以 `source=main` 重跑完成发版。
+6. **Workflow 安全红线**：所有第三方 GitHub Actions `uses:` 必须钉死完整 40 位 commit SHA；顶层权限锁定 `contents: read`，仅发镜 job 授予 `packages: write`，仅发版/晋升 job 授予 `contents: write`（及 PR 兜底所需的 `pull-requests: write`）。

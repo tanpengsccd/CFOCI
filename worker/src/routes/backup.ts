@@ -13,6 +13,7 @@ import {
   type OpsAppEnv,
   type OpsContext,
 } from '../middleware';
+import { resolveBuildInfo } from '../lib/buildInfo';
 import {
   dryRunBackupImport,
   exportEncryptedBackup,
@@ -35,7 +36,7 @@ export function registerBackupRoutes(app: Hono<OpsAppEnv>): void {
 
     const envelope = await exportEncryptedBackup(c.env.DB, box, {
       passphrase: body.passphrase ?? '',
-      version: c.env.APP_VERSION ?? '2.0.0',
+      version: resolveBuildInfo(c.env).version,
       includeAuditLogs: Boolean(body.includeAuditLogs),
     });
 

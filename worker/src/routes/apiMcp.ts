@@ -17,6 +17,7 @@ import {
   verifyTier2AdminPassword,
   type EcoHonoEnv,
 } from '../eco/sessionAuth';
+import { resolveBuildInfo } from '../lib/buildInfo';
 import { MCP_PROMPTS, MCP_RESOURCES, MCP_TOOLS } from '../mcp/catalog';
 
 export interface ApiTokenDTO {
@@ -262,8 +263,11 @@ export function registerApiMcpRoutes(app: Hono<EcoHonoEnv>): void {
       description: pr.description,
     }));
 
+    const build = resolveBuildInfo(c.env);
     return c.json({
-      version: c.env?.APP_VERSION ?? '2.0.0',
+      version: build.version,
+      channel: build.channel,
+      ...(build.commit ? { commit: build.commit } : {}),
       restV1BaseUrl: `${origin}/api/v1`,
       mcpEndpoint: `${origin}/mcp`,
       openapiUrl: `${origin}/api/v1/openapi.json`,

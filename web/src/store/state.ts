@@ -2,7 +2,10 @@ import { computed, reactive, watch } from 'vue'
 import type { Account, ConfirmRequest, DrawerRequest, Instance, ToastPayload } from '@/types'
 import type { JobDTO } from '@/api/types'
 import { isTransitional } from '@/lib/lifecycle'
+import { getEmbeddedBuildInfo, type ReleaseChannel } from '@/lib/buildInfo'
 import { safeStorageGet, safeStorageGetNullable, safeStorageSet } from '@/lib/safeStorage'
+
+const embeddedBuild = getEmbeddedBuildInfo()
 
 export type Density = 'comfy' | 'compact'
 export type StateFilter = 'all' | 'running' | 'stopped' | 'transition' | 'anomaly' | 'terminated'
@@ -33,7 +36,9 @@ export const state = reactive({
   totpRequired: false,
   totpEnabled: false,
   username: '',
-  version: '',
+  version: embeddedBuild.version,
+  channel: embeddedBuild.channel as ReleaseChannel,
+  commit: embeddedBuild.commit,
 
   loading: true,
   /** 首次加载失败的原因。非空时页面显示错误态而不是空列表 */

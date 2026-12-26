@@ -41,6 +41,8 @@ import FirewallRulesModal from '@/components/modals/FirewallRulesModal.vue'
 import CreateInstanceDrawer from '@/views/drawers/CreateInstanceDrawer.vue'
 import AccountWorkbenchView from '@/views/AccountWorkbenchView.vue'
 import HuntView from '@/views/HuntView.vue'
+import AppSidebar from '@/components/AppSidebar.vue'
+import { formatReleaseVersion, RELEASES_URL, resolveClientBuildInfo } from '@/lib/buildInfo'
 import { ApiError, hunt as huntApi, insights as insightsApi, launch as launchApi, network as networkApi, workspace as workspaceApi } from '@/api'
 import { state } from '@/store/state'
 import { resetSessionState } from '@/store/events'
@@ -879,5 +881,87 @@ describe('CFOCI v3 缓存与限流优化：L1 页面缓存、OCI 友好 RefreshC
     assert.equal(summaryMock.mock.calls[1]?.arguments[1], 'acct-osa')
 
     second.app.unmount()
+  })
+})
+
+describe('CFOCI v3 双通道发布体系：版本与发布通道前端解析及侧栏展示', () => {
+  it('formatReleaseVersion 与 resolveClientBuildInfo 正确合并服务端与构建元数据并过滤 unknown', () => {
+    assert.equal(formatReleaseVersion('3.0.0'), 'v3.0.0')
+    assert.equal(formatReleaseVersion('v3.0.0'), 'v3.0.0')
+    assert.equal(formatReleaseVersion('3.1.0-beta.1'), 'v3.1.0-beta.1')
+    assert.equal(formatReleaseVersion('dev'), '')
+    assert.equal(formatReleaseVersion('unknown'), '')
+
+    // 1. 服务端显式返回 beta 与 commit
+    assert.deepEqual(
+      resolveClientBuildInfo(
+        { version: '3.0.0', channel: 'beta', commit: 'A1B2C3D4E5' },
+        { version: '3.0.0', channel: 'stable', commit: '' }
+      ),
+      { version: '3.0.0', channel: 'beta', commit: 'a1b2c3d' }
+    )
+
+    // 2. Cloudflare Workers Builds beta 分支构建期注入（服务端未配 CFOCI_CHANNEL）
+    assert.deepEqual(
+      resolveClientBuildInfo(
+        { version: '3.0.0', channel: 'stable' },
+        { version: '3.0.0', channel: 'beta', commit: 'deadbee' }
+      ),
+      { version: '3.0.0', channel: 'beta', commit: 'deadbee' }
+    )
+
+    // 3. 正式版且无 commit 或 unknown 时保持干净空串
+    assert.deepEqual(
+      resolveClientBuildInfo(
+        { version: '3.0.0', channel: 'stable', commit: 'unknown' },
+        { version: '3.0.0', channel: 'stable', commit: '' }
+      ),
+      { version: '3.0.0', channel: 'stable', commit: '' }
+    )
+  })
+
+  it('AppSidebar 正式版仅展示 CFOCI v3.0.0 与 Releases 链接，Beta 通道追加克制 Beta 徽标', async (ctx) => {
+    const prevVersion = state.version
+    const prevChannel = state.channel
+    const prevCommit = state.commit
+    ctx.after(() => {
+      state.version = prevVersion
+      state.channel = prevChannel
+      state.commit = prevCommit
+    })
+
+    state.version = '3.0.0'
+    state.channel = 'stable'
+    state.commit = ''
+
+    const target = new FakeElement('DIV')
+    const app = createApp(AppSidebar)
+    app.provide(routeLocationKey, { path: '/', query: {}, params: {}, meta: {} } as never)
+    app.provide(routerKey, { push: async () => {}, replace: async () => {} } as never)
+    app.component('RouterLink', defineComponent({
+      props: { to: [String, Object] },
+      setup(_, { slots }) {
+        return () => h('a', { href: '#/' }, slots.default?.())
+      }
+    }))
+    app.mount(target as unknown as Element)
+    await nextTick()
+
+    const verLink = target.querySelector('[data-sidebar-version]')
+    assert.ok(verLink, 'Sidebar footer must render version link')
+    assert.equal(verLink.getAttribute('href'), RELEASES_URL)
+    assert.equal(verLink.getAttribute('target'), '_blank')
+    assert.equal(verLink.getAttribute('rel'), 'noopener noreferrer')
+    assert.match(verLink.textContent, /CFOCI v3\.0\.0/)
+    assert.equal(target.querySelector('[data-channel-badge="beta"]'), null, 'Stable channel must not show Beta badge')
+
+    state.channel = 'beta'
+    state.commit = 'abc1234'
+    await nextTick()
+    const betaBadge = target.querySelector('[data-channel-badge="beta"]')
+    assert.ok(betaBadge, 'Beta channel must render restrained Beta badge')
+    assert.equal(betaBadge.textContent.trim(), 'Beta')
+
+    app.unmount()
   })
 })

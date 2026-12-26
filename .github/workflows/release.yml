@@ -1,0 +1,162 @@
+# 双轨自动发版工作流（零第三方 Action，使用 GitHub 官方内置 gh CLI）：
+#   - 轨道 A (channel=beta)：移动滚动标签 beta-latest 并原地更新单一 Pre-release（不删不重建，避免邮件轰炸）
+#   - 轨道 B (channel=stable)：校验正式 Semver vX.Y.Z 与 package.json 一致，发布正式 Latest Release
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: '目标分支或标签 Ref'
+        required: false
+        type: string
+        default: ''
+      channel:
+        description: '发布通道（beta / stable / auto）'
+        required: false
+        type: string
+        default: 'auto'
+      version:
+        description: '可选版本号覆盖'
+        required: false
+        type: string
+        default: ''
+      notes_extra:
+        description: '可选附加发布说明'
+        required: false
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: '发布通道'
+        required: true
+        type: choice
+        default: 'beta'
+        options:
+          - beta
+          - stable
+      ref:
+        description: '目标分支或标签（beta 留空默认当前 Ref；stable 需填 vX.Y.Z）'
+        required: false
+        type: string
+        default: ''
+      version:
+        description: '可选版本号覆盖（X.Y.Z）'
+        required: false
+        type: string
+        default: ''
+      notes_extra:
+        description: '可选附加发布说明'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.channel || 'auto' }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ github.repository == 'tanpengsccd/CFOCI' }}
+    name: 发布 GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || '' }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: 生成发布计划与中文 Release Notes
+        id: prepare
+        env:
+          INPUT_REF: ${{ inputs.ref || github.ref }}
+          INPUT_CHANNEL: ${{ inputs.channel || 'auto' }}
+          INPUT_VERSION: ${{ inputs.version || '' }}
+          INPUT_NOTES_EXTRA: ${{ inputs.notes_extra || '' }}
+        run: |
+          set -euo pipefail
+          checked_sha=$(git rev-parse HEAD)
+          node scripts/release-meta.mjs prepare-release \
+            --ref "$INPUT_REF" \
+            --sha "$checked_sha" \
+            --channel "$INPUT_CHANNEL" \
+            --version "$INPUT_VERSION" \
+            --notes-extra "$INPUT_NOTES_EXTRA" \
+            --notes-file "${RUNNER_TEMP}/cfoci-release-notes.md" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: 移动滚动预发布标签 beta-latest（避免与 beta 分支同名冲突）
+        if: ${{ steps.prepare.outputs.move_rolling_tag == 'true' }}
+        env:
+          TAG_NAME: ${{ steps.prepare.outputs.tag }}
+          SHORT_SHA: ${{ steps.prepare.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "tanpengsccd"
+          git config user.email "13959880+tanpengsccd@users.noreply.github.com"
+          git tag -fa "$TAG_NAME" -m "CFOCI Beta rolling snapshot (${SHORT_SHA})"
+          git push --force origin "refs/tags/${TAG_NAME}"
+
+      - name: 创建或原地更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_CHANNEL: ${{ steps.prepare.outputs.channel }}
+          REL_TAG: ${{ steps.prepare.outputs.tag }}
+          REL_TITLE: ${{ steps.prepare.outputs.title }}
+          REL_NOTES_FILE: ${{ steps.prepare.outputs.notes_file }}
+        run: |
+          set -euo pipefail
+          if gh release view "$REL_TAG" >/dev/null 2>&1; then
+            if [ "$REL_CHANNEL" = "beta" ]; then
+              gh release edit "$REL_TAG" \
+                --title "$REL_TITLE" \
+                --notes-file "$REL_NOTES_FILE" \
+                --prerelease \
+                --latest=false
+            else
+              gh release edit "$REL_TAG" \
+                --title "$REL_TITLE" \
+                --notes-file "$REL_NOTES_FILE" \
+                --prerelease=false \
+                --latest
+            fi
+          else
+            if [ "$REL_CHANNEL" = "beta" ]; then
+              gh release create "$REL_TAG" \
+                --title "$REL_TITLE" \
+                --notes-file "$REL_NOTES_FILE" \
+                --prerelease \
+                --latest=false
+            else
+              gh release create "$REL_TAG" \
+                --title "$REL_TITLE" \
+                --notes-file "$REL_NOTES_FILE" \
+                --latest
+            fi
+          fi
+
+      - name: 输出发版摘要
+        env:
+          REL_CHANNEL: ${{ steps.prepare.outputs.channel }}
+          REL_TAG: ${{ steps.prepare.outputs.tag }}
+          REL_TITLE: ${{ steps.prepare.outputs.title }}
+          REL_SHA: ${{ steps.prepare.outputs.short_sha }}
+        run: |
+          {
+            echo "### GitHub Release 已同步"
+            echo "- 通道：\`${REL_CHANNEL}\`"
+            echo "- 标题：${REL_TITLE}"
+            echo "- 标签：\`${REL_TAG}\`（\`${REL_SHA}\`）"
+            echo "- 链接：https://github.com/${GITHUB_REPOSITORY}/releases/tag/${REL_TAG}"
+          } >> "$GITHUB_STEP_SUMMARY"

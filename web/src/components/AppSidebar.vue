@@ -12,12 +12,24 @@ import {
 import BrandMark from '@/components/BrandMark.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import { useOverlayStack } from '@/composables/useOverlayStack'
+import { formatReleaseVersion, RELEASES_URL } from '@/lib/buildInfo'
 
 const route = useRoute()
 const router = useRouter()
 const { state, visibleInstances, activeJobCount } = useStore()
 
 const isEn = computed(() => locale.value === 'en')
+const releaseVersion = computed(() => formatReleaseVersion(state.version))
+const sidebarVersionLabel = computed(() => (releaseVersion.value ? `CFOCI ${releaseVersion.value}` : ''))
+const isBetaChannel = computed(() => state.channel === 'beta')
+const versionTooltip = computed(() => {
+  if (!sidebarVersionLabel.value) return ''
+  const parts = [sidebarVersionLabel.value]
+  if (isBetaChannel.value) parts.push('Beta')
+  if (state.commit) parts.push(state.commit)
+  parts.push(isEn.value ? 'GitHub Releases' : '查看 GitHub Releases')
+  return parts.join(' · ')
+})
 
 watch(
   () => [route.path, route.query.section],
@@ -202,8 +214,47 @@ onBeforeUnmount(() => {
       </div>
     </nav>
 
-    <!-- 底栏折叠按钮 -->
+    <!-- 底栏版本通道标识与折叠按钮 -->
     <div class="side__foot">
+      <FieldHelpTip
+        v-if="sidebarVersionLabel"
+        block
+        :text="versionTooltip"
+        :disabled="!isDesktopCollapsed"
+      >
+        <a
+          :href="RELEASES_URL"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="side__ver"
+          :class="{ 'is-beta': isBetaChannel }"
+          data-sidebar-version
+          :aria-label="versionTooltip"
+        >
+          <Icon
+            icon="tabler:tag"
+            width="16"
+            height="16"
+            class="side__ver-collapsed-icon"
+            aria-hidden="true"
+          />
+          <span class="side__ver-main mono">{{ sidebarVersionLabel }}</span>
+          <span
+            v-if="isBetaChannel"
+            class="side__ver-badge"
+            data-channel-badge="beta"
+          >
+            Beta
+          </span>
+          <Icon
+            icon="tabler:external-link"
+            width="13"
+            height="13"
+            class="side__ver-ext"
+            aria-hidden="true"
+          />
+        </a>
+      </FieldHelpTip>
       <button
         type="button"
         class="side__item side__collapse-btn"
@@ -396,8 +447,90 @@ onBeforeUnmount(() => {
 
 .side__foot {
   flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 8px 10px;
   border-top: 1px solid var(--border);
+}
+
+.side__ver {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+.side__ver:hover {
+  background: var(--muted);
+  color: var(--foreground);
+  text-decoration: none;
+}
+.side__ver:active {
+  transform: scale(0.98);
+}
+.side__ver:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.side__ver-collapsed-icon {
+  display: none;
+  flex: 0 0 auto;
+}
+.side__ver.is-beta .side__ver-collapsed-icon {
+  color: var(--warning);
+}
+.side__ver-main {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.side__ver-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.side__ver-ext {
+  margin-left: auto;
+  flex: 0 0 auto;
+  opacity: 0.7;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.side__ver:hover .side__ver-ext {
+  opacity: 1;
+}
+
+.side.is-collapsed .side__ver {
+  justify-content: center;
+  padding: 0;
+}
+.side.is-collapsed .side__ver-collapsed-icon {
+  display: inline-flex;
+}
+.side.is-collapsed .side__ver-main,
+.side.is-collapsed .side__ver-badge,
+.side.is-collapsed .side__ver-ext {
+  display: none;
 }
 
 @media (max-width: 1023px) {
@@ -437,6 +570,24 @@ onBeforeUnmount(() => {
   .side.is-collapsed .side__item {
     justify-content: flex-start;
     padding: 0 10px;
+  }
+  .side.is-collapsed .side__ver {
+    justify-content: flex-start;
+    padding: 0 10px;
+  }
+  .side.is-collapsed .side__ver-collapsed-icon {
+    display: none;
+  }
+  .side.is-collapsed .side__ver-main,
+  .side.is-collapsed .side__ver-ext {
+    display: inline-flex;
+  }
+  .side.is-collapsed .side__ver-badge {
+    display: inline-flex;
+  }
+  .side__ver {
+    min-height: 44px;
+    font-size: 13px;
   }
   .side__close { display: inline-flex; }
   .side__collapse-btn { display: none; }

@@ -84,6 +84,7 @@ import {
   principalHasFullScope,
   type TokenPrincipal,
 } from './auth';
+import { resolveBuildInfo } from '../lib/buildInfo';
 import { buildOpenApiSpec } from './openapi';
 
 export const ALLOWED_POWER_ACTIONS = new Set<InstanceActionType>([
@@ -272,7 +273,7 @@ export class ApiV1Handlers {
     applyV1CorsHeaders(c);
     c.header('Cache-Control', 'no-cache');
     const origin = deriveCanonicalOrigin(c.req.raw, c.env);
-    const version = c.env?.APP_VERSION ?? '2.0.0';
+    const version = resolveBuildInfo(c.env).version;
     return c.json(buildOpenApiSpec(origin, version), 200);
   }
 
@@ -296,6 +297,7 @@ export class ApiV1Handlers {
         'notifications:test',
       );
     }
+    const build = resolveBuildInfo(c.env);
     return v1Ok(c, {
       tokenId: p.tokenId,
       name: p.name,
@@ -305,7 +307,9 @@ export class ApiV1Handlers {
       accountIds: p.accountIds,
       clientId: p.clientId,
       expiresAt: unixSecToIso(p.expiresAt),
-      version: c.env?.APP_VERSION ?? '2.0.0',
+      version: build.version,
+      channel: build.channel,
+      ...(build.commit ? { commit: build.commit } : {}),
       capabilities: caps,
     });
   }

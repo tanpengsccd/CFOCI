@@ -45,7 +45,7 @@ const OPS_SELF_OR_PUBLIC_MUTATION_PATHS = new Set<string>([
 ]);
 
 /**
- * 统一装配 CFOCI v2 全量面板业务路由（/api/*），与 W2-Eco 路由完全隔离，无路径冲突。
+ * 统一装配 CFOCI v3 全量面板业务路由（/api/*），与 W2-Eco 路由完全隔离，无路径冲突。
  */
 export function registerOpsRoutes(ops: Hono<OpsAppEnv>): void {
 

@@ -1,6 +1,7 @@
 import type { Instance, ToastPayload } from '@/types'
 import type { SettingsUpdateInput } from '@/api/types'
 import { toAccount, toInstance, toQuota } from '@/lib/adapt'
+import { resolveClientBuildInfo } from '@/lib/buildInfo'
 import { mask } from '@/lib/mask'
 import {
   accounts as accountsApi,
@@ -43,7 +44,10 @@ export async function loadStatus(): Promise<void> {
     state.totpEnabled = !!status.totpEnabled
     state.authed = status.authenticated
     state.username = status.username ?? ''
-    state.version = status.version
+    const build = resolveClientBuildInfo(status)
+    state.version = build.version
+    state.channel = build.channel
+    state.commit = build.commit
   } catch (err) {
     state.authed = false
     state.loadError = errorText(err)

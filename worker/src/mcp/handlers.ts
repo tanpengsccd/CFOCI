@@ -1,4 +1,5 @@
 import { ApiHttpError } from '../middleware/errors';
+import { resolveBuildInfo } from '../lib/buildInfo';
 import { invalidateWorkspace } from '../routes/workspace';
 import { createHuntTaskRow, huntTarget, toggleHunt } from '../services/huntsvc';
 import {
@@ -248,7 +249,7 @@ export async function dispatchMcpRpc(
           result: {
             protocolVersion,
             capabilities: { tools: {}, resources: {}, prompts: {} },
-            serverInfo: { name: 'cfoci', version: ctx.env.APP_VERSION ?? '2.0.0' },
+            serverInfo: { name: 'cfoci', version: resolveBuildInfo(ctx.env).version },
             instructions:
               'CFOCI Streamable HTTP MCP Server（支持 24 项 OCI 运维工具、5 项只读资源与 3 项审计提示词）。受凭据硬隔离保护，无法修改管理员密码或导出 OCI 私钥。',
           },

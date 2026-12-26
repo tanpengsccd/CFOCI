@@ -1,4 +1,5 @@
 import { SETTING_OAUTH_SIGNING_SECRET } from '../apiv1/auth';
+import { PACKAGE_VERSION } from '../lib/buildInfo';
 import {
   SETTING_AUTO_MASTER_KEY,
   decryptBackupPayload,
@@ -276,7 +277,7 @@ export async function exportEncryptedBackup(
   }
 
   const snapshot: BackupSnapshotPayload = {
-    version: opts.version || '2.0.0',
+    version: opts.version || PACKAGE_VERSION,
     exportedAt,
     accounts,
     notifyChannels: chRows.map((c) => ({
@@ -450,7 +451,7 @@ export async function dryRunBackupImport(
 
   return {
     ok: true,
-    version: snap.version || '2.0.0',
+    version: snap.version || PACKAGE_VERSION,
     exportedAt: snap.exportedAt || envelope.exportedAt,
     mode,
     counts: countSnapshot(snap),

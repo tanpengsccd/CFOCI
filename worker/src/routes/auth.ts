@@ -35,6 +35,7 @@ import {
   type OpsContext,
   type UserRow,
 } from '../middleware';
+import { resolveBuildInfo } from '../lib/buildInfo';
 import { runtimeNowMs, runtimeNowSec } from '../services/runtime';
 import { SETTING_KEYS } from '../services/settings';
 
@@ -46,13 +47,16 @@ async function handleStatus(c: OpsContext) {
   const setupRequired = (countRow?.cnt ?? 0) === 0;
   const setupTokenRequired = setupRequired && Boolean(c.env.SETUP_TOKEN?.trim());
 
+  const build = resolveBuildInfo(c.env);
   const resp: Record<string, unknown> = {
     setupRequired,
     setupTokenRequired,
     authenticated: false,
     totpRequired: false,
     totpEnabled: false,
-    version: c.env.APP_VERSION ?? '2.0.0',
+    version: build.version,
+    channel: build.channel,
+    ...(build.commit ? { commit: build.commit } : {}),
   };
 
   const loaded = await loadSession(c);
@@ -136,10 +140,13 @@ export function registerAuthRoutes(app: Hono<OpsAppEnv>): void {
   // 健康探针（同时兼容 /api/health 与 /api/healthz）
   const healthHandler = async (c: OpsContext) => {
     if (c.env?.DB) await ensureSchema(c.env.DB);
+    const build = resolveBuildInfo(c.env);
     return c.json({
       ok: true,
       runtime: 'cloudflare-workers',
-      version: c.env?.APP_VERSION ?? '2.0.0',
+      version: build.version,
+      channel: build.channel,
+      ...(build.commit ? { commit: build.commit } : {}),
     });
   };
   app.get('/api/health', healthHandler);

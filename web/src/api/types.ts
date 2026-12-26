@@ -27,6 +27,8 @@ export interface StatusDTO {
   totpEnabled: boolean
   username?: string
   version: string
+  channel?: 'stable' | 'beta'
+  commit?: string
 }
 
 export interface MeDTO {

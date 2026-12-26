@@ -74,7 +74,10 @@ try {
     plugins: [vueSfcPlugin],
     define: {
       'import.meta.env.VITE_DEMO': '"false"',
-      'import.meta.env.VITE_APP_VERSION': '"test"'
+      'import.meta.env.VITE_APP_VERSION': '"test"',
+      __CFOCI_BUILD_VERSION__: '"3.0.0"',
+      __CFOCI_BUILD_CHANNEL__: '"stable"',
+      __CFOCI_BUILD_COMMIT__: '""'
     }
   })
 

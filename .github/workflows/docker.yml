@@ -1,28 +1,60 @@
 # 构建 CFOCI 多架构镜像（linux/amd64, linux/arm64）并推送至 GHCR。
+# 由 ci.yml（5 路 CI 全绿后）或 promote-release.yml 受门控调用，也支持 workflow_dispatch 手动重打。
 #
-#   ghcr.io/<owner>/<repo>:latest     main 与 v* 稳定镜像
-#   ghcr.io/<owner>/<repo>:beta       beta 分支测试镜像，仅另发 sha 标签
-#   ghcr.io/<owner>/<repo>:sha-xxxxxx 提交短哈希标签
-#   ghcr.io/<owner>/<repo>:2.0.3      语义版本 tag
-#   ghcr.io/<owner>/<repo>:2.0        次版本线标签
-#
-# 首次推送完成后，请前往 GitHub Packages 将镜像可见性设为 public，
-# 以便服务器直接执行 `docker compose pull && docker compose up -d`。
+#   ghcr.io/tanpengsccd/cfoci:latest        仅 main 分支与正式 vX.Y.Z 标签
+#   ghcr.io/tanpengsccd/cfoci:3.0.0         正式语义版本标签
+#   ghcr.io/tanpengsccd/cfoci:3.0           正式次版本线标签
+#   ghcr.io/tanpengsccd/cfoci:beta          仅 beta 分支与 vX.Y.Z-... 预发布标签（严禁污染 :latest / :X.Y）
+#   ghcr.io/tanpengsccd/cfoci:3.1.0-beta.1  预发布语义版本标签
+#   ghcr.io/tanpengsccd/cfoci:sha-xxxxxx    每次构建的 6 位短提交哈希标签
 name: Docker
 
 on:
-  push:
-    branches: [main, beta]
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      ref:
+        description: '目标 Git Ref（分支或标签）'
+        required: false
+        type: string
+        default: ''
+      channel:
+        description: '发布通道（auto / beta / stable）'
+        required: false
+        type: string
+        default: 'auto'
+      version:
+        description: '可选版本号覆盖'
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
+    inputs:
+      channel:
+        description: '发布通道（auto 按 Ref 自动判定；beta 仅发测试标签；stable 发正式标签）'
+        required: false
+        type: choice
+        default: 'auto'
+        options:
+          - auto
+          - beta
+          - stable
+      ref:
+        description: '可选目标分支或标签（留空使用当前 Ref）'
+        required: false
+        type: string
+        default: ''
+      version:
+        description: '可选覆盖版本号（留空取标签或 package.json）'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: docker-${{ github.ref }}
-  cancel-in-progress: true
+  group: docker-${{ inputs.ref || github.ref }}-${{ inputs.channel || 'auto' }}
+  cancel-in-progress: false
 
 jobs:
   image:
@@ -35,7 +67,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || '' }}
           persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: 解析通道、版本与严格镜像标签策略
+        id: resolve
+        env:
+          INPUT_REF: ${{ inputs.ref || github.ref }}
+          INPUT_CHANNEL: ${{ inputs.channel || 'auto' }}
+          INPUT_VERSION: ${{ inputs.version || '' }}
+        run: |
+          set -euo pipefail
+          checked_sha=$(git rev-parse HEAD)
+          node scripts/release-meta.mjs resolve-docker \
+            --ref "$INPUT_REF" \
+            --sha "$checked_sha" \
+            --channel "$INPUT_CHANNEL" \
+            --version "$INPUT_VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --github-output "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
@@ -49,35 +104,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # main 使用根包版本，v* 发布使用实际 Git 标签。
-      - name: 读取主分支版本
-        if: github.ref == 'refs/heads/main'
-        id: package
-        run: node -p "'version=' + require('./package.json').version" >> "$GITHUB_OUTPUT"
-
-      - name: 生成小写镜像名与版本标签
+      - name: 生成小写镜像名与受控版本标签
         id: meta
-        env:
-          DOCKER_METADATA_SHORT_SHA_LENGTH: 6
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           flavor: latest=false
           tags: |
-            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}
-            type=semver,enable=${{ startsWith(github.ref, 'refs/tags/v') }},pattern={{version}}
-            type=semver,enable=${{ startsWith(github.ref, 'refs/tags/v') }},pattern={{major}}.{{minor}}
-            type=semver,pattern={{version}},value=${{ steps.package.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ steps.package.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=beta,enable=${{ steps.resolve.outputs.is_beta == 'true' }}
+            type=raw,value=${{ steps.resolve.outputs.version }},enable=${{ steps.resolve.outputs.is_prerelease_tag == 'true' }}
+            type=raw,value=${{ steps.resolve.outputs.version }},enable=${{ steps.resolve.outputs.is_stable_tag == 'true' || steps.resolve.outputs.is_main == 'true' }}
+            type=raw,value=${{ steps.resolve.outputs.major_minor }},enable=${{ (steps.resolve.outputs.is_stable_tag == 'true' || steps.resolve.outputs.is_main == 'true') && steps.resolve.outputs.major_minor != '' }}
+            type=raw,value=sha-${{ steps.resolve.outputs.docker_sha }}
+            type=raw,value=latest,enable=${{ steps.resolve.outputs.is_stable_tag == 'true' || steps.resolve.outputs.is_main == 'true' }}
           labels: |
             org.opencontainers.image.title=CFOCI
+            org.opencontainers.image.version=${{ steps.resolve.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.resolve.outputs.commit_sha }}
             org.opencontainers.image.source=https://github.com/tanpengsccd/CFOCI
             org.opencontainers.image.description=Self-hosted Oracle Cloud (OCI) multi-account management console
             org.opencontainers.image.licenses=MIT
 
-      - name: 构建并推送
+      - name: 构建并推送多架构镜像
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -86,13 +134,25 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
+            VERSION=${{ steps.resolve.outputs.version }}
+            CHANNEL=${{ steps.resolve.outputs.channel }}
+            COMMIT_SHA=${{ steps.resolve.outputs.short_sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: 输出镜像摘要
+        env:
+          OUT_CHANNEL: ${{ steps.resolve.outputs.channel }}
+          OUT_VERSION: ${{ steps.resolve.outputs.version }}
+          OUT_SHA: ${{ steps.resolve.outputs.short_sha }}
+          OUT_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          echo "### CFOCI 镜像已推送" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "${{ steps.meta.outputs.tags }}" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### CFOCI 多架构镜像已推送"
+            echo "- 通道：\`${OUT_CHANNEL}\`"
+            echo "- 版本：\`${OUT_VERSION}\`"
+            echo "- 提交：\`${OUT_SHA}\`"
+            echo '```'
+            printf '%s\n' "$OUT_TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

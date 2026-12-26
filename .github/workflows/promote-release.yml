@@ -1,0 +1,240 @@
+name: Promote Release (Beta → Main)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '目标正式版本号（严格 X.Y.Z，例如 3.0.0）'
+        required: true
+        type: string
+      source:
+        description: '晋升来源分支（默认 beta；若含 .github/workflows/ 改动则合并 PR 后改选 main）'
+        required: false
+        type: choice
+        default: 'beta'
+        options:
+          - beta
+          - main
+      dry_run:
+        description: '演练模式（仅全套校验与变更预览，绝不推送分支/标签或发版）'
+        required: false
+        type: boolean
+        default: false
+      notes_extra:
+        description: '可选：附加到正式 Release 正文的特别说明'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: ${{ github.repository == 'tanpengsccd/CFOCI' }}
+    name: 发版前置校验（Semver / 祖先关系 / Workflow 权限）
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag_name: ${{ steps.check.outputs.tag_name }}
+      source: ${{ steps.check.outputs.source }}
+      source_sha: ${{ steps.check.outputs.source_sha }}
+      short_sha: ${{ steps.check.outputs.short_sha }}
+      needs_version_bump: ${{ steps.check.outputs.needs_version_bump }}
+      has_workflow_changes: ${{ steps.check.outputs.has_workflow_changes }}
+      changed_count: ${{ steps.check.outputs.changed_count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: 执行 Promote Preflight 检查
+        id: check
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          git fetch origin --tags --prune
+          node scripts/release-meta.mjs preflight-promote \
+            --version "$INPUT_VERSION" \
+            --source "$INPUT_SOURCE" \
+            --github-output "$GITHUB_OUTPUT"
+
+  verify_ci:
+    name: 全链路 5 路 CI 门禁验证
+    needs: [preflight]
+    # GitHub Actions 会静态校验被调用复用工作流声明的权限上限；
+    # ci.yml 内 5 路校验 job 自身均显式锁定 contents: read 且 persist-credentials: false，
+    # 且下游发布 job 受 github.event_name == 'push' 门控在此处自动跳过。
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.source }}
+    secrets: inherit
+
+  promote:
+    name: 快进晋升 Main 并创建正式标签
+    needs: [preflight, verify_ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      promoted: ${{ steps.exec.outputs.promoted }}
+      tag_name: ${{ steps.exec.outputs.tag_name }}
+      release_sha: ${{ steps.exec.outputs.release_sha }}
+      pr_url: ${{ steps.exec.outputs.pr_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PAT || github.token }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: 执行晋升 / Dry-Run / Workflow PR 兜底
+        id: exec
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
+          HAS_RELEASE_PAT: ${{ secrets.RELEASE_PAT != '' }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          TAG_NAME: ${{ needs.preflight.outputs.tag_name }}
+          NEEDS_BUMP: ${{ needs.preflight.outputs.needs_version_bump }}
+          HAS_WF_CHANGES: ${{ needs.preflight.outputs.has_workflow_changes }}
+          CHANGED_COUNT: ${{ needs.preflight.outputs.changed_count }}
+          SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin --tags --prune
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            {
+              echo "### Promote Release 演练预览（Dry-Run，未执行任何推送）"
+              echo "- 目标版本：\`${TAG_NAME}\`"
+              echo "- 来源分支：\`${INPUT_SOURCE}\`（\`${SOURCE_SHA:0:7}\`）"
+              echo "- 需升版 package.json：\`${NEEDS_BUMP}\`"
+              echo "- 包含 \`.github/workflows/\` 变更：\`${HAS_WF_CHANGES}\`（变更文件数：\`${CHANGED_COUNT}\`）"
+              echo "- 已配置 \`RELEASE_PAT\`：\`${HAS_RELEASE_PAT}\`"
+              echo ""
+              echo "#### 本次将纳入的提交（最近 20 条）"
+              echo '```'
+              git log --oneline -n 20 "origin/${INPUT_SOURCE}"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+            echo "release_sha=${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
+            echo "pr_url=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # GITHUB_TOKEN 默认无权推送含 .github/workflows/ 改动的分支；无 RELEASE_PAT 时优雅切换为 Release PR 兜底
+          if [ "$INPUT_SOURCE" = "beta" ] && [ "$HAS_WF_CHANGES" = "true" ] && [ "$HAS_RELEASE_PAT" != "true" ]; then
+            existing_pr=$(gh pr list --base main --head beta --state open --json url --jq '.[0].url // ""' || true)
+            pr_url="$existing_pr"
+            if [ -z "$pr_url" ]; then
+              pr_url=$(gh pr create \
+                --base main \
+                --head beta \
+                --title "chore(release): promote beta to main for ${TAG_NAME}" \
+                --body "本次 \`beta → main\` 变更包含 \`.github/workflows/\` 修改，默认 \`GITHUB_TOKEN\` 受 GitHub 安全策略限制无法直接推送工作流文件。请合并此 PR 后，再重新运行 **Promote Release (Beta → Main)** 并选择 \`source=main\` 与 \`version=${INPUT_VERSION}\` 完成打标、多架构发镜与正式发版。" \
+                2>/dev/null || true)
+            fi
+            fallback_url="https://github.com/${GITHUB_REPOSITORY}/compare/main...beta?expand=1"
+            display_url="${pr_url:-$fallback_url}"
+            echo "::notice::检测到 .github/workflows/ 改动且未配置 RELEASE_PAT，请先合并 PR（${display_url}）后以 source=main 重跑 Promote Release。"
+            {
+              echo "### 需先合并含 Workflow 改动的 Release PR"
+              echo "- 原因：\`origin/main..origin/beta\` 包含 \`.github/workflows/\` 修改，默认 \`GITHUB_TOKEN\` 无 \`workflows\` 写权限。"
+              echo "- 第一步：审核并合并 Release PR：${display_url}"
+              echo "- 第二步：合并后重新触发 **Promote Release (Beta → Main)**，输入 \`version=${INPUT_VERSION}\` 且选择 \`source=main\`，即可自动完成打标、发镜与正式 Release。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+            echo "release_sha=${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
+            echo "pr_url=${display_url}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "tanpengsccd"
+          git config user.email "13959880+tanpengsccd@users.noreply.github.com"
+
+          git checkout -B "$INPUT_SOURCE" "origin/${INPUT_SOURCE}"
+          if [ "$NEEDS_BUMP" = "true" ]; then
+            node scripts/release-meta.mjs bump-version --version "$INPUT_VERSION"
+            python3 scripts/sanitize.py
+            git add package.json package-lock.json web/package.json web/package-lock.json
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(release): ${TAG_NAME}"
+            fi
+          fi
+
+          release_sha=$(git rev-parse HEAD)
+          git tag -a "$TAG_NAME" -m "CFOCI ${TAG_NAME}"
+
+          if [ "$INPUT_SOURCE" = "beta" ]; then
+            git checkout -B main origin/main
+            git merge --ff-only beta
+            git push --atomic origin beta main "refs/tags/${TAG_NAME}"
+          else
+            git push --atomic origin main "refs/tags/${TAG_NAME}"
+          fi
+
+          {
+            echo "### 已完成晋升与原子打标"
+            echo "- 标签：\`${TAG_NAME}\`"
+            echo "- 提交：\`${release_sha:0:7}\`"
+            echo "- 来源：\`${INPUT_SOURCE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_sha=${release_sha}" >> "$GITHUB_OUTPUT"
+          echo "pr_url=" >> "$GITHUB_OUTPUT"
+
+  publish_docker:
+    name: 发布正式版多架构镜像
+    needs: [promote]
+    if: ${{ !inputs.dry_run && needs.promote.outputs.promoted == 'true' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      ref: ${{ needs.promote.outputs.tag_name }}
+      channel: 'stable'
+      version: ${{ inputs.version }}
+    secrets: inherit
+
+  publish_release:
+    name: 发布正式版 Latest Release
+    needs: [promote, publish_docker]
+    if: ${{ !inputs.dry_run && needs.promote.outputs.promoted == 'true' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ needs.promote.outputs.tag_name }}
+      channel: 'stable'
+      version: ${{ inputs.version }}
+      notes_extra: ${{ inputs.notes_extra }}
+    secrets: inherit

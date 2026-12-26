@@ -2,7 +2,7 @@
 
 # API 文档索引
 
-v2 的 Cloudflare Workers 与 Docker 使用相同的[入口](../worker/src/index.ts)。用 `GET /api/health` 检查运行时与 D1 初始化，再用 `GET /api/v1/me` 验证令牌。
+v3 的 Cloudflare Workers 与 Docker 使用相同的[入口](../worker/src/index.ts)。用 `GET /api/health` 检查运行时与 D1 初始化，再用 `GET /api/v1/me` 验证令牌。
 
 - **CFOCI REST API v1 与控制面接口权威手册**：请查阅根目录 [API.md](../API.md)。
 - **实时 OpenAPI 3.1 规范**：服务启动后可直接拉取 `GET /api/v1/openapi.json`（公开可读，无需鉴权）。

@@ -1,6 +1,6 @@
 [← 返回首页](../README.md) · [部署指南](DEPLOY.md)
 
-# CFOCI v2 架构与安全
+# CFOCI v3 架构与安全
 
 [Worker 入口](../worker/src/index.ts)在两种运行环境下共享 Hono 路由、数据库访问和调度逻辑。Cloudflare 直接加载 TypeScript 入口。Docker 由 [esbuild 脚本](../docker/build-worker.mjs)打包，再由 [Node 入口](../docker/server.mjs)启动 Miniflare。
 

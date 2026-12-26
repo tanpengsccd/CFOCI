@@ -13,7 +13,8 @@ import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
 import { auth, passkeys, ApiError, errorText } from '@/api'
-import { copy, formatDisplayVersion, selectElementText } from '@/lib/format'
+import { copy, selectElementText } from '@/lib/format'
+import { formatReleaseVersion } from '@/lib/buildInfo'
 import { defaultEnrollMethod, passkeyLoginState, isPasskeySupported, mapPasskeyError, unwrapWebAuthnOptions } from '@/lib/wave4'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
@@ -514,7 +515,10 @@ function onTotpPaste(e: ClipboardEvent) {
              是公开可达的，等于主动告诉每个扫到它的人这台机器上有什么值得偷，
              属于白送的信息。该提醒的对象是部署者，位置应该在 README 与
              服务端启动日志里，不是登录页。 -->
-        <span v-if="formatDisplayVersion(state.version)" class="mono">{{ formatDisplayVersion(state.version) }}</span>
+        <span v-if="formatReleaseVersion(state.version)" class="login__ver mono">
+          <span>CFOCI {{ formatReleaseVersion(state.version) }}</span>
+          <span v-if="state.channel === 'beta'" class="login__beta">Beta</span>
+        </span>
         <button type="button" class="login__lang" @click="setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN')">
           {{ t.nav.switchLanguage }}
         </button>
@@ -526,6 +530,13 @@ function onTotpPaste(e: ClipboardEvent) {
 <style scoped>
 .login__lang { margin-left: auto; border: 0; background: none; color: var(--text-tertiary); font-size: 12px; cursor: pointer; }
 .login__lang:hover { color: var(--foreground); }
+.login__ver { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); }
+.login__beta {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 6px;
+  border-radius: var(--radius-full); background: var(--warning-soft);
+  border: 1px solid var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+  color: var(--warning); font-family: var(--font-sans); font-size: 12px; font-weight: 600; line-height: 1;
+}
 .login {
   position: relative; flex: 1 1 auto; min-height: 0;
   display: flex; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;

@@ -27,6 +27,8 @@ const mf = new Miniflare({
     ...(secret && { ENCRYPTION_SECRET: secret }),
     ...(process.env.SETUP_TOKEN && { SETUP_TOKEN: process.env.SETUP_TOKEN }),
     ...(process.env.APP_VERSION && { APP_VERSION: process.env.APP_VERSION }),
+    ...(process.env.CFOCI_CHANNEL && { CFOCI_CHANNEL: process.env.CFOCI_CHANNEL }),
+    ...(process.env.CFOCI_COMMIT_SHA && { CFOCI_COMMIT_SHA: process.env.CFOCI_COMMIT_SHA }),
   },
   assets: {
     directory, binding: 'ASSETS',

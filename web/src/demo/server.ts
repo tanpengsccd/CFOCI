@@ -611,7 +611,7 @@ function on(method: string, pattern: string, h: Handler) {
 
 /* 认证 */
 on('GET', '/api/status', () => ({ setupRequired: false, authenticated: authed, totpRequired: false, totpEnabled: false,
-  username: authed ? USER : undefined, version: (import.meta.env.VITE_APP_VERSION as string) || 'demo' }))
+  username: authed ? USER : undefined, version: (import.meta.env.VITE_APP_VERSION as string) || '3.0.0', channel: 'stable' }))
 on('POST', '/api/auth/login', () => { authed = true; log('login', USER); return { totpRequired: false, totpEnabled: false } })
 on('POST', '/api/auth/logout', () => { authed = false; log('logout', USER); return { ok: true } })
 on('GET', '/api/auth/me', () => ({ username: USER, totpEnabled: false, createdAt: ago(9 * DAY) }))
@@ -754,7 +754,7 @@ on('GET', '/api/accounts/{id}/cloud-audit', (p, q) => {
       callerName: '',
       authType: 'natv',
       ipAddress: idx % 2 === 0 ? '203.0.113.42' : '198.51.100.17',
-      userAgent: 'CFOCI/2.0 (+https://github.com/tanpengsccd/CFOCI)',
+      userAgent: 'CFOCI/3.0 (+https://github.com/tanpengsccd/CFOCI)',
       detail: {
         cloudEventsVersion: '0.1',
         eventTypeVersion: '2.0',
