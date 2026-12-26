@@ -2378,4 +2378,169 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
     await page.setViewportSize({ width: 1440, height: 900 })
     guard.assertClean('v3-cache-throttle-timeout-and-390px-p3')
   })
+
+  test('Goal UX 回归 A：慢网切页与切子标签零白屏（0ms 顶部面包屑 + 3px 顶层快闪进度条 + 骨架占位）', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await ensureSignedIn(page)
+
+    // 拦截目标页面的业务 API 注入 650ms 延迟，复现慢网切页与切子标签等待期
+    await page.route('**/api/hunt**', async (route) => {
+      await new Promise(resolve => setTimeout(resolve, 650))
+      await route.fulfill({ json: { tasks: [], limits: { minIntervalSeconds: 60, defaultIntervalSeconds: 60, warnIntervalSeconds: 60, maxTargetCount: 20 } } })
+    })
+    await page.route('**/api/capacity**', async (route) => {
+      await new Promise(resolve => setTimeout(resolve, 650))
+      await route.fulfill({ json: { watches: [], probeIntervalSeconds: 300 } })
+    })
+
+    await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+    await waitForAppShell(page)
+
+    // 1. 点击侧栏「任务队列」导航项
+    const tasksNav = page.locator('.side__item').filter({ hasText: /任务队列|Task Queue/ }).first()
+    await expect(tasksNav).toBeVisible()
+    await tasksNav.click()
+
+    // 0ms 阶段（远早于 650ms API 返回）：顶部面包屑立即显示目标路径，视口顶层快闪进度条亮起且符合尺寸/层级红线，主体区非白屏
+    await expect(page.locator('.top__crumbs')).toContainText(/任务队列|Task Queue/, { timeout: 250 })
+    const bar = page.locator('[data-global-progress]')
+    await expect(bar).toHaveClass(/is-on/, { timeout: 300 })
+
+    const barMetrics = await bar.evaluate((el) => {
+      const st = getComputedStyle(el)
+      const rect = el.getBoundingClientRect()
+      return {
+        position: st.position,
+        top: Math.round(rect.top),
+        height: rect.height,
+        zIndex: Number(st.zIndex) || 0,
+        mainHasContent: (document.querySelector('main')?.innerText?.trim().length ?? 0) > 0 ||
+          Boolean(document.querySelector('main [data-page-skeleton], main .sk-row, main .skeleton'))
+      }
+    })
+    expect(barMetrics.position).toBe('fixed')
+    expect(barMetrics.top).toBe(0)
+    expect(barMetrics.height).toBeGreaterThanOrEqual(3)
+    expect(barMetrics.zIndex).toBeGreaterThanOrEqual(9000)
+    expect(barMetrics.mainHasContent).toBe(true)
+
+    // 2. 在任务队列页点击「容量雷达」子标签，0ms 顶部面包屑末级与顶部快闪进度条同步响应
+    const capTab = page.getByRole('radio', { name: /容量雷达|容量监控|Capacity/i }).first()
+    await expect(capTab).toBeVisible({ timeout: 5_000 })
+    await capTab.click()
+    await expect(page.locator('.top__crumbs')).toContainText(/容量雷达|容量监控|Capacity/i, { timeout: 250 })
+    await expect(bar).toHaveClass(/is-on/, { timeout: 300 })
+
+    // 等待延迟请求结束，进度条自动归位熄灭
+    await expect(bar).not.toHaveClass(/is-on/, { timeout: 4_000 })
+    await page.unroute('**/api/hunt**')
+    await page.unroute('**/api/capacity**')
+    guard.assertClean('goal-ux-zero-blank-screen')
+  })
+
+  test('Goal UX 回归 B：AddAccountDrawer 一次性解析即清 + A 401 失效后不关窗粘贴部分 B 配置零残留', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await ensureSignedIn(page)
+
+    await page.route('**/api/accounts/parse-config', async (route) => {
+      const body = route.request().postDataJSON() as { text?: string; raw?: string }
+      const raw = body?.text ?? body?.raw ?? ''
+      if (raw.includes('account-a-demo')) {
+        return route.fulfill({
+          json: {
+            profiles: [{
+              name: 'DEFAULT',
+              userOcid: 'ocid1.user.oc1..account-a-demo',
+              tenancyOcid: 'ocid1.tenancy.oc1..account-a-demo',
+              fingerprint: 'aa:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff',
+              region: 'ap-tokyo-1',
+              keyFile: '~/.oci/account-a.pem',
+              hasPassPhrase: false,
+              complete: true,
+              missing: null,
+              suggestedCode: 'TYO'
+            }]
+          }
+        })
+      }
+      return route.fulfill({
+        json: {
+          profiles: [{
+            name: 'DEFAULT',
+            userOcid: 'ocid1.user.oc1..account-b-demo',
+            tenancyOcid: 'ocid1.tenancy.oc1..account-b-demo',
+            fingerprint: '',
+            region: '',
+            keyFile: '',
+            hasPassPhrase: false,
+            complete: false,
+            missing: ['fingerprint', 'region'],
+            suggestedCode: ''
+          }]
+        }
+      })
+    })
+    await page.route('**/api/accounts/check-draft', (route) =>
+      route.fulfill({
+        json: {
+          ok: false,
+          steps: [{ key: 'auth', label: '身份鉴权', ok: false, detail: '401 NotAuthenticated' }],
+          errorCode: 'NotAuthenticated',
+          errorText: '401 NotAuthenticated · 账号可能已失效',
+          accountMayBeInvalid: true,
+          advice: '账号可能已失效'
+        }
+      })
+    )
+
+    await page.goto('/#/accounts', { waitUntil: 'domcontentloaded' })
+    await page.locator('header.page-head .btn--primary').click()
+    const modal = page.locator('.modal-panel')
+    await expect(modal).toBeVisible()
+
+    // 1. 粘贴 A 全量配置并点击「解析并填充」→ 粘贴框立即清空，A 字段与别名生效
+    const pasteBox = modal.locator('[data-config-paste]')
+    await pasteBox.fill('[DEFAULT]\nuser=ocid1.user.oc1..account-a-demo\ntenancy=ocid1.tenancy.oc1..account-a-demo\nfingerprint=aa:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff\nregion=ap-tokyo-1')
+    await modal.locator('[data-parse-config-btn]').click()
+
+    await expect(pasteBox).toHaveValue('')
+    await expect(modal.locator('[data-parse-feedback]')).toBeVisible()
+    await expect(modal.locator('[data-account-field="region"]')).toHaveValue('ap-tokyo-1')
+    await expect(modal.locator('[data-account-field="fingerprint"]')).toHaveValue('aa:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff')
+    await expect(modal.locator('#acct-alias')).not.toHaveValue('')
+
+    // 2. 上传 A 的有效 .pem 私钥并触发模拟 401「账号可能已失效」报错
+    const demoPem = ['-----BEGIN ' + 'PRIVATE KEY-----', 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A', '-----END ' + 'PRIVATE KEY-----'].join('\n')
+    await modal.locator('.dropzone [type=file]').setInputFiles({
+      name: 'account-a.pem',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(demoPem)
+    })
+    await expect(modal.locator('.dropzone')).toContainText('account-a.pem')
+    await modal.locator('[data-test-account-btn]').click()
+    await expect(modal.locator('[data-account-invalid-banner]')).toBeVisible()
+    await expect(modal.locator('[data-account-invalid-banner]')).toContainText(/失效|invalid/i)
+
+    // 3. 不关闭弹窗，直接粘贴仅含 user/tenancy（缺 region/fingerprint）的 B 配置并解析
+    await pasteBox.fill('[DEFAULT]\nuser=ocid1.user.oc1..account-b-demo\ntenancy=ocid1.tenancy.oc1..account-b-demo')
+    await modal.locator('[data-parse-config-btn]').click()
+
+    // 断言粘贴框再次立即清空，A 的旧字段/私钥/文件名/别名/401 报错 100% 清零，仅剩 B 的新值
+    await expect(pasteBox).toHaveValue('')
+    await expect(modal.locator('[data-account-field="user"]')).toHaveValue('ocid1.user.oc1..account-b-demo')
+    await expect(modal.locator('[data-account-field="tenancy"]')).toHaveValue('ocid1.tenancy.oc1..account-b-demo')
+    await expect(modal.locator('[data-account-field="region"]')).toHaveValue('')
+    await expect(modal.locator('[data-account-field="fingerprint"]')).toHaveValue('')
+    await expect(modal.locator('#acct-alias')).toHaveValue('')
+    await expect(modal.locator('#pem')).toHaveValue('')
+    await expect(modal.locator('.dropzone')).not.toContainText('account-a.pem')
+    await expect(modal.locator('[data-account-invalid-banner]')).toHaveCount(0)
+
+    await page.keyboard.press('Escape')
+    await page.unroute('**/api/accounts/parse-config')
+    await page.unroute('**/api/accounts/check-draft')
+    guard.assertClean('goal-ux-add-account-atomic-cascade-reset')
+  })
 })

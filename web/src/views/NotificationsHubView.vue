@@ -3,14 +3,15 @@
  * CFOCI v3 独立「通知」主视图（/notifications）：
  * 完整聚合通知渠道矩阵、Telegram Bot Webhook 双向控制、Cloudflare 凭据与 DNS 告警联动。
  */
-import { computed, defineAsyncComponent, nextTick, onMounted, watch } from 'vue'
+import { computed, nextTick, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { locale } from '@/i18n'
 import { focusSettingTarget } from '@/lib/navigation'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
 
-const NotificationsView = defineAsyncComponent(() => import('./NotificationsView.vue'))
-const TgBotSettingsPanel = defineAsyncComponent(() => import('@/features/settings/TgBotSettingsPanel.vue'))
-const CloudflareSettingsPanel = defineAsyncComponent(() => import('@/features/settings/CloudflareSettingsPanel.vue'))
+const NotificationsView = defineTrackedAsyncView(() => import('./NotificationsView.vue'), { compact: true })
+const TgBotSettingsPanel = defineTrackedAsyncView(() => import('@/features/settings/TgBotSettingsPanel.vue'), { compact: true })
+const CloudflareSettingsPanel = defineTrackedAsyncView(() => import('@/features/settings/CloudflareSettingsPanel.vue'), { compact: true })
 
 const route = useRoute()
 const router = useRouter()

@@ -14,7 +14,8 @@
  */
 import { Icon } from '@iconify/vue'
 import { t, intlLocale, locale } from '@/i18n'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
 import { useStore } from '@/store'
 import { acctColor, byteScale, formatGB, pct, usageTone } from '@/lib/format'
 import { relativeTime } from '@/lib/adapt'
@@ -35,8 +36,8 @@ import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import type { MetricSeries } from '@/components/MetricChart.vue'
 
 /** ECharts 体积不小，只在展开明细时才加载。 */
-const MetricChart = defineAsyncComponent(() => import('@/components/MetricChart.vue'))
-const TrafficMonitorPanel = defineAsyncComponent(() => import('@/features/billing/TrafficMonitorPanel.vue'))
+const MetricChart = defineTrackedAsyncView(() => import('@/components/MetricChart.vue'), { compact: true })
+const TrafficMonitorPanel = defineTrackedAsyncView(() => import('@/features/billing/TrafficMonitorPanel.vue'), { compact: true })
 
 const { accountById, matchesGlobalFilters } = useStore()
 

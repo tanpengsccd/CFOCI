@@ -78,7 +78,7 @@ export function applyEvent(event: ServerEvent): void {
 
     case 'account.status':
       invalidatePageCache(PAGE_CACHE_KEYS.workspaceSummary)
-      void loadAccounts().catch(() => undefined)
+      void loadAccounts({ silent: true }).catch(() => undefined)
       if (event.message) {
         const acct = state.accounts.find(a => a.id === event.accountId)
         toast({
@@ -169,8 +169,8 @@ export function handleLiveOpen(reconnected: boolean, meta?: EventOpenMeta): void
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
   if (lastSyncAt > 0 && now - lastSyncAt < RECONNECT_SYNC_THROTTLE_MS) return
   lastSyncAt = now
-  void refreshInstances()
-  void loadJobs()
+  void refreshInstances({ silent: true })
+  void loadJobs({ silent: true })
 }
 
 export function startLiveUpdates(): void {
@@ -195,8 +195,8 @@ watch(locale, () => {
     stopLiveUpdates()
     startLiveUpdates()
   }
-  void loadJobs()
-  void refreshInstances()
+  void loadJobs({ silent: true })
+  void refreshInstances({ silent: true })
 })
 
 export function resetSessionState(): void {

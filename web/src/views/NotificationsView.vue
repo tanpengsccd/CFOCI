@@ -8,7 +8,7 @@
 import { Icon } from '@iconify/vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { locale, t } from '@/i18n'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import SelectMenu from '@/components/SelectMenu.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
@@ -43,11 +43,29 @@ const testing = ref<string | null>(null)
 const editingId = ref<string | null>(null)
 const formOpen = ref(false)
 const saving = ref(false)
+const draftTestError = ref('')
+const draftTestOk = ref('')
 const form = reactive({
   kind: 'telegram',
   name: '',
   config: {} as Record<string, string>,
   events: [] as string[]
+})
+
+function clearDraftTestState() {
+  draftTestError.value = ''
+  draftTestOk.value = ''
+}
+
+function switchChannelKind(nextKind: string) {
+  if (form.kind === nextKind) return
+  form.kind = nextKind
+  form.config = {}
+  clearDraftTestState()
+}
+
+watch(() => [form.kind, form.name, JSON.stringify(form.config)], () => {
+  clearDraftTestState()
 })
 
 const currentKind = computed(() => kinds.value.find(k => k.kind === form.kind))
@@ -71,12 +89,19 @@ const testReason = computed(() => required.value || (Object.values(form.config).
 async function testDraft() {
   if (testing.value || testReason.value) return
   testing.value = 'draft'
+  clearDraftTestState()
   try {
     const result = await notifyApi.testDraft({ kind: form.kind, name: form.name, config: form.config })
+    if (result.ok) {
+      draftTestOk.value = t.capNotify.ntf.testSent(form.name || form.kind)
+    } else {
+      draftTestError.value = result.error || t.capNotify.ntf.testFailedShort
+    }
     toast(result.ok
       ? { tone: 'success', title: t.capNotify.ntf.testSent(form.name || form.kind) }
       : { tone: 'danger', title: t.capNotify.ntf.testFailedShort, body: result.error })
   } catch (err) {
+    draftTestError.value = err instanceof Error ? err.message : t.capNotify.ntf.testFailedShort
     toastError(t.capNotify.ntf.testFailedShort, err)
   } finally { testing.value = null }
 }
@@ -104,6 +129,7 @@ function openCreate() {
   form.name = ''
   form.config = {}
   form.events = events.value.map(e => e.key)
+  clearDraftTestState()
   formOpen.value = true
 }
 
@@ -115,7 +141,14 @@ function openEdit(ch: ChannelDTO) {
   // 后端会保留原值，所以原样回填是安全的。
   form.config = { ...ch.config }
   form.events = [...ch.events]
+  clearDraftTestState()
   formOpen.value = true
+}
+
+function closeForm() {
+  clearDraftTestState()
+  form.config = {}
+  formOpen.value = false
 }
 
 async function save() {
@@ -292,7 +325,7 @@ onMounted(load)
             :options="kindOptions"
             wrap
             :aria-label="t.capNotify.ntf.channelType"
-            @update:model-value="v => { form.kind = String(v); form.config = {} }"
+            @update:model-value="v => switchChannelKind(String(v))"
           />
           <SelectMenu
             v-else
@@ -300,7 +333,7 @@ onMounted(load)
             :groups="kindGroups"
             :min-width="200"
             :aria-label="t.capNotify.ntf.channelType"
-            @update:model-value="v => { form.kind = v; form.config = {} }"
+            @update:model-value="v => switchChannelKind(String(v))"
           />
         </div>
 
@@ -338,6 +371,12 @@ onMounted(load)
             {{ testing ? t.capNotify.ntf.sending : t.capNotify.ntf.sendTest }}
           </button>
         </LockedControlGuard>
+        <p v-if="draftTestError" role="alert" data-notify-draft-error class="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {{ draftTestError }}
+        </p>
+        <p v-else-if="draftTestOk" role="status" data-notify-draft-ok class="m-0 rounded-lg border border-primary/30 bg-success/10 px-3 py-2 text-xs text-success">
+          {{ draftTestOk }}
+        </p>
         <CollapsibleSection
           id="notify-subscribed-events"
           :title="t.capNotify.ntf.subscribedEvents"
@@ -361,7 +400,7 @@ onMounted(load)
         </CollapsibleSection>
 
         <div class="form__foot">
-          <button class="btn" @click="formOpen = false">{{ t.common.cancel }}</button>
+          <button class="btn" @click="closeForm()">{{ t.common.cancel }}</button>
           <LockedControlGuard :block="false" :locked="!!saveReason" :reason="saveReason">
           <button class="btn btn--primary" :disabled="saving" @click="save()">
             {{ saving ? t.common.saving : t.common.save }}

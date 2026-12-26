@@ -9,6 +9,8 @@ import {
   isNavNodeActive,
   type NavNode
 } from '@/lib/navigation'
+import { pendingRoute } from '@/router/loading'
+import { prefetchRoute } from '@/router/prefetch'
 import BrandMark from '@/components/BrandMark.vue'
 import FieldHelpTip from '@/components/cfsmx/FieldHelpTip.vue'
 import { useOverlayStack } from '@/composables/useOverlayStack'
@@ -55,13 +57,19 @@ function badgeOf(key?: NavNode['badgeKey']): { count: number; live?: boolean } |
   return null
 }
 
+const effectiveNavPath = computed(() => pendingRoute.value?.path ?? route.path)
+
 function isLinkActive(node: NavNode): boolean {
-  return isNavNodeActive(node, route.path)
+  return isNavNodeActive(node, effectiveNavPath.value)
 }
 
 function navigateLink(node: NavNode) {
   state.mobileNavOpen = false
   if (node.path) void router.push({ path: node.path })
+}
+
+function onHoverNav(node: NavNode) {
+  if (node.path) prefetchRoute(node.path)
 }
 
 /* ---------- 移动端抽屉无障碍（inert + 焦点陷阱 + Esc 归位） ---------- */
@@ -198,6 +206,8 @@ onBeforeUnmount(() => {
             :data-nav-id="node.id"
             :class="{ 'is-active': isLinkActive(node) }"
             :aria-current="isLinkActive(node) ? 'page' : undefined"
+            @mouseenter="onHoverNav(node)"
+            @focus="onHoverNav(node)"
             @click="navigateLink(node)"
           >
             <Icon :icon="node.icon" width="18" height="18" class="side__icon" />

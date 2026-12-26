@@ -826,9 +826,29 @@ export interface DeletePrivateIpDTO {
   publicIpLifetime?: string
 }
 
+export interface Ipv6PartialProgressDTO {
+  completedSteps?: string[]
+  warnings?: string[]
+  vnicId?: string
+  subnetId?: string
+  vcnId?: string
+  vcnIpv6Cidr?: string
+  subnetIpv6Cidr?: string
+  mutatedCloudState?: boolean
+}
+
 export interface EnableIpv6DTO {
   address: string
+  ipv6Id?: string
+  vnicId?: string
+  subnetId?: string
+  vcnId?: string
+  vcnIpv6Cidr?: string
+  subnetIpv6Cidr?: string
   steps: string[] | null
+  warnings?: string[]
+  osHint?: string
+  subrequestsUsed?: number
 }
 
 export interface ConsoleConnectionDTO {

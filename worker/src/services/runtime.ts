@@ -17,6 +17,7 @@ export interface OpsRuntimeOverrides {
   ociCidrsUrl?: string;
   nowMs?: () => number;
   workspaceTimeouts?: WorkspaceTimeoutOverrides;
+  ipv6PollDelayMs?: number;
 }
 
 let overrides: OpsRuntimeOverrides = {};
@@ -47,6 +48,10 @@ export function getRuntimeOciCidrsUrl(): string {
 
 export function getRuntimeWorkspaceTimeouts(): WorkspaceTimeoutOverrides | undefined {
   return overrides.workspaceTimeouts;
+}
+
+export function getRuntimeIpv6PollDelayMs(): number | undefined {
+  return overrides.ipv6PollDelayMs;
 }
 
 export function runtimeNowMs(): number {

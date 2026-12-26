@@ -76,11 +76,11 @@ const goCfSettings = () => {
   void router.push({ path: '/settings', query: { section: 'cloudflare' } })
 }
 
-async function loadTasks(quiet = false) {
+async function loadTasks(quiet = false, silent = false) {
   if (!quiet) loading.value = true
   loadError.value = ''
   try {
-    const res = await automation.list({ kind: 'ip_rotate' })
+    const res = await automation.list({ kind: 'ip_rotate' }, silent ? { silent: true } : undefined)
     tasks.value = res.items ?? []
   } catch (err) {
     loadError.value = errorText(err)
@@ -127,7 +127,7 @@ function syncPolling() {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
   timer = window.setInterval(() => {
     if (document.visibilityState === 'visible' && hasActiveTasks.value) {
-      void loadTasks(true)
+      void loadTasks(true, true)
     }
   }, 15_000)
 }
@@ -349,6 +349,7 @@ watch(() => [form.accountId, form.region], () => {
   ociCidrs.value = []
   ociCidrsError.value = ''
   if (!drawerOpen.value || editingId.value) return
+  form.reservedIpId = ''
   if (!matchingInstances.value.some(i => i.id === form.instanceId)) {
     const first = matchingInstances.value[0]
     form.instanceId = first?.id ?? ''
@@ -356,9 +357,13 @@ watch(() => [form.accountId, form.region], () => {
   }
 })
 
+watch(() => form.ipVersion, (ver) => {
+  if (ver !== 'reserved') form.reservedIpId = ''
+})
+
 watch(() => form.instanceId, (id) => {
   const inst = state.instances.find(i => i.id === id)
-  if (inst) form.instanceName = inst.name
+  form.instanceName = inst?.name ?? ''
 })
 
 const validation = computed(() =>

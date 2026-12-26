@@ -54,10 +54,10 @@ export async function loadStatus(): Promise<void> {
   }
 }
 
-export async function loadQuota(): Promise<void> {
+export async function loadQuota(opts?: { silent?: boolean }): Promise<void> {
   let quotas
   try {
-    ;({ quotas } = await insights.quota())
+    ;({ quotas } = await insights.quota(undefined, false, opts))
   } catch {
     return
   }
@@ -71,8 +71,8 @@ export async function loadQuota(): Promise<void> {
   }
 }
 
-export async function loadAccounts(): Promise<void> {
-  const { accounts: dtos } = await accountsApi.list()
+export async function loadAccounts(opts?: { silent?: boolean }): Promise<void> {
+  const { accounts: dtos } = await accountsApi.list(opts)
   state.accounts = dtos.map(dto => toAccount(dto, undefined))
 
   const known = new Set(state.accounts.map(a => a.id))
@@ -84,11 +84,11 @@ export async function loadAccounts(): Promise<void> {
     }
   }
 
-  void loadQuota()
+  void loadQuota({ silent: true })
 }
 
-export async function loadInstances(): Promise<void> {
-  const { instances: dtos, sync } = await instancesApi.list()
+export async function loadInstances(opts?: { silent?: boolean }): Promise<void> {
+  const { instances: dtos, sync } = await instancesApi.list({}, opts)
   const localUi = new Map(state.instances.map(i =>
     [i.id, { busy: i.busy, settledAt: i.settledAt, previousIp: i.previousIp }]))
   state.instances = dtos.map(dto => {
@@ -114,9 +114,9 @@ export async function loadInstances(): Promise<void> {
   }
 }
 
-export async function refreshInstances(): Promise<void> {
+export async function refreshInstances(opts: { silent?: boolean } = { silent: true }): Promise<void> {
   try {
-    await loadInstances()
+    await loadInstances(opts)
   } catch (err) {
     console.warn('Failed to refresh instances', err)
   }
@@ -211,9 +211,9 @@ export async function updateAdminActionDelay(
   return { saved: ok, cancelled: false, value: state.options.adminActionDelaySecs }
 }
 
-export async function loadJobs(): Promise<void> {
+export async function loadJobs(opts?: { silent?: boolean }): Promise<void> {
   try {
-    const { jobs } = await jobsApi.list()
+    const { jobs } = await jobsApi.list(false, opts)
     state.jobs = jobs
   } catch (err) {
     console.warn('Failed to load jobs', err)
@@ -225,7 +225,7 @@ export async function loadJobs(): Promise<void> {
 export async function loadAll(): Promise<void> {
   state.loading = true
   state.loadError = ''
-  void loadJobs()
+  void loadJobs({ silent: true })
   try {
     await Promise.all([loadAccounts(), loadInstances(), loadSettings()])
   } catch (err) {

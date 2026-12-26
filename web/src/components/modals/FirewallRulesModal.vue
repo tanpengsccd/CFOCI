@@ -564,7 +564,24 @@ const editForm = reactive({
 })
 
 watch(activeDir, () => { editingKey.value = null })
-watch(selectedListId, () => { editingKey.value = null; conflictMessage.value = '' })
+watch(selectedListId, () => {
+  editingKey.value = null
+  conflictMessage.value = ''
+  loadError.value = ''
+  resetCustomDraft()
+})
+watch(
+  () => [props.request.accountId, props.request.region, props.request.instanceId, props.request.securityListId ?? ''],
+  () => {
+    lists.value = []
+    selectedListId.value = props.request.securityListId ?? ''
+    editingKey.value = null
+    conflictMessage.value = ''
+    loadError.value = ''
+    resetCustomDraft()
+    void loadSecurityLists()
+  }
+)
 
 function startEdit(row: DisplayRule) {
   editingKey.value = `${row.dir}:${row.index}`
@@ -765,6 +782,14 @@ const customForm = reactive({
   allowAllPorts: false,
   description: ''
 })
+
+function resetCustomDraft() {
+  customForm.protocol = '6'
+  customForm.cidr = '0.0.0.0/0'
+  customForm.ports = ''
+  customForm.allowAllPorts = false
+  customForm.description = ''
+}
 
 const customHasPorts = computed(() => customForm.protocol === '6' || customForm.protocol === '17')
 

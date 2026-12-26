@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { snapshot, targetLabel } from '@/lib/confirmation'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
@@ -175,6 +175,15 @@ const manual = reactive({
   ports: '',
   allowAllPorts: false,
   description: ''
+})
+
+// 切换目标安全列表时清空自定义规则草稿，防止把上一个 VCN/账号的端口或备注误写入新列表
+watch(() => props.ws.selectedListKey.value, (next, prev) => {
+  if (!prev || next === prev) return
+  manual.cidr = '0.0.0.0/0'
+  manual.ports = ''
+  manual.allowAllPorts = false
+  manual.description = ''
 })
 
 const PORT_PRESETS = [

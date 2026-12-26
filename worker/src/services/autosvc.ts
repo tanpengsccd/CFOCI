@@ -4,7 +4,6 @@ import { ApiHttpError } from '../middleware/errors';
 import {
   PUBLIC_IP_RESERVED,
   SubrequestBudget,
-  createIpv6,
   createPublicIp,
   deleteIpv6,
   deletePublicIp,
@@ -29,8 +28,17 @@ import {
   isValidIpv6Address,
   upsertInstanceFromOci,
 } from './instancesvc';
+import {
+  assignInstanceIpv6,
+  selectPrimaryVnicAttachment,
+} from './networksvc';
 import { dispatchNotification, NOTIFY_EVENTS } from './notify';
-import { getRuntimeFetch, getRuntimeOciCidrsUrl, runtimeNowSec } from './runtime';
+import {
+  getRuntimeFetch,
+  getRuntimeIpv6PollDelayMs,
+  getRuntimeOciCidrsUrl,
+  runtimeNowSec,
+} from './runtime';
 
 export const MIN_AUTOMATION_INTERVAL_SEC = 60;
 export const DEFAULT_AUTOMATION_INTERVAL_SEC = 60;
@@ -618,18 +626,28 @@ async function executeIpRotateTick(
       lastMessage = `已分配新 IPv4：${obtainedIp}`;
     } else if (spec.ipVersion === 'ipv6') {
       attempts++;
+      const instRow = task.instance_id ? await getInstanceRow(env.DB, task.instance_id) : null;
+      const instComp = instRow?.compartment_id || compartmentId;
       let vnicId = spec.vnicId || '';
       if (!vnicId) {
-        const atts = await listVnicAttachments(client, task.region, compartmentId, task.instance_id);
-        const attached = atts.find((a) => a.lifecycleState === 'ATTACHED');
-        if (!attached?.vnicId) throw new Error('未找到实例已挂载网卡');
-        vnicId = attached.vnicId;
+        const atts = await listVnicAttachments(client, task.region, instComp, task.instance_id);
+        const primary = selectPrimaryVnicAttachment(atts);
+        if (!primary?.vnicId) throw new Error('未找到实例已挂载网卡');
+        vnicId = primary.vnicId;
       }
-      const existingV6 = await listIpv6s(client, task.region, vnicId);
-      const createdV6 = await createIpv6(client, task.region, vnicId);
-      obtainedIp = createdV6.ipAddress;
+      const existingV6 = await listIpv6s(client, task.region, vnicId).catch(() => []);
+      const assigned = await assignInstanceIpv6({
+        client,
+        region: task.region,
+        instanceId: task.instance_id,
+        compartmentId: instComp,
+        vnicId,
+        budget,
+        pollDelayMs: getRuntimeIpv6PollDelayMs(),
+      });
+      obtainedIp = assigned.address;
       lastIp = obtainedIp;
-      if (existingV6.length > 0) {
+      if (existingV6.length > 0 && (!budget || budget.canSpend(1))) {
         await deleteIpv6(client, task.region, existingV6[0]!.id).catch(() => undefined);
       }
       lastMessage = `已分配新 IPv6：${obtainedIp}`;
@@ -667,7 +685,7 @@ async function executeIpRotateTick(
         let vnicId = spec.vnicId || '';
         if (!vnicId) {
           const atts = await listVnicAttachments(client, task.region, compartmentId, task.instance_id);
-          vnicId = atts.find((a) => a.lifecycleState === 'ATTACHED')?.vnicId ?? '';
+          vnicId = selectPrimaryVnicAttachment(atts)?.vnicId ?? '';
         }
         if (vnicId) {
           const pips = await listPrivateIps(client, task.region, vnicId);

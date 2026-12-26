@@ -40,6 +40,7 @@ import {
 } from './accountsvc';
 import { ALWAYS_FREE_LIMITS } from './freeTier';
 import { publishEvent } from './jobsvc';
+import { selectPrimaryVnicAttachment } from './networksvc';
 import { runtimeNowSec } from './runtime';
 
 export interface InstanceRow {
@@ -452,7 +453,7 @@ export async function syncAllInstances(
           if (inst.lifecycleState !== 'TERMINATED' && budget.canSpend(2)) {
             try {
               const atts = await listVnicAttachments(client, region, compartment, inst.id);
-              const primaryAtt = atts.find((a) => a.lifecycleState === 'ATTACHED') ?? atts[0];
+              const primaryAtt = selectPrimaryVnicAttachment(atts) ?? atts[0];
               if (primaryAtt?.vnicId && budget.canSpend(1)) {
                 const vnic = await getVnic(client, region, primaryAtt.vnicId);
                 vnicId = vnic.id;
@@ -701,7 +702,7 @@ export async function changeInstancePublicIp(
   let isPrimaryVnic = true;
   if (!vnicId) {
     const atts = await listVnicAttachments(client, region, compartmentId, instanceId);
-    const attached = atts.find((a) => a.lifecycleState === 'ATTACHED');
+    const attached = selectPrimaryVnicAttachment(atts);
     if (!attached?.vnicId) {
       throw new Error('未找到实例已挂载的网卡');
     }
@@ -774,7 +775,7 @@ export async function bindReservedIpToInstance(
   let vnicId = opts.vnicId?.trim() || '';
   if (!vnicId) {
     const atts = await listVnicAttachments(client, region, compartmentId, instanceId);
-    const attached = atts.find((a) => a.lifecycleState === 'ATTACHED');
+    const attached = selectPrimaryVnicAttachment(atts);
     if (!attached?.vnicId) throw new Error('未找到实例已挂载网卡');
     vnicId = attached.vnicId;
   }
@@ -834,7 +835,7 @@ export async function unassignInstancePublicIp(
   let vnicId = opts.vnicId?.trim() || '';
   if (!vnicId) {
     const atts = await listVnicAttachments(client, region, compartmentId, instanceId);
-    const attached = atts.find((a) => a.lifecycleState === 'ATTACHED');
+    const attached = selectPrimaryVnicAttachment(atts);
     if (!attached?.vnicId) throw new Error('未找到实例已挂载网卡');
     vnicId = attached.vnicId;
   }

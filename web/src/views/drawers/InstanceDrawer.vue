@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /** §4.4.3 实例详情抽屉（720）：概览 / 网络 / 存储 / 监控 / 控制台 / 操作记录 */
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
+import { pulseTabSwitch } from '@/lib/progress'
 import { locale, t } from '@/i18n'
 import { targetLabel } from '@/lib/confirmation'
 import { useStore } from '@/store'
@@ -15,12 +17,12 @@ import StateBadge from '@/components/StateBadge.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { useInstanceDetail } from '@/features/instance-detail/useInstanceDetail'
 
-const InstanceOverviewTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceOverviewTab.vue'))
-const InstanceNetworkTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceNetworkTab.vue'))
-const InstanceStorageRescueTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceStorageRescueTab.vue'))
-const InstanceMetricsTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceMetricsTab.vue'))
-const InstanceConsoleTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceConsoleTab.vue'))
-const InstanceHistoryTab = defineAsyncComponent(() => import('@/features/instance-detail/InstanceHistoryTab.vue'))
+const InstanceOverviewTab = defineTrackedAsyncView(() => import('@/features/instance-detail/InstanceOverviewTab.vue'), { compact: true })
+const InstanceNetworkTab = defineTrackedAsyncView(() => import('@/features/instance-detail/InstanceNetworkTab.vue'), { compact: true })
+const InstanceStorageRescueTab = defineTrackedAsyncView(() => import('@/features/instance-detail/InstanceStorageRescueTab.vue'), { compact: true })
+const InstanceMetricsTab = defineTrackedAsyncView(() => import('@/features/instance-detail/InstanceMetricsTab.vue'), { compact: true })
+const InstanceConsoleTab = defineTrackedAsyncView(() => import('@/features/instance-detail/InstanceConsoleTab.vue'), { compact: true })
+const InstanceHistoryTab = defineTrackedAsyncView(() => import('@/features/instance-detail/InstanceHistoryTab.vue'), { compact: true })
 
 const props = defineProps<{ id: string; tab?: string }>()
 const router = useRouter()
@@ -37,6 +39,11 @@ function goGeneralSafetySettings() {
 
 const TABS = ['overview', 'network', 'storage', 'metrics', 'console', 'history']
 const active = ref(props.tab && TABS.includes(props.tab) ? props.tab : 'overview')
+function switchTab(next: string) {
+  if (next === active.value) return
+  pulseTabSwitch()
+  active.value = next
+}
 
 const ctx = useInstanceDetail(() => props.id)
 const { inst, account, color, locked, runningJobs, detail, detailError } = ctx
@@ -103,7 +110,7 @@ function askTerminate() {
     </DrawerHeader>
     </template>
 
-    <template #tabs><DrawerTabs :tabs="TABS" :labels="t.instDrawer.tabs" v-model:active="active" /></template>
+    <template #tabs><DrawerTabs :tabs="TABS" :labels="t.instDrawer.tabs" :active="active" @update:active="switchTab" /></template>
 
       <p v-if="locked" class="warn" role="status">
         {{ inst.state }} · {{ isEn ? 'Actions require a verified account and a stable, active instance.' : '操作需要账号认证通过，且实例未终止、状态稳定、无执行中任务。' }}
@@ -123,21 +130,19 @@ function askTerminate() {
       <p v-if="detailError" class="err">{{ detailError }}</p>
       <p v-for="w in detail?.warnings ?? []" :key="w" class="warn">{{ w }}</p>
 
-      <Transition name="swap" mode="out-in">
-        <div :key="active">
-          <InstanceOverviewTab v-if="active === 'overview'" :ctx="ctx" @navigate-tab="tab => active = tab" />
-          <CollapsibleSection v-else-if="active === 'storage' && rescueJob" id="active-rescue"
-            :title="isEn ? 'Auto-Rescue' : '9 步自动救砖'" tone="on" :badge="isEn ? 'Running' : '救砖中'">
-            <RouterLink to="/jobs" @click="closeDrawer()">{{ rescueJob.title }} · {{ rescueJob.progress }}%</RouterLink>
-          </CollapsibleSection>
-          <template v-else-if="locked && ['network', 'storage', 'console'].includes(active)" />
-          <InstanceNetworkTab v-else-if="active === 'network'" :ctx="ctx" />
-          <InstanceStorageRescueTab v-else-if="active === 'storage'" :ctx="ctx" />
-          <InstanceMetricsTab v-else-if="active === 'metrics'" :ctx="ctx" />
-          <InstanceConsoleTab v-else-if="active === 'console'" :ctx="ctx" />
-          <InstanceHistoryTab v-else :ctx="ctx" />
-        </div>
-      </Transition>
+      <div :key="active">
+        <InstanceOverviewTab v-if="active === 'overview'" :ctx="ctx" @navigate-tab="(tab: string) => switchTab(tab)" />
+        <CollapsibleSection v-else-if="active === 'storage' && rescueJob" id="active-rescue"
+          :title="isEn ? 'Auto-Rescue' : '9 步自动救砖'" tone="on" :badge="isEn ? 'Running' : '救砖中'">
+          <RouterLink to="/jobs" @click="closeDrawer()">{{ rescueJob.title }} · {{ rescueJob.progress }}%</RouterLink>
+        </CollapsibleSection>
+        <template v-else-if="locked && ['network', 'storage', 'console'].includes(active)" />
+        <InstanceNetworkTab v-else-if="active === 'network'" :ctx="ctx" />
+        <InstanceStorageRescueTab v-else-if="active === 'storage'" :ctx="ctx" />
+        <InstanceMetricsTab v-else-if="active === 'metrics'" :ctx="ctx" />
+        <InstanceConsoleTab v-else-if="active === 'console'" :ctx="ctx" />
+        <InstanceHistoryTab v-else :ctx="ctx" />
+      </div>
   </ModalDialog>
 </template>
 

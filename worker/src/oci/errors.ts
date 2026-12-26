@@ -156,6 +156,7 @@ export interface OciApiErrorParams {
 export class OciApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly rawMessage: string;
   readonly opcRequestId: string;
   readonly errorClass: OciErrorClass;
   readonly retryAfterMs: number;
@@ -172,6 +173,7 @@ export class OciApiError extends Error {
     this.name = 'OciApiError';
     this.status = params.status;
     this.code = params.code;
+    this.rawMessage = params.message;
     this.opcRequestId = params.opcRequestId ?? '';
     this.errorClass = errorClass;
     this.retryAfterMs = params.retryAfterMs ?? 0;

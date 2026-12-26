@@ -1,15 +1,22 @@
 <script setup lang="ts">
-/** §4.3.1 添加账号弹窗：整段粘贴 OCI config 自动解析 + 逐项校验 */
+/** §4.3.1 添加账号弹窗：一次性 OCI config 解析（解析即清 + 全量原子级联清除）+ 逐项校验 */
+import { Icon } from '@iconify/vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { locale, t } from '@/i18n'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { acctColor } from '@/lib/format'
-import { accounts as accountsApi, errorText, type CheckStepDTO, type ConfigProfileDTO, type PermReportDTO } from '@/api'
+import { accounts as accountsApi, ApiError, errorText, formatDetailedErrorText, type CheckStepDTO, type ConfigProfileDTO, type PermReportDTO } from '@/api'
 import type { AccountColorIndex, CheckItem } from '@/types'
 import ModalDialog from '@/components/cfsmx/ModalDialog.vue'
-import { buildDraftFromConfigProfile, suggestAccountCode, formatCheckError, isOciConfig, pemIssue } from '@/lib/accountInput'
+import {
+  applyFreshParsedConfig,
+  suggestAccountCode,
+  formatCheckError,
+  isOciConfig,
+  pemIssue
+} from '@/lib/accountInput'
 import SectionCard from '@/components/SectionCard.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import CheckList from '@/components/CheckList.vue'
@@ -37,19 +44,28 @@ const parsingConfig = ref(false)
 const steps = ref<CheckStepDTO[]>([])
 const testError = ref('')
 const testAdvice = ref('')
+const accountMayBeInvalid = ref(false)
+const saveError = ref('')
+const parseError = ref('')
+const parseFeedback = ref('')
+const keyFileHint = ref('')
 
 /* ---------- 权限自检 ---------- */
 
 const permReport = ref<PermReportDTO | null>(null)
 const permLoading = ref(false)
 const permError = ref('')
+
+const profile = ref('')
+const custom = ref(false)
+const manual = ref(false)
+const parsedProfiles = ref<ConfigProfileDTO[]>([])
+const selectedProfileIndex = ref(0)
+const lastSuggestedAlias = ref('')
+const credential = ref<InstanceType<typeof CredentialField>>()
+
 let revision = 0
-watch(draftBody, () => {
-  revision++
-  steps.value = []
-  testError.value = testAdvice.value = permError.value = ''
-  permReport.value = null
-}, { flush: 'sync' })
+let parseVersion = 0
 
 function draftBody() {
   return {
@@ -60,6 +76,68 @@ function draftBody() {
     region: form.region
   }
 }
+
+/**
+ * 仅清理连接校验、权限自检、401 失效提示与提交报错等上游依赖结果。
+ * 手动修改任一凭据字段或重新上传私钥时立刻触发，杜绝残留上一个账号的旧红/旧绿状态。
+ */
+function clearVerificationAndErrors() {
+  revision++
+  steps.value = []
+  testError.value = ''
+  testAdvice.value = ''
+  accountMayBeInvalid.value = false
+  saveError.value = ''
+  permError.value = ''
+  permReport.value = null
+}
+
+/**
+ * 第一步：原子清空所有下游派生字段与瞬态状态（含私钥、真实 file input、别名、短代号、身份色与所有报错）。
+ * 粘贴 B 账号配置解析成功前必须先走此步骤，确保 B 缺失的任何字段都保持空白，绝不残留 A 的旧值。
+ */
+function resetDownstreamState() {
+  clearVerificationAndErrors()
+  form.parsed = false
+  form.tenancy = ''
+  form.user = ''
+  form.fingerprint = ''
+  form.region = ''
+  form.key = ''
+  form.alias = ''
+  form.code = ''
+  form.colorIndex = nextColorIndex() as AccountColorIndex
+  profile.value = ''
+  manual.value = false
+  lastSuggestedAlias.value = ''
+  keyFileHint.value = ''
+  parseError.value = ''
+  parseFeedback.value = ''
+  credential.value?.reset()
+}
+
+/** 显式重置整个表单（含一次性粘贴框、多 profile 列表与所有下游字段/文件/报错）。 */
+function resetAllFormState() {
+  parseVersion++
+  parsingConfig.value = false
+  form.paste = ''
+  parsedProfiles.value = []
+  selectedProfileIndex.value = 0
+  custom.value = false
+  resetDownstreamState()
+}
+
+watch(draftBody, () => {
+  clearVerificationAndErrors()
+}, { flush: 'sync' })
+
+watch(() => [form.alias, form.code, form.colorIndex], () => {
+  saveError.value = ''
+})
+
+watch(() => form.paste, (val) => {
+  if (val.trim()) parseError.value = ''
+})
 
 /** 连接测试通过后接着查权限：凭据都不通时查权限没有意义。 */
 async function runPermCheck() {
@@ -77,13 +155,8 @@ async function runPermCheck() {
 }
 
 /**
- * 一个交互消除 80% 的配置错误：整段粘贴 → 自动填充。
- *
- * 解析交给后端而不是前端正则：后端要处理 BOM、冒号分隔、
- * 缺少 [DEFAULT] 头、多 profile 等一堆边角情况，两边各写一遍
- * 只会让它们慢慢跑偏。
+ * 一次性配置解析器：整段粘贴 / 拖入 config → 先全量原子清空旧账号数据 → 仅填充新配置真实存在的字段 → 立即清空粘贴框。
  */
-const credential = ref<InstanceType<typeof CredentialField>>()
 async function importConfig(file: File) {
   try {
     if (file.size <= 65536) {
@@ -97,6 +170,7 @@ async function importConfig(file: File) {
     await credential.value?.importFile(file)
   } catch { toast({ tone: 'danger', title: t.ui.pemReadError }) }
 }
+
 function pasteConfig(event: ClipboardEvent) {
   const text = event.clipboardData?.getData('text/plain')
   if (!text || !isOciConfig(text)) return
@@ -104,34 +178,40 @@ function pasteConfig(event: ClipboardEvent) {
   form.paste = text
   void parseConfig()
 }
-const parsedProfiles = ref<ConfigProfileDTO[]>([])
-const selectedProfileIndex = ref(0)
-const lastSuggestedAlias = ref('')
 
 function applyParsedProfile(idx: number, announce = true) {
   const p = parsedProfiles.value[idx]
   if (!p) return
   selectedProfileIndex.value = idx
-  const applied = buildDraftFromConfigProfile(p, {
+
+  // 1. 先全量原子清空全部下游字段、私钥、文件输入与旧校验/401 报错
+  resetDownstreamState()
+
+  // 2. 仅填入新配置中真实存在的字段，缺失项严格保持空白
+  const applied = applyFreshParsedConfig(p, {
     locale: locale.value,
-    existingCodes: state.accounts.map(a => a.code),
-    currentAlias: form.alias,
-    lastSuggestedAlias: lastSuggestedAlias.value,
-    manualCode: manual.value,
-    currentCode: form.code
+    existingCodes: state.accounts.map(a => a.code)
   })
   form.tenancy = applied.tenancy
   form.user = applied.user
   form.fingerprint = applied.fingerprint
   form.region = applied.region
-  form.parsed = true
+  form.parsed = applied.foundFields.length > 0
   profile.value = applied.profileName
   form.alias = applied.alias
   lastSuggestedAlias.value = applied.suggestedAlias
-  if (!manual.value) form.code = applied.code
+  form.code = applied.code
+  keyFileHint.value = applied.keyFileHint
+
+  // 3. 立即清空一次性粘贴框并给出清晰内联反馈
+  form.paste = ''
+  parseFeedback.value = t.addAcctProxy.add.parsedClearedBanner(
+    applied.foundFields.length,
+    applied.missingFields.join(t.addAcctProxy.add.listSep)
+  )
 
   if (!announce) return
-  if (p.hasPassPhrase) {
+  if (applied.hasPassPhrase) {
     toast({
       tone: 'warning',
       title: t.addAcctProxy.add.passphraseTitle,
@@ -141,44 +221,59 @@ function applyParsedProfile(idx: number, announce = true) {
   }
 
   toast({
-    tone: p.complete ? 'success' : 'warning',
+    tone: applied.complete ? 'success' : 'warning',
     title: t.addAcctProxy.add.parsed(applied.foundFields.length),
-    body: p.complete
+    body: applied.complete
       ? applied.foundFields.join(' · ')
-      : t.addAcctProxy.add.stillMissing((p.missing ?? []).join(t.addAcctProxy.add.listSep))
+      : t.addAcctProxy.add.stillMissing(applied.missingFields.join(t.addAcctProxy.add.listSep))
   })
 }
 
-let parseVersion = 0
 async function parseConfig() {
   if (parsingConfig.value || !form.paste.trim()) return
   const version = ++parseVersion
   const source = form.paste
   parsingConfig.value = true
+  parseError.value = ''
   try {
     const { profiles } = await accountsApi.parseConfig(source)
     if (version !== parseVersion || source !== form.paste) return
+    if (!profiles[0]) {
+      parseFeedback.value = ''
+      parseError.value = t.addAcctProxy.add.parseEmptyError
+      return
+    }
     parsedProfiles.value = profiles
     selectedProfileIndex.value = 0
-    if (!profiles[0]) return
     applyParsedProfile(0, true)
   } catch (err) {
+    if (version !== parseVersion) return
+    parseFeedback.value = ''
+    parseError.value = formatDetailedErrorText(err)
     toastError(t.addAcctProxy.add.parseFailed, err)
   } finally {
     if (version === parseVersion) parsingConfig.value = false
   }
 }
 
-const profile = ref('')
-const custom = ref(false)
-const manual = ref(false)
-watch(() => suggestAccountCode(profile.value, form.region, state.accounts.map(a => a.code)), code => {
-  if (!manual.value) form.code = code
-}, { immediate: true })
+watch(
+  () => [profile.value, form.region, state.accounts.map(a => a.code).join(',')] as const,
+  ([prof, reg]) => {
+    if (manual.value) return
+    const hasRegion = !!reg.trim()
+    const hasNamedProfile = !!prof.trim() && prof.trim().toUpperCase() !== 'DEFAULT'
+    if (!hasRegion && !hasNamedProfile) {
+      form.code = ''
+      return
+    }
+    form.code = suggestAccountCode(prof || 'DEFAULT', reg, state.accounts.map(a => a.code))
+  }
+)
+
 const validCode = computed(() => /^[A-Z0-9]{2,4}$/.test(form.code))
 const takenColors = computed(() => new Set(state.accounts.map(a => a.colorIndex)))
 const codeTaken = computed(() =>
-  state.accounts.some(a => a.code.toUpperCase() === form.code.toUpperCase())
+  !!form.code && state.accounts.some(a => a.code.toUpperCase() === form.code.toUpperCase())
 )
 
 const canTest = computed(() =>
@@ -188,6 +283,23 @@ const canTest = computed(() =>
 const canSave = computed(() =>
   canTest.value && !testing.value && !!form.alias.trim() &&
   validCode.value && !codeTaken.value
+)
+
+const hasAnyFormValue = computed(() =>
+  !!(
+    form.paste.trim() ||
+    form.tenancy.trim() ||
+    form.user.trim() ||
+    form.fingerprint.trim() ||
+    form.region.trim() ||
+    form.key.trim() ||
+    form.alias.trim() ||
+    form.code.trim() ||
+    steps.value.length > 0 ||
+    saveError.value ||
+    parseError.value ||
+    parseFeedback.value
+  )
 )
 
 /** 把后端的逐项校验结果映射成 CheckList 的条目。 */
@@ -219,6 +331,8 @@ async function runTest() {
   steps.value = []
   testError.value = ''
   testAdvice.value = ''
+  accountMayBeInvalid.value = false
+  saveError.value = ''
   permReport.value = null
   permError.value = ''
 
@@ -230,6 +344,7 @@ async function runTest() {
     steps.value = result.steps
     if (!result.ok) {
       testError.value = formatCheckError(result.errorCode, result.errorText)
+      accountMayBeInvalid.value = Boolean(result.accountMayBeInvalid)
       testAdvice.value = result.accountMayBeInvalid ? t.ui.invalidAccount : result.advice ?? ''
     } else if (result.advice) {
       testAdvice.value = result.advice
@@ -237,7 +352,13 @@ async function runTest() {
     // 校验顺带把区域订阅带回来了，用主区域补全默认区域。
     if (result.ok && result.homeRegion && !form.region) form.region = result.homeRegion
   } catch (err) {
-    if (version === revision) testError.value = errorText(err)
+    if (version === revision) {
+      testError.value = formatDetailedErrorText(err)
+      if (err instanceof ApiError && (err.status === 401 || err.code === 'NotAuthenticated')) {
+        accountMayBeInvalid.value = true
+        testAdvice.value = t.ui.invalidAccount
+      }
+    }
   } finally {
     testing.value = false
   }
@@ -248,6 +369,7 @@ async function save() {
   if (!canSave.value || saving.value) return
 
   saving.value = true
+  saveError.value = ''
   try {
     const { account, check } = await accountsApi.create({
       alias: form.alias.trim(),
@@ -277,20 +399,89 @@ async function save() {
     // 新账号刚接进来，立刻拉一次它的实例。
     void syncNow(account.id)
   } catch (err) {
+    const detailed = formatDetailedErrorText(err)
+    saveError.value = detailed
+    if (
+      (err instanceof ApiError && (err.status === 401 || err.code === 'NotAuthenticated')) ||
+      /401|NotAuthenticated|已失效/i.test(detailed)
+    ) {
+      accountMayBeInvalid.value = true
+      if (!testAdvice.value) testAdvice.value = t.ui.invalidAccount
+    }
     toastError(t.addAcctProxy.add.saveFailed, err)
   } finally {
     saving.value = false
   }
 }
+
+function handleClose() {
+  resetAllFormState()
+  closeDrawer()
+}
+
+onBeforeUnmount(() => {
+  resetAllFormState()
+})
+
+defineExpose({
+  form,
+  steps,
+  testError,
+  testAdvice,
+  accountMayBeInvalid,
+  saveError,
+  parseError,
+  parseFeedback,
+  keyFileHint,
+  parseConfig,
+  runTest,
+  save,
+  resetAllFormState,
+  resetDownstreamState
+})
 </script>
 
 <template>
-  <ModalDialog :title="t.addAcctProxy.add.title" @close="closeDrawer()" @file="importConfig">
+  <ModalDialog :title="t.addAcctProxy.add.title" @close="handleClose()" @file="importConfig">
       <ApiSetupGuide />
 
+      <div
+        v-if="accountMayBeInvalid || saveError"
+        class="invalid-banner"
+        role="alert"
+        data-account-invalid-banner
+        data-account-save-error
+      >
+        <Icon icon="tabler:alert-triangle" class="invalid-banner__icon" aria-hidden="true" />
+        <div class="invalid-banner__body">
+          <strong class="invalid-banner__title">
+            {{ accountMayBeInvalid ? t.ui.invalidAccount : t.addAcctProxy.add.saveFailed }}
+          </strong>
+          <p v-if="saveError" class="invalid-banner__detail">{{ saveError }}</p>
+          <p v-else-if="testError" class="invalid-banner__detail">{{ testError }}</p>
+          <p class="invalid-banner__hint">
+            {{ locale === 'en'
+              ? 'Pasting another OCI config above will automatically clear all fields, private key, and this error.'
+              : '直接在上方粘贴另一个账号的 OCI config 并解析，会自动清空所有旧字段、私钥与本报错。' }}
+          </p>
+        </div>
+      </div>
+
       <SectionCard :title="t.addAcctProxy.add.pasteTitle" :note="t.addAcctProxy.add.pasteNote">
+        <template #action>
+          <button
+            v-if="hasAnyFormValue"
+            type="button"
+            class="btn btn--sm btn--ghost"
+            data-reset-account-form
+            @click="resetAllFormState()"
+          >
+            <Icon icon="tabler:refresh" class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{{ t.addAcctProxy.add.resetForm }}</span>
+          </button>
+        </template>
         <div class="pad">
-          <textarea v-model="form.paste" @paste="pasteConfig" class="textarea paste" spellcheck="false"
+          <textarea v-model="form.paste" data-config-paste @paste="pasteConfig" class="textarea paste" spellcheck="false"
                     placeholder="[DEFAULT]&#10;user=ocid1.user.oc1..aaaa…&#10;fingerprint=20:3b:97:13:…&#10;tenancy=ocid1.tenancy.oc1..aaaa…&#10;region=ap-tokyo-1&#10;key_file=/path/to/key.pem" />
           <div class="row">
             <button v-if="form.paste.trim()" type="button" data-parse-config-btn class="btn btn--sm"
@@ -301,11 +492,24 @@ async function save() {
               <span>{{ parsingConfig ? (locale === 'en' ? 'Parsing…' : '解析中…') : t.addAcctProxy.add.parseFill }}</span>
             </button>
           </div>
+          <div v-if="parseError" class="parse-notice is-error" role="alert" data-parse-error>
+            <Icon icon="tabler:alert-triangle" class="parse-notice__icon" aria-hidden="true" />
+            <span>{{ parseError }}</span>
+          </div>
+          <div v-else-if="parseFeedback" class="parse-notice is-ok" role="status" data-parse-feedback>
+            <Icon icon="tabler:check" class="parse-notice__icon" aria-hidden="true" />
+            <div class="parse-notice__text">
+              <span>{{ parseFeedback }}</span>
+              <span v-if="keyFileHint" class="parse-notice__sub mono" data-key-file-hint>
+                {{ t.addAcctProxy.add.keyFileHint(keyFileHint) }}
+              </span>
+            </div>
+          </div>
           <div v-if="parsedProfiles.length > 1" class="profile-switcher" data-profile-switcher>
             <p class="profile-switcher__hint">
               {{ locale === 'en'
-                ? `Detected ${parsedProfiles.length} profiles — click to switch and autofill:`
-                : `检测到 ${parsedProfiles.length} 个配置段，可一键切换回填：` }}
+                ? `Detected ${parsedProfiles.length} profiles — click to switch and autofill (resets previous key & checks):`
+                : `检测到 ${parsedProfiles.length} 个配置段，可一键切换回填（切换时同步清空旧私钥与校验结果）：` }}
             </p>
             <div class="profile-switcher__pills" role="group" :aria-label="locale === 'en' ? 'Detected OCI config profiles' : '识别到的 OCI 配置段'">
               <button
@@ -333,14 +537,14 @@ async function save() {
             { key: 'fingerprint', label: t.addAcctProxy.add.fingerprint, ph: '20:3b:97:13:…' },
             { key: 'region', label: t.addAcctProxy.add.region, ph: 'ap-tokyo-1' }
           ]" :key="fld.key" class="field">
-            <label>
+            <label :for="`acct-field-${fld.key}`">
               {{ fld.label }}
               <span v-if="form.parsed && (form as any)[fld.key]" class="ok-tag">{{ t.addAcctProxy.add.recognized }}</span>
             </label>
-            <input v-model="(form as any)[fld.key]" class="input mono"
+            <input :id="`acct-field-${fld.key}`" :data-account-field="fld.key" v-model="(form as any)[fld.key]" class="input mono"
                    :class="{ 'is-ok': form.parsed && (form as any)[fld.key] }" :placeholder="fld.ph" />
           </div>
-          <CredentialField ref="credential" v-model="form.key" :fingerprint="form.fingerprint" />
+          <CredentialField ref="credential" v-model="form.key" :fingerprint="form.fingerprint" @changed="clearVerificationAndErrors()" />
         </div>
       </SectionCard>
 
@@ -355,7 +559,7 @@ async function save() {
             <span class="mono preview__code" :style="{ color: acctColor(form.colorIndex) }">{{ form.code || '???' }}</span>
             <span class="t-xs dim">{{ form.alias || t.addAcctProxy.add.unnamedAccount }}</span>
             <span class="preview__hint t-xs dim">{{ t.addAcctProxy.add.previewHint }}</span>
-            <button class="btn btn--sm" :aria-expanded="custom" @click="custom = !custom">{{ locale === 'en' ? 'Customize badge and color' : '自定义短徽标与颜色' }}</button>
+            <button type="button" class="btn btn--sm" :aria-expanded="custom" @click="custom = !custom">{{ locale === 'en' ? 'Customize badge and color' : '自定义短徽标与颜色' }}</button>
           </div>
           <div class="badge-options" :class="{ expanded: custom }" :inert="!custom">
             <div class="min-h-0 overflow-hidden">
@@ -373,7 +577,7 @@ async function save() {
                 <div class="field">
                   <label>{{ t.addAcctProxy.add.color }}</label>
                   <div class="swatches">
-                    <button v-for="n in 8" :key="n" class="swatch"
+                    <button v-for="n in 8" :key="n" type="button" class="swatch"
                             :class="{ 'is-picked': form.colorIndex === n, 'is-taken': takenColors.has(n as AccountColorIndex) }"
                             :style="{ background: acctColor(n) }"
                             :aria-label="t.addAcctProxy.add.colorN(n, takenColors.has(n as AccountColorIndex))"
@@ -390,7 +594,7 @@ async function save() {
         <template #action>
           <LockedControlGuard :block="false" :locked="!canTest"
             :reason="locale === 'en' ? 'Complete credentials and region first.' : '请先填写完整凭据与区域。'">
-          <button type="button" class="btn btn--sm" style="border-color: var(--primary); color: var(--primary)"
+          <button type="button" data-test-account-btn class="btn btn--sm" style="border-color: var(--primary); color: var(--primary)"
                   :disabled="testing" @click="runTest()">
             <span v-if="testing" class="btn-spin" aria-hidden="true" />
             <span>{{ testing ? t.addAcctProxy.add.checking : steps.length ? t.addAcctProxy.add.retest : t.addAcctProxy.add.test }}</span>
@@ -402,7 +606,7 @@ async function save() {
 
       <SectionCard :title="t.perm.title" :note="t.perm.draftNote">
         <template v-if="permReport || permError" #action>
-          <button class="btn btn--sm" :disabled="permLoading" @click="runPermCheck()">
+          <button type="button" class="btn btn--sm" :disabled="permLoading" @click="runPermCheck()">
             {{ permLoading ? t.perm.running : t.perm.rerun }}
           </button>
         </template>
@@ -412,10 +616,10 @@ async function save() {
     <template #footer>
     <footer class="foot">
       <span class="foot__note t-2xs dim-3">{{ t.addAcctProxy.add.keyNote }}</span>
-      <button class="btn whitespace-nowrap shrink-0" @click="closeDrawer()">{{ t.common.cancel }}</button>
+      <button type="button" class="btn whitespace-nowrap shrink-0" @click="handleClose()">{{ t.common.cancel }}</button>
       <LockedControlGuard class="shrink-0" :block="false" :visible-reason="false" :locked="!canSave"
         :reason="locale === 'en' ? 'Enter credentials, alias and a unique code.' : '请补齐凭据、别名和唯一短代号。'">
-      <button type="button" class="btn btn--primary whitespace-nowrap shrink-0" :disabled="saving" @click="save()">
+      <button type="button" data-save-account-btn class="btn btn--primary whitespace-nowrap shrink-0" :disabled="saving" @click="save()">
         <span v-if="saving" class="btn-spin" aria-hidden="true" />
         <span>{{ saving ? t.common.saving : t.addAcctProxy.add.saveAccount }}</span>
       </button>
@@ -431,8 +635,86 @@ async function save() {
 .badge-options:not(.expanded) { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .badge-options { transition: none; } }
 .pad { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.paste { min-height: 132px; height: 132px; }
+.paste { min-height: 120px; height: 120px; }
 .row { display: flex; gap: 8px; }
+.invalid-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--destructive) 36%, var(--border));
+  background: color-mix(in srgb, var(--destructive) 8%, var(--card));
+  color: var(--foreground);
+}
+.invalid-banner__icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--destructive);
+}
+.invalid-banner__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.invalid-banner__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--destructive);
+}
+.invalid-banner__detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.invalid-banner__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.parse-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.parse-notice.is-ok {
+  border: 1px solid color-mix(in srgb, var(--success) 32%, var(--border));
+  background: var(--success-soft);
+  color: var(--foreground);
+}
+.parse-notice.is-ok .parse-notice__icon {
+  color: var(--success);
+}
+.parse-notice.is-error {
+  border: 1px solid color-mix(in srgb, var(--destructive) 36%, var(--border));
+  background: color-mix(in srgb, var(--destructive) 8%, var(--card));
+  color: var(--destructive);
+}
+.parse-notice__icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.parse-notice__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.parse-notice__sub {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
 .profile-switcher {
   display: flex;
   flex-direction: column;
@@ -475,10 +757,8 @@ async function save() {
 .foot > .foot__note { flex: 1 1 0%; min-width: 0; line-height: 1.45; }
 
 @media (max-width: 767px) {
-
   .pad { padding: 14px; }
   .row { flex-wrap: wrap; }
-
   .swatches { flex-wrap: wrap; }
   .swatch { width: 44px; height: 44px; }
   .foot {

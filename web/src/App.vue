@@ -2,7 +2,9 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { locale } from '@/i18n'
-import { routeLoading } from '@/router/loading'
+import { pendingRoute, routeLoading } from '@/router/loading'
+import { globalProgressActive, globalProgressFinishing } from '@/lib/progress'
+import { resolveOptimisticBreadcrumbs } from '@/lib/navigation'
 import { useStore } from '@/store'
 import { secondaryAuthState } from '@/store/secondaryAuth'
 import AppSidebar from '@/components/AppSidebar.vue'
@@ -10,6 +12,7 @@ import AppTopBar from '@/components/AppTopBar.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import DrawerHost from '@/components/DrawerHost.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
+import AsyncPageSkeleton from '@/components/cfsmx/AsyncPageSkeleton.vue'
 import BottomStack from '@/components/cfsmx/BottomStack.vue'
 
 const CommandPalette = defineAsyncComponent(() => import('@/components/CommandPalette.vue'))
@@ -31,6 +34,22 @@ const bare = computed(() => route.meta.bare === true)
 const authPending = computed(() => !bare.value && state.authed !== true)
 const isEn = computed(() => locale.value === 'en')
 
+/** 跨主路径切换且新路由分包尚在下载期间，立刻展示目标页标题与等结构骨架，绝不白屏或卡死旧页 */
+const showRouteSkeleton = computed(() => {
+  if (!routeLoading.value) return false
+  if (!pendingRoute.value) return false
+  return pendingRoute.value.path !== route.path
+})
+
+const pendingPageTitle = computed(() => {
+  const crumbs = resolveOptimisticBreadcrumbs(
+    { path: route.path, query: route.query as Record<string, unknown> },
+    pendingRoute.value,
+    locale.value
+  )
+  return crumbs[crumbs.length - 1]?.label ?? ''
+})
+
 function onPaletteShortcut(e: KeyboardEvent) {
   if (bare.value || authPending.value || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -48,7 +67,13 @@ onUnmounted(() => window.removeEventListener('keydown', onPaletteShortcut))
 </script>
 
 <template>
-  <LoadingBar :active="routeLoading" class="route-lbar" data-route-loading-bar />
+  <LoadingBar
+    mode="global"
+    :active="globalProgressActive"
+    :finishing="globalProgressFinishing"
+    data-route-loading-bar
+    data-global-progress
+  />
 
   <div v-if="bare" class="bare-shell emerald-ambient">
     <component :is="DemoBanner" v-if="DemoBanner" />
@@ -85,10 +110,10 @@ onUnmounted(() => window.removeEventListener('keydown', onPaletteShortcut))
         <component :is="DemoBanner" v-if="DemoBanner" />
         <AppTopBar />
         <main class="shell__content">
-          <RouterView v-slot="{ Component }">
-            <Transition name="view-fade" mode="out-in">
-              <component :is="Component" />
-            </Transition>
+          <AsyncPageSkeleton v-if="showRouteSkeleton" :title="pendingPageTitle" />
+          <RouterView v-else v-slot="{ Component }">
+            <component :is="Component" v-if="Component" />
+            <AsyncPageSkeleton v-else :title="pendingPageTitle" />
           </RouterView>
         </main>
       </div>

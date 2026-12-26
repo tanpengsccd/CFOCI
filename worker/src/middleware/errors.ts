@@ -7,9 +7,16 @@ import type { Env } from '../types/env';
 export interface ErrorPayload {
   code: string;
   message: string;
+  error?: string;
   ociCode?: string;
+  ociStatus?: number;
+  ociMessage?: string;
+  step?: string;
+  hint?: string;
   advice?: string;
+  partialProgress?: unknown;
   details?: unknown;
+  [key: string]: unknown;
 }
 
 export class ApiHttpError extends Error {
@@ -18,12 +25,18 @@ export class ApiHttpError extends Error {
   readonly ociCode?: string;
   readonly advice?: string;
   readonly details?: unknown;
+  readonly extra?: Record<string, unknown>;
 
   constructor(
     status: ContentfulStatusCode,
     code: string,
     message: string,
-    opts?: { ociCode?: string; advice?: string; details?: unknown },
+    opts?: {
+      ociCode?: string;
+      advice?: string;
+      details?: unknown;
+      extra?: Record<string, unknown>;
+    },
   ) {
     super(message);
     this.name = 'ApiHttpError';
@@ -32,6 +45,7 @@ export class ApiHttpError extends Error {
     this.ociCode = opts?.ociCode;
     this.advice = opts?.advice;
     this.details = opts?.details;
+    this.extra = opts?.extra;
   }
 }
 
@@ -40,12 +54,22 @@ export function jsonError(
   status: ContentfulStatusCode,
   code: string,
   message: string,
-  extra?: { ociCode?: string; advice?: string; details?: unknown },
+  extra?: {
+    ociCode?: string;
+    advice?: string;
+    details?: unknown;
+    extra?: Record<string, unknown>;
+  },
 ): Response {
   const body: ErrorPayload = { code, message };
   if (extra?.ociCode) body.ociCode = extra.ociCode;
   if (extra?.advice) body.advice = extra.advice;
   if (extra?.details !== undefined) body.details = extra.details;
+  if (extra?.extra) {
+    for (const [k, v] of Object.entries(extra.extra)) {
+      if (v !== undefined) body[k] = v;
+    }
+  }
   return c.json(body, status);
 }
 
@@ -55,6 +79,7 @@ export function renderError(c: Context, err: unknown): Response {
       ociCode: err.ociCode,
       advice: err.advice,
       details: err.details,
+      extra: err.extra,
     });
   }
 

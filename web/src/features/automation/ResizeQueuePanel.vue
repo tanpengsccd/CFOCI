@@ -38,11 +38,11 @@ watch([visibleTasks, runningCount], () => {
   emit('stats', { total: visibleTasks.value.length, running: runningCount.value })
 }, { immediate: true })
 
-async function load(quiet = false) {
+async function load(quiet = false, silent = false) {
   if (!quiet) loading.value = true
   loadError.value = ''
   try {
-    const res = await automation.list({ kind: 'resize' })
+    const res = await automation.list({ kind: 'resize' }, silent ? { silent: true } : undefined)
     tasks.value = res.items ?? []
   } catch (err) {
     loadError.value = errorText(err)
@@ -65,7 +65,7 @@ function syncPolling() {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
   timer = window.setInterval(() => {
     if (document.visibilityState === 'visible' && hasActiveTasks.value) {
-      void load(true)
+      void load(true, true)
     }
   }, 15_000)
 }
@@ -263,7 +263,9 @@ watch(() => [form.accountId, form.region], () => {
     const first = matchingInstances.value[0]
     form.instanceId = first?.id ?? ''
     form.instanceName = first?.name ?? ''
-    if (first?.shape) form.targetShape = first.shape
+    form.targetShape = first?.shape || 'VM.Standard.A1.Flex'
+    form.targetOcpus = Math.max(2, first?.ocpu ?? 4)
+    form.targetMemoryGb = Math.max(12, first?.memGb ?? 24)
   }
 })
 
@@ -271,7 +273,13 @@ watch(() => form.instanceId, (id) => {
   const inst = state.instances.find(i => i.id === id)
   if (inst) {
     form.instanceName = inst.name
-    if (!editingId.value && inst.shape) form.targetShape = inst.shape
+    if (!editingId.value && inst.shape) {
+      form.targetShape = inst.shape
+      form.targetOcpus = Math.max(2, inst.ocpu)
+      form.targetMemoryGb = Math.max(12, inst.memGb)
+    }
+  } else if (!editingId.value) {
+    form.instanceName = ''
   }
 })
 

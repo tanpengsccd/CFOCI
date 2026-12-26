@@ -278,6 +278,13 @@ export function resolveBreadcrumbs(
   }
 
   if (path === '/' || path === '/overview') {
+    if (query.view === 'flat') {
+      return [
+        root,
+        { label: isEn ? 'Accounts & Fleet' : '账号与机器', to: { path: '/' } },
+        { label: isEn ? 'Flat Table' : '实例平铺', current: true }
+      ]
+    }
     return [root, { label: isEn ? 'Accounts & Fleet' : '账号与机器', current: true }]
   }
 
@@ -296,6 +303,20 @@ export function resolveBreadcrumbs(
   }
 
   if (path === '/api-mcp') {
+    const tab = String(query.tab ?? '')
+    const subLabels: Record<string, [zh: string, en: string]> = {
+      tokens: ['API 令牌管理', 'API Tokens'],
+      oauth: ['OAuth 2.1 授权客户端', 'OAuth 2.1 Clients'],
+      guide: ['快速接入与工具清单', 'Quick Connect & Catalog']
+    }
+    if (Object.hasOwn(subLabels, tab)) {
+      const pair = subLabels[tab]!
+      return [
+        root,
+        { label: 'API / MCP', to: { path: '/api-mcp' } },
+        { label: isEn ? pair[1] : pair[0], current: true }
+      ]
+    }
     return [root, { label: 'API / MCP', current: true }]
   }
 
@@ -316,11 +337,44 @@ export function resolveBreadcrumbs(
       return [root, { label, to: { path } }, { label: isEn ? 'Cloud Shell & Rescue Console' : 'Cloud Shell / 控制台救砖', current: true }]
     }
     if (path === '/instances') return [root, { label, current: true }]
+    if (path === '/network' && query.tab === 'ip' && (query.ip === 'publicIp' || query.ip === 'reservedIp')) {
+      const sub = query.ip === 'reservedIp'
+        ? (isEn ? 'Reserved IPs' : '预留 IP')
+        : (isEn ? 'Public IPs' : '公网 IP')
+      return [root, { label, to: { path } }, { label: sub, current: true }]
+    }
     if (segment) return [root, { label, to: { path } }, { label: segment[isEn ? 2 : 1], current: true }]
     return [root, { label, current: true }]
   }
 
   return [root, { label: path, current: true }]
+}
+
+/**
+ * 0ms 乐观面包屑解析：
+ * - 路由跳转分包下载期间优先使用 pendingRoute，确保用户点击菜单第 0ms 顶栏面包屑即指向目标页；
+ * - 若页内局部子标签上报了 subTab 且与当前生效路径一致，则 0ms 反映到末级面包屑。
+ */
+export function resolveOptimisticBreadcrumbs(
+  current: { path: string; query?: Record<string, unknown> },
+  pending: { path: string; query?: Record<string, unknown> } | null | undefined,
+  lang: 'zh-CN' | 'en' = 'zh-CN',
+  subTab?: { path: string; zh: string; en: string } | null
+): BreadcrumbSegment[] {
+  const effective = pending ?? current
+  const base = resolveBreadcrumbs(effective.path, effective.query ?? {}, lang)
+  if (!pending && subTab && subTab.path === effective.path) {
+    const label = lang === 'en' ? subTab.en : subTab.zh
+    const last = base[base.length - 1]
+    if (label && last && last.label !== label) {
+      return [
+        ...base.slice(0, -1),
+        { label: last.label, to: { path: effective.path } },
+        { label, current: true }
+      ]
+    }
+  }
+  return base
 }
 
 /**

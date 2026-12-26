@@ -12,7 +12,8 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
  */
 import { Icon } from '@iconify/vue'
 import { t } from '@/i18n'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { pulseTabSwitch, setOptimisticSubTab } from '@/lib/progress'
 import { getDefaultScopedRegion, resolveDefaultAccountScope, scopeKey } from '@/lib/accountScope'
 import { snapshot, targetLabel } from '@/lib/confirmation'
 import { useStore } from '@/store'
@@ -336,6 +337,21 @@ const actionLabel = (k: PendingAction['kind']) =>
 
 const TABS = ['compute', 'storage', 'publicIp', 'network', 'console']
 const active = ref('storage')
+const RESOURCE_TAB_LABELS: Record<string, [string, string]> = {
+  compute: ['计算实例', 'Compute'],
+  storage: ['存储卷', 'Storage'],
+  publicIp: ['公网 IP', 'Public IPs'],
+  network: ['网络', 'Network'],
+  console: ['控制台连接', 'Console']
+}
+function switchResourceTab(next: string) {
+  if (next === active.value) return
+  pulseTabSwitch()
+  active.value = next
+  const pair = RESOURCE_TAB_LABELS[next]
+  if (pair) setOptimisticSubTab({ path: '/accounts', zh: pair[0], en: pair[1] })
+}
+onBeforeUnmount(() => setOptimisticSubTab(null))
 
 const tabNote = computed(() => {
   const d = data.value
@@ -484,11 +500,10 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
           </TransitionGroup>
         </SectionCard>
 
-        <PageTabs class="mt reveal" style="--i: 3" :tabs="TABS" :labels="t.resources.tabs" v-model:active="active" />
+        <PageTabs class="mt reveal" style="--i: 3" :tabs="TABS" :labels="t.resources.tabs" :active="active" @update:active="switchResourceTab" />
 
         <SectionCard class="reveal" style="--i: 3" :title="t.resources.tabs[active] ?? active" :note="tabNote">
-          <Transition name="swap" mode="out-in">
-            <div :key="active">
+          <div :key="active">
               <template v-if="active === 'compute'">
                 <EmptyState v-if="data.instances.length === 0" :title="t.resources.noInstances" />
                 <template v-else>
@@ -688,7 +703,6 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
                 </template>
               </template>
             </div>
-          </Transition>
         </SectionCard>
       </div>
     </template>

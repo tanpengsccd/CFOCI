@@ -1,24 +1,27 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, watch } from 'vue'
+import { computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { locale } from '@/i18n'
 import { currentSegment, infrastructure, pageSegments } from '@/lib/navigation'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
+import { pulseTabSwitch } from '@/lib/progress'
+import { prefetchSubTab } from '@/router/prefetch'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 
 const route = useRoute()
 const router = useRouter()
 const views = {
-  storage: defineAsyncComponent(() => import('./StorageView.vue')),
-  capacity: defineAsyncComponent(() => import('./CapacityView.vue')),
-  'ip-rotate': defineAsyncComponent(() => import('./IpRotateView.vue')),
-  accounts: defineAsyncComponent(() => import('./AccountsView.vue')),
-  inventory: defineAsyncComponent(() => import('./ResourcesView.vue')),
-  traffic: defineAsyncComponent(() => import('./BillingView.vue')),
-  jobs: defineAsyncComponent(() => import('./JobsView.vue'))
+  storage: defineTrackedAsyncView(() => import('./StorageView.vue')),
+  capacity: defineTrackedAsyncView(() => import('./CapacityView.vue')),
+  'ip-rotate': defineTrackedAsyncView(() => import('./IpRotateView.vue')),
+  accounts: defineTrackedAsyncView(() => import('./AccountsView.vue')),
+  inventory: defineTrackedAsyncView(() => import('./ResourcesView.vue')),
+  traffic: defineTrackedAsyncView(() => import('./BillingView.vue')),
+  jobs: defineTrackedAsyncView(() => import('./JobsView.vue'))
 }
-const NetworkView = defineAsyncComponent(() => import('./NetworkView.vue'))
-const HuntView = defineAsyncComponent(() => import('./HuntView.vue'))
+const NetworkView = defineTrackedAsyncView(() => import('./NetworkView.vue'))
+const HuntView = defineTrackedAsyncView(() => import('./HuntView.vue'))
 
 const isTaskRoute = computed(() => route.path === '/tasks' || route.path === '/hunt')
 const tab = computed(() => currentSegment(route.path, route.query.tab)?.[0] || '')
@@ -30,7 +33,13 @@ function options(rows: typeof infrastructure) {
   return rows.map(([value, zh, en]) => ({ value, label: locale.value === 'en' ? en : zh }))
 }
 function select(value: unknown) {
-  void router.push({ path: route.path, query: { tab: String(value) } })
+  const nextTab = String(value)
+  if (nextTab === tab.value) return
+  pulseTabSwitch()
+  void router.push({ path: route.path, query: { tab: nextTab } })
+}
+function onHoverTab(value: unknown) {
+  prefetchSubTab(route.path, String(value))
 }
 watch(secondary, async open => {
   if (open) {
@@ -43,14 +52,32 @@ watch(secondary, async open => {
 <template>
   <div class="min-w-0" :class="{ network: route.path === '/network' }">
     <div class="page !pb-0">
-      <SegmentedControl class="segments" wrap :model-value="tab" :options="options(pageSegments[route.path] || [])"
-        :aria-label="locale === 'en' ? 'Workspace' : '功能分段'" @update:model-value="select" />
+      <SegmentedControl
+        class="segments"
+        wrap
+        :model-value="tab"
+        :options="options(pageSegments[route.path] || [])"
+        :aria-label="locale === 'en' ? 'Workspace' : '功能分段'"
+        @hover-option="onHoverTab"
+        @update:model-value="select"
+      />
     </div>
     <component :is="content" v-if="!secondary" />
     <div v-if="route.path === '/network'" class="page !pt-2">
-      <CollapsibleSection id="network-structure" :open="secondary" @update:open="select($event ? 'vcn' : 'rules')"
-        :title="locale === 'en' ? 'Network structure (VCN · Subnets · IPv6)' : '基础网络结构（VCN · 子网 · IPv6 前缀）'">
-        <SegmentedControl wrap :model-value="tab" :options="options(infrastructure)" aria-label="VCN / IPv6" @update:model-value="select" />
+      <CollapsibleSection
+        id="network-structure"
+        :open="secondary"
+        :title="locale === 'en' ? 'Network structure (VCN · Subnets · IPv6)' : '基础网络结构（VCN · 子网 · IPv6 前缀）'"
+        @update:open="select($event ? 'vcn' : 'rules')"
+      >
+        <SegmentedControl
+          wrap
+          :model-value="tab"
+          :options="options(infrastructure)"
+          aria-label="VCN / IPv6"
+          @hover-option="onHoverTab"
+          @update:model-value="select"
+        />
         <NetworkView v-if="secondary" />
       </CollapsibleSection>
     </div>

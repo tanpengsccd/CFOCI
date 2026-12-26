@@ -233,7 +233,8 @@ export function ipv6LeaseHint(os: OsFamily, added: boolean, primary: boolean): {
   }
   const note = added ? t.adapt.ipv6AddedNote : t.adapt.ipv6RemovedNote
   if (os === 'ubuntu') return { note: note + t.adapt.ipv6NowCommand, command: 'sudo netplan apply' }
-  return { note: note + t.adapt.ipv6NowGeneric }
+  if (os === 'windows') return { note: note + t.adapt.ipv6NowWindows, command: 'ipconfig /renew6' }
+  return { note: note + t.adapt.ipv6NowGeneric, command: 'sudo dhclient -6' }
 }
 
 export function osFamilyOf(imageOs: string | undefined): OsFamily {

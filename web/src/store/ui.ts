@@ -1,5 +1,5 @@
 import type { ConfirmRequest, DrawerRequest, ToastPayload } from '@/types'
-import { ApiError, errorText, setDangerCodeProvider } from '@/api'
+import { formatDetailedErrorText, setDangerCodeProvider } from '@/api'
 import { state } from './state'
 
 let toastSeq = 0
@@ -22,8 +22,7 @@ export function dismissToast(): void {
 }
 
 export function toastError(title: string, err: unknown): void {
-  const advice = err instanceof ApiError && err.advice ? err.advice : undefined
-  toast({ tone: 'danger', title, body: advice ? `${errorText(err)}\n${advice}` : errorText(err) }, 9000)
+  toast({ tone: 'danger', title, body: formatDetailedErrorText(err) }, 10000)
 }
 
 export function ask(request: ConfirmRequest): void {

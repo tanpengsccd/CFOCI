@@ -244,6 +244,42 @@ export function useLaunchDraft() {
     unlimited: { ocpu: false, mem: false, block: false, micro: false }
   })
 
+  function resetQuotaState() {
+    quota.loaded = false
+    quota.failed = false
+    quota.ocpuUsed = 0
+    quota.ocpuLimit = 0
+    quota.memUsed = 0
+    quota.memLimit = 0
+    quota.blockUsed = 0
+    quota.blockLimit = 0
+    quota.microUsed = 0
+    quota.microLimit = 0
+    quota.unlimited.ocpu = false
+    quota.unlimited.mem = false
+    quota.unlimited.block = false
+    quota.unlimited.micro = false
+  }
+
+  function resetRegionDependents() {
+    optionSeq++
+    shapesKey = ''
+    ads.value = []
+    shapes.value = []
+    images.value = []
+    subnets.value = []
+    form.ad = ''
+    form.adStrategy = 'all'
+    form.imageId = ''
+    form.subnetId = ''
+    form.autoVcn = true
+    osFilter.value = ''
+    imageSearch.value = ''
+    probeResult.value = null
+    probeError.value = ''
+    optionError.value = ''
+  }
+
   const probing = ref(false)
   const probeResult = ref<CapacityProbeResult | null>(null)
   const probeError = ref('')
@@ -778,6 +814,8 @@ export function useLaunchDraft() {
     Object.assign(form, resolveDefaultAccountScope(usableAccounts.value, state, form))
   })
   watch(() => form.accountId, () => {
+    resetQuotaState()
+    resetRegionDependents()
     if (isAccountLocked.value && drawerCtx.value?.region) {
       form.region = drawerCtx.value.region
     } else {
@@ -786,25 +824,25 @@ export function useLaunchDraft() {
     void loadQuota()
   })
   watch([() => form.accountId, () => form.region], () => {
-    optionSeq++
-    ads.value = []
-    images.value = []
-    subnets.value = []
-    probeResult.value = null
-    probeError.value = ''
-    form.imageId = ''
-    form.subnetId = ''
-    form.autoVcn = true
+    resetRegionDependents()
     void loadRegionOptions()
   })
   watch(region, refreshAutoName)
   watch(() => form.adStrategy, () => {
     if (form.adStrategy !== 'all') form.ad = form.adStrategy
+    probeResult.value = null
+    probeError.value = ''
     void loadShapes()
   })
   watch(() => form.shape, () => {
+    form.imageId = ''
     probeResult.value = null
+    probeError.value = ''
     void loadImages()
+  })
+  watch([() => form.ocpu, () => form.memGb], () => {
+    probeResult.value = null
+    probeError.value = ''
   })
 
   return {

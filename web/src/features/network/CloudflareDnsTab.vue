@@ -144,7 +144,20 @@ async function loadAll() {
   }
 }
 
-watch([selectedZoneId, filterType], () => {
+watch(selectedZoneId, (next, prev) => {
+  if (prev && next !== prev) {
+    // 切换 Zone 时立刻清空上一个 Zone 的记录、筛选词、报错与弹窗，杜绝跨 Zone 残留
+    recordsSeq++
+    records.value = []
+    recordsError.value = ''
+    filterName.value = ''
+    editorOpen.value = false
+    editingRecordId.value = null
+  }
+  if (selectedZoneId.value && !readLocked.value) void loadRecords()
+})
+
+watch(filterType, () => {
   if (selectedZoneId.value && !readLocked.value) void loadRecords()
 })
 
@@ -292,27 +305,48 @@ const instanceGroups = computed(() => [{
 function pickInstanceForSync(id: string) {
   syncForm.instanceId = id
   const inst = eligibleInstances.value.find(i => i.id === id)
-  if (!inst) return
-  if (syncForm.ipVersion === 'ipv6' && inst.ipv6.length > 0) {
-    syncForm.ip = inst.ipv6[0] ?? ''
+  if (!inst) {
+    syncForm.ip = ''
+    return
+  }
+  if (syncForm.ipVersion === 'ipv6') {
+    if (inst.ipv6.length > 0) {
+      syncForm.ip = inst.ipv6[0] ?? ''
+    } else if (inst.publicIp && inst.publicIp !== '—') {
+      syncForm.ipVersion = 'ipv4'
+      syncForm.ip = inst.publicIp
+    } else {
+      syncForm.ip = ''
+    }
   } else if (inst.publicIp && inst.publicIp !== '—') {
-    syncForm.ipVersion = 'ipv4'
     syncForm.ip = inst.publicIp
   } else if (inst.ipv6.length > 0) {
     syncForm.ipVersion = 'ipv6'
     syncForm.ip = inst.ipv6[0] ?? ''
+  } else {
+    syncForm.ip = ''
   }
 }
 
 watch(() => syncForm.ipVersion, (ver) => {
   const inst = eligibleInstances.value.find(i => i.id === syncForm.instanceId)
-  if (!inst) return
-  if (ver === 'ipv4' && inst.publicIp && inst.publicIp !== '—') syncForm.ip = inst.publicIp
-  if (ver === 'ipv6' && inst.ipv6.length > 0) syncForm.ip = inst.ipv6[0] ?? ''
+  if (!inst) {
+    syncForm.ip = ''
+    return
+  }
+  if (ver === 'ipv4') {
+    syncForm.ip = inst.publicIp && inst.publicIp !== '—' ? inst.publicIp : ''
+  } else {
+    syncForm.ip = inst.ipv6[0] ?? ''
+  }
 })
 
 function openSyncDrawer() {
   if (writeLocked.value) return
+  syncForm.instanceId = ''
+  syncForm.ipVersion = 'ipv4'
+  syncForm.ip = ''
+  syncForm.recordName = ''
   syncForm.zoneId = selectedZoneId.value || status.value?.defaultZoneId || ''
   syncForm.proxied = false
   syncForm.ttl = 1

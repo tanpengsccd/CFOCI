@@ -7,8 +7,9 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
  * （账号 × 区域）逐个拉——OCI 没有跨账号的卷列表接口。
  */
 import { t, locale } from '@/i18n'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useStore } from '@/store'
+import { pulseTabSwitch, setOptimisticSubTab } from '@/lib/progress'
 import { acctColor } from '@/lib/format'
 import { storage, errorText, type VolumeDTO } from '@/api'
 import { isAbortError, useRegionalLoader } from '@/composables/useRegionalLoader'
@@ -24,6 +25,18 @@ import { groupByAccount } from '@/lib/grouping'
 const { state, accountById, openDrawer, visibleInstances } = useStore()
 const TABS = ['boot', 'block']
 const active = ref('boot')
+
+function switchStorageTab(next: string) {
+  if (next === active.value) return
+  pulseTabSwitch()
+  active.value = next
+  setOptimisticSubTab({
+    path: '/network',
+    zh: next === 'block' ? '块存储卷' : '引导卷',
+    en: next === 'block' ? 'Block Volumes' : 'Boot Volumes'
+  })
+}
+onBeforeUnmount(() => setOptimisticSubTab(null))
 
 /** 引导卷来自实例缓存：同步时已经把容量与 VPU 一并带回来了。 */
 const boots = computed(() => visibleInstances.value.filter(i => i.state !== 'TERMINATED'))
@@ -108,11 +121,10 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
     </header>
 
     <LoadingBar :active="loading && blocks.length > 0 && active === 'block'" />
-    <PageTabs :tabs="TABS" :labels="t.storagePage.tabs" v-model:active="active" />
+    <PageTabs :tabs="TABS" :labels="t.storagePage.tabs" :active="active" @update:active="switchStorageTab" />
 
     <p v-if="loadError && active === 'block'" class="warn">{{ loadError }}</p>
 
-    <Transition name="swap" mode="out-in">
     <SectionCard v-if="active === 'boot'" :title="t.storagePage.bootTitle"
                  :note="t.storagePage.bootNote">
       <EmptyState v-if="boots.length === 0" :title="t.storagePage.noInstances"
@@ -174,7 +186,6 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
         </div></div>
       </template>
     </SectionCard>
-    </Transition>
   </div>
 </template>
 

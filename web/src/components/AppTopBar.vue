@@ -6,7 +6,9 @@ import { locale, setLocale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useTheme } from '@/composables/useTheme'
 import { useOverlayStack } from '@/composables/useOverlayStack'
-import { breadcrumbTier, resolveBreadcrumbs } from '@/lib/navigation'
+import { breadcrumbTier, resolveOptimisticBreadcrumbs } from '@/lib/navigation'
+import { pendingRoute } from '@/router/loading'
+import { globalProgressActive, optimisticSubTab } from '@/lib/progress'
 import { acctColor } from '@/lib/format'
 import ModalDialog from './cfsmx/ModalDialog.vue'
 import AccountChip from './AccountChip.vue'
@@ -19,7 +21,8 @@ const {
   toggleRegionFilter, clearRegionFilter, logout, openDrawer
 } = useStore()
 
-const isWorkbenchRoute = computed(() => route.path === '/' || route.path === '/overview')
+const effectivePath = computed(() => pendingRoute.value?.path ?? route.path)
+const isWorkbenchRoute = computed(() => effectivePath.value === '/' || effectivePath.value === '/overview')
 const showTopAddAccount = computed(() => isWorkbenchRoute.value && state.accounts.length > 0)
 const privacyLabel = computed(() => {
   if (locale.value === 'en') return state.privacyMode ? 'Privacy Mask: On (click to reveal)' : 'Privacy Mask: Off (click to mask)'
@@ -92,7 +95,12 @@ onBeforeUnmount(() => {
 })
 
 const breadcrumbs = computed(() =>
-  resolveBreadcrumbs(route.path, route.query as Record<string, unknown>, locale.value)
+  resolveOptimisticBreadcrumbs(
+    { path: route.path, query: route.query as Record<string, unknown> },
+    pendingRoute.value,
+    locale.value,
+    optimisticSubTab.value
+  )
 )
 
 const themeMeta = computed(() => {
@@ -175,6 +183,16 @@ async function doLogout() {
           aria-hidden="true"
         >/</span>
       </template>
+      <span
+        v-if="globalProgressActive"
+        data-breadcrumb-loading
+        class="top__loading-pill"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="top__loading-dot" aria-hidden="true" />
+        <span class="top__loading-text">{{ locale === 'en' ? 'Loading…' : '加载中…' }}</span>
+      </span>
     </nav>
 
     <span class="top__spacer" />
@@ -554,6 +572,29 @@ async function doLogout() {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.top__loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 7px;
+  margin-left: 4px;
+  border-radius: var(--radius-full);
+  background: var(--accent-surface);
+  color: var(--accent-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.top__loading-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  animation: pulse 0.9s ease-in-out infinite;
 }
 .top__spacer { flex: 1 1 auto; }
 

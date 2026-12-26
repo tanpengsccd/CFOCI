@@ -144,6 +144,7 @@ async function runEncryptedExport() {
 
 /* ---------- 2. 两阶段 Dry-Run 预检恢复 ---------- */
 
+const fileInputRef = ref<HTMLInputElement | null>(null)
 const restoreFileName = ref('')
 const restoreFileSize = ref(0)
 const restoreBackupPayload = ref<BackupEnvelopeDTO | null>(null)
@@ -160,6 +161,21 @@ const confirmPhrase = ref('')
 const restoring = ref(false)
 const restoreError = ref('')
 const restoreResult = ref<BackupImportResultDTO | null>(null)
+
+function resetRestoreForm() {
+  restoreFileName.value = ''
+  restoreFileSize.value = 0
+  restoreBackupPayload.value = null
+  restoreFileError.value = ''
+  restorePassphrase.value = ''
+  dryRunResult.value = null
+  dryRunError.value = ''
+  acknowledged.value = false
+  confirmPhrase.value = ''
+  restoreError.value = ''
+  restoreResult.value = null
+  if (fileInputRef.value) fileInputRef.value.value = ''
+}
 
 const modeOptions = computed(() => [
   { value: 'merge', label: isEn.value ? 'Merge (Keep Existing)' : '合并恢复 (merge)' },
@@ -200,8 +216,15 @@ watch([restoreBackupPayload, restorePassphrase, restoreMode], () => {
 async function onBackupFileChange(ev: Event) {
   const input = ev.target as HTMLInputElement | null
   const file = input?.files?.[0]
+  // 切换或重选备份文件时，原子清空旧文件的口令、Dry-Run 差异预览与旧报错
   restoreFileError.value = ''
+  restorePassphrase.value = ''
+  dryRunResult.value = null
+  dryRunError.value = ''
+  restoreError.value = ''
   restoreResult.value = null
+  acknowledged.value = false
+  confirmPhrase.value = ''
   if (!file) {
     restoreFileName.value = ''
     restoreFileSize.value = 0
@@ -436,9 +459,21 @@ async function executeRestore() {
           </div>
 
           <div class="field">
-            <label for="backup-file-input">{{ isEn ? 'Encrypted Backup File (.enc.json)' : '加密备份文件（.enc.json）' }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label for="backup-file-input">{{ isEn ? 'Encrypted Backup File (.enc.json)' : '加密备份文件（.enc.json）' }}</label>
+              <button
+                v-if="restoreFileName || restorePassphrase || dryRunResult || restoreFileError || dryRunError"
+                type="button"
+                class="btn btn--xs btn--ghost"
+                data-backup-reset-btn
+                @click="resetRestoreForm"
+              >
+                {{ isEn ? 'Reset' : '清空重选' }}
+              </button>
+            </div>
             <input
               id="backup-file-input"
+              ref="fileInputRef"
               type="file"
               accept=".json,.enc.json,application/json"
               class="input py-1.5 text-xs"

@@ -11,6 +11,7 @@ import { Icon } from '@iconify/vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { locale, t } from '@/i18n'
+import { pulseTabSwitch } from '@/lib/progress'
 import { useStore } from '@/store'
 import { workspace as workspaceApi, errorText, type WorkspaceSummaryDTO, type WorkspaceSyncStateDTO } from '@/api'
 import {
@@ -416,7 +417,9 @@ const scopedInstances = computed(() =>
   )
 )
 
-const booting = computed(() => state.loading && allAccounts.value.length === 0)
+const booting = computed(() =>
+  (state.loading || (summaryLoading.value && !summary.value)) && allAccounts.value.length === 0
+)
 const isZeroAccounts = computed(() => !booting.value && allAccounts.value.length === 0)
 
 /* ---------- 2. 0 账号首次上手引导 ---------- */
@@ -503,6 +506,8 @@ watch(() => route.query.view, (v) => {
 })
 function setViewMode(val: string | number | boolean) {
   const next: ViewMode = val === 'flat' ? 'flat' : 'grouped'
+  if (next === viewMode.value) return
+  pulseTabSwitch()
   viewMode.value = next
   const nextQuery = { ...route.query }
   if (next === 'flat') nextQuery.view = 'flat'

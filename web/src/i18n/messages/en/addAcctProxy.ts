@@ -14,9 +14,16 @@ export const en: TopicMessages = {
     connectedBody: (code: string) => `Identity color and short code ${code} assigned. Syncing instances…`,
     saveFailed: 'Couldn\'t save account',
     title: 'Add Oracle account',
-    pasteTitle: 'Paste OCI config',
-    pasteNote: 'Paste the whole config file downloaded from the Oracle Console',
+    pasteTitle: 'Paste OCI config (one-time parser)',
+    pasteNote: 'Clears this box automatically after parsing and resets all previous fields, private key and checks',
     parseFill: 'Parse and fill',
+    resetForm: 'Reset form',
+    parsedClearedBanner: (n: number, missing: string) =>
+      missing
+        ? `Parsed ${n} fields, cleared the parser box and reset previous key/checks. Missing: ${missing} — fill them and upload the matching private key.`
+        : `Parsed all ${n} fields, cleared the parser box and reset previous key/checks. Upload the matching private key to test connectivity.`,
+    keyFileHint: (path: string) => `Config key_file hint: ${path} (upload that .pem private key below)`,
+    parseEmptyError: 'No valid OCI config profile detected (expected key=value lines like user, tenancy, fingerprint, region). Check the format and try again.',
     credTitle: 'Credentials',
     credNote: 'Recognized fields are highlighted',
     tenancy: 'Tenancy OCID',

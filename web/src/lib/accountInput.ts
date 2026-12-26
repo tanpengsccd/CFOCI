@@ -14,6 +14,76 @@ export interface AppliedProfileDraft {
   foundFields: string[]
 }
 
+export interface FreshParsedAccountResult extends AppliedProfileDraft {
+  paste: ''
+  key: ''
+  keyFileHint: string
+  missingFields: string[]
+  hasPassPhrase: boolean
+  complete: boolean
+  manualCode: false
+}
+
+/**
+ * 一次性 OCI config 解析后的原子级联填充：
+ * 与多 profile 切换不同，粘贴新配置时必须彻底清空旧账号的别名、短代号、私钥、缺失字段与旧报错，
+ * 仅回填新配置中实际存在的非空字段（缺失项保持空白，绝不残留上一个账号的旧值），并清空原始粘贴框。
+ */
+export function applyFreshParsedConfig(
+  p: ConfigProfileDTO,
+  opts: {
+    locale: 'zh-CN' | 'en'
+    existingCodes: string[]
+  }
+): FreshParsedAccountResult {
+  const tenancy = (p.tenancyOcid ?? '').trim()
+  const user = (p.userOcid ?? '').trim()
+  const fingerprint = (p.fingerprint ?? '').trim()
+  const region = (p.region ?? '').trim()
+  const profileName = (p.name ?? '').trim()
+  const keyFileHint = (p.keyFile ?? '').trim()
+
+  const foundFields: string[] = []
+  const missingFields: string[] = []
+  const entries: Array<[string, string]> = [
+    ['user', user],
+    ['fingerprint', fingerprint],
+    ['tenancy', tenancy],
+    ['region', region]
+  ]
+  for (const [k, v] of entries) {
+    if (v) foundFields.push(k)
+    else missingFields.push(k)
+  }
+
+  // 若配置里既没有 profile 名（或仅默认 DEFAULT）也没有 region，生成干净的新建议别名，绝不继承旧别名
+  const suggestedAlias = (region || (profileName && profileName.toUpperCase() !== 'DEFAULT'))
+    ? suggestAlias(profileName || 'DEFAULT', region, opts.locale)
+    : ''
+  const code = (region || (profileName && profileName.toUpperCase() !== 'DEFAULT'))
+    ? suggestAccountCode(profileName || 'DEFAULT', region, opts.existingCodes)
+    : ''
+
+  return {
+    paste: '',
+    key: '',
+    tenancy,
+    user,
+    fingerprint,
+    region,
+    profileName,
+    alias: suggestedAlias,
+    suggestedAlias,
+    code,
+    foundFields,
+    missingFields,
+    keyFileHint,
+    hasPassPhrase: !!p.hasPassPhrase,
+    complete: missingFields.length === 0,
+    manualCode: false
+  }
+}
+
 /**
  * 将后端 /api/accounts/parse-config 返回的指定 profile 回填为表单字段，
  * 保留用户手填别名/短代号，仅在别名未改动（为空或等于上次建议别名）时随 profile 切换更新。

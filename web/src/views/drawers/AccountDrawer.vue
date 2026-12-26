@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /** §4.3.2 账号详情抽屉（720）：概览 / 区域订阅 / 配额 / 权限自检 / 密钥 */
 import { t, locale } from '@/i18n'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
+import { pulseTabSwitch } from '@/lib/progress'
 import { snapshot } from '@/lib/confirmation'
 import { useStore } from '@/store'
 import { markWorkspaceDirty } from '@/composables/usePageCache'
@@ -28,7 +30,7 @@ import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import CredentialField from '@/components/CredentialField.vue'
 import PermissionReport from '@/components/PermissionReport.vue'
 
-const AccountIamTab = defineAsyncComponent(() => import('@/features/account-detail/AccountIamTab.vue'))
+const AccountIamTab = defineTrackedAsyncView(() => import('@/features/account-detail/AccountIamTab.vue'), { compact: true })
 
 const props = defineProps<{ id: string; tab?: string }>()
 const router = useRouter()
@@ -241,9 +243,29 @@ async function runPermissions() {
   }
 }
 
-watch([active, () => props.id], ([tab]) => {
+watch([active, () => props.id], ([tab], [prevTab, prevId]) => {
+  if (prevId && prevId !== props.id) {
+    // 切换账号时原子清空所有下游状态与旧报错，杜绝跨账号残留
+    checkSteps.value = []
+    checkAdvice.value = ''
+    rotateFingerprint.value = ''
+    rotateKey.value = ''
+    policy.value = null
+    policyNotice.value = ''
+    permReport.value = null
+    permError.value = ''
+    permLoaded.value = false
+    iamOpen.value = props.tab === 'iam' || props.tab === 'signin'
+  }
+  if (prevTab && prevTab !== tab) {
+    pulseTabSwitch()
+  }
   if (tab === 'permissions') void loadPermissions()
 }, { immediate: true })
+
+watch([rotateFingerprint, rotateKey], () => {
+  checkAdvice.value = ''
+})
 
 const account = computed(() => state.accounts.find(a => a.id === props.id))
 const color = computed(() => (account.value ? acctColor(account.value.colorIndex) : 'var(--border)'))
@@ -408,8 +430,6 @@ function askDelete() {
 
     <template #tabs><DrawerTabs :tabs="TABS" :labels="t.acctDrawer.tabs" v-model:active="active" /></template>
 
-      <!-- 切标签时内容淡入淡出：外层按标签换 key，Transition 需要单一子元素 -->
-      <Transition name="swap" mode="out-in">
       <div :key="active">
       <template v-if="active === 'overview'">
         <SectionCard :title="t.acctDrawer.tenancy">
@@ -644,7 +664,6 @@ Allow group 'CFOCI' to read all-resources in tenancy`" />
         </SectionCard>
       </template>
       </div>
-      </Transition>
   </ModalDialog>
 </template>
 

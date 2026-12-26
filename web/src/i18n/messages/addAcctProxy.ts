@@ -13,9 +13,16 @@ const zh = {
     connectedBody: (code: string) => `身份色与短代号 ${code} 已绑定，正在同步实例列表`,
     saveFailed: '保存账号失败',
     title: '添加 Oracle 账号',
-    pasteTitle: '粘贴 OCI config',
-    pasteNote: '从 Oracle 控制台下载的 config 整段粘贴',
+    pasteTitle: '粘贴 OCI config（一次性解析）',
+    pasteNote: '解析并填充后将自动清空输入框，并重置下方旧凭据、私钥与校验状态',
     parseFill: '解析并填充',
+    resetForm: '重置表单',
+    parsedClearedBanner: (n: number, missing: string) =>
+      missing
+        ? `已解析 ${n} 项并清空粘贴框，已清除旧私钥与校验状态；仍缺少：${missing}，请补全并上传对应私钥`
+        : `已解析全部 ${n} 项并清空粘贴框，已清除旧私钥与校验状态；请上传对应私钥以完成连接校验`,
+    keyFileHint: (path: string) => `原配置中的 key_file 路径：${path}（请在下方上传该 .pem 私钥文件）`,
+    parseEmptyError: '未识别到有效的 OCI config 配置段（需包含 user / tenancy / fingerprint / region 等键值对），请检查格式后重试',
     credTitle: '凭据字段',
     credNote: '已识别项高亮',
     tenancy: '租户 OCID',

@@ -8,8 +8,10 @@
  *   3. 快速接入与工具清单（全部默认折叠的脱敏配置片段 + 实时 24 Tools / 5 Resources / 3 Prompts 目录）
  */
 import { Icon } from '@iconify/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { fmtDateTime, locale, t } from '@/i18n'
+import { pulseTabSwitch } from '@/lib/progress'
 import { copy, formatDisplayVersion } from '@/lib/format'
 import { mask } from '@/lib/mask'
 import { useSecondTicker } from '@/lib/clock'
@@ -55,9 +57,32 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 type ConsoleTab = 'tokens' | 'oauth' | 'guide'
 
 const { state, toast, toastError } = useStore()
+const route = useRoute()
+const router = useRouter()
 const isEn = computed(() => locale.value === 'en')
 
-const activeTab = ref<ConsoleTab>('tokens')
+function normalizeConsoleTab(raw: unknown): ConsoleTab {
+  if (raw === 'oauth' || raw === 'guide' || raw === 'tokens') return raw
+  return 'tokens'
+}
+
+const activeTab = ref<ConsoleTab>(normalizeConsoleTab(route?.query?.tab))
+watch(() => route?.query?.tab, (val) => {
+  const next = normalizeConsoleTab(val)
+  if (activeTab.value !== next) activeTab.value = next
+})
+function switchConsoleTab(val: string | number | boolean) {
+  const next = normalizeConsoleTab(val)
+  if (next === activeTab.value) return
+  pulseTabSwitch()
+  activeTab.value = next
+  if (router && route) {
+    const nextQuery = { ...route.query }
+    if (next === 'tokens') delete nextQuery.tab
+    else nextQuery.tab = next
+    void router.replace({ path: route.path, query: nextQuery })
+  }
+}
 const ideHttpGuideOpen = ref(false)
 const loading = ref(false)
 const busy = ref(false)
@@ -220,7 +245,7 @@ async function copyValue(value: string, labelZh: string, labelEn: string) {
 }
 
 function goQuickConnectGuide() {
-  activeTab.value = 'guide'
+  switchConsoleTab('guide')
   ideHttpGuideOpen.value = true
   void nextTick(() => {
     const section = document.querySelector<HTMLElement>('[data-setting-id="api-mcp-ide-http"]')
@@ -638,7 +663,8 @@ onBeforeUnmount(() => {
         :model-value="activeTab"
         :options="tabOptions"
         :aria-label="isEn ? 'API and MCP console views' : 'API 与 MCP 控制台视图'"
-        @update:model-value="v => activeTab = v as ConsoleTab"
+        data-api-mcp-tabs
+        @update:model-value="switchConsoleTab"
       />
       <DependencyChips :items="guardrailChips" />
     </div>

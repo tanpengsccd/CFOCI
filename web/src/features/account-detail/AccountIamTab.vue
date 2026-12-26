@@ -82,13 +82,24 @@ async function loadData() {
   }
 }
 
-watch(() => props.account.id, () => {
-  selectedRegion.value = props.account.regions[0] || ''
+function clearRegionState() {
+  users.value = []
+  settings.value = null
+  loadError.value = ''
   resetResult.value = null
+  recipientsRaw.value = ''
+  passwordNeverExpires.value = false
+}
+
+watch(() => props.account.id, () => {
+  permReport.value = null
+  clearRegionState()
+  selectedRegion.value = props.account.regions[0] || ''
   void loadData()
 })
 
 watch(selectedRegion, () => {
+  clearRegionState()
   if (!guard.value.locked) void loadData()
 })
 

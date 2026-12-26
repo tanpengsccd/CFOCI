@@ -1,4 +1,5 @@
 import { locale, t } from '@/i18n'
+import { beginApiLoading, shouldTrackApiPath } from '@/lib/progress'
 
 /**
  * HTTP 客户端。所有后端调用都走这里。
@@ -53,11 +54,28 @@ export function setDangerCodeProvider(fn: DangerCodeProvider): void {
   dangerCodeProvider = fn
 }
 
+export interface ApiErrorPartialProgress {
+  completedSteps?: string[]
+  warnings?: string[]
+  vnicId?: string
+  subnetId?: string
+  vcnId?: string
+  vcnIpv6Cidr?: string
+  subnetIpv6Cidr?: string
+  mutatedCloudState?: boolean
+}
+
 export interface ApiErrorNested {
   code?: string
   message?: string
   ociCode?: string
+  ociStatus?: number
+  ociMessage?: string
   advice?: string
+  step?: string
+  stepLabel?: string
+  hint?: string
+  partialProgress?: ApiErrorPartialProgress
 }
 
 export interface ApiErrorBody {
@@ -65,7 +83,14 @@ export interface ApiErrorBody {
   message?: string
   error?: string | ApiErrorNested
   ociCode?: string
+  ociStatus?: number
+  ociMessage?: string
   advice?: string
+  step?: string
+  stepLabel?: string
+  hint?: string
+  partialProgress?: ApiErrorPartialProgress
+  jobId?: string
 }
 
 /** Tier 0 / Tier 2 后端安全错误码的精准本地化提示 */
@@ -109,7 +134,14 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly ociCode?: string
+  readonly ociStatus?: number
+  readonly ociMessage?: string
   readonly advice?: string
+  readonly step?: string
+  readonly stepLabel?: string
+  readonly hint?: string
+  readonly partialProgress?: ApiErrorPartialProgress
+  readonly jobId?: string
 
   constructor(status: number, body: ApiErrorBody) {
     const nested = typeof body?.error === 'object' && body.error !== null ? body.error : undefined
@@ -125,12 +157,23 @@ export class ApiError extends Error {
     this.status = status
     this.code = resolvedCode || 'unknown'
     this.ociCode = body?.ociCode || nested?.ociCode
-    this.advice = body?.advice || nested?.advice
+    this.ociStatus = body?.ociStatus ?? nested?.ociStatus
+    this.ociMessage = body?.ociMessage || nested?.ociMessage
+    this.step = body?.step || nested?.step
+    this.stepLabel = body?.stepLabel || nested?.stepLabel
+    this.hint = body?.hint || nested?.hint
+    this.advice = body?.advice || nested?.advice || this.hint
+    this.partialProgress = body?.partialProgress || nested?.partialProgress
+    this.jobId = body?.jobId
   }
 
-  /** 供 Toast 直接显示的一行说明。 */
+  /** 供 Toast 直接显示的一行说明（保留阶段步骤与 OCI 原始错误码，绝不截断）。 */
   get display(): string {
-    return this.ociCode ? `${this.ociCode} · ${this.message}` : this.message
+    const parts: string[] = []
+    if (this.step) parts.push(`[${this.step}]`)
+    if (this.ociCode) parts.push(this.ociCode)
+    parts.push(this.message)
+    return parts.join(' · ')
   }
 
   /** 需要用户完成两步验证。 */
@@ -152,6 +195,8 @@ interface RequestOptions {
   body?: unknown
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** 显式标记为静默后台轮询/心跳请求，不触发全局顶部快闪进度条 */
+  silent?: boolean
 }
 
 function buildUrl(path: string, query?: RequestOptions['query']): string {
@@ -185,74 +230,79 @@ async function request<T>(method: Method, path: string, opts: RequestOptions = {
 }
 
 async function send<T>(method: Method, path: string, opts: RequestOptions, dangerCode?: string): Promise<T> {
-  // 演示站（GitHub Pages）没有后端，所有请求交给浏览器里的模拟实现。
-  // VITE_DEMO 在构建时就被替换成常量，正常构建里这个分支连同 demo 模块一起被摇掉。
-  if (import.meta.env.VITE_DEMO === 'true') {
-    const { demoSend } = await import('@/demo/server')
-    return demoSend<T>(method, path, opts.query, opts.body)
-  }
-
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    [LANG_HEADER]: locale.value,
-    ...opts.headers
-  }
-  if (dangerCode) headers[DANGER_CODE_HEADER] = dangerCode
-
-  // 读操作不需要 CSRF 头，带上也无害，但保持与后端约定一致更清楚。
-  const isFormData = typeof FormData !== 'undefined' && opts.body instanceof FormData
-  if (method !== 'GET') {
-    headers[CSRF_HEADER] = CSRF_VALUE
-    if (opts.body !== undefined && !isFormData) headers['Content-Type'] = 'application/json'
-  }
-
-  let response: Response
+  const endProgress = shouldTrackApiPath(path, opts) ? beginApiLoading() : null
   try {
-    response = await fetch(buildUrl(path, opts.query), {
-      method,
-      headers,
-      credentials: 'same-origin',
-      body: opts.body === undefined
-        ? undefined
-        : isFormData
-          ? (opts.body as FormData)
-          : JSON.stringify(opts.body),
-      signal: opts.signal
-    })
-  } catch (err) {
-    // 网络层失败没有状态码。用 0 表示，让上层能与业务错误区分开。
-    if ((err as Error)?.name === 'AbortError') throw err
-    throw new ApiError(0, { code: 'network', message: t.http.network })
-  }
-
-  if (response.status === 204) return undefined as T
-
-  const text = await response.text()
-  let payload: unknown = undefined
-  if (text) {
-    try {
-      payload = JSON.parse(text)
-    } catch {
-      payload = undefined
+    // 演示站（GitHub Pages）没有后端，所有请求交给浏览器里的模拟实现。
+    // VITE_DEMO 在构建时就被替换成常量，正常构建里这个分支连同 demo 模块一起被摇掉。
+    if (import.meta.env.VITE_DEMO === 'true') {
+      const { demoSend } = await import('@/demo/server')
+      return await demoSend<T>(method, path, opts.query, opts.body)
     }
-  }
 
-  if (!response.ok) {
-    const body = (payload ?? {}) as ApiErrorBody
-    const nestedErr = typeof body.error === 'object' && body.error !== null ? body.error : undefined
-    if (response.status === 401) {
-      const authCode = body.code ?? nestedErr?.code ?? 'unauthenticated'
-      if (isSessionAuthCode(authCode)) {
-        // 广播而不是直接跳转：路由不该被 HTTP 层硬编码。
-        window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT, {
-          detail: { code: authCode }
-        }))
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      [LANG_HEADER]: locale.value,
+      ...opts.headers
+    }
+    if (dangerCode) headers[DANGER_CODE_HEADER] = dangerCode
+
+    // 读操作不需要 CSRF 头，带上也无害，但保持与后端约定一致更清楚。
+    const isFormData = typeof FormData !== 'undefined' && opts.body instanceof FormData
+    if (method !== 'GET') {
+      headers[CSRF_HEADER] = CSRF_VALUE
+      if (opts.body !== undefined && !isFormData) headers['Content-Type'] = 'application/json'
+    }
+
+    let response: Response
+    try {
+      response = await fetch(buildUrl(path, opts.query), {
+        method,
+        headers,
+        credentials: 'same-origin',
+        body: opts.body === undefined
+          ? undefined
+          : isFormData
+            ? (opts.body as FormData)
+            : JSON.stringify(opts.body),
+        signal: opts.signal
+      })
+    } catch (err) {
+      // 网络层失败没有状态码。用 0 表示，让上层能与业务错误区分开。
+      if ((err as Error)?.name === 'AbortError') throw err
+      throw new ApiError(0, { code: 'network', message: t.http.network })
+    }
+
+    if (response.status === 204) return undefined as T
+
+    const text = await response.text()
+    let payload: unknown = undefined
+    if (text) {
+      try {
+        payload = JSON.parse(text)
+      } catch {
+        payload = undefined
       }
     }
-    throw new ApiError(response.status, body)
-  }
 
-  return payload as T
+    if (!response.ok) {
+      const body = (payload ?? {}) as ApiErrorBody
+      const nestedErr = typeof body.error === 'object' && body.error !== null ? body.error : undefined
+      if (response.status === 401) {
+        const authCode = body.code ?? nestedErr?.code ?? 'unauthenticated'
+        if (isSessionAuthCode(authCode)) {
+          // 广播而不是直接跳转：路由不该被 HTTP 层硬编码。
+          window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT, {
+            detail: { code: authCode }
+          }))
+        }
+      }
+      throw new ApiError(response.status, body)
+    }
+
+    return payload as T
+  } finally {
+    endProgress?.()
+  }
 }
 
 export const http = {
@@ -273,7 +323,49 @@ export function errorText(err: unknown): string {
   return String(err)
 }
 
-/** 取出错误里的处理建议，没有则返回空串。 */
+/** 取出错误里的处理建议（兼容 hint / advice），没有则返回空串。 */
 export function errorAdvice(err: unknown): string {
-  return err instanceof ApiError && err.advice ? err.advice : ''
+  return err instanceof ApiError && (err.hint || err.advice) ? (err.hint || err.advice || '') : ''
+}
+
+export interface DetailedErrorInfo {
+  message: string
+  step?: string
+  stepLabel?: string
+  ociCode?: string
+  ociStatus?: number
+  ociMessage?: string
+  hint?: string
+  partialProgress?: ApiErrorPartialProgress
+}
+
+/** 完整提取结构化错误（步骤、OCI 原始错误码、中文原因与排障建议），严禁截断为笼统「操作失败」。 */
+export function formatDetailedError(err: unknown): DetailedErrorInfo {
+  if (err instanceof ApiError) {
+    return {
+      message: err.message,
+      step: err.step,
+      stepLabel: err.stepLabel,
+      ociCode: err.ociCode,
+      ociStatus: err.ociStatus,
+      ociMessage: err.ociMessage,
+      hint: err.hint || err.advice,
+      partialProgress: err.partialProgress
+    }
+  }
+  if (err instanceof Error) {
+    return { message: err.message }
+  }
+  return { message: String(err) }
+}
+
+/** 将结构化错误格式化为完整多行展示文本（保留 step / ociCode / message / hint，绝不截断）。 */
+export function formatDetailedErrorText(err: unknown): string {
+  const info = formatDetailedError(err)
+  const head = [
+    info.step ? `[${info.step}]` : '',
+    info.ociCode || '',
+    info.message
+  ].filter(Boolean).join(' · ')
+  return info.hint && !head.includes(info.hint) ? `${head}\n${info.hint}` : head
 }

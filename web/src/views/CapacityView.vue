@@ -49,11 +49,11 @@ async function refresh() {
   try { await load() } finally { refreshing.value = false }
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   loadError.value = ''
   try {
-    const res = await capApi.list()
+    const res = await capApi.list(silent ? { silent: true } : undefined)
     watches.value = res.watches
     probeInterval.value = res.probeIntervalSeconds
   } catch (err) {
@@ -76,7 +76,7 @@ function syncPolling() {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
   timer = window.setInterval(() => {
     if (document.visibilityState === 'visible' && hasActiveWatches.value) {
-      void load()
+      void load(true)
     }
   }, 30_000)
 }
@@ -184,9 +184,9 @@ async function probe() {
   }
 }
 
-// 换了账号或规格，旧结果就不再对应表单：收起它，在途的查询也作废，
-// 避免误点「加入监控」。
-watch(() => [form.value.accountId, probeRegion.value, form.value.shape], () => {
+// 换了账号、区域、规格或弹性配额参数，旧结果就不再对应表单：收起它，在途的查询也作废，
+// 避免误点「加入监控」或「转抢机」。
+watch(() => [form.value.accountId, probeRegion.value, form.value.shape, form.value.ocpus, form.value.memoryGb], () => {
   probeSeq++
   probing.value = false
   probeResult.value = null

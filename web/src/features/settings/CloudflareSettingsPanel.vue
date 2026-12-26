@@ -195,6 +195,7 @@ async function clearCredentials() {
     tokenInput.value = ''
     defaultZoneId.value = ''
     zones.value = []
+    loadError.value = ''
     toast({
       tone: 'warning',
       title: isEn.value ? 'Cloudflare credentials cleared' : 'Cloudflare 主凭据已清空'
@@ -206,7 +207,10 @@ async function clearCredentials() {
   }
 }
 
-watch(tokenInput, () => { draftStatus.value = null })
+watch(tokenInput, () => {
+  draftStatus.value = null
+  loadError.value = ''
+})
 async function copyScopes() {
   const ok = await copy(CF_SCOPES.map(row => row.label).join('\n'))
   if (ok) {

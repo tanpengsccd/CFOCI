@@ -4,7 +4,10 @@ import AccountGuard from '@/components/cfsmx/AccountGuard.vue'
 /** §4.4.1 实例列表：跨账号聚合表格 · 筛选 · 分组 · 密度 · 批量条 */
 import { locale, t, intlLocale } from '@/i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { defineAsyncComponent, computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
+import { pulseTabSwitch } from '@/lib/progress'
+import { prefetchSubTab } from '@/router/prefetch'
 import { useStore, type StateFilter } from '@/store'
 import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { safeStorageGetNullable, safeStorageSet } from '@/lib/safeStorage'
@@ -393,7 +396,7 @@ const bootTone = (i: Instance) =>
   i.bootGb / i.bootLimitGb >= 0.9 ? 'var(--warning)' : 'var(--foreground)'
 const route = useRoute()
 const router = useRouter()
-const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
+const TerminalView = defineTrackedAsyncView(() => import('./TerminalView.vue'))
 const activeInstanceTab = computed(() =>
   route.query.tab === 'console' || route.query.instanceId ? 'console' : 'list'
 )
@@ -406,7 +409,12 @@ const instanceSegmentOptions = computed(() =>
 const hasUsableAccount = computed(() => state.accounts.some(a => a.status === 'ok'))
 function selectInstanceTab(val: unknown) {
   const next = String(val)
+  if (next === activeInstanceTab.value) return
+  pulseTabSwitch()
   void router.push({ path: '/instances', query: next === 'console' ? { tab: 'console' } : {} })
+}
+function onHoverInstanceTab(val: unknown) {
+  prefetchSubTab('/instances', String(val))
 }
 </script>
 
@@ -419,6 +427,7 @@ function selectInstanceTab(val: unknown) {
         :model-value="activeInstanceTab"
         :options="instanceSegmentOptions"
         :aria-label="locale === 'en' ? 'Instances workspace' : '实例工作区切换'"
+        @hover-option="onHoverInstanceTab"
         @update:model-value="selectInstanceTab"
       />
     </div>

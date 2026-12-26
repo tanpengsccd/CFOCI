@@ -65,7 +65,7 @@ export interface CreateAccountInput {
 }
 
 export const accounts = {
-  list: () => http.get<{ accounts: D.AccountDTO[] }>('/api/accounts'),
+  list: (opts?: { silent?: boolean }) => http.get<{ accounts: D.AccountDTO[] }>('/api/accounts', opts),
 
   get: (id: string) => http.get<D.AccountDTO>(`/api/accounts/${id}`),
 
@@ -155,8 +155,9 @@ export interface InstanceFilterInput {
 export type InstanceAction = 'START' | 'SOFTSTOP' | 'SOFTRESET' | 'STOP' | 'RESET'
 
 export const instances = {
-  list: (filter: InstanceFilterInput = {}) =>
+  list: (filter: InstanceFilterInput = {}, opts?: { silent?: boolean }) =>
     http.get<{ instances: D.InstanceDTO[]; sync: D.SyncStatusDTO }>('/api/instances', {
+      silent: opts?.silent,
       query: {
         accountIds: filter.accountIds?.join(','),
         regions: filter.regions?.join(','),
@@ -592,8 +593,11 @@ export const storage = {
  * 进度经 SSE 的 job.updated 推送，这里只用于首屏加载与管理。
  */
 export const jobs = {
-  list: (activeOnly = false) =>
-    http.get<{ jobs: D.JobDTO[] }>('/api/jobs', { query: { status: activeOnly ? 'active' : undefined } }),
+  list: (activeOnly = false, opts?: { silent?: boolean }) =>
+    http.get<{ jobs: D.JobDTO[] }>('/api/jobs', {
+      silent: opts?.silent,
+      query: { status: activeOnly ? 'active' : undefined }
+    }),
 
   get: (id: string) => http.get<D.JobDTO>(`/api/jobs/${encodeURIComponent(id)}`),
 
@@ -615,7 +619,7 @@ export const jobs = {
 /* ---------- 容量守候（抢机） ---------- */
 
 export const hunt = {
-  list: () => http.get<{ tasks: D.HuntTaskDTO[]; limits: D.HuntLimitsDTO }>('/api/hunt'),
+  list: (opts?: { silent?: boolean }) => http.get<{ tasks: D.HuntTaskDTO[]; limits: D.HuntLimitsDTO }>('/api/hunt', opts),
 
   create: (input: D.CreateHuntInput) =>
     http.post<{ task: D.HuntTaskDTO; notice: string }>('/api/hunt', input),
@@ -637,7 +641,7 @@ export const hunt = {
 /* ---------- 容量监控 ---------- */
 
 export const capacity = {
-  list: () => http.get<{ watches: D.CapacityWatchDTO[]; probeIntervalSeconds: number }>('/api/capacity'),
+  list: (opts?: { silent?: boolean }) => http.get<{ watches: D.CapacityWatchDTO[]; probeIntervalSeconds: number }>('/api/capacity', opts),
 
   /** 立刻查一次，不落库。手动查询用。 */
   probe: (input: D.CapacityProbeInput) =>
@@ -656,8 +660,9 @@ export const capacity = {
 export const insights = {
   overview: () => http.get<D.OverviewDTO>('/api/overview'),
 
-  quota: (accountId?: string, refresh = false) =>
+  quota: (accountId?: string, refresh = false, opts?: { silent?: boolean }) =>
     http.get<{ quotas: D.AccountQuotaDTO[] }>('/api/quota', {
+      silent: opts?.silent,
       query: { accountId, refresh: refresh ? 'true' : undefined }
     }),
 
@@ -778,8 +783,8 @@ export const automation = {
   ociCidrs: (region: string) =>
     http.get<D.OciCidrsDTO>('/api/oci-cidrs', { query: { region } }),
 
-  list: (query: { kind?: D.AutomationTaskKind; accountId?: string; state?: string } = {}) =>
-    http.get<{ items: D.AutomationTaskDTO[] }>('/api/automation/tasks', { query }),
+  list: (query: { kind?: D.AutomationTaskKind; accountId?: string; state?: string } = {}, opts?: { silent?: boolean }) =>
+    http.get<{ items: D.AutomationTaskDTO[] }>('/api/automation/tasks', { query, silent: opts?.silent }),
 
   create: (input: D.CreateAutomationTaskInput) =>
     http.post<{ item: D.AutomationTaskDTO }>(

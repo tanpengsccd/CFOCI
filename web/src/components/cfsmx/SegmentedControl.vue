@@ -22,10 +22,17 @@ const props = withDefaults(defineProps<{
   block: false
 })
 
-const emit = defineEmits<{ 'update:modelValue': [value: string | number | boolean] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: string | number | boolean]
+  'hoverOption': [value: string | number | boolean]
+}>()
 
 function selectOption(opt: SegmentOption) {
   if (!props.disabled && !opt.disabled) emit('update:modelValue', opt.value)
+}
+
+function hoverOption(opt: SegmentOption) {
+  if (!props.disabled && !opt.disabled) emit('hoverOption', opt.value)
 }
 
 function onKeydown(event: KeyboardEvent, index: number) {
@@ -84,6 +91,8 @@ function onKeydown(event: KeyboardEvent, index: number) {
             : 'rounded-md border border-transparent bg-transparent text-muted-foreground hover:text-foreground')
       ]"
       @keydown="onKeydown($event, index)"
+      @mouseenter="hoverOption(opt)"
+      @focus="hoverOption(opt)"
       @click="selectOption(opt)"
     >
       {{ opt.label }}

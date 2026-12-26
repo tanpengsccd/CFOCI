@@ -5,7 +5,8 @@ import NotificationStatus from '@/components/cfsmx/NotificationStatus.vue'
  */
 import { Icon } from '@iconify/vue'
 import { locale, t } from '@/i18n'
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
 import { shortAd } from '@/lib/adapt'
@@ -31,8 +32,8 @@ import AccountChip from '@/components/AccountChip.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { useRoute } from 'vue-router'
 
-const BatchHuntDrawer = defineAsyncComponent(() => import('@/features/automation/BatchHuntDrawer.vue'))
-const ResizeQueuePanel = defineAsyncComponent(() => import('@/features/automation/ResizeQueuePanel.vue'))
+const BatchHuntDrawer = defineTrackedAsyncView(() => import('@/features/automation/BatchHuntDrawer.vue'), { compact: true })
+const ResizeQueuePanel = defineTrackedAsyncView(() => import('@/features/automation/ResizeQueuePanel.vue'), { compact: true })
 
 const { state, accountById, matchesGlobalFilters, openDrawer, ask, toast, toastError } = useStore()
 const isEn = computed(() => locale.value === 'en')
@@ -90,7 +91,7 @@ async function refresh() {
   }
 }
 
-async function load(force = false) {
+async function load(force = false, silent = false) {
   if (!force) {
     const cached = getPageCache<HuntListCache>(PAGE_CACHE_KEYS.huntList)
     if (cached) {
@@ -100,18 +101,18 @@ async function load(force = false) {
       if (isPageCacheFresh(cached, DEFAULT_PAGE_CACHE_TTL_MS)) return
     }
   }
-  loading.value = true
+  if (!silent) loading.value = true
   loadError.value = ''
   try {
-    const res = await huntApi.list()
+    const res = await huntApi.list(silent ? { silent: true } : undefined)
     tasks.value = res.tasks
     limits.value = res.limits
     setPageCache<HuntListCache>(PAGE_CACHE_KEYS.huntList, { tasks: res.tasks, limits: res.limits })
     state.activeHuntCount = res.tasks.filter(tk => tk.state === 'running').length
   } catch (err) {
-    loadError.value = errorText(err)
+    if (!silent) loadError.value = errorText(err)
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -129,7 +130,7 @@ function syncPolling() {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
   timer = window.setInterval(() => {
     if (document.visibilityState === 'visible' && hasActiveHuntTasks.value) {
-      void load(true)
+      void load(true, true)
     }
   }, 15_000)
 }
@@ -225,6 +226,10 @@ const visibleTasks = computed(() =>
 const running = computed(() => visibleTasks.value.filter(t => t.state === 'running').length)
 
 /* ---------- 操作 ---------- */
+
+function onResizeStats(s: { total: number; running: number }) {
+  resizeStats.value = s
+}
 
 async function toggle(task: HuntTaskDTO) {
   if (isTaskBusy(task.id)) return
@@ -382,7 +387,7 @@ function openInstance(id: string) {
     <ResizeQueuePanel
       v-if="activeQueue === 'resize'"
       ref="resizeRef"
-      @stats="s => resizeStats = s"
+      @stats="onResizeStats"
     />
 
     <template v-else>

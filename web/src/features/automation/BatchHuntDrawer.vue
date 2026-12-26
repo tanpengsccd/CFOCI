@@ -160,6 +160,16 @@ function applyPreset(p: { shape: string; ocpus: number; mem: number }) {
   form.memoryInGbs = p.mem
 }
 
+// 切换 ARM / AMD 规格时清空不兼容的自定义镜像 OCID，防止将 ARM 镜像带入 AMD 抢机任务
+watch(() => form.shape, (next, prev) => {
+  if (!prev || next === prev) return
+  const prevArm = prev.includes('A1.')
+  const nextArm = next.includes('A1.')
+  if (prevArm !== nextArm && form.imageId) {
+    form.imageId = ''
+  }
+})
+
 function toggleAccount(id: string) {
   if (selectedAccountIds.value.includes(id)) {
     selectedAccountIds.value = selectedAccountIds.value.filter(x => x !== id)

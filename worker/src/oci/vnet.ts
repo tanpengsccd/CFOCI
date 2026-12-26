@@ -12,6 +12,7 @@ export interface OciVcn {
   cidrBlock: string;
   cidrBlocks?: string[];
   ipv6CidrBlocks?: string[];
+  ipv6PrivateCidrBlocks?: string[];
   defaultRouteTableId?: string;
   defaultSecurityListId?: string;
   defaultDhcpOptionsId?: string;
@@ -27,15 +28,56 @@ export interface OciSubnet {
   vcnId: string;
   displayName: string;
   cidrBlock: string;
-  ipv6CidrBlock?: string;
-  ipv6CidrBlocks?: string[];
+  ipv6CidrBlock?: string | null;
+  ipv6CidrBlocks?: string[] | null;
   availabilityDomain?: string;
   routeTableId?: string;
   securityListIds?: string[];
   prohibitPublicIpOnVnic?: boolean;
+  prohibitInternetIngress?: boolean;
   dnsLabel?: string;
   lifecycleState: string;
   timeCreated?: string;
+}
+
+/**
+ * 兼容提取 OCI 子网的 IPv6 前缀列表：同时读取新版 `ipv6CidrBlocks` 数组与旧字段 `ipv6CidrBlock`。
+ */
+export function extractSubnetIpv6Cidrs(
+  subnet: Pick<OciSubnet, 'ipv6CidrBlock' | 'ipv6CidrBlocks'> | null | undefined,
+): string[] {
+  if (!subnet) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw?: string | null) => {
+    const clean = (raw ?? '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  if (Array.isArray(subnet.ipv6CidrBlocks)) {
+    for (const c of subnet.ipv6CidrBlocks) push(c);
+  }
+  push(subnet.ipv6CidrBlock);
+  return out;
+}
+
+/**
+ * 归一化 OCI 子网对象的 IPv6 字段，确保新版多前缀（仅填 ipv6CidrBlocks、ipv6CidrBlock 为 null）
+ * 与旧版单前缀（仅填 ipv6CidrBlock）在上下游与前端展示中均一致可读。
+ */
+export function normalizeOciSubnet(subnet: OciSubnet): OciSubnet {
+  const cidrs = extractSubnetIpv6Cidrs(subnet);
+  if (cidrs.length === 0) {
+    return subnet;
+  }
+  return {
+    ...subnet,
+    ipv6CidrBlock: (subnet.ipv6CidrBlock ?? '').trim() || cidrs[0],
+    ipv6CidrBlocks: cidrs,
+  };
 }
 
 export interface OciInternetGateway {
@@ -50,6 +92,8 @@ export interface OciInternetGateway {
 export interface OciRouteRule {
   destination: string;
   destinationType?: string;
+  /** OCI 旧版 VCN 路由规则可能仍回传已弃用的 cidrBlock，写回前须归一化为 destination */
+  cidrBlock?: string;
   networkEntityId: string;
   description?: string;
   routeType?: string;
@@ -154,10 +198,13 @@ export interface OciPublicIp {
 
 export interface OciIpv6 {
   id: string;
-  vnicId: string;
+  vnicId?: string;
   subnetId: string;
   ipAddress: string;
   compartmentId: string;
+  displayName?: string;
+  lifetime?: string;
+  cidrPrefixLength?: number;
   lifecycleState: string;
   timeCreated?: string;
 }
@@ -255,6 +302,7 @@ export async function addVcnIpv6Cidr(
   client: OciClient,
   region: string | undefined,
   vcnId: string,
+  opts?: { noConflictRetry?: boolean },
 ): Promise<void> {
   await client.request<void>({
     method: 'POST',
@@ -262,6 +310,7 @@ export async function addVcnIpv6Cidr(
     path: `/vcns/${encodeURIComponent(vcnId)}/actions/addIpv6Cidr`,
     region,
     body: { isOracleGuaAllocationEnabled: true },
+    noConflictRetry: opts?.noConflictRetry,
   });
 }
 
@@ -273,7 +322,7 @@ export async function listSubnets(
   compartmentId?: string,
   vcnId?: string,
 ): Promise<OciSubnet[]> {
-  return client.listPages<OciSubnet>(
+  const list = await client.listPages<OciSubnet>(
     {
       method: 'GET',
       service: OCI_SERVICES.core,
@@ -283,6 +332,7 @@ export async function listSubnets(
     },
     { maxPages: 20 },
   );
+  return list.map(normalizeOciSubnet);
 }
 
 export async function getSubnet(
@@ -296,7 +346,7 @@ export async function getSubnet(
     path: `/subnets/${encodeURIComponent(subnetId)}`,
     region,
   });
-  return resp.data;
+  return normalizeOciSubnet(resp.data);
 }
 
 export async function createSubnet(
@@ -306,12 +356,15 @@ export async function createSubnet(
     compartmentId?: string;
     vcnId: string;
     cidrBlock: string;
+    ipv6CidrBlock?: string;
+    ipv6CidrBlocks?: string[];
     displayName?: string;
     dnsLabel?: string;
     availabilityDomain?: string;
     routeTableId?: string;
     securityListIds?: string[];
     prohibitPublicIpOnVnic?: boolean;
+    prohibitInternetIngress?: boolean;
   },
 ): Promise<OciSubnet> {
   const resp = await client.request<OciSubnet>({
@@ -321,7 +374,7 @@ export async function createSubnet(
     region,
     body: { ...req, compartmentId: req.compartmentId || client.tenancyOcid },
   });
-  return resp.data;
+  return normalizeOciSubnet(resp.data);
 }
 
 export async function deleteSubnet(
@@ -341,14 +394,20 @@ export async function addSubnetIpv6Cidr(
   client: OciClient,
   region: string | undefined,
   subnetId: string,
-  ipv6CidrBlock?: string,
+  ipv6CidrBlock: string,
+  opts?: { noConflictRetry?: boolean },
 ): Promise<void> {
+  const cidr = ipv6CidrBlock.trim();
+  if (!cidr) {
+    throw new Error('oci: addSubnetIpv6Cidr 必须提供合法的 ipv6CidrBlock（/64）');
+  }
   await client.request<void>({
     method: 'POST',
     service: OCI_SERVICES.core,
     path: `/subnets/${encodeURIComponent(subnetId)}/actions/addIpv6Cidr`,
     region,
-    body: ipv6CidrBlock ? { ipv6CidrBlock } : {},
+    body: { ipv6CidrBlock: cidr },
+    noConflictRetry: opts?.noConflictRetry,
   });
 }
 
@@ -688,6 +747,16 @@ export async function deletePublicIp(
   });
 }
 
+export interface CreateIpv6Options {
+  /** 子网存在多个 IPv6 前缀时必填；单 `/64` 子网也可显式传入合法 `/64` */
+  ipv6SubnetCidr?: string;
+  /** 可选指定具体 IPv6 地址，留空由 Oracle 自动分配 */
+  ipAddress?: string;
+  displayName?: string;
+  lifetime?: 'EPHEMERAL' | 'RESERVED';
+  noConflictRetry?: boolean;
+}
+
 export async function listIpv6s(
   client: OciClient,
   region: string | undefined,
@@ -705,17 +774,44 @@ export async function listIpv6s(
   );
 }
 
+export async function getIpv6(
+  client: OciClient,
+  region: string | undefined,
+  ipv6Id: string,
+): Promise<OciIpv6> {
+  const resp = await client.request<OciIpv6>({
+    method: 'GET',
+    service: OCI_SERVICES.core,
+    path: `/ipv6/${encodeURIComponent(ipv6Id)}`,
+    region,
+  });
+  return resp.data;
+}
+
 export async function createIpv6(
   client: OciClient,
   region: string | undefined,
   vnicId: string,
+  opts?: CreateIpv6Options,
 ): Promise<OciIpv6> {
+  const cleanVnicId = vnicId.trim();
+  if (!cleanVnicId) {
+    throw new Error('oci: createIpv6 必须提供有效的 vnicId');
+  }
+  // OCI CreateIpv6Details 契约：绑定 VNIC 时仅传 vnicId（不混传仅用于未绑定 Reserved IPv6 的 subnetId）
+  const body: Record<string, unknown> = { vnicId: cleanVnicId };
+  if (opts?.ipv6SubnetCidr?.trim()) body.ipv6SubnetCidr = opts.ipv6SubnetCidr.trim();
+  if (opts?.ipAddress?.trim()) body.ipAddress = opts.ipAddress.trim();
+  if (opts?.displayName?.trim()) body.displayName = opts.displayName.trim();
+  if (opts?.lifetime) body.lifetime = opts.lifetime;
+
   const resp = await client.request<OciIpv6>({
     method: 'POST',
     service: OCI_SERVICES.core,
     path: '/ipv6',
     region,
-    body: { vnicId },
+    body,
+    noConflictRetry: opts?.noConflictRetry,
   });
   return resp.data;
 }

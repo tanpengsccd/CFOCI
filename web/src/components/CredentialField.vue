@@ -2,10 +2,10 @@
 /** §6.6 CredentialField —— 私钥输入：失焦立即打码，无显示/导出入口 */
 import { pemIssue } from '@/lib/accountInput'
 import { t } from '@/i18n'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps<{ modelValue: string; fingerprint?: string; existing?: boolean }>()
-const emit = defineEmits<{ 'update:modelValue': [string] }>()
+const emit = defineEmits<{ 'update:modelValue': [string]; changed: [] }>()
 
 const focused = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -31,10 +31,32 @@ async function onFile(event: Event) {
 }
 
 const hovering = ref(false)
-function clear() {
-  fileName.value = fileError.value = ''
+let preserveErrorOnNextEmpty = false
+
+function clear(nextError = '') {
+  fileName.value = ''
+  fileError.value = nextError
+  focused.value = false
+  hovering.value = false
+  if (fileInput.value) fileInput.value.value = ''
+  preserveErrorOnNextEmpty = Boolean(nextError && props.modelValue)
   emit('update:modelValue', '')
+  emit('changed')
 }
+watch(() => props.modelValue, (val) => {
+  if (!val) {
+    fileName.value = ''
+    focused.value = false
+    if (fileInput.value) fileInput.value.value = ''
+    if (preserveErrorOnNextEmpty) {
+      preserveErrorOnNextEmpty = false
+    } else {
+      fileError.value = ''
+    }
+  } else {
+    preserveErrorOnNextEmpty = false
+  }
+})
 function edit(text: string) {
   fileName.value = ''
   const issue = text.trim() && pemIssue(text)
@@ -44,26 +66,24 @@ function edit(text: string) {
 async function importFile(file: File) {
   hovering.value = false
   if (file.size > 65536) {
-    clear()
-    fileError.value = t.ui.pemTooLarge(Math.round(file.size / 1024))
+    clear(t.ui.pemTooLarge(Math.round(file.size / 1024)))
     return
   }
   try {
     const text = (await file.text()).trim()
     const issue = pemIssue(text)
     if (issue) {
-      clear()
-      fileError.value = t.ui[issue]
+      clear(t.ui[issue])
       return
     }
     edit(text)
     fileName.value = file.name
+    emit('changed')
   } catch {
-    clear()
-    fileError.value = t.ui.pemReadError
+    clear(t.ui.pemReadError)
   }
 }
-defineExpose({ importFile })
+defineExpose({ importFile, reset: () => clear() })
 </script>
 
 <template>
@@ -89,7 +109,7 @@ defineExpose({ importFile })
               @focus="focused = true" @blur="focused = false"
               @input="edit(($event.target as HTMLTextAreaElement).value)" />
 
-    <button v-if="modelValue" type="button" class="btn self-start" @click="clear">{{ t.ui.pemClear }}</button>
+    <button v-if="modelValue" type="button" class="btn self-start" @click="clear()">{{ t.ui.pemClear }}</button>
     <span v-if="fileError" class="cred__note is-err">{{ fileError }}</span>
     <span v-else class="cred__note" :class="{ 'is-ok': filled }">
       {{ filled

@@ -3,9 +3,10 @@ import { watch } from 'vue'
 import { useStore } from '@/store'
 import { locale, t } from '@/i18n'
 import { sectionAliases, resolveBreadcrumbs, resolveDocumentTitle } from '@/lib/navigation'
-import { routeLoading } from './loading'
+import { clearPendingRoute, pendingRoute, routeLoading, setPendingRoute } from './loading'
+import { setOptimisticSubTab } from '@/lib/progress'
 
-export { routeLoading }
+export { pendingRoute, routeLoading }
 
 /** hash 路由：适配 Cloudflare Workers Assets 与静态托管，无需额外服务端 rewrite */
 const router = createRouter({
@@ -52,12 +53,21 @@ export function resetAuthProbe(): void {
 
 router.beforeEach(async (to) => {
   routeLoading.value = true
+  setPendingRoute({
+    path: to.path,
+    query: { ...(to.query as Record<string, unknown>) },
+    name: to.name
+  })
   const key = String(to.query.section)
   if (to.path === '/settings' && Object.hasOwn(sectionAliases, key)) {
-    return { path: to.path, query: { ...to.query, section: sectionAliases[key], focus: to.query.focus || 'section-' + key }, replace: true }
+    const nextQuery = { ...to.query, section: sectionAliases[key], focus: to.query.focus || 'section-' + key }
+    setPendingRoute({ path: to.path, query: nextQuery, name: to.name })
+    return { path: to.path, query: nextQuery, replace: true }
   }
   if (to.path === '/network' && ['publicIp', 'reservedIp'].includes(String(to.query.tab))) {
-    return { path: to.path, query: { ...to.query, tab: 'ip', ip: to.query.tab }, replace: true }
+    const nextQuery = { ...to.query, tab: 'ip', ip: to.query.tab }
+    setPendingRoute({ path: to.path, query: nextQuery, name: to.name })
+    return { path: to.path, query: nextQuery, replace: true }
   }
   const store = useStore()
   const shouldReprobeLogin =
@@ -75,10 +85,15 @@ router.beforeEach(async (to) => {
   }
 
   if (to.name === 'login') {
-    return store.state.authed ? { path: '/' } : true
+    if (store.state.authed) {
+      setPendingRoute({ path: '/', query: {}, name: 'workspace' })
+      return { path: '/' }
+    }
+    return true
   }
   if (store.state.authed) return true
 
+  setPendingRoute({ path: '/login', query: {}, name: 'login' })
   return { name: 'login' }
 })
 
@@ -106,12 +121,15 @@ function applyTitle(): void {
   })
 }
 
-router.afterEach(() => {
+router.afterEach((to, from) => {
   routeLoading.value = false
+  clearPendingRoute()
+  if (to.path !== from.path) setOptimisticSubTab(null)
   applyTitle()
 })
 router.onError(() => {
   routeLoading.value = false
+  clearPendingRoute()
 })
 watch(locale, () => applyTitle())
 watch(() => useStore().state.setupRequired, () => applyTitle())

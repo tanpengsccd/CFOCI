@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { defineAsyncComponent, provide, ref, type Component } from 'vue'
+import { defineAsyncComponent, provide, ref, watch, type Component } from 'vue'
 import { useStore } from '@/store'
+import { beginChunkLoading } from '@/lib/progress'
 import AsyncModalLoading from '@/components/cfsmx/AsyncModalLoading.vue'
 import AsyncModalError from '@/components/cfsmx/AsyncModalError.vue'
 
 function makeAsyncModal(loader: () => Promise<{ default: Component }>) {
   return defineAsyncComponent({
-    loader,
+    loader: () => {
+      const done = beginChunkLoading()
+      return loader().finally(done)
+    },
     loadingComponent: AsyncModalLoading,
     errorComponent: AsyncModalError,
     delay: 120,
@@ -22,6 +26,11 @@ const FirewallRulesModal = makeAsyncModal(() => import('@/components/modals/Fire
 
 const { state } = useStore()
 const retrySeq = ref(0)
+const openSeq = ref(0)
+
+watch(() => state.drawer, (next, prev) => {
+  if (next && next !== prev) openSeq.value++
+})
 
 provide('cfoci-async-modal-retry', () => {
   retrySeq.value++
@@ -29,7 +38,7 @@ provide('cfoci-async-modal-retry', () => {
 </script>
 
 <template>
-  <!-- key 必须带上 id 与 retrySeq，防止同类居中弹窗原地复用残留状态并支持失败后一键重载 -->
+  <!-- key 必须带上 id、openSeq 与 retrySeq，防止关闭重开或同类弹窗原地复用残留旧状态 -->
   <template v-if="state.drawer">
     <InstanceDrawer
       v-if="state.drawer.kind === 'instance'"
@@ -45,15 +54,15 @@ provide('cfoci-async-modal-retry', () => {
     />
     <AddAccountDrawer
       v-else-if="state.drawer.kind === 'add-account'"
-      :key="`add-account:${retrySeq}`"
+      :key="`add-account:${openSeq}:${retrySeq}`"
     />
     <CreateInstanceDrawer
       v-else-if="state.drawer.kind === 'create-instance'"
-      :key="`create:${state.drawer.accountId || ''}:${state.drawer.defaultMode || 'now'}:${retrySeq}`"
+      :key="`create:${state.drawer.accountId || ''}:${state.drawer.defaultMode || 'now'}:${openSeq}:${retrySeq}`"
     />
     <FirewallRulesModal
       v-else-if="state.drawer.kind === 'firewall'"
-      :key="`firewall:${state.drawer.instanceId}:${retrySeq}`"
+      :key="`firewall:${state.drawer.instanceId}:${openSeq}:${retrySeq}`"
       :request="state.drawer"
     />
   </template>

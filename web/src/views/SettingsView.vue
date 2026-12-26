@@ -9,7 +9,7 @@
  * - audit: 面板审计日志 + OCI 官方云端审计日志
  */
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { t, fmtDateTime, locale, setLocale, LOCALES, type Locale } from '@/i18n'
 import { useStore } from '@/store'
@@ -17,6 +17,9 @@ import { updateAdminActionDelay } from '@/store/data'
 import { useTheme, type ThemeMode } from '@/composables/useTheme'
 import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { focusSettingTarget, normalizeSettingsSection, type SettingsSectionId } from '@/lib/navigation'
+import { defineTrackedAsyncView } from '@/lib/asyncView'
+import { pulseTabSwitch } from '@/lib/progress'
+import { prefetchSubTab } from '@/router/prefetch'
 import { acctColor, copy, formatDisplayVersion, selectElementText } from '@/lib/format'
 import { formatReleaseVersion, RELEASES_URL } from '@/lib/buildInfo'
 import { auth, insights, http, type AuditEntryDTO } from '@/api'
@@ -33,12 +36,12 @@ import CollapsibleSection from '@/components/cfsmx/CollapsibleSection.vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import SegmentedControl from '@/components/cfsmx/SegmentedControl.vue'
 
-const CloudAuditPanel = defineAsyncComponent(() => import('@/components/CloudAuditPanel.vue'))
-const NotificationsView = defineAsyncComponent(() => import('@/views/NotificationsView.vue'))
-const CloudflareSettingsPanel = defineAsyncComponent(() => import('@/features/settings/CloudflareSettingsPanel.vue'))
-const TgBotSettingsPanel = defineAsyncComponent(() => import('@/features/settings/TgBotSettingsPanel.vue'))
-const BackupRestorePanel = defineAsyncComponent(() => import('@/features/settings/BackupRestorePanel.vue'))
-const PasskeySettingsPanel = defineAsyncComponent(() => import('@/features/settings/PasskeySettingsPanel.vue'))
+const CloudAuditPanel = defineTrackedAsyncView(() => import('@/components/CloudAuditPanel.vue'), { compact: true })
+const NotificationsView = defineTrackedAsyncView(() => import('@/views/NotificationsView.vue'), { compact: true })
+const CloudflareSettingsPanel = defineTrackedAsyncView(() => import('@/features/settings/CloudflareSettingsPanel.vue'), { compact: true })
+const TgBotSettingsPanel = defineTrackedAsyncView(() => import('@/features/settings/TgBotSettingsPanel.vue'), { compact: true })
+const BackupRestorePanel = defineTrackedAsyncView(() => import('@/features/settings/BackupRestorePanel.vue'), { compact: true })
+const PasskeySettingsPanel = defineTrackedAsyncView(() => import('@/features/settings/PasskeySettingsPanel.vue'), { compact: true })
 
 const route = useRoute()
 const router = useRouter()
@@ -231,10 +234,16 @@ const sectionOptions = computed(() => [
 
 function switchSection(next: string | number | boolean) {
   const sec = normalizeSettingsSection(String(next))
+  if (sec === section.value) return
+  pulseTabSwitch()
   const nextQuery = { ...route.query }
   if (sec === 'general') delete nextQuery.section
   else nextQuery.section = sec
   void router.replace({ path: '/settings', query: nextQuery })
+}
+
+function onHoverSection(val: string | number | boolean) {
+  prefetchSubTab('/settings', normalizeSettingsSection(String(val)))
 }
 
 const advancedToolLinks = computed(() => [
@@ -530,7 +539,7 @@ async function testTier2Now() {
 /* ---------- 审计日志 ---------- */
 
 const cloudOpen = ref(false)
-const JobsView = defineAsyncComponent(() => import('./JobsView.vue'))
+const JobsView = defineTrackedAsyncView(() => import('./JobsView.vue'), { compact: true })
 const audit = ref<AuditEntryDTO[]>([])
 const auditLoading = ref(false)
 const auditMore = ref(false)
@@ -667,12 +676,12 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
         wrap
         :aria-label="isEn ? 'Settings section' : '设置分类'"
         data-settings-section-switcher
+        @hover-option="onHoverSection"
         @update:model-value="switchSection"
       />
     </header>
 
-    <Transition name="swap" mode="out-in">
-      <div :key="section" class="space-y-4">
+    <div :key="section" class="space-y-4">
         <!-- 1. 常规与策略 -->
         <template v-if="section === 'general'">
           <SectionCard :title="t.settingsPage.dangerOps" :note="t.settingsPage.dangerOpsNote">
@@ -1260,7 +1269,6 @@ watch(() => route.query.focus, () => { void consumeFocusParam() })
           </CollapsibleSection>
         </template>
       </div>
-    </Transition>
   </div>
 </template>
 
