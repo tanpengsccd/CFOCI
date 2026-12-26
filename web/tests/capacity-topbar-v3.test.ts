@@ -11,6 +11,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const webDir = path.resolve(__dirname, '..')
 const topBarPath = path.join(webDir, 'src/components/AppTopBar.vue')
 const capacityViewPath = path.join(webDir, 'src/views/CapacityView.vue')
+const bottomStackPath = path.join(webDir, 'src/components/cfsmx/BottomStack.vue')
+const dangerModalPath = path.join(webDir, 'src/components/cfsmx/DangerConfirmModal.vue')
+const stateBadgePath = path.join(webDir, 'src/components/StateBadge.vue')
+const stitchHtmlPath = path.resolve(webDir, '..', '.stitch/designs/v3-06-capacity-radar.html')
 
 const webRequire = createRequire(path.join(webDir, 'package.json'))
 const { build } = webRequire('esbuild') as typeof import('esbuild')
@@ -22,6 +26,8 @@ const { compileScript, compileTemplate, parse } = webRequire('@vue/compiler-sfc'
 
 let tmpDir = ''
 let mod: any = null
+let origWindowGetComputedStyle: any
+let origGlobalGetComputedStyle: any
 
 async function loadClientHarness() {
   tmpDir = mkdtempSync(path.join(tmpdir(), 'cfoci-cap-top-v3-'))
@@ -30,12 +36,15 @@ async function loadClientHarness() {
 
   writeFileSync(
     entryPath,
-    `export { createApp, defineComponent, h, nextTick } from 'vue'
+    `export { createApp, defineComponent, h, nextTick, ref } from 'vue'
 export { routeLocationKey, routerKey } from 'vue-router'
 export { default as AppTopBar } from '@/components/AppTopBar.vue'
 export { default as CapacityView } from '@/views/CapacityView.vue'
+export { default as BottomStack } from '@/components/cfsmx/BottomStack.vue'
+export { default as DangerConfirmModal } from '@/components/cfsmx/DangerConfirmModal.vue'
 export { ApiError, capacity as capApi, notifications as notifyApi } from '@/api'
 export { clearAllPageCaches } from '@/composables/usePageCache'
+export { overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
 export { locale } from '@/i18n'
 export { state } from '@/store/state'
 `,
@@ -181,10 +190,33 @@ async function flushAsync() {
 }
 
 beforeAll(async () => {
+  // 补全 Vue 3 <Transition> 在 Node DOM shim 中所需的零耗时过渡样式与 ownerDocument（对齐 ipv6-fix.test.ts）
+  if (!('ownerDocument' in FakeElement.prototype)) {
+    Object.defineProperty(FakeElement.prototype, 'ownerDocument', {
+      get: () => document,
+      configurable: true
+    })
+  }
+  ;(document.body as any).offsetHeight = 900
+  origWindowGetComputedStyle = (window as any).getComputedStyle
+  origGlobalGetComputedStyle = (globalThis as any).getComputedStyle
+  const patchedGetComputedStyle = (el: any) => ({
+    ...(origWindowGetComputedStyle ? origWindowGetComputedStyle(el) : { display: 'block', visibility: 'visible' }),
+    transitionDelay: '0s',
+    transitionDuration: '0s',
+    animationDelay: '0s',
+    animationDuration: '0s',
+    transitionProperty: 'none'
+  })
+  ;(window as any).getComputedStyle = patchedGetComputedStyle
+  ;(globalThis as any).getComputedStyle = patchedGetComputedStyle
+
   mod = await loadClientHarness()
 }, 20_000)
 
 afterAll(() => {
+  ;(window as any).getComputedStyle = origWindowGetComputedStyle
+  ;(globalThis as any).getComputedStyle = origGlobalGetComputedStyle
   if (tmpDir) {
     rmSync(tmpDir, { recursive: true, force: true })
   }
@@ -640,5 +672,170 @@ describe('Wave C: CapacityView 账号×订阅区域平铺矩阵与 01 -> 02 折�
     })
 
     app.unmount()
+  })
+})
+
+describe('Track 2 QA 清零门禁：DangerConfirmModal、BottomStack 底部锚定、字号/热区/WebKit/Stitch 规范', () => {
+  let prevConfirm: any
+  let prevToast: any
+  let prevDelay: number
+  let prevLocale: string
+
+  beforeEach(() => {
+    const { state, locale } = mod
+    prevConfirm = state.confirm
+    prevToast = state.toast
+    prevDelay = state.options.adminActionDelaySecs
+    prevLocale = locale.value
+    locale.value = 'zh-CN'
+    state.confirm = null
+    state.toast = null
+    state.options.adminActionDelaySecs = 10
+    document.body.children = []
+  })
+
+  afterEach(() => {
+    const { state, locale } = mod
+    state.confirm = prevConfirm
+    state.toast = prevToast
+    state.options.adminActionDelaySecs = prevDelay
+    locale.value = prevLocale
+    document.body.children = []
+    vi.restoreAllMocks()
+  })
+
+  it('T2-P2-2: DangerConfirmModal 对 undoable:false 展示精准中性立即执行文案，不误报全局延迟撤回为 0 秒', async () => {
+    const { createApp, nextTick, DangerConfirmModal, state, locale } = mod
+    const host = new FakeElement('DIV')
+    const app = createApp(DangerConfirmModal)
+    app.mount(host as unknown as Element)
+
+    // 1. 全局延迟为 10s，但当前操作显式 undoable: false -> 中性提示不进入延迟撤回队列，绝不误报「延迟撤回为 0 秒」
+    state.options.adminActionDelaySecs = 10
+    state.confirm = {
+      level: 2,
+      title: '开启 IPv6',
+      body: '将为该网卡分配公网 IPv6 地址。',
+      okLabel: '确认开启',
+      undoable: false,
+      onConfirm: () => {}
+    }
+    await nextTick()
+    const bodyZh = document.body.textContent
+    expect(bodyZh).toContain('该操作确认后将立即执行（不进入延迟撤回队列）')
+    expect(bodyZh).not.toContain('当前延迟撤回为 0 秒')
+
+    // 英文态同样区分
+    locale.value = 'en'
+    await nextTick()
+    const bodyEn = document.body.textContent
+    expect(bodyEn).toContain('does not enter the delayed undo queue')
+    expect(bodyEn).not.toContain('undo delay is 0s')
+
+    // 2. 全局延迟确为 0s 且 undoable 未禁用 -> 准确提示延迟撤回为 0 秒
+    locale.value = 'zh-CN'
+    state.options.adminActionDelaySecs = 0
+    state.confirm = {
+      level: 2,
+      title: '删除规则',
+      body: '将移除所选安全列表规则。',
+      okLabel: '确认删除',
+      onConfirm: () => {}
+    }
+    await nextTick()
+    expect(document.body.textContent).toContain('当前延迟撤回为 0 秒，执行后不可撤回')
+
+    // 3. 全局延迟为 10s 且 undoable 未禁用 -> 提示 10 秒延迟撤回窗口
+    state.options.adminActionDelaySecs = 10
+    await nextTick()
+    expect(document.body.textContent).toContain('10 秒全局延迟撤回窗口')
+
+    state.confirm = null
+    await nextTick()
+    app.unmount()
+  })
+
+  it('T2-P1-4: BottomStack 弹窗态（has-modal）锚定视口右下角底部，杜绝 top:64px 撞击弹窗关闭钮 ×', async () => {
+    const { createApp, defineComponent, h, nextTick, ref, BottomStack, useOverlayStack, overlayLockCount, state } = mod
+
+    const bsSrc = readFileSync(bottomStackPath, 'utf8')
+    expect(bsSrc).not.toMatch(/\.toast-stack\.has-modal\s*\{[^}]*top:\s*64px/)
+    expect(bsSrc).toMatch(/\.toast-stack\.has-modal\s*\{[\s\S]*top:\s*auto;[\s\S]*bottom:\s*calc\(max\(20px/)
+    expect(bsSrc).toMatch(/@media\s*\(min-width:\s*1024px\)[\s\S]*\.toast-stack\.has-modal\s*\{[\s\S]*right:\s*max\(16px[\s\S]*max-width:\s*200px/)
+    expect(bsSrc).toMatch(/@media\s*\(min-width:\s*1420px\)[\s\S]*\.toast-stack\.has-modal\s*\{[\s\S]*right:\s*max\(20px[\s\S]*max-width:\s*272px/)
+    // 几何不重叠数学核验：
+    // - 1280×800 下 lg(840px) 弹窗右缘 1060px，Toast 位于 [1064, 1264]（0px 重叠弹窗关闭钮 × 与底栏主按钮）
+    // - 1440×900 下 lg(840px) 弹窗右缘 1140px，Toast 位于 [1148, 1420]（0px 重叠弹窗关闭钮 × 与底栏主按钮）
+    expect(1280 - 16 - 200).toBeGreaterThan((1280 + 840) / 2)
+    expect(1440 - 20 - 272).toBeGreaterThan((1440 + 840) / 2)
+
+    const modalOpen = ref(false)
+    const Harness = defineComponent({
+      setup() {
+        useOverlayStack({ active: modalOpen, onEscape: () => { modalOpen.value = false }, lockBackground: true })
+        return () => h(BottomStack)
+      }
+    })
+    const host = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.component('RouterLink', defineComponent({
+      props: { to: [String, Object] },
+      setup(_: any, { slots }: any) { return () => h('a', {}, slots.default?.()) }
+    }))
+    app.mount(host as unknown as Element)
+    await nextTick()
+
+    state.toast = { tone: 'success', title: 'osa-pure-v4-02 已分配 IPv6', body: '已就绪' }
+    modalOpen.value = true
+    await nextTick()
+
+    expect(overlayLockCount.value).toBeGreaterThan(0)
+    const stackEl = document.body.querySelector('[data-toast-stack]')
+    expect(stackEl).not.toBeNull()
+    expect(stackEl!.classList.contains('has-modal')).toBe(true)
+    expect(stackEl!.getAttribute('data-toast-anchor')).toBe('bottom-right')
+
+    modalOpen.value = false
+    state.toast = null
+    await nextTick()
+    app.unmount()
+  })
+
+  it('T2-P1-5 / P2-1 / P2-3 / P2-4 / P3-1 / T1-P3-5: 移动 44px 热区、1099px 断点、WebKit 微调隐藏、>=12px 字号、StateBadge 与 Stitch 清理', () => {
+    const capSrc = readFileSync(capacityViewPath, 'utf8')
+    const topSrc = readFileSync(topBarPath, 'utf8')
+    const badgeSrc = readFileSync(stateBadgePath, 'utf8')
+    const stitchSrc = readFileSync(stitchHtmlPath, 'utf8')
+    const dangerSrc = readFileSync(dangerModalPath, 'utf8')
+
+    // T2-P2-4: CapacityView 与 AppTopBar 零 <12px font-size
+    expect(/font-size:\s*1[01](?:\.\d+)?px/.test(capSrc)).toBe(false)
+    expect(/font-size:\s*1[01](?:\.\d+)?px/.test(topSrc)).toBe(false)
+
+    // T2-P2-3: WebKit 数字框隐藏原生微调箭头
+    expect(capSrc).toMatch(/appearance:\s*textfield/)
+    expect(capSrc).toMatch(/::-webkit-inner-spin-button/)
+
+    // T2-P1-5: 移动/粗指针 44×44px 触控热区覆盖 10 枚自绘按钮
+    expect(capSrc).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(pointer:\s*coarse\)[\s\S]*\.cap-preset-chip\s*\{[\s\S]*min-width:\s*44px;[\s\S]*min-height:\s*44px;/)
+    expect(capSrc).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(pointer:\s*coarse\)[\s\S]*\.cap-shape-seg__opt\s*\{[\s\S]*min-width:\s*44px;[\s\S]*min-height:\s*44px;/)
+    expect(capSrc).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(pointer:\s*coarse\)[\s\S]*\.cap-notice__more-btn\s*\{[\s\S]*min-width:\s*44px;[\s\S]*min-height:\s*44px;/)
+    expect(capSrc).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(pointer:\s*coarse\)[\s\S]*\.cap-notice__notify\s*\{[\s\S]*min-width:\s*44px;[\s\S]*min-height:\s*44px;/)
+
+    // T2-P1-2 & T2-P2-1: 1099px 单列卡片与监控行防裁切断点
+    expect(capSrc).toMatch(/@media\s*\(max-width:\s*1099px\)[\s\S]*\.cap-matrix-grid\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(capSrc).toMatch(/@media\s*\(max-width:\s*1099px\)[\s\S]*\.cap-watch-row\s*\{[\s\S]*flex-wrap:\s*wrap/)
+
+    // T2-P2-2: DangerConfirmModal 独立分支判断 undoable === false
+    expect(dangerSrc).toMatch(/if\s*\(req\.value\?\.undoable\s*===\s*false\)/)
+
+    // T2-P3-1: StateBadge 使用 --ease-out 消除 --ease-spring Advisory
+    expect(badgeSrc).toContain('--ease-out')
+    expect(badgeSrc).not.toContain('ease-spring')
+
+    // T1-P3-5: Stitch 参考 HTML 无重复 Material Symbols <link> 且顶部标注离线设计参考稿
+    const materialLinks = stitchSrc.match(/Material\+Symbols\+Outlined/g) ?? []
+    expect(materialLinks.length).toBe(1)
+    expect(stitchSrc).toContain('离线设计参考稿')
   })
 })

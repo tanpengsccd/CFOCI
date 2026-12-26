@@ -2160,7 +2160,7 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
     expect(landscapeRatio, 'Landscape firewall modal body ratio must be >= 0.65').toBeGreaterThanOrEqual(0.65)
     await page.keyboard.press('Escape')
 
-    // 5. P2-05: 桌面端打开创建实例 Modal 时，可见 Toast 自动锚定右上角绝不遮挡底栏左侧「探测实时库存」按钮
+    // 5. P2-05 / T2-P1-4: 桌面端打开创建实例 Modal 时，可见 Toast 锚定右下角底部，绝不遮挡弹窗右上角关闭钮 ×、底栏主按钮或左侧「探测实时库存」按钮
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/#/', { waitUntil: 'domcontentloaded' })
     await page.locator('[data-instance-row] .wb-ip-chip').first().click()
@@ -2183,7 +2183,7 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
         toastLeft: Math.round(toastCard.left)
       }
     })
-    expect(toastCheck.anchor).toBe('top-right')
+    expect(toastCheck.anchor).toBe('bottom-right')
     expect(toastCheck.overlapsProbe, 'Visible Toast must not overlap Probe Live Capacity button').toBe(false)
     expect(toastCheck.overlapsModal, 'Visible Toast at 1440px must sit cleanly outside modal').toBe(false)
     expect(toastCheck.toastTop).toBeGreaterThanOrEqual(60)

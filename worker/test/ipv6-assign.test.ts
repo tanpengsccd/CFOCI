@@ -2394,4 +2394,455 @@ describe('Pure-IPv4 Japan Instance IPv6 Cold-Start, Cross-Compartment, Errors & 
     expect(mockHunt.counts()).toEqual({ vcnAddCalls: 1, subAddCalls: 1, attachCalls: 0, launchCalls: 1 });
     expect(JSON.parse(hunted.spec).ipv6PreparedSubnetId).toBe(subnetId);
   });
+
+  it('T1-P1-1: huntsvc classifies Ipv6ProvisionError (429 backoff >=120s, 401/422 terminal, 409 pending retryable non-LaunchUncertain)', async () => {
+    const box = await CryptoBox.fromSecret(env.ENCRYPTION_SECRET!);
+
+    // 1) OCI 429 TooManyRequests -> last_class = 'Throttled', next_at >= last_try_at + 120s
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/20160918/subnets/${subnetId}` && method === 'GET') {
+          return Response.json({
+            id: subnetId,
+            compartmentId: rootComp,
+            vcnId,
+            displayName: 'pub-v4',
+            cidrBlock: '10.0.0.0/24',
+            ipv6CidrBlocks: [],
+            routeTableId: rtId,
+            securityListIds: [slId],
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}` && method === 'GET') {
+          return Response.json({
+            id: vcnId,
+            compartmentId: rootComp,
+            displayName: 'vcn-v4',
+            cidrBlock: '10.0.0.0/16',
+            ipv6CidrBlocks: [],
+            defaultRouteTableId: rtId,
+            defaultSecurityListId: slId,
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}/actions/addIpv6Cidr` && method === 'POST') {
+          return Response.json(
+            { code: 'TooManyRequests', message: 'Rate limit exceeded' },
+            { status: 429 },
+          );
+        }
+        return Response.json({ code: 'NotFound', message: `${method} ${url.pathname}` }, { status: 404 });
+      },
+    });
+    const hunt429 = await createHuntTaskRow(db, {
+      accountId,
+      region: 'ap-tokyo-1',
+      name: 'hunt-v6-429',
+      spec: {
+        displayName: 'hunt-429-vm',
+        shape: 'VM.Standard.E2.1.Micro',
+        ocpus: 1,
+        memoryInGbs: 1,
+        imageId: 'ocid1.image.oc1.ap-tokyo-1.ubuntu24',
+        subnetId,
+        assignPublicIp: true,
+        enableIpv6: true,
+      },
+      ads: ['JP:AP-TOKYO-1-AD-1'],
+      intervalSeconds: 60,
+      precheckCapacity: false,
+      maxAttempts: 0,
+    });
+    const res429 = await runHuntTaskOnce(env, box, hunt429);
+    expect(res429.state).toBe('running');
+    expect(res429.last_class).toBe('Throttled');
+    expect(res429.next_at - res429.last_try_at).toBeGreaterThanOrEqual(120);
+    expect(res429.locked_until).toBe(0);
+
+    // 2) OCI 401 NotAuthenticated -> 终态 AuthFailed 停止，即使 maxAttempts = 0 也不无限重试
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async () =>
+        Response.json({ code: 'NotAuthenticated', message: 'Invalid signature' }, { status: 401 }),
+    });
+    const hunt401 = await createHuntTaskRow(db, {
+      accountId,
+      region: 'ap-tokyo-1',
+      name: 'hunt-v6-401',
+      spec: {
+        displayName: 'hunt-401-vm',
+        shape: 'VM.Standard.E2.1.Micro',
+        ocpus: 1,
+        memoryInGbs: 1,
+        imageId: 'ocid1.image.oc1.ap-tokyo-1.ubuntu24',
+        subnetId,
+        assignPublicIp: true,
+        enableIpv6: true,
+      },
+      ads: ['JP:AP-TOKYO-1-AD-1'],
+      intervalSeconds: 60,
+      precheckCapacity: false,
+      maxAttempts: 0,
+    });
+    const res401 = await runHuntTaskOnce(env, box, hunt401);
+    expect(res401.state).toBe('failed');
+    expect(res401.last_class).toBe('AuthFailed');
+    expect(res401.next_at).toBe(0);
+    expect(res401.locked_until).toBe(0);
+
+    // 3) 422 ipv6_cidr_exhausted -> 终态 BadRequest 停止，不无限循环消耗 Cron 预算
+    const fullSiblings = Array.from({ length: 256 }, (_, idx) => ({
+      id: `ocid1.subnet.used_${idx}`,
+      compartmentId: rootComp,
+      vcnId,
+      displayName: `sub-${idx}`,
+      cidrBlock: `10.1.${idx}.0/24`,
+      ipv6CidrBlocks: [`2001:db8:4000:${(0xaa00 + idx).toString(16)}::/64`],
+      lifecycleState: 'AVAILABLE',
+    }));
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/20160918/subnets/${subnetId}` && method === 'GET') {
+          return Response.json({
+            id: subnetId,
+            compartmentId: rootComp,
+            vcnId,
+            displayName: 'pub-v4',
+            cidrBlock: '10.0.0.0/24',
+            ipv6CidrBlocks: [],
+            routeTableId: rtId,
+            securityListIds: [slId],
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}` && method === 'GET') {
+          return Response.json({
+            id: vcnId,
+            compartmentId: rootComp,
+            displayName: 'vcn-full',
+            cidrBlock: '10.0.0.0/16',
+            ipv6CidrBlocks: ['2001:db8:4000:aa00::/56'],
+            defaultRouteTableId: rtId,
+            defaultSecurityListId: slId,
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === '/20160918/subnets' && method === 'GET') {
+          return Response.json(fullSiblings);
+        }
+        return Response.json({ code: 'NotFound', message: `${method} ${url.pathname}` }, { status: 404 });
+      },
+    });
+    const hunt422 = await createHuntTaskRow(db, {
+      accountId,
+      region: 'ap-tokyo-1',
+      name: 'hunt-v6-422-exhausted',
+      spec: {
+        displayName: 'hunt-422-vm',
+        shape: 'VM.Standard.E2.1.Micro',
+        ocpus: 1,
+        memoryInGbs: 1,
+        imageId: 'ocid1.image.oc1.ap-tokyo-1.ubuntu24',
+        subnetId,
+        assignPublicIp: true,
+        enableIpv6: true,
+      },
+      ads: ['JP:AP-TOKYO-1-AD-1'],
+      intervalSeconds: 60,
+      precheckCapacity: false,
+      maxAttempts: 0,
+    });
+    const res422 = await runHuntTaskOnce(env, box, hunt422);
+    expect(res422.state).toBe('failed');
+    expect(res422.last_class).toBe('BadRequest');
+    expect(res422.next_at).toBe(0);
+
+    // 4) 409 ipv6_vcn_cidr_pending（即使历史 last_class 为 LaunchUncertain）-> 保持可重试且不触发 LaunchUncertain
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/20160918/subnets/${subnetId}` && method === 'GET') {
+          return Response.json({
+            id: subnetId,
+            compartmentId: rootComp,
+            vcnId,
+            displayName: 'pub-v4',
+            cidrBlock: '10.0.0.0/24',
+            ipv6CidrBlocks: [],
+            routeTableId: rtId,
+            securityListIds: [slId],
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}` && method === 'GET') {
+          return Response.json({
+            id: vcnId,
+            compartmentId: rootComp,
+            displayName: 'vcn-pending',
+            cidrBlock: '10.0.0.0/16',
+            ipv6CidrBlocks: [],
+            defaultRouteTableId: rtId,
+            defaultSecurityListId: slId,
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}/actions/addIpv6Cidr` && method === 'POST') {
+          return new Response(null, { status: 204, headers: { 'opc-work-request-id': 'wr-hunt-pending-1' } });
+        }
+        return Response.json({ code: 'NotFound', message: `${method} ${url.pathname}` }, { status: 404 });
+      },
+    });
+    const huntPending = await createHuntTaskRow(db, {
+      accountId,
+      region: 'ap-tokyo-1',
+      name: 'hunt-v6-pending',
+      spec: {
+        displayName: 'hunt-pending-vm',
+        shape: 'VM.Standard.E2.1.Micro',
+        ocpus: 1,
+        memoryInGbs: 1,
+        imageId: 'ocid1.image.oc1.ap-tokyo-1.ubuntu24',
+        subnetId,
+        assignPublicIp: true,
+        enableIpv6: true,
+      },
+      ads: ['JP:AP-TOKYO-1-AD-1'],
+      intervalSeconds: 60,
+      precheckCapacity: false,
+      maxAttempts: 5,
+    });
+    // 人为将历史 last_class 置为 LaunchUncertain，验证 Ipv6ProvisionError 绝不会沿袭/触发 LaunchUncertain
+    await db
+      .prepare("UPDATE hunt_tasks SET last_class = 'LaunchUncertain', last_ad = 'JP:AP-TOKYO-1-AD-1' WHERE id = ?")
+      .bind(huntPending.id)
+      .run();
+    const pendingFresh = (await db.prepare('SELECT * FROM hunt_tasks WHERE id = ?').bind(huntPending.id).first()) as typeof huntPending;
+    const resPending = await runHuntTaskOnce(env, box, pendingFresh);
+    expect(resPending.state).toBe('running');
+    expect(resPending.last_class).toBe('Transient');
+    expect(resPending.last_class).not.toBe('LaunchUncertain');
+    expect(resPending.next_at).toBeGreaterThan(resPending.last_try_at);
+    expect(resPending.locked_until).toBe(0);
+  });
+
+  it('T1-P1-2: hunt-v6-abort — Cron runScheduledTick forwards CRON_DEADLINE_MS AbortSignal to runClaimedHunt and aborts IPv6 polling promptly', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const huntRow = await createHuntTaskRow(db, {
+      accountId,
+      region: 'ap-tokyo-1',
+      name: 'hunt-v6-abort',
+      spec: {
+        displayName: 'hunt-abort-vm',
+        shape: 'VM.Standard.E2.1.Micro',
+        ocpus: 1,
+        memoryInGbs: 1,
+        imageId: 'ocid1.image.oc1.ap-tokyo-1.ubuntu24',
+        subnetId,
+        assignPublicIp: true,
+        enableIpv6: true,
+      },
+      ads: ['JP:AP-TOKYO-1-AD-1'],
+      intervalSeconds: 60,
+      precheckCapacity: false,
+      maxAttempts: 5,
+    });
+    await db
+      .prepare('UPDATE hunt_tasks SET next_at = ? WHERE id = ?')
+      .bind(nowSec - 5, huntRow.id)
+      .run();
+
+    let vcnPolls = 0;
+    setOpsRuntimeOverrides({
+      // 6 次轮询若无 AbortSignal 需 (1+2+2+3+3+4)*500ms = 7500ms；350ms 截止信号必须立即截断
+      ipv6PollDelayMs: 500,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/20160918/subnets/${subnetId}` && method === 'GET') {
+          return Response.json({
+            id: subnetId,
+            compartmentId: rootComp,
+            vcnId,
+            displayName: 'pub-v4',
+            cidrBlock: '10.0.0.0/24',
+            ipv6CidrBlocks: [],
+            routeTableId: rtId,
+            securityListIds: [slId],
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}` && method === 'GET') {
+          vcnPolls++;
+          return Response.json({
+            id: vcnId,
+            compartmentId: rootComp,
+            displayName: 'vcn-slow-poll',
+            cidrBlock: '10.0.0.0/16',
+            ipv6CidrBlocks: [],
+            defaultRouteTableId: rtId,
+            defaultSecurityListId: slId,
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}/actions/addIpv6Cidr` && method === 'POST') {
+          return new Response(null, { status: 204, headers: { 'opc-work-request-id': 'wr-hunt-abort-1' } });
+        }
+        return Response.json({ code: 'NotFound', message: `${method} ${url.pathname}` }, { status: 404 });
+      },
+    });
+
+    const t0 = Date.now();
+    const tickSummary = await runScheduledTick(env, { deadlineMs: 350, maxHuntsPerTick: 1, maxAutosPerTick: 0 });
+    const elapsedMs = Date.now() - t0;
+
+    expect(tickSummary.huntsProcessed).toBe(1);
+    expect(elapsedMs).toBeLessThan(2_500);
+    expect(vcnPolls).toBeLessThanOrEqual(2);
+
+    const afterAbort = await db
+      .prepare('SELECT state, locked_until, last_class, last_error FROM hunt_tasks WHERE id = ?')
+      .bind(huntRow.id)
+      .first<{ state: string; locked_until: number; last_class: string; last_error: string }>();
+    expect(afterAbort?.state).toBe('running');
+    expect(afterAbort?.locked_until).toBe(0);
+    expect(afterAbort?.last_class).not.toBe('LaunchUncertain');
+    expect(afterAbort?.last_error).toMatch(/aborted|超时|截止|取消/i);
+  });
+
+  it('T1-P2-1 / T1-P2-2 / T1-P3-1: DELETE /ipv6 surfaces 429/403 instead of 404; fetchInstanceDetail runs maxRetries=0 on 429; GET /network exposes top-level ipv6Degraded', async () => {
+    await db
+      .prepare('UPDATE instances SET ipv6 = ?, vnic_id = ?, subnet_id = ? WHERE id = ?')
+      .bind('2001:db8:4000:aa09::9', primaryVnicId, subnetId, instId)
+      .run();
+
+    // T1-P2-1(a): DELETE /ipv6 遇 listIpv6s 429 必须透传 429，不得误报 404
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === '/20160918/vnicAttachments') {
+          return Response.json([
+            { id: 'va-1', instanceId: instId, vnicId: primaryVnicId, subnetId, availabilityDomain: 'AD-1', lifecycleState: 'ATTACHED', nicIndex: 0 },
+          ]);
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'GET') {
+          return Response.json({ code: 'TooManyRequests', message: 'Throttled on ipv6 list' }, { status: 429 });
+        }
+        return Response.json({ code: 'NotFound', message: url.pathname }, { status: 404 });
+      },
+    });
+    const del429 = await app.request(
+      `/api/instances/${instId}/ipv6?address=${encodeURIComponent('2001:db8:4000:aa09::9')}&confirm=true`,
+      { method: 'DELETE', headers: authHeaders() },
+      env,
+    );
+    expect(del429.status).toBe(429);
+
+    // T1-P2-1(b): DELETE /ipv6 遇 listIpv6s 403 必须透传 403，不得误报 404
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === '/20160918/vnicAttachments') {
+          return Response.json([
+            { id: 'va-1', instanceId: instId, vnicId: primaryVnicId, subnetId, availabilityDomain: 'AD-1', lifecycleState: 'ATTACHED', nicIndex: 0 },
+          ]);
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'GET') {
+          return Response.json({ code: 'NotAuthorizedOrNotFound', message: 'Missing IPV6_READ' }, { status: 403 });
+        }
+        return Response.json({ code: 'NotFound', message: url.pathname }, { status: 404 });
+      },
+    });
+    const del403 = await app.request(
+      `/api/instances/${instId}/ipv6?address=${encodeURIComponent('2001:db8:4000:aa09::9')}&confirm=true`,
+      { method: 'DELETE', headers: authHeaders() },
+      env,
+    );
+    expect(del403.status).toBe(403);
+
+    // T1-P2-2 + T1-P3-1: GET /api/instances/:id/network（真实路由无 clientOverride）遇 listIpv6s 429 零重试放大，即时降级并在顶层透传 ipv6Degraded/ipv6FetchError
+    let listIpv6sCalls = 0;
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/20160918/instances/${instId}` && method === 'GET') {
+          return Response.json({
+            id: instId,
+            compartmentId: subComp,
+            displayName: 'tokyo-v4-vm',
+            availabilityDomain: 'AD-1',
+            shape: 'VM.Standard.A1.Flex',
+            lifecycleState: 'RUNNING',
+            region: 'ap-tokyo-1',
+          });
+        }
+        if (url.pathname === '/20160918/vnicAttachments') {
+          return Response.json([
+            { id: 'va-1', instanceId: instId, vnicId: primaryVnicId, subnetId, availabilityDomain: 'AD-1', lifecycleState: 'ATTACHED', nicIndex: 0 },
+          ]);
+        }
+        if (url.pathname === `/20160918/vnics/${primaryVnicId}`) {
+          return Response.json({
+            id: primaryVnicId,
+            compartmentId: subComp,
+            subnetId,
+            displayName: 'pri',
+            privateIp: '10.0.0.10',
+            publicIp: '198.51.100.10',
+            isPrimary: true,
+            lifecycleState: 'AVAILABLE',
+            ipv6Addresses: ['2001:db8:4000:aa09::9'],
+          });
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'GET') {
+          listIpv6sCalls++;
+          return Response.json({ code: 'TooManyRequests', message: 'Throttled' }, { status: 429 });
+        }
+        if (url.pathname === '/20160918/privateIps' || url.pathname === '/20160918/bootVolumeAttachments' || url.pathname === '/20160918/volumeAttachments') {
+          return Response.json([]);
+        }
+        if (url.pathname === `/20160918/subnets/${subnetId}`) {
+          return Response.json({ id: subnetId, compartmentId: rootComp, vcnId, displayName: 'pub-sub', cidrBlock: '10.0.0.0/24', lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}`) {
+          return Response.json({ id: vcnId, compartmentId: rootComp, displayName: 'vcn-jp', cidrBlock: '10.0.0.0/16', lifecycleState: 'AVAILABLE' });
+        }
+        return Response.json([], { status: 200 });
+      },
+    });
+    const t0 = Date.now();
+    const netResp = await app.request(
+      `/api/instances/${instId}/network`,
+      { method: 'GET', headers: authHeaders() },
+      env,
+    );
+    const elapsedMs = Date.now() - t0;
+    expect(netResp.status).toBe(200);
+    // 严格 1 次 listIpv6s 调用（maxRetries: 0），零 3x 退避放大
+    expect(listIpv6sCalls).toBe(1);
+    expect(elapsedMs).toBeLessThan(2_000);
+    const netBody = (await netResp.json()) as {
+      ipv6Degraded?: boolean;
+      ipv6FetchError?: string;
+      vnics: Array<{ ipv6?: string[]; ipv6Degraded?: boolean }>;
+    };
+    expect(netBody.ipv6Degraded).toBe(true);
+    expect(netBody.ipv6FetchError).toMatch(/429|TooManyRequests/i);
+    expect(netBody.vnics[0]?.ipv6Degraded).toBe(true);
+    expect(netBody.vnics[0]?.ipv6).toContain('2001:db8:4000:aa09::9');
+  });
 });

@@ -535,6 +535,8 @@ export async function fetchInstanceDetail(
   const client = baseClient.withOptions({
     subrequestBudget: detailBudget,
     maxConcurrency: 2,
+    maxRetries: 0,
+    timeoutMs: 8_000,
   });
   const compartment = instRow.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
   const warnings: string[] = [];

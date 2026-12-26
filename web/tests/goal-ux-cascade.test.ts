@@ -629,12 +629,15 @@ describe('Goal UX #2 & #3: 全站联动表单级联清除 + IPv6 排障细节 + 
     const prevLocale = locale.value
     const prevConfirm = state.confirm
     const prevToast = state.toast
+    const prevPrivacyMode = state.privacyMode
     ctx.after(() => {
       locale.value = prevLocale
       state.confirm = prevConfirm
       state.toast = prevToast
+      state.privacyMode = prevPrivacyMode
     })
     locale.value = 'zh-CN'
+    state.privacyMode = true
 
     const oracleHint = ipv6LeaseHint('oracle', true, true)
     assert.equal(oracleHint.command, 'sudo dhclient -6')
@@ -724,9 +727,15 @@ describe('Goal UX #2 & #3: 全站联动表单级联清除 + IPv6 排障细节 + 
     assert.ok(host.querySelector('[data-ipv6-success]'), 'Success banner must be visible')
     assert.ok(host.querySelector('[data-ipv6-os-hint]')?.textContent.includes('dhclient -6'), 'Backend osHint must render in success banner')
     assert.ok(host.querySelector('[data-ipv6-warnings]')?.textContent.includes('安全列表'), 'Backend warnings must render in success banner')
-    assert.ok(host.querySelector('[data-ipv6-steps]')?.textContent.includes('2001:db8::/56'), 'Completed steps must render in success banner')
+    const maskedStepsText = host.querySelector('[data-ipv6-steps]')?.textContent ?? ''
+    assert.ok(!maskedStepsText.includes('2001:db8::/56'), 'Default privacyMode=true must mask IPv6 CIDR in success banner steps')
+    assert.ok(maskedStepsText.includes('2001:db8:••••/56'), 'Masked IPv6 CIDR must render in success banner steps under privacyMode=true')
+    state.privacyMode = false
+    await nextTick()
+    assert.ok(host.querySelector('[data-ipv6-steps]')?.textContent.includes('2001:db8::/56'), 'Completed steps must render plaintext CIDR when privacyMode=false')
 
-    // 2. 模拟后端返回结构化 Ipv6ProvisionError：展示 stepLabel、ociCode、hint 与 partialProgress
+    // 2. 模拟后端返回结构化 Ipv6ProvisionError：展示 stepLabel、ociCode、hint 与 partialProgress（默认隐私脱敏 + 关闭隐私模式明文验证）
+    state.privacyMode = true
     addIpv6Mock.mock.mockImplementationOnce(async () => { throw err })
     host.querySelector('[data-add-ipv6-btn]')?.dispatchEvent(makeClickEvent())
     await nextTick()
@@ -738,7 +747,12 @@ describe('Goal UX #2 & #3: 全站联动表单级联清除 + IPv6 排障细节 + 
     assert.ok(host.querySelector('[data-ipv6-step]')?.textContent.includes('为纯 IPv4 子网添加 IPv6 /64 前缀'), 'Chinese stepLabel must render in error badge')
     assert.ok(host.querySelector('[data-ipv6-oci-code]')?.textContent.includes('InvalidParameter'), 'ociCode must render in error banner')
     assert.ok(host.querySelector('[data-ipv6-hint]')?.textContent.includes('请检查 VCN 是否已启用 /56 IPv6 CIDR 块'), 'Backend hint/advice must render in error banner')
-    assert.ok(host.querySelector('[data-ipv6-partial-steps]')?.textContent.includes('2001:db8:4000:aa00::/56'), 'Completed partialProgress steps must render on failure')
+    const maskedPartialText = host.querySelector('[data-ipv6-partial-steps]')?.textContent ?? ''
+    assert.ok(!maskedPartialText.includes('2001:db8:4000:aa00::/56'), 'Default privacyMode=true must mask IPv6 CIDR in error banner partialProgress')
+    assert.ok(maskedPartialText.includes('2001:db8:••••/56'), 'Masked IPv6 CIDR must render in error banner partialProgress under privacyMode=true')
+    state.privacyMode = false
+    await nextTick()
+    assert.ok(host.querySelector('[data-ipv6-partial-steps]')?.textContent.includes('2001:db8:4000:aa00::/56'), 'Completed partialProgress steps must render plaintext CIDR when privacyMode=false')
     // P2-1: 弹窗内已有完整内联 [data-ipv6-error] 横幅时，Toast 仅给简明摘要绝不冗长裁字
     assert.ok(state.toast?.body && state.toast.body.length <= 120, `IPv6 error toast body should stay concise, got: ${state.toast?.body}`)
     assert.match(state.toast?.body ?? '', /InvalidParameter/)

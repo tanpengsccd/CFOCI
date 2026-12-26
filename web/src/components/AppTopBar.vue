@@ -780,10 +780,10 @@ async function doLogout() {
 .top__dots { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
 .top__dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex: 0 0 auto; }
 .top__dots-more {
-  font-size: 11px;
-  line-height: 14px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 600;
-  padding: 1px 4px;
+  padding: 0 4px;
   border-radius: 4px;
   background: var(--muted);
   color: var(--muted-foreground);

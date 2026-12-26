@@ -32,7 +32,12 @@ const canConfirm = computed(() => {
 
 const delayHint = computed(() => {
   const isEn = locale.value === 'en'
-  if (req.value?.undoable === false || delaySecs.value <= 0) {
+  if (req.value?.undoable === false) {
+    return isEn
+      ? 'This action executes immediately upon confirmation (does not enter the delayed undo queue).'
+      : '该操作确认后将立即执行（不进入延迟撤回队列）。'
+  }
+  if (delaySecs.value <= 0) {
     return isEn
       ? 'Executes immediately upon confirmation (undo delay is 0s — cannot be undone).'
       : '确认后将立即执行（当前延迟撤回为 0 秒，执行后不可撤回）。'

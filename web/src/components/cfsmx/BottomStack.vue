@@ -84,7 +84,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   <Teleport to="body">
     <div
       data-toast-stack
-      :data-toast-anchor="overlayLockCount > 0 ? 'top-right' : 'bottom-right'"
+      data-toast-anchor="bottom-right"
       class="toast-stack isolate lg:left-auto lg:right-4"
       :class="{ 'has-modal': overlayLockCount > 0, 'has-undo': tasks.length > 0 }"
       :style="toastStackStyle"
@@ -207,8 +207,10 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
 <style scoped>
 /* Toast 常规状态锚定底部安全区（移动端全宽居中在 UndoBar 上方错开；
    桌面端 >=1024px 锚定右下角 right:16px; bottom:72px，绝不骑跨 224px 侧栏分界线，也绝不遮挡底部分页停靠条）；
-   居中 Modal 打开时，桌面端自动切换至右上角（top: 64px; right: 20px; width <= 272px，
-   完全落于 1440px 居中 Modal 右侧外缘空隙内，绝不遮挡底栏左侧「探测实时库存」或顶栏操作钮）；
+   居中 Modal 打开时（.has-modal）统一保持视口右下角底部锚定（top: auto; bottom: 20px; right: 20px），
+   绝不固定在 top: 64px 撞击 xl/lg 弹窗右上角关闭按钮 × 与头部操作；
+   在 1024–1419px（含 1280×800）收敛宽至 <=200px 落于 840px lg 弹窗右侧外缘（1064px > 1060px），
+   在 >=1420px（含 1440×900）保持 272px 落于 lg 弹窗右侧外缘（1148px > 1140px），彻底零遮挡弹窗关闭钮与底栏主按钮；
    横屏矮视口（<=500px）Modal 开态则紧凑锚定底栏中空区，避让正文、左右底栏钮与顶栏钮。 */
 .toast-stack {
   position: fixed;
@@ -232,8 +234,8 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
     bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
   }
   .toast-stack.has-modal {
-    top: 64px;
-    bottom: auto;
+    top: auto;
+    bottom: calc(max(20px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
     left: auto;
     right: max(20px, env(safe-area-inset-right, 0px));
     width: min(272px, calc(100vw - 40px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
@@ -253,9 +255,21 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
     bottom: calc(max(72px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
   }
   .toast-stack.has-modal {
-    top: 64px;
-    bottom: auto;
+    top: auto;
+    bottom: calc(max(20px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
+    right: max(16px, env(safe-area-inset-right, 0px));
+    width: min(200px, calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-width: 200px;
+  }
+}
+
+@media (min-width: 1420px) {
+  .toast-stack.has-modal {
+    top: auto;
+    bottom: calc(max(20px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
     right: max(20px, env(safe-area-inset-right, 0px));
+    width: min(272px, calc(100vw - 40px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-width: 272px;
   }
 }
 

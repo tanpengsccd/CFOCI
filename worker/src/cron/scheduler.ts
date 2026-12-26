@@ -96,7 +96,7 @@ export async function runScheduledTick(
     return false;
   };
 
-  // 1. 推进到期抢机任务（乐观锁防重入）
+  // 1. 推进到期抢机任务（乐观锁防重入，并透传剩余 CRON_DEADLINE_MS 截止信号）
   const maxHunts = opts?.maxHuntsPerTick ?? 5;
   for (let i = 0; i < maxHunts; i++) {
     if (isPastDeadline() || !budget.canSpend(3)) break;
@@ -106,7 +106,14 @@ export async function runScheduledTick(
       nowSec: now,
     })) as HuntTaskRow | null;
     if (!task) break;
-    await runClaimedHunt(env, box, task, budget);
+    const remainingMs = Math.max(1, getRemainingMs());
+    const huntAbort = new AbortController();
+    const huntTimer = setTimeout(() => huntAbort.abort(), remainingMs);
+    try {
+      await runClaimedHunt(env, box, task, budget, undefined, huntAbort.signal);
+    } finally {
+      clearTimeout(huntTimer);
+    }
     summary.huntsProcessed++;
   }
 

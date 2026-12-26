@@ -28,6 +28,9 @@ interface LoadedTestHarness {
   useBottomStack: () => { undoState: { tasks: any[] }; tasks: { value: any[] }; hasUndoTasks: { value: boolean } }
   clearAllUndoTasks: () => void
   applyEvent: (ev: any) => void
+  trackJob: (job: any, opts?: any) => void
+  finishJob: (job: any) => void
+  clearJobCallbacks: () => void
   setLocale: (l: 'zh-CN' | 'en') => void
   clearAllPageCaches: () => void
   instancesApi: any
@@ -147,6 +150,7 @@ function resetStoreState() {
   H.state.selection.clear()
   H.state.networkChanged = { id: '', at: 0 }
   H.clearAllUndoTasks()
+  H.clearJobCallbacks()
   H.clearAllPageCaches()
   H.resetInstanceDetailCoalesceForTesting()
   document.body.children = []
@@ -184,6 +188,7 @@ export * as vueRouter from 'vue-router'
 export { state } from '@/store/state'
 export { useBottomStack, clearAllUndoTasks } from '@/store/bottomStack'
 export { applyEvent } from '@/store/events'
+export { trackJob, finishJob, clearJobCallbacks } from '@/store/jobs'
 export { setLocale } from '@/i18n'
 export { clearAllPageCaches } from '@/composables/usePageCache'
 export {
@@ -982,5 +987,412 @@ export { default as JobsView } from '@/views/JobsView.vue'
     } finally {
       app.unmount()
     }
+  })
+
+  it('T2-P1-3: 隐私脱敏开启态下 IPv6 横幅中的 steps / completedSteps / warnings / osHint / workRequestIds 响应式脱敏，零明文 IPv6/CIDR/OCID 泄漏', async () => {
+    H.state.privacyMode = true
+    const addIpv6Spy = vi.spyOn(H.instancesApi, 'addIpv6')
+    vi.spyOn(H.instancesApi, 'list').mockResolvedValue({
+      instances: [{
+        id: 'inst-priv-v6',
+        accountId: 'acct-jp',
+        region: 'ap-osaka-1',
+        compartmentId: 'comp-1',
+        displayName: 'osaka-priv',
+        availabilityDomain: 'JP:AP-OSAKA-1-AD-1',
+        faultDomain: 'FD-1',
+        shape: 'VM.Standard.A1.Flex',
+        ocpus: 2,
+        memoryGb: 12,
+        baselineOcpuUtilization: '',
+        lifecycleState: 'RUNNING',
+        imageId: 'img-1',
+        imageOs: 'Oracle Linux',
+        publicIp: '198.51.100.88',
+        privateIp: '10.0.0.8',
+        ipv6: '2001:db8:2::88',
+        vnicId: 'vnic-priv-1',
+        subnetId: 'sn-priv-1',
+        bootVolumeId: 'bv-1',
+        bootVolumeGb: 50,
+        bootVolumeVpus: 10,
+        timeCreated: '',
+        runningSince: null,
+        note: '',
+        syncedAt: '',
+        lastError: '',
+        accountAlias: 'Osaka',
+        accountCode: 'KIX',
+        accountColorIndex: 1
+      }],
+      sync: { syncing: false, lastSync: '' }
+    })
+
+    const mockInst = {
+      id: 'inst-priv-v6',
+      accountId: 'acct-jp',
+      name: 'osaka-priv',
+      ocidTail: '0099',
+      region: 'ap-osaka-1',
+      ad: 'AD-1',
+      adFull: 'JP:AP-OSAKA-1-AD-1',
+      shape: 'VM.Standard.A1.Flex',
+      ocpu: 2,
+      memGb: 12,
+      baseline: '',
+      publicIp: '198.51.100.88',
+      privateIp: '10.0.0.8',
+      ipv6: [] as string[],
+      secondaryIpv4: [] as string[],
+      secondaryIpv6: [] as string[],
+      sshUser: 'opc',
+      osFamily: 'oracle' as const,
+      bootGb: 50,
+      bootLimitGb: 200,
+      vpu: 10,
+      runningSince: null,
+      note: '',
+      createdAt: '',
+      state: 'RUNNING' as const
+    }
+    H.state.instances = [mockInst]
+
+    const detailRef = H.vue.ref({
+      instance: { id: 'inst-priv-v6', displayName: 'osaka-priv', ipv6: '' },
+      vnics: [
+        {
+          vnicId: 'vnic-priv-1',
+          attachmentId: 'att-priv-1',
+          displayName: 'primary',
+          isPrimary: true,
+          nicIndex: 0,
+          privateIp: '10.0.0.8',
+          publicIp: '198.51.100.88',
+          publicIpType: 'EPHEMERAL',
+          ipv6: [] as string[],
+          ipv6Info: [] as Array<{ address: string; timeCreated?: string }>,
+          vcnName: 'cfoci-vcn',
+          subnetName: 'cfoci-pub',
+          macAddress: '02:00:17:00:00:88',
+          subnetId: 'sn-priv-1',
+          secondaryIps: []
+        }
+      ],
+      bootVolume: null,
+      bootVolumeAttachmentId: '',
+      blockVolumes: [],
+      metadata: null,
+      maxVnics: 2
+    })
+    const detailLoading = H.vue.ref(false)
+    const mockCtx: any = {
+      inst: H.vue.computed(() => H.state.instances[0]),
+      account: H.vue.computed(() => ({ id: 'acct-jp', code: 'KIX', alias: 'Osaka' })),
+      detail: detailRef,
+      detailLoading,
+      orderedVnics: H.vue.computed(() => detailRef.value.vnics ?? []),
+      primaryVnic: H.vue.computed(() => detailRef.value.vnics?.[0]),
+      secondaryVnics: H.vue.computed(() => []),
+      locked: H.vue.computed(() => false),
+      getId: () => 'inst-priv-v6',
+      loadDetail: vi.fn(async () => {}),
+      shownIp: (ip: string) => ip
+    }
+
+    // 1) 成功横幅隐私脱敏 + 响应式切换明文
+    addIpv6Spy.mockResolvedValueOnce({
+      job: {
+        id: 'job-priv-ok-1',
+        kind: 'instance.enable_ipv6',
+        title: '分配 IPv6 地址（osaka-priv）',
+        accountId: 'acct-jp',
+        instanceId: 'inst-priv-v6',
+        status: 'succeeded',
+        progress: 100,
+        steps: [],
+        summary: '已分配 IPv6 2001:db8:2::88',
+        result: {
+          address: '2001:db8:2::88',
+          vnicId: 'vnic-priv-1',
+          vcnWorkRequestId: 'ocid1.workrequest.oc1.ap-osaka-1.demovcnwr',
+          subnetWorkRequestId: 'ocid1.workrequest.oc1.ap-osaka-1.demosubwr',
+          steps: [
+            '已为 VCN 开通 IPv6 前缀 2001:db8:2::/56',
+            '已为子网分配 IPv6 前缀 2001:db8:2::/64',
+            '已添加 IPv6 默认出网路由 ::/0 -> IGW'
+          ],
+          warnings: [
+            '安全列表 ocid1.securitylist.oc1.ap-osaka-1.demosl1234 需放行 2001:db8:2::/64 出站'
+          ],
+          osHint: '云端已分配 2001:db8:2::88；请执行 dhclient -6'
+        },
+        createdAt: new Date().toISOString()
+      }
+    })
+
+    const { app: modalApp } = mountComponent(H.DangerConfirmModal)
+    const { host: tabHost, app: tabApp } = mountComponent(H.InstanceNetworkTab, { ctx: mockCtx })
+    await H.vue.nextTick()
+
+    try {
+      tabHost.querySelector('[data-add-ipv6-btn]')!.dispatchEvent(makeClickEvent())
+      await H.vue.nextTick()
+      document.body.querySelector('footer .btn--warning')!.dispatchEvent(makeClickEvent())
+      await flushMicrotasks(25)
+
+      const banner = tabHost.querySelector('[data-ipv6-success]')
+      expect(banner).not.toBeNull()
+      const maskedText = banner!.textContent
+      // 严禁泄漏明文 IPv6、CIDR、WorkRequest OCID 或安全列表 OCID
+      expect(maskedText).not.toContain('2001:db8:2::88')
+      expect(maskedText).not.toContain('2001:db8:2::/56')
+      expect(maskedText).not.toContain('2001:db8:2::/64')
+      expect(maskedText).not.toContain('ocid1.workrequest.oc1.ap-osaka-1.demovcnwr')
+      expect(maskedText).not.toContain('ocid1.workrequest.oc1.ap-osaka-1.demosubwr')
+      expect(maskedText).not.toContain('ocid1.securitylist.oc1.ap-osaka-1.demosl1234')
+      // 必须展示脱敏后格式且保留通用默认路由 ::/0
+      expect(maskedText).toContain('2001:db8:••••/56')
+      expect(maskedText).toContain('2001:db8:••••/64')
+      expect(maskedText).toContain('ocid1.workrequest•••cnwr')
+      expect(maskedText).toContain('ocid1.workrequest•••ubwr')
+      expect(maskedText).toContain('::/0')
+
+      // 关闭隐私模式后必须响应式立刻还原明文（证明非一次性静态替换）
+      H.state.privacyMode = false
+      await H.vue.nextTick()
+      const plainText = banner!.textContent
+      expect(plainText).toContain('2001:db8:2::88')
+      expect(plainText).toContain('2001:db8:2::/56')
+      expect(plainText).toContain('2001:db8:2::/64')
+      expect(plainText).toContain('ocid1.workrequest.oc1.ap-osaka-1.demovcnwr')
+
+      // 2) 失败横幅（completedSteps + warnings + workRequestIds）同样响应式脱敏
+      H.state.privacyMode = true
+      await H.vue.nextTick()
+      addIpv6Spy.mockResolvedValueOnce({
+        job: {
+          id: 'job-priv-fail-2',
+          kind: 'instance.enable_ipv6',
+          title: '分配 IPv6 地址（osaka-priv）',
+          accountId: 'acct-jp',
+          instanceId: 'inst-priv-v6',
+          status: 'failed',
+          progress: 100,
+          steps: [],
+          error: '已为 VCN (ocid1.vcn.oc1.ap-osaka-1.demovcn99) 提交 2001:db8:9::/56 仍未就绪',
+          result: {
+            step: 'poll_subnet_ipv6',
+            stepLabel: '等待子网 IPv6 /64 前缀生效',
+            ociCode: 'Conflict',
+            hint: '请稍后重试子网 2001:db8:9::/64',
+            partialProgress: {
+              completedSteps: ['已为 VCN 开通 IPv6 前缀 2001:db8:9::/56'],
+              warnings: ['路由表 ocid1.routetable.oc1.ap-osaka-1.demort77 受限'],
+              subnetWorkRequestId: 'ocid1.workrequest.oc1.ap-osaka-1.demofailwr'
+            }
+          },
+          createdAt: new Date().toISOString()
+        }
+      })
+      tabHost.querySelector('[data-add-ipv6-btn]')!.dispatchEvent(makeClickEvent())
+      await H.vue.nextTick()
+      document.body.querySelector('footer .btn--warning')!.dispatchEvent(makeClickEvent())
+      await flushMicrotasks(25)
+
+      const errBanner = tabHost.querySelector('[data-ipv6-error]')
+      expect(errBanner).not.toBeNull()
+      const errMasked = errBanner!.textContent
+      expect(errMasked).not.toContain('2001:db8:9::/56')
+      expect(errMasked).not.toContain('2001:db8:9::/64')
+      expect(errMasked).not.toContain('ocid1.vcn.oc1.ap-osaka-1.demovcn99')
+      expect(errMasked).not.toContain('ocid1.routetable.oc1.ap-osaka-1.demort77')
+      expect(errMasked).not.toContain('ocid1.workrequest.oc1.ap-osaka-1.demofailwr')
+      expect(errMasked).toContain('2001:db8:••••/56')
+      expect(errMasked).toContain('ocid1.workrequest•••ilwr')
+    } finally {
+      tabApp.unmount()
+      modalApp.unmount()
+    }
+  })
+
+  it('T2-P1-6 + T2-P1-4: 抽屉打开 <1500ms 内写操作后正常发 1 次详情刷新不被吞掉；同弹窗 IPv6 成功 Toast 自动消失（6000ms 而非永驻 0）', async () => {
+    const addIpv6Spy = vi.spyOn(H.instancesApi, 'addIpv6').mockResolvedValue({
+      job: {
+        id: 'job-fast-write-1',
+        kind: 'instance.enable_ipv6',
+        title: '分配 IPv6 地址（fast-vm）',
+        accountId: 'acct-jp',
+        instanceId: 'inst-fast-1',
+        status: 'succeeded',
+        progress: 100,
+        steps: [],
+        summary: '已分配 IPv6',
+        result: {
+          address: '2001:db8:7000::11',
+          vnicId: 'vnic-fast-1',
+          steps: ['已分配 IPv6 地址 2001:db8:7000::11']
+        },
+        createdAt: new Date().toISOString()
+      }
+    })
+    vi.spyOn(H.instancesApi, 'list').mockResolvedValue({ instances: [], sync: { syncing: false, lastSync: '' } })
+
+    const mockInst = {
+      id: 'inst-fast-1',
+      accountId: 'acct-jp',
+      name: 'fast-vm',
+      ocidTail: '0011',
+      region: 'ap-tokyo-1',
+      ad: 'AD-1',
+      adFull: 'JP:AP-TOKYO-1-AD-1',
+      shape: 'VM.Standard.A1.Flex',
+      ocpu: 1,
+      memGb: 6,
+      baseline: '',
+      publicIp: '198.51.100.11',
+      privateIp: '10.0.0.11',
+      ipv6: [] as string[],
+      secondaryIpv4: [] as string[],
+      secondaryIpv6: [] as string[],
+      sshUser: 'opc',
+      osFamily: 'oracle' as const,
+      bootGb: 50,
+      bootLimitGb: 200,
+      vpu: 10,
+      runningSince: null,
+      note: '',
+      createdAt: '',
+      state: 'RUNNING' as const
+    }
+    H.state.instances = [mockInst]
+
+    const detailRef = H.vue.ref({
+      instance: { id: 'inst-fast-1', displayName: 'fast-vm', ipv6: '' },
+      vnics: [
+        {
+          vnicId: 'vnic-fast-1',
+          attachmentId: 'att-fast-1',
+          displayName: 'primary',
+          isPrimary: true,
+          nicIndex: 0,
+          privateIp: '10.0.0.11',
+          publicIp: '198.51.100.11',
+          publicIpType: 'EPHEMERAL',
+          ipv6: [] as string[],
+          ipv6Info: [],
+          vcnName: 'cfoci-vcn',
+          subnetName: 'cfoci-pub',
+          macAddress: '02:00:17:00:00:11',
+          subnetId: 'sn-fast-1',
+          secondaryIps: []
+        }
+      ],
+      bootVolume: null,
+      bootVolumeAttachmentId: '',
+      blockVolumes: [],
+      metadata: null,
+      maxVnics: 2
+    })
+    const detailLoading = H.vue.ref(false)
+    const loadDetailSpy = vi.fn(async () => {
+      detailLoading.value = true
+      await new Promise(r => setTimeout(r, 5))
+      detailLoading.value = false
+    })
+    const mockCtx: any = {
+      inst: H.vue.computed(() => H.state.instances[0]),
+      account: H.vue.computed(() => ({ id: 'acct-jp', code: 'TYO', alias: 'Tokyo' })),
+      detail: detailRef,
+      detailLoading,
+      orderedVnics: H.vue.computed(() => detailRef.value.vnics ?? []),
+      primaryVnic: H.vue.computed(() => detailRef.value.vnics?.[0]),
+      secondaryVnics: H.vue.computed(() => []),
+      locked: H.vue.computed(() => false),
+      getId: () => 'inst-fast-1',
+      loadDetail: loadDetailSpy,
+      shownIp: (ip: string) => ip
+    }
+
+    const timeoutSpy = vi.spyOn(window, 'setTimeout')
+    const { app: modalApp } = mountComponent(H.DangerConfirmModal)
+    const { host: tabHost, app: tabApp } = mountComponent(H.InstanceNetworkTab, { ctx: mockCtx })
+    await H.vue.nextTick()
+
+    try {
+      // 模拟抽屉刚刚打开：detailLoading 刚完成（距现在 < 50ms，远小于 1500ms）
+      detailLoading.value = true
+      await H.vue.nextTick()
+      detailLoading.value = false
+      await H.vue.nextTick()
+      loadDetailSpy.mockClear()
+
+      // 立即在打开抽屉 < 1500ms 内点击分配 IPv6 并确认
+      tabHost.querySelector('[data-add-ipv6-btn]')!.dispatchEvent(makeClickEvent())
+      await H.vue.nextTick()
+      document.body.querySelector('footer .btn--warning')!.dispatchEvent(makeClickEvent())
+      await flushMicrotasks(30)
+
+      expect(addIpv6Spy).toHaveBeenCalledTimes(1)
+      // T2-P1-6 关键断言：写后首次详情刷新绝不被 1500ms 窗口吞掉，必须实发 1 次
+      expect(loadDetailSpy).toHaveBeenCalledTimes(1)
+
+      // T2-P1-4 关键断言：同弹窗内已有 .ipv6-banner 时，成功 Toast 使用 6000ms 自动消失而非永驻 duration=0
+      expect(H.state.toast).not.toBeNull()
+      const scheduledToastAutoDismiss = timeoutSpy.mock.calls.some((call) => call[1] === 6000)
+      expect(scheduledToastAutoDismiss).toBe(true)
+    } finally {
+      tabApp.unmount()
+      modalApp.unmount()
+    }
+  })
+
+  it('T1-P2-3: WS job.updated(succeeded) 先于 HTTP 202 到达 trackJob 时仅刷新 1 次实例列表并补执行自定义 onSuccess 回调', async () => {
+    const listSpy = vi.spyOn(H.instancesApi, 'list').mockResolvedValue({
+      instances: [],
+      sync: { syncing: false, lastSync: '' }
+    })
+
+    const runningJob = {
+      id: 'job-race-202',
+      kind: 'instance.enable_ipv6',
+      title: '分配 IPv6 地址（race-vm）',
+      accountId: 'acct-jp',
+      instanceId: 'inst-race-1',
+      status: 'running',
+      progress: 50,
+      steps: [],
+      createdAt: new Date().toISOString()
+    }
+    const succeededJob = {
+      ...runningJob,
+      status: 'succeeded',
+      progress: 100,
+      summary: '已分配 IPv6',
+      result: { address: '2001:db8:8000::88', vnicId: 'vnic-race-1' }
+    }
+
+    // 1. 模拟 createJob WS 推送 running 状态
+    H.applyEvent({ type: 'job.updated', accountId: 'acct-jp', instanceId: 'inst-race-1', data: runningJob })
+    // 2. 模拟 updateJob WS 先于 HTTP 202 到达（此时 jobCallbacks 为空）
+    H.applyEvent({ type: 'job.updated', accountId: 'acct-jp', instanceId: 'inst-race-1', data: succeededJob })
+    await flushMicrotasks(15)
+    expect(listSpy).toHaveBeenCalledTimes(1)
+
+    // 3. 5ms 后 HTTP 202 返回调用 trackJob(job, { onSuccess })
+    const customOnSuccess = vi.fn()
+    H.state.toast = null
+    H.trackJob(succeededJob, { onSuccess: customOnSuccess })
+    await flushMicrotasks(15)
+
+    // 关键断言：不重复 refreshInstances()、补执行一次 customOnSuccess、不重复发通用 Toast
+    expect(listSpy).toHaveBeenCalledTimes(1)
+    expect(customOnSuccess).toHaveBeenCalledTimes(1)
+    expect(customOnSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 'job-race-202', status: 'succeeded' }))
+    expect(H.state.toast).toBeNull()
+
+    // 4. 即使再次调用 finishJob 也不会重放回调或触发刷新
+    H.finishJob(succeededJob)
+    expect(listSpy).toHaveBeenCalledTimes(1)
+    expect(customOnSuccess).toHaveBeenCalledTimes(1)
   })
 })

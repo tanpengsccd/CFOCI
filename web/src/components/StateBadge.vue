@@ -9,7 +9,7 @@ import { getLifecycleMeta } from '@/lib/lifecycle'
 const props = withDefaults(defineProps<{
   state: LifecycleState | string
   anomaly?: boolean
-  /** 刚落定 → ease-spring 弹性回弹 */
+  /** 刚落定 → 指数缓出轻弹 */
   settled?: boolean
   /** 同屏脉冲超限时降级为静态灯（§7 性能红线） */
   staticDot?: boolean
@@ -42,6 +42,6 @@ const pulsing = computed(() => meta.value.transitional && !props.staticDot)
   background: var(--c); animation: ring 2s ease-out infinite;
 }
 .badge__label { font-size: 12px; font-weight: 500; color: var(--c); white-space: nowrap; }
-.is-settled .badge__label { animation: pop var(--dur-normal) var(--ease-spring); }
+.is-settled .badge__label { animation: pop var(--dur-normal) var(--ease-out); }
 .badge__warn { color: var(--warning); font-size: 12px; }
 </style>

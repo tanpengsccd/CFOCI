@@ -309,6 +309,7 @@ defineExpose({ expand, collapse, toggle, isCollapsed })
 }
 .sec__fold {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   transition: grid-template-rows 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
@@ -317,6 +318,7 @@ defineExpose({ expand, collapse, toggle, isCollapsed })
   transition-duration: 240ms;
 }
 .sec__fold-inner {
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }

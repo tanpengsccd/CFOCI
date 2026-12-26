@@ -25,10 +25,22 @@ export interface TrackOptions {
   quiet?: boolean
 }
 
+const MAX_FINISHED_JOB_IDS = 500
 const jobCallbacks = new Map<string, TrackOptions>()
+const finishedJobIds = new Set<string>()
+
+function markJobFinished(id: string): void {
+  if (finishedJobIds.has(id)) return
+  finishedJobIds.add(id)
+  if (finishedJobIds.size > MAX_FINISHED_JOB_IDS) {
+    const oldest = finishedJobIds.values().next().value
+    if (oldest !== undefined) finishedJobIds.delete(oldest)
+  }
+}
 
 export function clearJobCallbacks(): void {
   jobCallbacks.clear()
+  finishedJobIds.clear()
 }
 
 export function markIpChanged(instanceId: string, oldIp: string, newIp: string, isPrimarySlot = true): void {
@@ -81,6 +93,18 @@ export function upsertJob(job: JobDTO): JobDTO | undefined {
 export function finishJob(job: JobDTO): void {
   const opts = jobCallbacks.get(job.id)
   jobCallbacks.delete(job.id)
+
+  // WS job.updated 若先于 HTTP 202 返回到达，首次 finishJob 已完成刷新与通用提示；
+  // 后续 trackJob 再次触发时仅补执行未执行的自定义回调，避免重复 refreshInstances() 与重复通用 Toast。
+  if (finishedJobIds.has(job.id)) {
+    if (job.status === 'succeeded') {
+      opts?.onSuccess?.(job)
+    } else {
+      opts?.onError?.(job)
+    }
+    return
+  }
+  markJobFinished(job.id)
 
   const affectsInstances = Boolean(job.instanceId) || job.kind.startsWith('instance.') || job.kind.startsWith('instances.')
   if (affectsInstances) void refreshInstances()

@@ -61,8 +61,8 @@ onBeforeUnmount(() => {
   clearStageTimers()
 })
 
-watch(() => props.ctx.detailLoading.value, () => {
-  lastDetailRefreshAt = Date.now()
+watch(() => props.ctx.detailLoading.value, (loading) => {
+  if (loading) lastDetailRefreshAt = Date.now()
 })
 
 function scheduleDetailRefresh(opts?: { force?: boolean }): Promise<void> {
@@ -233,14 +233,14 @@ function ipv6ErrorToastSummary(errState: Ipv6FeedbackState, inlineVisible = true
       (errState.detail ?? '').trim(),
       errState.hint ? `${isEn.value ? 'Suggestion: ' : '修复建议：'}${errState.hint}` : ''
     ].filter(Boolean)
-    return fullParts.join('\n') || errState.title
+    return maskSensitiveText(fullParts.join('\n') || errState.title)
   }
   if (parts.length > 0) {
     return isEn.value
       ? `${parts.join(' · ')} — see inline diagnostics below.`
       : `${parts.join(' · ')}，详见弹窗内诊断与修复建议`
   }
-  const detail = (errState.detail ?? '').trim()
+  const detail = maskSensitiveText((errState.detail ?? '').trim())
   if (!detail) {
     return isEn.value ? 'See inline diagnostics in modal.' : '详见弹窗内诊断与修复建议'
   }
@@ -310,6 +310,23 @@ function extractIpv6JobErrorState(job: D.JobDTO, fallbackTitle: string): Ipv6Fee
     completedSteps: toStringArray(partial?.completedSteps),
     warnings: toStringArray(partial?.warnings)
   }
+}
+
+const OCID_IN_TEXT_RE = /\bocid1\.[a-z0-9_.-]+/gi
+const IPV6_IN_TEXT_RE = /(?<![0-9a-fA-F:])((?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?|(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4})(\/\d{1,3})?(?![0-9a-fA-F:])/g
+const IPV4_IN_TEXT_RE = /\b(?!(?:0\.0\.0\.0)(?:\/0)?\b)(\d{1,3}(?:\.\d{1,3}){3})(\/\d{1,2})?\b/g
+
+function maskSensitiveText(text: string): string {
+  if (!state.privacyMode || !text) return text
+  return text
+    .replace(OCID_IN_TEXT_RE, (m) => mask(m, 'ocid'))
+    .replace(IPV6_IN_TEXT_RE, (_m, addr: string, cidr?: string) => `${mask(addr, 'ip')}${cidr ?? ''}`)
+    .replace(IPV4_IN_TEXT_RE, (_m, addr: string, cidr?: string) => `${mask(addr, 'ip')}${cidr ?? ''}`)
+}
+
+function maskWorkRequestId(wr: string): string {
+  if (!state.privacyMode || !wr) return wr
+  return mask(wr, 'ocid')
 }
 
 async function copyIpv6Command(cmd: string) {
@@ -386,6 +403,7 @@ function removeIpv6(address: string, primary: boolean, vnicId: string) {
     onConfirm: async () => {
       if (removingIpv6.value) return
       removingIpv6.value = address
+      lastDetailRefreshAt = 0
       ipv6Feedback[vnicId] = {
         phase: 'running',
         title: isEn.value ? 'Removing IPv6 address…' : '正在释放该 IPv6 地址…'
@@ -399,7 +417,8 @@ function removeIpv6(address: string, primary: boolean, vnicId: string) {
           onSuccess: done => {
             applyOptimisticIpv6Remove(id, vnicId, primary, address)
             markWorkspaceDirty(accountId)
-            if (isMounted && props.ctx.getId() === id) {
+            const sameModal = isMounted && props.ctx.getId() === id
+            if (sameModal) {
               ipv6Feedback[vnicId] = {
                 phase: 'success',
                 title: done.summary || t.instDrawer.v6Removed,
@@ -409,8 +428,13 @@ function removeIpv6(address: string, primary: boolean, vnicId: string) {
               void scheduleDetailRefresh()
             }
             toast(
-              { tone: 'success', title: done.summary || t.instDrawer.v6Removed, body: hint.note, command: hint.command },
-              hint.command ? 0 : 10000
+              {
+                tone: 'success',
+                title: maskSensitiveText(done.summary || t.instDrawer.v6Removed),
+                body: maskSensitiveText(hint.note),
+                command: hint.command
+              },
+              sameModal ? 6000 : (hint.command ? 0 : 10000)
             )
           },
           onError: failed => {
@@ -459,6 +483,7 @@ function addIpv6(v: D.VnicInfoDTO) {
     onConfirm: async () => {
       if (addingIpv6Vnic.value) return
       addingIpv6Vnic.value = v.vnicId
+      lastDetailRefreshAt = 0
       startIpv6StageProgress(v.vnicId)
       try {
         const { job } = await instancesApi.addIpv6(i.id, v.vnicId)
@@ -476,9 +501,6 @@ function addIpv6(v: D.VnicInfoDTO) {
             markWorkspaceDirty(accountId)
             const shownAddr = result?.address && state.privacyMode ? mask(result.address, 'ip') : result?.address
             const rawOsHint = result?.osHint?.trim() || ''
-            const backendOsHint = rawOsHint && result?.address && state.privacyMode
-              ? rawOsHint.replaceAll(result.address, mask(result.address, 'ip'))
-              : rawOsHint
             const warnings = toStringArray(result?.warnings)
             const filteredSteps = toStringArray(result?.steps)?.filter(s => s !== rawOsHint)
             const workRequestIds = collectWorkRequestIds(result?.vcnWorkRequestId, result?.subnetWorkRequestId)
@@ -488,7 +510,7 @@ function addIpv6(v: D.VnicInfoDTO) {
                 phase: 'success',
                 title: t.instDrawer.v6Assigned(name),
                 address: result?.address,
-                osHint: backendOsHint || undefined,
+                osHint: rawOsHint || undefined,
                 workRequestIds,
                 steps: filteredSteps,
                 warnings,
@@ -505,20 +527,20 @@ function addIpv6(v: D.VnicInfoDTO) {
                     ? (isEn.value
                       ? `${warnings.length} notice(s) — see inline details.`
                       : `含 ${warnings.length} 条注意事项，详见弹窗内诊断`)
-                    : (hint.note || undefined)
+                    : (hint.note ? maskSensitiveText(hint.note) : undefined)
                 ].filter(Boolean)
               : [
                   shownAddr,
-                  backendOsHint || hint.note,
-                  ...(filteredSteps ?? []),
-                  ...(warnings?.map(w => `${warnPrefix}${w}`) ?? [])
+                  maskSensitiveText(rawOsHint || hint.note),
+                  ...(filteredSteps?.map(s => maskSensitiveText(s)) ?? []),
+                  ...(warnings?.map(w => `${warnPrefix}${maskSensitiveText(w)}`) ?? [])
                 ].filter(Boolean)
             toast({
               tone: warnings?.length ? 'warning' : 'success',
               title: t.instDrawer.v6Assigned(name),
               body: toastParts.join('\n'),
               command: hint.command
-            }, 0)
+            }, sameModal ? 6000 : 0)
           },
           onError: failed => {
             clearStageTimers(v.vnicId)
@@ -564,6 +586,7 @@ function changeIp(v: D.VnicInfoDTO) {
   const ip = v.publicIp && state.privacyMode ? mask(v.publicIp, 'ip') : v.publicIp
   const run = async () => {
     changingIpKey.value = v.vnicId
+    lastDetailRefreshAt = 0
     try {
       const { job } = await instancesApi.changeIp(i.id, {
         vnicId: v.isPrimary ? undefined : v.vnicId,
@@ -611,6 +634,7 @@ function changeSecondaryIp(v: D.VnicInfoDTO, sip: D.SecondaryIPInfoDTO) {
   const where = t.instDrawer.secondaryPrivateIp(privShown)
   const run = async () => {
     changingIpKey.value = sip.privateIpId
+    lastDetailRefreshAt = 0
     try {
       const { job } = await instancesApi.changeIp(i.id, {
         vnicId: v.isPrimary ? undefined : v.vnicId,
@@ -780,6 +804,7 @@ function submitBindReserved() {
     okLabel: t.instDrawer.confirmBind,
     onConfirm: async () => {
       bindingReserved.value = true
+      lastDetailRefreshAt = 0
       try {
         const { job } = await instancesApi.bindReservedIp(i.id, {
           reservedIpId: chosen.id,
@@ -927,6 +952,7 @@ function switchToEphemeral(v: D.VnicInfoDTO) {
     okLabel: t.instDrawer.switchEphemeralIp,
     onConfirm: async () => {
       switchingEphemeralKey.value = v.vnicId
+      lastDetailRefreshAt = 0
       try {
         const { job } = await instancesApi.switchEphemeralIp(i.id, {
           vnicId: v.isPrimary ? undefined : v.vnicId,
@@ -1110,7 +1136,7 @@ function detachVnic(v: D.VnicInfoDTO) {
           />
           <div class="ipv6-banner__body">
             <div class="ipv6-banner__head">
-              <strong class="ipv6-banner__title">{{ ipv6Feedback[v.vnicId]!.title }}</strong>
+              <strong class="ipv6-banner__title">{{ maskSensitiveText(ipv6Feedback[v.vnicId]!.title) }}</strong>
               <span
                 v-if="ipv6Feedback[v.vnicId]!.stepLabel || ipv6Feedback[v.vnicId]!.step"
                 class="ipv6-banner__badge"
@@ -1154,17 +1180,17 @@ function detachVnic(v: D.VnicInfoDTO) {
             </div>
             <div v-if="ipv6Feedback[v.vnicId]!.workRequestIds?.length" class="ipv6-banner__wrs mono" data-ipv6-work-requests>
               <span v-for="wr in ipv6Feedback[v.vnicId]!.workRequestIds" :key="wr" class="ipv6-banner__badge mono">
-                WR: {{ wr }}
+                WR: {{ maskWorkRequestId(wr) }}
               </span>
             </div>
             <p v-if="ipv6Feedback[v.vnicId]!.osHint" class="ipv6-banner__oshint" data-ipv6-os-hint>
-              {{ ipv6Feedback[v.vnicId]!.osHint }}
+              {{ maskSensitiveText(ipv6Feedback[v.vnicId]!.osHint!) }}
             </p>
             <p v-if="ipv6Feedback[v.vnicId]!.detail" class="ipv6-banner__detail">
-              {{ ipv6Feedback[v.vnicId]!.detail }}
+              {{ maskSensitiveText(ipv6Feedback[v.vnicId]!.detail!) }}
             </p>
             <p v-if="ipv6Feedback[v.vnicId]!.hint" class="ipv6-banner__hint" data-ipv6-hint>
-              <strong>{{ isEn ? 'Suggestion: ' : '修复建议：' }}</strong>{{ ipv6Feedback[v.vnicId]!.hint }}
+              <strong>{{ isEn ? 'Suggestion: ' : '修复建议：' }}</strong>{{ maskSensitiveText(ipv6Feedback[v.vnicId]!.hint!) }}
             </p>
             <ul
               v-if="ipv6Feedback[v.vnicId]!.warnings?.length"
@@ -1173,7 +1199,7 @@ function detachVnic(v: D.VnicInfoDTO) {
             >
               <li v-for="(w, wIdx) in ipv6Feedback[v.vnicId]!.warnings" :key="wIdx">
                 <Icon icon="tabler:alert-circle" class="ipv6-banner__warn-icon" aria-hidden="true" />
-                <span>{{ w }}</span>
+                <span>{{ maskSensitiveText(w) }}</span>
               </li>
             </ul>
             <ul
@@ -1184,14 +1210,14 @@ function detachVnic(v: D.VnicInfoDTO) {
               <li class="ipv6-banner__steps-label">
                 {{ isEn ? 'Completed before failure (preserved on cloud):' : '失败前已完成步骤（云端已保留，重试将自动跳过）：' }}
               </li>
-              <li v-for="(s, sIdx) in ipv6Feedback[v.vnicId]!.completedSteps" :key="sIdx">· {{ s }}</li>
+              <li v-for="(s, sIdx) in ipv6Feedback[v.vnicId]!.completedSteps" :key="sIdx">· {{ maskSensitiveText(s) }}</li>
             </ul>
             <ul
               v-else-if="ipv6Feedback[v.vnicId]!.steps?.length"
               class="ipv6-banner__steps"
               data-ipv6-steps
             >
-              <li v-for="(s, sIdx) in ipv6Feedback[v.vnicId]!.steps" :key="sIdx">· {{ s }}</li>
+              <li v-for="(s, sIdx) in ipv6Feedback[v.vnicId]!.steps" :key="sIdx">· {{ maskSensitiveText(s) }}</li>
             </ul>
             <div v-if="ipv6Feedback[v.vnicId]!.command" class="ipv6-banner__cmd">
               <code class="mono">{{ ipv6Feedback[v.vnicId]!.command }}</code>
@@ -1229,7 +1255,7 @@ function detachVnic(v: D.VnicInfoDTO) {
                 ? (isEn ? 'Live IPv6 list throttled — showing VNIC snapshot / cached address' : '实时读取 IPv6 列表受限，当前展示网卡快照与本地缓存')
                 : (isEn ? 'Live IPv6 list throttled — unable to confirm IPv6 status' : '实时读取 IPv6 列表受限，暂无法确认是否已启用') }}
             </strong>
-            <p v-if="v.ipv6FetchError" class="ipv6-degraded__err mono">{{ v.ipv6FetchError }}</p>
+            <p v-if="v.ipv6FetchError" class="ipv6-degraded__err mono">{{ maskSensitiveText(v.ipv6FetchError) }}</p>
           </div>
           <button
             type="button"

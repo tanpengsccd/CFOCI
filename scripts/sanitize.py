@@ -7,7 +7,26 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+def resolve_repo_root(explicit: str | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    script_parent_root = Path(__file__).resolve().parents[1]
+    if (script_parent_root / ".git").exists():
+        return script_parent_root
+    try:
+        top = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=Path.cwd(),
+            stderr=subprocess.DEVNULL,
+        ).decode("utf-8").strip()
+        if top:
+            return Path(top).resolve()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+    return Path.cwd().resolve()
+
+
+REPO_ROOT = resolve_repo_root()
 
 FORBIDDEN_SUFFIXES = {".key", ".pem", ".sqlite", ".db", ".sqlite3", ".p12", ".pfx"}
 ALLOWED_ENV_NAMES = {".env.example", ".env.demo", ".env.sample", ".dev.vars.example"}
@@ -71,31 +90,31 @@ def is_forbidden_path(rel_path: Path) -> str | None:
     return None
 
 
-def list_target_files(staged: bool) -> list[str]:
+def list_target_files(staged: bool, repo_root: Path = REPO_ROOT) -> list[str]:
     cmd = (
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM", "-z"]
         if staged
         else ["git", "ls-files", "-z"]
     )
-    out = subprocess.check_output(cmd, cwd=REPO_ROOT)
+    out = subprocess.check_output(cmd, cwd=repo_root)
     return [raw.decode("utf-8", errors="surrogateescape") for raw in out.split(b"\0") if raw]
 
 
-def read_target_bytes(rel_str: str, staged: bool) -> bytes | None:
+def read_target_bytes(rel_str: str, staged: bool, repo_root: Path = REPO_ROOT) -> bytes | None:
     if staged:
         try:
-            return subprocess.check_output(["git", "show", f":{rel_str}"], cwd=REPO_ROOT)
+            return subprocess.check_output(["git", "show", f":{rel_str}"], cwd=repo_root)
         except subprocess.CalledProcessError:
             return None
-    full_path = REPO_ROOT / rel_str
+    full_path = repo_root / rel_str
     if not full_path.is_file():
         return None
     return full_path.read_bytes()
 
 
-def scan(staged: bool) -> list[str]:
+def scan(staged: bool, repo_root: Path = REPO_ROOT) -> list[str]:
     violations: list[str] = []
-    for rel_str in list_target_files(staged):
+    for rel_str in list_target_files(staged, repo_root=repo_root):
         rel_path = Path(rel_str)
         path_reason = is_forbidden_path(rel_path)
         if path_reason:
@@ -103,7 +122,7 @@ def scan(staged: bool) -> list[str]:
             continue
         if rel_str == "scripts/sanitize.py":
             continue
-        data = read_target_bytes(rel_str, staged)
+        data = read_target_bytes(rel_str, staged, repo_root=repo_root)
         if data is None:
             continue
         matched_rules = [rule_name for rule_name, pattern in CONTENT_RULES if pattern.search(data)]
@@ -121,8 +140,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="仅扫描 git 暂存区（staged）文件与 blob 内容",
     )
+    parser.add_argument(
+        "--repo-root",
+        default=None,
+        help="显式指定待扫描的 git 仓库根目录（默认按脚本位置或当前工作目录自动推断）",
+    )
     args = parser.parse_args(argv)
-    violations = scan(staged=args.staged)
+    repo_root = resolve_repo_root(args.repo_root)
+    violations = scan(staged=args.staged, repo_root=repo_root)
     if violations:
         print("请检查疑似凭据、私域信息或构建产物：", file=sys.stderr)
         for item in violations:

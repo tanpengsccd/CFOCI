@@ -573,7 +573,12 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
   app.get('/api/instances/:id/network', requireAuth, async (c) => {
     const { inst, acc, box } = await requireInstanceAndAccount(c, c.req.param('id'));
     const detail = await fetchInstanceDetail(c.env, box, inst, acc);
-    return c.json({ vnics: detail.vnics, maxVnics: detail.maxVnics, warnings: detail.warnings });
+    return c.json({
+      vnics: detail.vnics,
+      maxVnics: detail.maxVnics,
+      warnings: detail.warnings,
+      ...(detail.ipv6Degraded ? { ipv6Degraded: detail.ipv6Degraded, ipv6FetchError: detail.ipv6FetchError } : {}),
+    });
   });
 
   app.get('/api/instances/:id/storage', requireAuth, async (c) => {

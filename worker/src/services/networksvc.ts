@@ -1202,8 +1202,8 @@ export async function ensureExistingSubnetIpv6Ready(
  * 为实例网卡端到端开通并分配 IPv6 地址（兼容纯 IPv4 存量老机冷启动与已双栈实例幂等追加）：
  * 1. 解析目标/主 VNIC（ATTACHED 且优先 nicIndex=0 / isPrimary）；
  * 2. 读取子网与 VCN，自动按需开通 VCN /56、推导避重子网 /64（跨区间安全）、更新路由表 ::/0 与安全列表出站 ::/0；
- * 3. 严格按 OCI REST 契约调用 `POST /20160918/ipv6`（仅传 vnicId + ipv6SubnetCidr，绝不混传 subnetId）；
- * 4. 全链路受 `SubrequestBudget(<=30)` 与并发 `<=2` 保护，失败返回结构化中文步骤错误与已推进进度。
+ * 3. 严格按 OCI REST 契约调用 `POST /20160918/ipv6`（单前缀不强塞 `ipv6SubnetCidr`，多前缀精确优选 GUA，绝不混传 subnetId）；
+ * 4. 全链路受 `SubrequestBudget(<=36)` 与并发 `<=2` 保护，失败返回结构化中文步骤错误与已推进进度。
  */
 export async function assignInstanceIpv6(
   params: AssignInstanceIpv6Params,
@@ -1537,11 +1537,30 @@ export async function ensurePublicSubnet(
       await sleep(resolvePollDelayMs(pollDelayMs, VCN_POLL_DELAY_MULTIPLIERS, attempt), signal);
       if (signal?.aborted || !budget.canSpend(1)) break;
       pollsRun++;
-      vcn = await getVcn(client, region, vcn.id);
+      try {
+        vcn = await getVcn(client, region, vcn.id);
+      } catch (err) {
+        throw toIpv6ProvisionError('poll_vcn_ipv6', err, {
+          completedSteps: steps,
+          warnings,
+          vcnId: vcn.id,
+          vcnWorkRequestId,
+          mutatedCloudState: true,
+        });
+      }
       vcnIpv6Cidrs = (vcn.ipv6CidrBlocks ?? []).map((s) => s.trim()).filter(Boolean);
       if (vcnIpv6Cidrs.length > 0) break;
     }
     if (vcnIpv6Cidrs.length === 0) {
+      if (signal?.aborted) {
+        throw toIpv6ProvisionError('poll_vcn_ipv6', createAbortError(), {
+          completedSteps: steps,
+          warnings,
+          vcnId: vcn.id,
+          vcnWorkRequestId,
+          mutatedCloudState: true,
+        });
+      }
       const wrTag = vcnWorkRequestId ? `（opc-work-request-id: ${vcnWorkRequestId}）` : '';
       throw new Ipv6ProvisionError({
         status: 409,

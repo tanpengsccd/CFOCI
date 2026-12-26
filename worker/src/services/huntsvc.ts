@@ -18,7 +18,7 @@ import type { Env } from '../types/env';
 import { buildOciClientForAccount, getAccountRow } from './accountsvc';
 import { upsertInstanceFromOci } from './instancesvc';
 import { publishEvent } from './jobsvc';
-import { ensureExistingSubnetIpv6Ready, ensurePublicSubnet } from './networksvc';
+import { Ipv6ProvisionError, ensureExistingSubnetIpv6Ready, ensurePublicSubnet } from './networksvc';
 import { dispatchNotification, NOTIFY_EVENTS } from './notify';
 import { getRuntimeIpv6PollDelayMs, runtimeNowSec } from './runtime';
 
@@ -387,18 +387,18 @@ async function reserveLaunchSlot(db: D1Database, task: HuntTaskRow, base: string
 }
 
 export async function runHuntTaskOnce(
-  env: Env, box: CryptoBox, row: HuntTaskRow, budget?: SubrequestBudget, userId?: string,
+  env: Env, box: CryptoBox, row: HuntTaskRow, budget?: SubrequestBudget, userId?: string, signal?: AbortSignal,
 ) {
   const now = runtimeNowSec();
   const claimed = await env.DB.prepare(`UPDATE hunt_tasks SET locked_until = ?, updated_at = ?
     WHERE id = ? AND state = 'running' AND next_at <= ? AND locked_until <= ? AND succeeded_count < target_count
     RETURNING *`).bind(now + 90, now, row.id, now, now).first<HuntTaskRow>();
   if (!claimed) throw new ApiHttpError(409, 'hunt_not_due', '任务正在执行、尚未到期或已停止');
-  return runClaimedHunt(env, box, claimed, budget, userId);
+  return runClaimedHunt(env, box, claimed, budget, userId, signal);
 }
 
 export async function runClaimedHunt(
-  env: Env, box: CryptoBox, task: HuntTaskRow, budget?: SubrequestBudget, userId?: string,
+  env: Env, box: CryptoBox, task: HuntTaskRow, budget?: SubrequestBudget, userId?: string, signal?: AbortSignal,
 ): Promise<HuntTaskRow> {
   const db = env.DB;
   const now = runtimeNowSec();
@@ -432,7 +432,11 @@ export async function runClaimedHunt(
   let displayName = '';
   try {
     spec = JSON.parse(task.spec) as HuntSpec;
-    const client = await buildOciClientForAccount(env, box, acc, { subrequestBudget: budget, maxRetries: 0 });
+    const client = await buildOciClientForAccount(env, box, acc, {
+      subrequestBudget: budget,
+      maxRetries: 0,
+      ...(signal ? { signal } : {}),
+    });
     const compartmentId = acc.compartment_ocid || acc.tenancy_ocid;
     const retryAd = task.last_class === 'LaunchUncertain' && task.last_ad;
     let ads = task.ads.split(',').map(s => s.trim()).filter(Boolean);
@@ -469,7 +473,7 @@ export async function runClaimedHunt(
         task.region,
         compartmentId,
         Boolean(spec.enableIpv6),
-        { budget },
+        { budget, signal },
       );
       spec.subnetId = prepared.subnetId;
       if (spec.enableIpv6) {
@@ -488,6 +492,7 @@ export async function runClaimedHunt(
         pollDelayMs: getRuntimeIpv6PollDelayMs(),
         configureRouteAndSecurity: true,
         autoCreateIgw: false,
+        signal,
       });
       spec.ipv6PreparedSubnetId = targetSubnetId;
       await db
@@ -541,8 +546,43 @@ export async function runClaimedHunt(
     if (!launched.id) throw new Error('OCI 未返回实例 ID');
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const kind = isOciApiError(err) ? err.errorClass : 'Unknown';
-    const uncertain = (!!displayName || task.last_class === 'LaunchUncertain') &&
+    const isIpv6Err = err instanceof Ipv6ProvisionError;
+    let kind: string;
+    if (isOciApiError(err)) {
+      kind = err.errorClass;
+    } else if (isIpv6Err) {
+      const ociCodeLower = (err.ociCode ?? '').toLowerCase();
+      if (
+        err.ociStatus === 429 ||
+        err.status === 429 ||
+        ociCodeLower === 'toomanyrequests'
+      ) {
+        kind = 'Throttled';
+      } else if (
+        err.ociStatus === 401 ||
+        ['notauthenticated', 'signaturedoesnotmatch', 'invalidauthorization'].includes(ociCodeLower)
+      ) {
+        kind = 'AuthFailed';
+      } else if (
+        err.code === 'ipv6_cidr_exhausted' ||
+        err.ociStatus === 400
+      ) {
+        kind = 'BadRequest';
+      } else if (
+        err.code === 'ipv6_vcn_cidr_pending' ||
+        err.code === 'ipv6_subnet_cidr_pending' ||
+        err.code === 'ipv6_budget_exceeded'
+      ) {
+        kind = 'Transient';
+      } else {
+        kind = 'Unknown';
+      }
+    } else {
+      kind = 'Unknown';
+    }
+    const uncertain =
+      !isIpv6Err &&
+      (!!displayName || task.last_class === 'LaunchUncertain') &&
       (!isOciApiError(err) || err.status === 0 || kind === 'Transient');
     const exhaustedAttempts = !uncertain && task.max_attempts > 0 && attempts >= task.max_attempts;
     const terminal = ['QuotaExceeded', 'AuthFailed', 'BadRequest'].includes(kind) || exhaustedAttempts;

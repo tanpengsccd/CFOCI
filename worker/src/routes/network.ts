@@ -1123,13 +1123,20 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     let targetId = '';
     let matchedVnicId = '';
     let budgetExhausted = false;
+    let listErr: unknown = null;
     for (const att of atts) {
       if (att.lifecycleState !== 'ATTACHED' || !att.vnicId) continue;
       if (!budget.canSpend(3)) {
         budgetExhausted = true;
         break;
       }
-      const list = await listIpv6s(client, inst.region, att.vnicId).catch(() => []);
+      let list: Awaited<ReturnType<typeof listIpv6s>>;
+      try {
+        list = await listIpv6s(client, inst.region, att.vnicId);
+      } catch (err) {
+        if (!listErr) listErr = err;
+        continue;
+      }
       const hit = list.find((x) => sameIpv6Address(x.ipAddress, address));
       if (hit) {
         targetId = hit.id;
@@ -1144,6 +1151,9 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
           'subrequest_budget_exceeded',
           'Workers 子请求预算余量不足，请稍后重试移除 IPv6',
         );
+      }
+      if (listErr) {
+        throw listErr;
       }
       throw new ApiHttpError(404, 'not_found', `未找到 IPv6 地址 ${address}`);
     }

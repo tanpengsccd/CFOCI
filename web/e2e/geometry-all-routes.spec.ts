@@ -449,10 +449,22 @@ async function installFullMocks(page: Page) {
   }))
   await page.route('**/api/capacity**', r => r.fulfill({
     json: {
-      watches: [{
-        id: 'cw-1', accountId: 'geo-tyo', region: 'ap-tokyo-1', shape: 'VM.Standard.A1.Flex',
-        ocpus: 2, memoryGb: 12, enabled: true, lastState: 'available', lastCheckedAt: nowIso
-      }],
+      watches: [
+        {
+          id: 'cw-1', accountId: 'geo-tyo', region: 'ap-tokyo-1',
+          availabilityDomain: 'xxxx:AP-TOKYO-1-AD-1', availabilityDomainShort: 'AD-1',
+          shape: 'VM.Standard.A1.Flex', ocpus: 2, memoryGb: 12, enabled: true,
+          lastStatus: 'AVAILABLE', statusText: '有容量', lastCount: 2, lastError: '',
+          lastCheckedAt: nowIso, lastChangedAt: nowIso, createdAt: nowIso, updatedAt: nowIso
+        },
+        {
+          id: 'cw-2', accountId: 'geo-sin', region: 'ap-singapore-1',
+          availabilityDomain: 'xxxx:AP-SINGAPORE-1-AD-1', availabilityDomainShort: 'AD-1',
+          shape: 'VM.Standard.E2.1.Micro', ocpus: 0, memoryGb: 0, enabled: false,
+          lastStatus: 'OUT_OF_HOST_CAPACITY', statusText: '无余量', lastCount: 0, lastError: '',
+          lastCheckedAt: nowIso, lastChangedAt: nowIso, createdAt: nowIso, updatedAt: nowIso
+        }
+      ],
       probeIntervalSeconds: 300
     }
   }))
@@ -573,8 +585,36 @@ async function assertRouteGeometry(page: Page, context: string, opts: { checkToo
       }
     }
 
-    // 2. 桌面宽屏工具栏/表单行基线对齐与主按钮防孤立掉行断言
+    // 2. 桌面宽屏工具栏/表单行基线对齐与主按钮防孤立掉行断言（.cap-spec-bar 覆盖 >= 1024px 含 1150px！）
     const toolbarIssues: string[] = []
+    if (checkToolbar && width >= 1024) {
+      const capSpecBar = document.querySelector<HTMLElement>('.cap-spec-bar')
+      if (capSpecBar) {
+        const st = getComputedStyle(capSpecBar)
+        if (st.display !== 'none' && st.visibility !== 'hidden') {
+          const items = Array.from(capSpecBar.children).filter((el): el is HTMLElement => {
+            if (!(el instanceof HTMLElement)) return false
+            const cs = getComputedStyle(el)
+            const r = el.getBoundingClientRect()
+            return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 1 && r.height > 1
+          })
+          if (items.length >= 2) {
+            const firstRect = items[0]!.getBoundingClientRect()
+            const lastRect = items[items.length - 1]!.getBoundingClientRect()
+            if (lastRect.top >= firstRect.bottom - 1) {
+              toolbarIssues.push(`.cap-spec-bar last control dropped to row 2 (firstBottom=${firstRect.bottom.toFixed(1)}, lastTop=${lastRect.top.toFixed(1)})`)
+            }
+            const probeBtn = capSpecBar.querySelector<HTMLElement>('[data-probe-all-btn]')
+            if (probeBtn) {
+              const btnRect = probeBtn.getBoundingClientRect()
+              if (btnRect.top >= firstRect.bottom - 1) {
+                toolbarIssues.push(`[data-probe-all-btn] dropped to row 2 (firstBottom=${firstRect.bottom.toFixed(1)}, btnTop=${btnRect.top.toFixed(1)})`)
+              }
+            }
+          }
+        }
+      }
+    }
     if (checkToolbar && width >= 1280) {
       const selectors = ['.page-head .head-actions', '.probe', '.audit-filters']
       for (const sel of selectors) {
@@ -600,13 +640,88 @@ async function assertRouteGeometry(page: Page, context: string, opts: { checkToo
       }
     }
 
-    return { docOverflow, nativeSelectCount, topBarIssues, toolbarIssues }
+    // 3. 列表/卡片行通用右裁检测（不再放过 overflow: hidden 静默截断行尾操作按钮；
+    //    若行位于显式横向滚动表容器 overflow-x: auto|scroll 内，则校验滚动容器本身不越界撑破卡片/视口）
+    const clipIssues: string[] = []
+    const rowContainers = Array.from(document.querySelectorAll<HTMLElement>(
+      '.cap-watch-row, .cap-ad-row, .cap-reg-card, .table-row, .watch'
+    ))
+    const checkedScrollHosts = new Set<HTMLElement>()
+    for (const row of rowContainers) {
+      if (row.closest('[inert]')) continue
+      const rowCs = getComputedStyle(row)
+      if (rowCs.display === 'none' || rowCs.visibility === 'hidden') continue
+      const rowRect = row.getBoundingClientRect()
+      if (rowRect.width < 2 || rowRect.height < 2) continue
+
+      // 检查是否位于显式横向滚动容器内（如 .inst-table / .table-scroll）
+      let scrollHost: HTMLElement | null = null
+      let cur: HTMLElement | null = row.parentElement
+      while (cur && cur !== document.body) {
+        const ccs = getComputedStyle(cur)
+        if (['auto', 'scroll'].includes(ccs.overflowX)) {
+          scrollHost = cur
+          break
+        }
+        cur = cur.parentElement
+      }
+
+      if (scrollHost) {
+        if (!checkedScrollHosts.has(scrollHost)) {
+          checkedScrollHosts.add(scrollHost)
+          const sr = scrollHost.getBoundingClientRect()
+          const card = scrollHost.closest<HTMLElement>('.card, .sec')
+          const boundRight = card ? Math.min(card.getBoundingClientRect().right, vw) : vw
+          if (sr.right > boundRight + 1.5) {
+            clipIssues.push(`scroll table "${scrollHost.className.slice(0, 24)}" bleeds outside container (${sr.right.toFixed(1)} > ${boundRight.toFixed(1)})`)
+          }
+        }
+        continue
+      }
+
+      // 非横向滚动容器：找到最近一层存在水平裁剪的祖先容器（含行自身），取最严格边界
+      let clipLeft = rowRect.left
+      let clipRight = rowRect.right
+      cur = row.parentElement
+      while (cur && cur !== document.body) {
+        const ccs = getComputedStyle(cur)
+        if (['hidden', 'clip'].includes(ccs.overflowX)) {
+          const cr = cur.getBoundingClientRect()
+          if (cr.width > 0) {
+            clipLeft = Math.max(clipLeft, cr.left)
+            clipRight = Math.min(clipRight, cr.right)
+          }
+        }
+        cur = cur.parentElement
+      }
+      clipRight = Math.min(clipRight, vw)
+
+      const controls = Array.from(row.querySelectorAll<HTMLElement>('button, a'))
+      for (const ctrl of controls) {
+        if (ctrl.closest('[inert]')) continue
+        const ccs = getComputedStyle(ctrl)
+        if (ccs.display === 'none' || ccs.visibility === 'hidden') continue
+        const cr = ctrl.getBoundingClientRect()
+        if (cr.width < 1 || cr.height < 1) continue
+        if (cr.right > clipRight + 1) {
+          const txt = (ctrl.textContent || ctrl.getAttribute('aria-label') || ctrl.tagName).trim().slice(0, 24)
+          clipIssues.push(`row control "${txt}" clipped on right (${cr.right.toFixed(1)} > ${clipRight.toFixed(1)})`)
+        }
+        if (cr.left < clipLeft - 1) {
+          const txt = (ctrl.textContent || ctrl.getAttribute('aria-label') || ctrl.tagName).trim().slice(0, 24)
+          clipIssues.push(`row control "${txt}" clipped on left (${cr.left.toFixed(1)} < ${clipLeft.toFixed(1)})`)
+        }
+      }
+    }
+
+    return { docOverflow, nativeSelectCount, topBarIssues, toolbarIssues, clipIssues }
   }, { checkToolbar: Boolean(opts.checkToolbar), width: opts.width })
 
   expect(result.nativeSelectCount, `[${context}] found native <select>`).toBe(0)
   expect(result.docOverflow, `[${context}] horizontal overflow ${result.docOverflow}px`).toBeLessThanOrEqual(1)
   expect(result.topBarIssues, `[${context}] TopBar geometry issues`).toEqual([])
   expect(result.toolbarIssues, `[${context}] Toolbar/Form drop-line issues`).toEqual([])
+  expect(result.clipIssues, `[${context}] Row button clipping issues`).toEqual([])
 }
 
 test.describe.serial('CFOCI Wave E: 全站 28 路由 × 7 视口真实几何与折叠门禁', () => {

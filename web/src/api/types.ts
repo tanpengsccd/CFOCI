@@ -352,6 +352,15 @@ export interface AttachVnicRequest {
 export interface AttachVnicResultDTO {
   attachmentId: string
   state: string
+  vnicId?: string
+  vcnId?: string
+  subnetId?: string
+  vcnIpv6Cidr?: string
+  subnetIpv6Cidr?: string
+  vcnWorkRequestId?: string
+  subnetWorkRequestId?: string
+  steps?: string[]
+  ipv6?: string[]
   warnings?: string[]
 }
 
