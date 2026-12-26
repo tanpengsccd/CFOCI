@@ -1,7 +1,11 @@
 name = "cfoci"
-main = "worker/src/index.ts"
+main = ".wrangler/cfoci-worker.mjs"
 compatibility_date = "2025-12-01"
 compatibility_flags = ["nodejs_compat"]
+
+[build]
+command = "node docker/build-worker.mjs --outfile=.wrangler/cfoci-worker.mjs"
+watch_dir = "worker/src"
 
 [assets]
 directory = "./dist"

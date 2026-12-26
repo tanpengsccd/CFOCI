@@ -171,10 +171,27 @@ async function handleCancelJob(id: string) {
   if (pendingJobIds[id]) return
   pendingJobIds[id] = 'cancel'
   try {
-    await cancelJob(id)
+    const ok = await cancelJob(id)
+    if (ok) {
+      await loadJobs().catch(() => undefined)
+    }
   } finally {
     delete pendingJobIds[id]
   }
+}
+
+function askTerminateJob(j: JobDTO) {
+  if (pendingJobIds[j.id]) return
+  ask({
+    level: 2,
+    title: isEn.value ? 'Terminate Running Job' : '终止并清理进行中任务',
+    body: isEn.value
+      ? `Force-mark "${j.title}" as canceled and clear the active job badge? If an OCI API request was already sent, verify actual cloud state afterwards.`
+      : `确认将「${j.title}」强制标记为已终止并归零顶栏任务角标？若请求已送达 Oracle 云端，请随后到对应页面核对实际资源状态。`,
+    okLabel: isEn.value ? 'Terminate Job' : '确认终止',
+    undoable: false,
+    onConfirm: () => handleCancelJob(j.id)
+  })
 }
 
 async function handleRemoveJob(id: string) {
@@ -581,6 +598,11 @@ function askClear() {
                     :disabled="Boolean(pendingJobIds[j.id])" @click="handleCancelJob(j.id)">
               <span v-if="pendingJobIds[j.id] === 'cancel'" class="btn-spin" aria-hidden="true" />
               <span>{{ pendingJobIds[j.id] === 'cancel' ? (isEn ? 'Canceling…' : '取消中…') : t.common.cancel }}</span>
+            </button>
+            <button v-if="j.status === 'running'" type="button" class="btn btn--sm btn--danger" data-job-terminate
+                    :disabled="Boolean(pendingJobIds[j.id])" @click="askTerminateJob(j)">
+              <span v-if="pendingJobIds[j.id] === 'cancel'" class="btn-spin" aria-hidden="true" />
+              <span>{{ pendingJobIds[j.id] === 'cancel' ? (isEn ? 'Terminating…' : '终止中…') : (isEn ? 'Terminate / Clean' : '终止 / 清理') }}</span>
             </button>
             <button v-if="!isActive(j)" type="button" class="btn btn--sm btn--ghost" data-job-remove
                     :disabled="Boolean(pendingJobIds[j.id])" @click="handleRemoveJob(j.id)">

@@ -428,12 +428,17 @@ function removeIpv6(address: string, primary: boolean, vnicId: string) {
               void scheduleDetailRefresh()
             }
             toast(
-              {
-                tone: 'success',
-                title: maskSensitiveText(done.summary || t.instDrawer.v6Removed),
-                body: maskSensitiveText(hint.note),
-                command: hint.command
-              },
+              sameModal
+                ? {
+                    tone: 'success',
+                    title: maskSensitiveText(done.summary || t.instDrawer.v6Removed)
+                  }
+                : {
+                    tone: 'success',
+                    title: maskSensitiveText(done.summary || t.instDrawer.v6Removed),
+                    body: maskSensitiveText(hint.note),
+                    command: hint.command
+                  },
               sameModal ? 6000 : (hint.command ? 0 : 10000)
             )
           },
@@ -520,27 +525,36 @@ function addIpv6(v: D.VnicInfoDTO) {
               void scheduleDetailRefresh()
             }
             const warnPrefix = isEn.value ? 'Note: ' : '注意：'
-            const toastParts = sameModal
-              ? [
-                  shownAddr,
-                  warnings?.length
-                    ? (isEn.value
-                      ? `${warnings.length} notice(s) — see inline details.`
-                      : `含 ${warnings.length} 条注意事项，详见弹窗内诊断`)
-                    : (hint.note ? maskSensitiveText(hint.note) : undefined)
-                ].filter(Boolean)
-              : [
-                  shownAddr,
-                  maskSensitiveText(rawOsHint || hint.note),
-                  ...(filteredSteps?.map(s => maskSensitiveText(s)) ?? []),
-                  ...(warnings?.map(w => `${warnPrefix}${maskSensitiveText(w)}`) ?? [])
-                ].filter(Boolean)
-            toast({
-              tone: warnings?.length ? 'warning' : 'success',
-              title: t.instDrawer.v6Assigned(name),
-              body: toastParts.join('\n'),
-              command: hint.command
-            }, sameModal ? 6000 : 0)
+            if (sameModal) {
+              // 弹窗内已渲染完整绿色 .ipv6-banner（含步骤与 dhclient -6 命令复制框），
+              // Toast 保持单行紧凑，避免 1280×800 下右下角短暂遮挡弹窗边缘。
+              const compactBody = [
+                shownAddr,
+                warnings?.length
+                  ? (isEn.value
+                    ? `${warnings.length} notice(s) in panel`
+                    : `${warnings.length} 条提示见弹窗`)
+                  : undefined
+              ].filter(Boolean).join(' · ')
+              toast({
+                tone: warnings?.length ? 'warning' : 'success',
+                title: t.instDrawer.v6Assigned(name),
+                body: compactBody || undefined
+              }, 6000)
+            } else {
+              const toastParts = [
+                shownAddr,
+                maskSensitiveText(rawOsHint || hint.note),
+                ...(filteredSteps?.map(s => maskSensitiveText(s)) ?? []),
+                ...(warnings?.map(w => `${warnPrefix}${maskSensitiveText(w)}`) ?? [])
+              ].filter(Boolean)
+              toast({
+                tone: warnings?.length ? 'warning' : 'success',
+                title: t.instDrawer.v6Assigned(name),
+                body: toastParts.join('\n'),
+                command: hint.command
+              }, 0)
+            }
           },
           onError: failed => {
             clearStageTimers(v.vnicId)

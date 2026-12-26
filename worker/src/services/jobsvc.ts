@@ -280,8 +280,8 @@ export async function createJob(
   const finishedAt = status === 'succeeded' || status === 'failed' || status === 'canceled' ? now : null;
 
   await env.DB.prepare(
-    `INSERT INTO jobs (id, kind, title, account_id, instance_id, status, progress, steps, summary, error, result, locked_until, created_at, started_at, finished_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?)`,
+    `INSERT INTO jobs (id, kind, title, account_id, instance_id, status, progress, steps, summary, error, result, locked_until, created_at, started_at, finished_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -297,6 +297,7 @@ export async function createJob(
       now,
       startedAt,
       finishedAt,
+      now,
     )
     .run();
 
@@ -443,6 +444,7 @@ export async function updateJob(
       `UPDATE jobs
        SET status = ?, progress = ?, steps = ?, summary = ?, error = ?, result = ?,
            locked_until = ?,
+           updated_at = ?,
            started_at = COALESCE(started_at, CASE WHEN ? = 'running' THEN ? ELSE NULL END),
            finished_at = CASE WHEN ? = 1 THEN COALESCE(finished_at, ?) ELSE finished_at END
        WHERE id = ? AND locked_until = ?`,
@@ -455,6 +457,7 @@ export async function updateJob(
         nextError,
         nextResult !== undefined ? JSON.stringify(nextResult) : null,
         nextLockedUntil,
+        now,
         nextStatus,
         now,
         isTerminal ? 1 : 0,
@@ -470,6 +473,8 @@ export async function updateJob(
     res = await env.DB.prepare(
       `UPDATE jobs
        SET status = ?, progress = ?, steps = ?, summary = ?, error = ?, result = ?,
+           locked_until = CASE WHEN ? = 1 THEN 0 ELSE locked_until END,
+           updated_at = ?,
            started_at = COALESCE(started_at, CASE WHEN ? = 'running' THEN ? ELSE NULL END),
            finished_at = CASE WHEN ? = 1 THEN COALESCE(finished_at, ?) ELSE finished_at END
        WHERE id = ?`,
@@ -481,6 +486,8 @@ export async function updateJob(
         nextSummary,
         nextError,
         nextResult !== undefined ? JSON.stringify(nextResult) : null,
+        isTerminal ? 1 : 0,
+        now,
         nextStatus,
         now,
         isTerminal ? 1 : 0,
@@ -507,13 +514,51 @@ export async function updateJob(
   return updated;
 }
 
-export async function cancelJob(env: Env, id: string): Promise<'ok' | 'not_found' | 'conflict'> {
+export async function cancelJob(
+  env: Env,
+  id: string,
+): Promise<
+  | { status: 'ok'; job: JobDTO; previousStatus: JobStatus }
+  | { status: 'not_found' }
+  | { status: 'conflict' }
+> {
   await ensureSchema(env.DB);
   const job = await getJob(env.DB, id);
-  if (!job) return 'not_found';
-  if (job.status !== 'queued') return 'conflict';
-  await updateJob(env, id, { status: 'canceled', summary: '已取消' });
-  return 'ok';
+  if (!job) return { status: 'not_found' };
+  if (job.status !== 'queued' && job.status !== 'running') {
+    return { status: 'conflict' };
+  }
+  const now = runtimeNowSec();
+  const isRunning = job.status === 'running';
+  const summary = isRunning ? '已由管理员手动终止' : '已取消';
+  const errorText = isRunning ? '已由管理员手动终止（任务已清理）' : '';
+
+  // 原子条件更新：仅允许仍处于 queued/running 的任务转为 canceled，并同步释放租约锁
+  const res = await env.DB.prepare(
+    `UPDATE jobs
+     SET status = 'canceled',
+         summary = ?,
+         error = CASE WHEN ? != '' AND error = '' THEN ? ELSE error END,
+         locked_until = 0,
+         finished_at = COALESCE(finished_at, ?),
+         updated_at = ?
+     WHERE id = ? AND status IN ('queued', 'running')`,
+  )
+    .bind(summary, errorText, errorText, now, now, id)
+    .run();
+
+  if (Number(res.meta.changes ?? 0) !== 1) {
+    return { status: 'conflict' };
+  }
+
+  const updated = (await getJob(env.DB, id))!;
+  await publishEvent(env, {
+    type: 'job.updated',
+    accountId: updated.accountId,
+    instanceId: updated.instanceId,
+    data: updated,
+  });
+  return { status: 'ok', job: updated, previousStatus: job.status };
 }
 
 export async function deleteJob(db: D1Database, id: string): Promise<boolean> {

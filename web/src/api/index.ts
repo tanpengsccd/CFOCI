@@ -677,8 +677,8 @@ export const jobs = {
 
   get: (id: string) => http.get<D.JobDTO>(`/api/jobs/${encodeURIComponent(id)}`),
 
-  /** 只能取消排队中的任务；已开始执行的会返回 409 */
-  cancel: (id: string) => http.post<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(id)}/cancel`),
+  /** 取消排队中或强制终止执行中/僵尸后台任务（需管理员写权限） */
+  cancel: (id: string) => http.post<{ ok: boolean; job?: D.JobDTO }>(`/api/jobs/${encodeURIComponent(id)}/cancel`),
 
   remove: (id: string) => http.del<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(id)}`),
 

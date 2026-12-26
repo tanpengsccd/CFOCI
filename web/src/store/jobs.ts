@@ -177,11 +177,21 @@ export function trackJob(job: JobDTO, opts: TrackOptions = {}): void {
   }
 }
 
-export async function cancelJob(id: string): Promise<void> {
+export async function cancelJob(id: string): Promise<boolean> {
   try {
-    await jobsApi.cancel(id)
+    const res = await jobsApi.cancel(id)
+    if (res?.job) {
+      upsertJob(res.job)
+    } else {
+      const target = state.jobs.find(j => j.id === id)
+      if (target) {
+        upsertJob({ ...target, status: 'canceled', finishedAt: new Date().toISOString() })
+      }
+    }
+    return true
   } catch (err) {
     toastError(t.store.cancelFailed, err)
+    return false
   }
 }
 

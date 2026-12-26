@@ -628,3 +628,65 @@ export async function markWorkspaceSnapshotAuthError(
     .bind(errMsg, errMsg, accountId)
     .run();
 }
+
+/* ---------- Stale Running Jobs Reaper ---------- */
+
+/** 无活跃租约锁的 running 任务超过 15 分钟未更新即视为僵尸孤儿任务并自动回收 */
+export const STALE_RUNNING_JOB_THRESHOLD_SEC = 900;
+
+export const STALE_RUNNING_JOB_ERROR =
+  '任务执行超时或已中断（超过 15 分钟未更新，系统已自动回收）';
+
+/**
+ * 自动回收超过阈值且未持有有效租约锁的僵尸 running 任务。
+ *
+ * - 使用 idx_jobs_status_locked(status, locked_until) 索引检索候选 ID，再按主键条件更新，
+ *   保证 EXPLAIN QUERY PLAN 严格 0 SCAN / 0 TEMP B-TREE；
+ * - 对仍持锁（locked_until >= now）的活跃 9 步救砖/同步任务绝不误杀；
+ * - 返回实际被回收的 job ID 列表，供调用方广播 job.updated 令前端顶栏角标即刻归零。
+ */
+export async function reapStaleRunningJobs(
+  db: D1Database,
+  nowSec = nowUnixSec(),
+  opts?: { thresholdSec?: number; limit?: number },
+): Promise<string[]> {
+  await ensureSchema(db);
+  const thresholdSec = Math.max(60, opts?.thresholdSec ?? STALE_RUNNING_JOB_THRESHOLD_SEC);
+  const staleBefore = nowSec - thresholdSec;
+  const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200);
+
+  const candidates = await db
+    .prepare(
+      `SELECT id
+       FROM jobs
+       WHERE status = 'running'
+         AND (locked_until IS NULL OR locked_until < ?)
+         AND COALESCE(updated_at, created_at) < ?
+       LIMIT ?`,
+    )
+    .bind(nowSec, staleBefore, limit)
+    .all<{ id: string }>();
+
+  const reapedIds: string[] = [];
+  for (const row of candidates.results) {
+    const res = await db
+      .prepare(
+        `UPDATE jobs
+         SET status = 'failed',
+             finished_at = COALESCE(finished_at, ?),
+             updated_at = ?,
+             locked_until = 0,
+             error = CASE WHEN error = '' THEN ? ELSE error END
+         WHERE id = ?
+           AND status = 'running'
+           AND (locked_until IS NULL OR locked_until < ?)
+           AND COALESCE(updated_at, created_at) < ?`,
+      )
+      .bind(nowSec, nowSec, STALE_RUNNING_JOB_ERROR, row.id, nowSec, staleBefore)
+      .run();
+    if (Number(res.meta.changes ?? 0) === 1) {
+      reapedIds.push(row.id);
+    }
+  }
+  return reapedIds;
+}

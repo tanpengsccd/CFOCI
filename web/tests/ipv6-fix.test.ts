@@ -1336,13 +1336,136 @@ export { default as JobsView } from '@/views/JobsView.vue'
       // T2-P1-6 关键断言：写后首次详情刷新绝不被 1500ms 窗口吞掉，必须实发 1 次
       expect(loadDetailSpy).toHaveBeenCalledTimes(1)
 
-      // T2-P1-4 关键断言：同弹窗内已有 .ipv6-banner 时，成功 Toast 使用 6000ms 自动消失而非永驻 duration=0
+      // T2-P1-4 & R2-P2-1 关键断言：同弹窗内已有完整绿色 .ipv6-banner 时，成功 Toast 保持单行紧凑（不重复塞入 dhclient -6 命令复制框）且 6000ms 自动消失
       expect(H.state.toast).not.toBeNull()
+      expect(H.state.toast.command).toBeUndefined()
+      expect(String(H.state.toast.body ?? '')).not.toContain('\n')
+      expect(String(H.state.toast.body ?? '')).not.toContain('dhclient')
       const scheduledToastAutoDismiss = timeoutSpy.mock.calls.some((call) => call[1] === 6000)
       expect(scheduledToastAutoDismiss).toBe(true)
     } finally {
       tabApp.unmount()
       modalApp.unmount()
+    }
+  })
+
+  it('R2-P2-1: 弹窗关闭后（sameModal=false）IPv6 分配成功仍保留完整诊断与 dhclient -6 命令复制框并持久展示（duration=0）', async () => {
+    const inst = {
+      id: 'inst-unmounted-v6',
+      accountId: 'acct-jp',
+      name: 'osa-v6-closed-modal',
+      region: 'ap-osaka-1',
+      ad: 'AD-1',
+      state: 'RUNNING',
+      shape: 'VM.Standard.A1.Flex',
+      ocpu: 2,
+      memGb: 12,
+      bootGb: 50,
+      vpu: 10,
+      publicIp: '198.51.100.77',
+      privateIp: '10.0.0.77',
+      ipv6: [] as string[],
+      secondaryIpv6: [] as string[],
+      osFamily: 'ubuntu'
+    }
+    const detailRef = H.vue.ref({
+      instance: { id: 'inst-unmounted-v6', displayName: 'osa-v6-closed-modal', ipv6: '' },
+      vnics: [{
+        vnicId: 'vnic-closed-1',
+        attachmentId: 'att-closed-1',
+        displayName: 'Primary VNIC',
+        isPrimary: true,
+        nicIndex: 0,
+        subnetId: 'subnet-1',
+        vcnId: 'vcn-1',
+        vcnName: 'cfoci-vcn',
+        subnetName: 'cfoci-pub',
+        macAddress: '02:00:17:00:00:77',
+        privateIp: '10.0.0.77',
+        publicIp: '198.51.100.77',
+        publicIpType: 'EPHEMERAL',
+        ipv6: [] as string[],
+        ipv6Info: [],
+        secondaryIps: []
+      }],
+      bootVolume: null,
+      bootVolumeAttachmentId: '',
+      blockVolumes: [],
+      metadata: null,
+      maxVnics: 2
+    })
+    const detailLoading = H.vue.ref(false)
+    H.state.instances = [inst]
+    H.state.accounts = [{ id: 'acct-jp', alias: 'Osaka', code: 'OSK', colorIndex: 2, status: 'ok', regions: ['ap-osaka-1'] }]
+
+    const pendingJob = {
+      id: 'job-closed-modal-v6',
+      kind: 'instance.enable_ipv6',
+      title: '分配 IPv6 地址（osa-v6-closed-modal）',
+      accountId: 'acct-jp',
+      instanceId: inst.id,
+      status: 'running',
+      progress: 35,
+      steps: [],
+      createdAt: new Date().toISOString()
+    }
+    vi.spyOn(H.instancesApi, 'addIpv6').mockResolvedValue({ job: pendingJob })
+    vi.spyOn(H.instancesApi, 'list').mockResolvedValue({ instances: [], sync: { syncing: false, lastSync: '' } })
+
+    const { host: modalHost, app: modalApp } = mountComponent(H.DangerConfirmModal)
+    const { host: tabHost, app: tabApp } = mountComponent(H.InstanceNetworkTab, {
+      ctx: {
+        getId: () => inst.id,
+        inst: H.vue.computed(() => inst),
+        account: H.vue.computed(() => ({ id: 'acct-jp', code: 'OSK', alias: 'Osaka' })),
+        detail: detailRef,
+        detailLoading,
+        orderedVnics: H.vue.computed(() => detailRef.value.vnics ?? []),
+        primaryVnic: H.vue.computed(() => detailRef.value.vnics?.[0]),
+        secondaryVnics: H.vue.computed(() => []),
+        locked: H.vue.computed(() => false),
+        loadDetail: vi.fn(async () => {}),
+        shownIp: (ip: string) => ip
+      }
+    })
+    await H.vue.nextTick()
+
+    try {
+      tabHost.querySelector('[data-add-ipv6-btn]')!.dispatchEvent(makeClickEvent())
+      await H.vue.nextTick()
+      document.body.querySelector('footer .btn--warning')!.dispatchEvent(makeClickEvent())
+      await flushMicrotasks(20)
+
+      // 模拟用户在任务完成前关闭了详情弹窗（卸载组件 -> isMounted = false -> sameModal = false）
+      tabApp.unmount()
+      H.state.toast = null
+      const timeoutSpy = vi.spyOn(window, 'setTimeout')
+
+      H.applyEvent({
+        type: 'job.updated',
+        accountId: 'acct-jp',
+        instanceId: inst.id,
+        data: {
+          ...pendingJob,
+          status: 'succeeded',
+          progress: 100,
+          result: {
+            address: '2001:db8:4000::99',
+            vnicId: 'vnic-closed-1',
+            osHint: '请在实例内执行 sudo dhclient -6 获取 IPv6 租约'
+          }
+        }
+      })
+      await flushMicrotasks(20)
+
+      expect(H.state.toast).not.toBeNull()
+      expect(H.state.toast.command).toBe('sudo netplan apply')
+      expect(String(H.state.toast.body ?? '')).toContain('2001:db8:4000::99')
+      expect(String(H.state.toast.body ?? '')).toContain('sudo dhclient -6')
+      expect(timeoutSpy.mock.calls.some((call) => call[1] === 6000)).toBe(false)
+    } finally {
+      modalApp.unmount()
+      void modalHost
     }
   })
 

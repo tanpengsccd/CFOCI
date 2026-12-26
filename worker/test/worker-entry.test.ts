@@ -85,5 +85,36 @@ describe('Worker Entry Skeleton (/api/health & build metadata)', () => {
     const preInfo = resolveBuildInfo({ APP_VERSION: '3.1.0-beta.1' });
     expect(preInfo.channel).toBe('beta');
     expect(preInfo.version).toBe('3.1.0-beta.1');
+
+    // Live Fix #3: 构建期注入（Cloudflare Workers Builds / Docker esbuild define）与运行期 env 覆盖优先级
+    const buildBeta = resolveBuildInfo(
+      {},
+      { version: '3.0.0', channel: 'beta', commit: '144386795bb4ab2e3082760a4825571c2ec3dace' },
+    );
+    expect(buildBeta).toEqual({
+      version: '3.0.0',
+      channel: 'beta',
+      commit: '1443867',
+    });
+
+    const buildMain = resolveBuildInfo(
+      { WORKERS_CI_BRANCH: 'main', WORKERS_CI_COMMIT_SHA: 'cb77e8ad257b6bee0da25f37c765270e248c8930' },
+      { version: '3.0.0', channel: 'beta', commit: '1443867' },
+    );
+    expect(buildMain).toEqual({
+      version: '3.0.0',
+      channel: 'stable',
+      commit: 'cb77e8a',
+    });
+
+    const envOverride = resolveBuildInfo(
+      { CFOCI_CHANNEL: 'stable', CFOCI_COMMIT_SHA: 'abc1234567' },
+      { version: '3.0.0', channel: 'beta', commit: '1443867' },
+    );
+    expect(envOverride).toEqual({
+      version: '3.0.0',
+      channel: 'stable',
+      commit: 'abc1234',
+    });
   });
 });

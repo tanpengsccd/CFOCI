@@ -482,6 +482,18 @@ describe('D1 Idempotent Schema, Settings, Audit, Optimistic Lock & Rate Limit', 
         binds: [1_760_000_000],
       },
       {
+        sql: "SELECT id FROM jobs WHERE status = 'running' AND (locked_until IS NULL OR locked_until < ?) AND COALESCE(updated_at, created_at) < ? LIMIT ?",
+        binds: [1_760_000_000, 1_759_999_100, 50],
+      },
+      {
+        sql: "UPDATE jobs SET status = 'failed', finished_at = COALESCE(finished_at, ?), updated_at = ?, locked_until = 0, error = CASE WHEN error = '' THEN ? ELSE error END WHERE id = ? AND status = 'running' AND (locked_until IS NULL OR locked_until < ?) AND COALESCE(updated_at, created_at) < ?",
+        binds: [1_760_000_000, 1_760_000_000, 'timeout', 'job_1', 1_760_000_000, 1_759_999_100],
+      },
+      {
+        sql: "UPDATE jobs SET status = 'canceled', summary = ?, error = CASE WHEN ? != '' AND error = '' THEN ? ELSE error END, locked_until = 0, finished_at = COALESCE(finished_at, ?), updated_at = ? WHERE id = ? AND status IN ('queued', 'running')",
+        binds: ['已终止', '已终止', '已终止', 1_760_000_000, 1_760_000_000, 'job_1'],
+      },
+      {
         sql: "SELECT key, value FROM settings WHERE key >= '' ORDER BY key ASC",
       },
       {

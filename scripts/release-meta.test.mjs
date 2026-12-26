@@ -20,6 +20,10 @@ import {
   resolveReleasePlan,
   ROLLING_BETA_TAG,
 } from './release-meta.mjs';
+import {
+  resolveBuildMeta,
+  syncBuildMetaCache,
+} from './build-meta.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -599,5 +603,42 @@ describe('GitHub Actions Workflows 语法、40 位 SHA 钉死与安全门禁校�
     assert.match(promoteRaw, /current_source_sha=\$\(git rev-parse "origin\/\$\{INPUT_SOURCE\}"\)/);
     assert.match(promoteRaw, /git checkout -B "\$INPUT_SOURCE" "\$SOURCE_SHA"/);
     assert.match(promoteRaw, /git_with_token "\$DEFAULT_GITHUB_TOKEN" push origin "refs\/tags\/\$\{TAG_NAME\}"/);
+  });
+});
+
+describe('Live Fix #3: 前后端构建期通道真源（scripts/build-meta.mjs）', () => {
+  it('Cloudflare Workers Builds beta/main 与运行期/缓存回退优先级准确一致，且本地无 CI 变量时主动清除缓存', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cfoci-build-meta-'));
+    const cachePath = path.join(tmp, 'build-meta.json');
+    try {
+      const betaEnv = {
+        WORKERS_CI_BRANCH: 'beta',
+        WORKERS_CI_COMMIT_SHA: '144386795bb4ab2e3082760a4825571c2ec3dace',
+      };
+      const betaMeta = resolveBuildMeta(betaEnv, { pkgVersion: '3.0.0' });
+      assert.deepEqual(betaMeta, { version: '3.0.0', channel: 'beta', commit: '1443867' });
+
+      syncBuildMetaCache(betaMeta, betaEnv, cachePath);
+      assert.equal(fs.existsSync(cachePath), true);
+      assert.deepEqual(
+        resolveBuildMeta({}, { pkgVersion: '3.0.0', fallbackCachePath: cachePath }),
+        { version: '3.0.0', channel: 'beta', commit: '1443867' },
+      );
+
+      assert.deepEqual(
+        resolveBuildMeta(
+          { WORKERS_CI_BRANCH: 'main', WORKERS_CI_COMMIT_SHA: 'cb77e8ad257b6bee0da25f37c765270e248c8930' },
+          { pkgVersion: '3.0.0', fallbackCachePath: cachePath },
+        ),
+        { version: '3.0.0', channel: 'stable', commit: 'cb77e8a' },
+      );
+
+      const localMeta = resolveBuildMeta({}, { pkgVersion: '3.0.0' });
+      assert.deepEqual(localMeta, { version: '3.0.0', channel: 'stable', commit: '' });
+      syncBuildMetaCache(localMeta, {}, cachePath);
+      assert.equal(fs.existsSync(cachePath), false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

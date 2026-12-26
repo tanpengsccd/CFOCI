@@ -14,6 +14,7 @@ const capacityViewPath = path.join(webDir, 'src/views/CapacityView.vue')
 const bottomStackPath = path.join(webDir, 'src/components/cfsmx/BottomStack.vue')
 const dangerModalPath = path.join(webDir, 'src/components/cfsmx/DangerConfirmModal.vue')
 const stateBadgePath = path.join(webDir, 'src/components/StateBadge.vue')
+const workbenchPath = path.join(webDir, 'src/views/AccountWorkbenchView.vue')
 const stitchHtmlPath = path.resolve(webDir, '..', '.stitch/designs/v3-06-capacity-radar.html')
 
 const webRequire = createRequire(path.join(webDir, 'package.json'))
@@ -36,15 +37,19 @@ async function loadClientHarness() {
 
   writeFileSync(
     entryPath,
-    `export { createApp, defineComponent, h, nextTick, ref } from 'vue'
+    `export { createApp, defineComponent, h, nextTick, reactive, ref } from 'vue'
 export { routeLocationKey, routerKey } from 'vue-router'
 export { default as AppTopBar } from '@/components/AppTopBar.vue'
 export { default as CapacityView } from '@/views/CapacityView.vue'
+export { default as DrawerHost } from '@/components/DrawerHost.vue'
+export { default as ModalDialog } from '@/components/cfsmx/ModalDialog.vue'
+export { default as JobsView } from '@/views/JobsView.vue'
 export { default as BottomStack } from '@/components/cfsmx/BottomStack.vue'
 export { default as DangerConfirmModal } from '@/components/cfsmx/DangerConfirmModal.vue'
-export { ApiError, capacity as capApi, notifications as notifyApi } from '@/api'
+export { ApiError, capacity as capApi, jobs as jobsApi, notifications as notifyApi } from '@/api'
 export { clearAllPageCaches } from '@/composables/usePageCache'
 export { overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
+export { activeJobCount } from '@/store/jobs'
 export { locale } from '@/i18n'
 export { state } from '@/store/state'
 `,
@@ -837,5 +842,156 @@ describe('Track 2 QA 清零门禁：DangerConfirmModal、BottomStack 底部锚�
     const materialLinks = stitchSrc.match(/Material\+Symbols\+Outlined/g) ?? []
     expect(materialLinks.length).toBe(1)
     expect(stitchSrc).toContain('离线设计参考稿')
+
+    // Live Fix #4: 工作台分组与平铺表公网 IP 列默认宽 >=180px 且最小宽 >=170px，确保脱敏态 v6 2001:0db8:•••• 完整显示 4 枚脱敏点
+    const wbSrc = readFileSync(workbenchPath, 'utf8')
+    const ipCols = [...wbSrc.matchAll(/key:\s*'ip'[^}]*defaultWidth:\s*(\d+)[^}]*minWidth:\s*(\d+)/g)]
+    expect(ipCols.length).toBe(2)
+    for (const m of ipCols) {
+      expect(Number(m[1])).toBeGreaterThanOrEqual(180)
+      expect(Number(m[2])).toBeGreaterThanOrEqual(170)
+    }
+  })
+
+  it('Live Fix #1: DrawerHost 跨路由/子标签切换自动关闭弹窗并清零 overlayLockCount，同页筛选变更不误关', async () => {
+    const { createApp, defineComponent, h, nextTick, reactive, routeLocationKey, DrawerHost, ModalDialog, overlayLockCount, state } = mod
+
+    const route = reactive({ path: '/', query: {} as Record<string, string> })
+    const Harness = defineComponent({
+      setup() {
+        return () => h('div', [
+          h(DrawerHost),
+          state.drawer
+            ? h(ModalDialog, { title: 'Route Auto-Close Probe', onClose: () => { state.drawer = null } })
+            : null
+        ])
+      }
+    })
+
+    const host = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.component('RouterLink', defineComponent({
+      props: { to: [String, Object] },
+      setup(_: any, { slots }: any) { return () => h('a', {}, slots.default?.()) }
+    }))
+    app.provide(routeLocationKey, route)
+    app.mount(host as unknown as Element)
+    await nextTick()
+
+    // 1. 打开弹窗 -> 真实 ModalDialog 挂载并将 overlayLockCount 置 1
+    state.drawer = { kind: 'instance', id: 'inst-route-guard-1' }
+    await nextTick()
+    expect(state.drawer).not.toBeNull()
+    expect(overlayLockCount.value).toBe(1)
+
+    // 2. 同页内筛选参数变更（view=flat / page=2）不误关弹窗
+    route.query = { view: 'flat', page: '2' }
+    await nextTick()
+    expect(state.drawer).not.toBeNull()
+    expect(overlayLockCount.value).toBe(1)
+
+    // 3. 跨路由切换（/ -> /tasks?tab=capacity）-> 同步自动关闭弹窗并清零滚动锁
+    route.path = '/tasks'
+    route.query = { tab: 'capacity' }
+    await nextTick()
+    expect(state.drawer).toBeNull()
+    expect(overlayLockCount.value).toBe(0)
+
+    // 4. 同路径下切主子标签（tab=capacity -> tab=hunt）同样自动关闭弹窗并清零滚动锁
+    state.drawer = { kind: 'account', id: 'acc-route-guard-1' }
+    await nextTick()
+    expect(overlayLockCount.value).toBe(1)
+    route.query = { tab: 'hunt' }
+    await nextTick()
+    expect(state.drawer).toBeNull()
+    expect(overlayLockCount.value).toBe(0)
+
+    // 5. flush: 'sync' 保护：模拟 router.push().then(() => openDrawer(...)) 路由变更后立即开新窗不被误杀
+    state.drawer = { kind: 'account', id: 'acc-old' }
+    await nextTick()
+    route.path = '/instances'
+    route.query = {}
+    state.drawer = { kind: 'instance', id: 'inst-new' }
+    await nextTick()
+    expect(state.drawer).toEqual({ kind: 'instance', id: 'inst-new' })
+    expect(overlayLockCount.value).toBe(1)
+
+    state.drawer = null
+    await nextTick()
+    expect(overlayLockCount.value).toBe(0)
+    app.unmount()
+  })
+
+  it('Live Fix #2 (前端): JobsView 对 running 任务展示「终止 / 清理」按钮，经 undoable:false 二次确认后调用 cancel 并归零顶栏角标', async () => {
+    const { createApp, nextTick, routerKey, JobsView, DangerConfirmModal, jobsApi, activeJobCount, state } = mod
+
+    const prevJobs = state.jobs
+    const prevJobsLoaded = state.jobsLoaded
+    try {
+      state.jobsLoaded = true
+      state.jobs = [{
+        id: 'job-zombie-1',
+        kind: 'instance.enable_ipv6',
+        title: '分配 IPv6（僵尸任务）',
+        status: 'running',
+        progress: 40,
+        steps: [],
+        createdAt: new Date(Date.now() - 1200_000).toISOString(),
+        startedAt: new Date(Date.now() - 1200_000).toISOString()
+      }]
+      expect(activeJobCount.value).toBe(1)
+
+      const cancelSpy = vi.spyOn(jobsApi, 'cancel').mockResolvedValue({
+        ok: true,
+        job: {
+          ...state.jobs[0],
+          status: 'canceled',
+          summary: '已由管理员手动终止',
+          finishedAt: new Date().toISOString()
+        }
+      })
+      vi.spyOn(jobsApi, 'list').mockResolvedValue({
+        jobs: [{
+          ...state.jobs[0],
+          status: 'canceled',
+          summary: '已由管理员手动终止',
+          finishedAt: new Date().toISOString()
+        }]
+      })
+
+      const jobsHost = new FakeElement('DIV')
+      const jobsApp = createApp(JobsView)
+      jobsApp.provide(routerKey, { push: async () => {}, replace: async () => {} })
+      jobsApp.mount(jobsHost as unknown as Element)
+
+      const modalHost = new FakeElement('DIV')
+      const modalApp = createApp(DangerConfirmModal)
+      modalApp.mount(modalHost as unknown as Element)
+      await nextTick()
+
+      const termBtn = jobsHost.querySelector('[data-job-terminate]')
+      expect(termBtn).not.toBeNull()
+      termBtn!.dispatchEvent(clickEvent())
+      await nextTick()
+
+      // 验证确认框显式 undoable: false，不误报 10 秒延迟撤回
+      expect(state.confirm?.undoable).toBe(false)
+      expect(document.body.textContent).toContain('该操作确认后将立即执行（不进入延迟撤回队列）')
+
+      const okBtn = document.body.querySelector('footer .btn--warning') ?? document.body.querySelector('footer .btn--primary')
+      expect(okBtn).not.toBeNull()
+      okBtn!.dispatchEvent(clickEvent())
+      await flushAsync()
+
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      expect(cancelSpy).toHaveBeenCalledWith('job-zombie-1')
+      expect(activeJobCount.value).toBe(0)
+
+      jobsApp.unmount()
+      modalApp.unmount()
+    } finally {
+      state.jobs = prevJobs
+      state.jobsLoaded = prevJobsLoaded
+    }
   })
 })

@@ -16,6 +16,7 @@ const WORKSPACE_SNAPSHOT_COLUMNS = [
 
 const JOBS_EXTRA_COLUMNS = [
   `locked_until INTEGER NOT NULL DEFAULT 0`,
+  `updated_at INTEGER`,
 ] as const;
 
 const HUNT_LAUNCH_NAME_EXTRA_COLUMNS = [
@@ -254,7 +255,8 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     locked_until INTEGER NOT NULL DEFAULT 0,
     created_at   INTEGER NOT NULL,
     started_at   INTEGER,
-    finished_at  INTEGER
+    finished_at  INTEGER,
+    updated_at   INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)`,

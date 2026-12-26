@@ -331,10 +331,10 @@ export async function advanceRescueJob(
 
   // 原子抢占租约锁：仅当任务处于 running 且锁已过期/未持有时才允许推进
   const claim = await env.DB.prepare(
-    `UPDATE jobs SET locked_until = ?
+    `UPDATE jobs SET locked_until = ?, updated_at = ?
      WHERE id = ? AND kind = ? AND status = 'running' AND locked_until <= ?`,
   )
-    .bind(lockUntil, jobId, JOB_KIND_AUTO_RESCUE, now)
+    .bind(lockUntil, now, jobId, JOB_KIND_AUTO_RESCUE, now)
     .run();
 
   if (Number(claim.meta.changes ?? 0) !== 1) {

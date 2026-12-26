@@ -49,10 +49,28 @@ export function normalizeCommitSha(raw?: string | null): string {
   return cleaned.slice(0, 7).toLowerCase();
 }
 
-export function resolveBuildInfo(env?: Partial<Env> | null): BuildInfo {
-  const buildVersion = readBuildDefine(() => __CFOCI_BUILD_VERSION__);
-  const buildChannel = readBuildDefine(() => __CFOCI_BUILD_CHANNEL__);
-  const buildCommit = readBuildDefine(() => __CFOCI_BUILD_COMMIT__);
+export interface BuildDefinesInput {
+  version?: string;
+  channel?: string;
+  commit?: string;
+}
+
+export function resolveBuildInfo(
+  env?: Partial<Env> | null,
+  definesOverride?: BuildDefinesInput,
+): BuildInfo {
+  const buildVersion =
+    definesOverride?.version !== undefined
+      ? definesOverride.version.trim()
+      : readBuildDefine(() => __CFOCI_BUILD_VERSION__);
+  const buildChannel =
+    definesOverride?.channel !== undefined
+      ? definesOverride.channel.trim()
+      : readBuildDefine(() => __CFOCI_BUILD_CHANNEL__);
+  const buildCommit =
+    definesOverride?.commit !== undefined
+      ? definesOverride.commit.trim()
+      : readBuildDefine(() => __CFOCI_BUILD_COMMIT__);
 
   const version = env?.APP_VERSION?.trim() || buildVersion || PACKAGE_VERSION;
 

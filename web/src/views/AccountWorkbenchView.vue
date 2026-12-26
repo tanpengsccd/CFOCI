@@ -651,11 +651,11 @@ function toggleAccountCard(id: string) {
 
 const SUBTABLE_KEY = 'cfoci-cols.v3.account-subtable'
 const SUBTABLE_COLS: ResizableColumnDef[] = [
-  { key: 'instance', labelZh: '实例与区域', labelEn: 'Instance & AD', defaultWidth: 220, minWidth: 150, maxWidth: 420, resizable: true, fixed: true },
+  { key: 'instance', labelZh: '实例与区域', labelEn: 'Instance & AD', defaultWidth: 204, minWidth: 150, maxWidth: 420, resizable: true, fixed: true },
   { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 94, minWidth: 84, maxWidth: 160, resizable: true, fixed: true },
-  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 150, minWidth: 124, maxWidth: 260, resizable: true },
-  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 148, minWidth: 124, maxWidth: 320, resizable: true },
-  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 98, minWidth: 84, maxWidth: 190, align: 'right', resizable: true, sortKey: 'egress' },
+  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 140, minWidth: 120, maxWidth: 260, resizable: true },
+  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 186, minWidth: 174, maxWidth: 340, resizable: true },
+  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 92, minWidth: 82, maxWidth: 190, align: 'right', resizable: true, sortKey: 'egress' },
   { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 264, minWidth: 256, maxWidth: 340, align: 'right', resizable: false, fixed: true }
 ]
 const subWidths = ref<Record<string, number>>(loadPersistedWidths(SUBTABLE_KEY, SUBTABLE_COLS))
@@ -664,12 +664,12 @@ const subMinWidth = computed(() => computeTotalMinWidth(SUBTABLE_COLS, subWidths
 
 const FLATTABLE_KEY = 'cfoci-cols.v3.flat-table'
 const FLATTABLE_COLS: ResizableColumnDef[] = [
-  { key: 'accountInstance', labelZh: '账号与实例', labelEn: 'Account & Instance', defaultWidth: 226, minWidth: 180, maxWidth: 460, resizable: true, fixed: true },
+  { key: 'accountInstance', labelZh: '账号与实例', labelEn: 'Account & Instance', defaultWidth: 208, minWidth: 172, maxWidth: 460, resizable: true, fixed: true },
   { key: 'status', labelZh: '状态', labelEn: 'Status', defaultWidth: 94, minWidth: 84, maxWidth: 160, resizable: true, fixed: true },
-  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 134, minWidth: 118, maxWidth: 240, resizable: true, sortKey: 'shape' },
-  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 146, minWidth: 124, maxWidth: 320, resizable: true },
-  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 96, minWidth: 82, maxWidth: 180, align: 'right', resizable: true, sortKey: 'egress' },
-  { key: 'accountQuota', labelZh: '账号剩余额度', labelEn: 'Account Quota Left', defaultWidth: 148, minWidth: 132, maxWidth: 260, align: 'right', resizable: true, sortKey: 'remainingDisk' },
+  { key: 'spec', labelZh: '规格与磁盘', labelEn: 'Shape & Disk', defaultWidth: 128, minWidth: 114, maxWidth: 240, resizable: true, sortKey: 'shape' },
+  { key: 'ip', labelZh: '公网 IP', labelEn: 'Public IP', defaultWidth: 186, minWidth: 174, maxWidth: 340, resizable: true },
+  { key: 'egress', labelZh: '本月流量', labelEn: 'Monthly Egress', defaultWidth: 90, minWidth: 80, maxWidth: 180, align: 'right', resizable: true, sortKey: 'egress' },
+  { key: 'accountQuota', labelZh: '账号剩余额度', labelEn: 'Account Quota Left', defaultWidth: 140, minWidth: 126, maxWidth: 260, align: 'right', resizable: true, sortKey: 'remainingDisk' },
   { key: 'actions', labelZh: '操作', labelEn: 'Actions', defaultWidth: 264, minWidth: 256, maxWidth: 340, align: 'right', resizable: false, fixed: true }
 ]
 const flatWidths = ref<Record<string, number>>(loadPersistedWidths(FLATTABLE_KEY, FLATTABLE_COLS))
@@ -2713,8 +2713,8 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
   color: var(--primary);
 }
 .wb-ip-chip--v6 {
-  gap: 5px;
-  padding: 2px 7px;
+  gap: 4px;
+  padding: 2px 6px;
   border-color: var(--border-subtle);
   background: var(--card);
   color: var(--muted-foreground);

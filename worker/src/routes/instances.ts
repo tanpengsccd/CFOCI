@@ -7,6 +7,7 @@ import {
   getClientIp,
   parseJsonBody,
   requireAdmin,
+  requireAdminWrite,
   requireAuth,
   requireDangerTotp,
   resolveCryptoBox,
@@ -1171,11 +1172,25 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     return c.json(job);
   });
 
-  app.post('/api/jobs/:id/cancel', requireAuth, requireAdmin, async (c) => {
-    const res = await cancelJob(c.env, c.req.param('id').trim());
-    if (res === 'not_found') throw new ApiHttpError(404, 'not_found', '任务不存在');
-    if (res === 'conflict') throw new ApiHttpError(409, 'conflict', '仅排队中的任务允许取消');
-    return c.json({ ok: true });
+  app.post('/api/jobs/:id/cancel', ...requireAdminWrite, async (c) => {
+    const id = c.req.param('id').trim();
+    const res = await cancelJob(c.env, id);
+    if (res.status === 'not_found') throw new ApiHttpError(404, 'not_found', '任务不存在');
+    if (res.status === 'conflict') {
+      throw new ApiHttpError(409, 'conflict', '仅排队中或执行中的任务允许终止');
+    }
+    const user = c.get('user');
+    await writeAudit(c.env.DB, {
+      userId: user?.id ?? '',
+      actorKind: 'session',
+      action: 'job.cancel',
+      accountId: res.job.accountId ?? '',
+      target: res.job.id,
+      detail: `${res.job.title} (${res.previousStatus} -> canceled)`,
+      ip: getClientIp(c),
+      result: 'ok',
+    });
+    return c.json({ ok: true, job: res.job });
   });
 
   app.delete('/api/jobs/:id', requireAuth, requireAdmin, async (c) => {

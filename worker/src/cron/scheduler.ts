@@ -3,7 +3,9 @@ import {
   claimDueTask,
   ensureSchema,
   purgeExpiredRateLimits,
+  reapStaleRunningJobs,
 } from '../db';
+import { getJob, publishEvent } from '../services/jobsvc';
 import { SubrequestBudget } from '../oci';
 import {
   runAutomationTaskOnce,
@@ -42,6 +44,7 @@ export interface ScheduledTickSummary {
   expiredRateLimitsPurged: number;
   expiredOAuthCodesPurged: number;
   expiredDangerElevPurged: number;
+  staleJobsReaped: number;
   subrequestsUsed: number;
   deadlineReached: boolean;
 }
@@ -69,6 +72,7 @@ export async function runScheduledTick(
     expiredRateLimitsPurged: 0,
     expiredOAuthCodesPurged: 0,
     expiredDangerElevPurged: 0,
+    staleJobsReaped: 0,
     subrequestsUsed: 0,
     deadlineReached: false,
   };
@@ -192,6 +196,29 @@ export async function runScheduledTick(
   summary.expiredRateLimitsPurged = rlPurged;
   summary.expiredOAuthCodesPurged = Number(oauthCodeRes.meta.changes ?? 0);
   summary.expiredDangerElevPurged = Number(dangerElevRes.meta.changes ?? 0);
+
+  // 回收超过 15 分钟未更新且未持有效租约锁的僵尸 running 任务，并广播 job.updated 令前端顶栏角标立即归零
+  try {
+    const reapedIds = await reapStaleRunningJobs(env.DB, now);
+    summary.staleJobsReaped = reapedIds.length;
+    for (const jobId of reapedIds) {
+      const reapedJob = await getJob(env.DB, jobId);
+      if (reapedJob) {
+        await publishEvent(
+          env,
+          {
+            type: 'job.updated',
+            accountId: reapedJob.accountId,
+            instanceId: reapedJob.instanceId,
+            data: reapedJob,
+          },
+          { budget },
+        );
+      }
+    }
+  } catch {
+    // 僵尸任务回收异常不影响主清理闭环
+  }
 
   try {
     const settings = await getAppSettings(env.DB);
