@@ -105,6 +105,7 @@ export function resolveDockerMeta({
 
   const isStableTag = STABLE_TAG_REF_RE.test(normRef);
   const isPrereleaseTag = PRERELEASE_TAG_REF_RE.test(normRef);
+  const isRollingBetaTag = normRef === `refs/tags/${ROLLING_BETA_TAG}`;
   const isMainRef = normRef === 'refs/heads/main';
   const isBetaRef = normRef === 'refs/heads/beta';
 
@@ -115,13 +116,17 @@ export function resolveDockerMeta({
     throw new Error(`无法解析有效 Semver 版本号："${rawVersion}"`);
   }
 
-  if (override === 'stable' && (isPrereleaseTag || parsed.isPrerelease)) {
-    throw new Error(`拒绝将预发布版本 "${parsed.version}" 发布到 stable 通道`);
+  if (override === 'stable' && (isBetaRef || isRollingBetaTag || isPrereleaseTag || parsed.isPrerelease)) {
+    throw new Error(
+      isBetaRef || isRollingBetaTag
+        ? `拒绝将 Beta 分支/滚动标签 "${normRef}" 发布到 stable 通道，请通过 Promote Release 晋升至 main`
+        : `拒绝将预发布版本 "${parsed.version}" 发布到 stable 通道`,
+    );
   }
 
   const isBeta =
     override === 'beta' ||
-    (override !== 'stable' && (isBetaRef || isPrereleaseTag || parsed.isPrerelease));
+    (override !== 'stable' && (isBetaRef || isRollingBetaTag || isPrereleaseTag || parsed.isPrerelease));
 
   const isMain =
     !isBeta &&
@@ -129,13 +134,16 @@ export function resolveDockerMeta({
     (override === 'stable' || isMainRef);
 
   const publishStable = !isBeta && (isStableTag || isMain) && parsed.isStable;
+  const effectiveIsStableTag = publishStable && isStableTag;
+  const effectiveIsPrereleaseTag = isBeta && isPrereleaseTag;
+  const effectiveIsMain = publishStable && isMain;
   const channel = publishStable ? 'stable' : 'beta';
   const majorMinor = publishStable ? `${parsed.major}.${parsed.minor}` : '';
 
   const tagNames = [];
   if (isBeta) {
     tagNames.push('beta');
-    if (isPrereleaseTag) {
+    if (effectiveIsPrereleaseTag) {
       tagNames.push(parsed.version);
     }
     tagNames.push(`sha-${shaInfo.short6}`);
@@ -150,9 +158,13 @@ export function resolveDockerMeta({
   }
 
   // 防御性不变量校验
-  if (channel === 'beta' || isBeta || isPrereleaseTag || parsed.isPrerelease) {
-    if (tagNames.includes('latest') || tagNames.includes(`${parsed.major}.${parsed.minor}`)) {
-      throw new Error(`安全门禁拦截：预发布构建禁止产出 :latest 或 :${parsed.major}.${parsed.minor}`);
+  if (channel === 'beta' || isBeta || !publishStable || isPrereleaseTag || parsed.isPrerelease) {
+    if (
+      tagNames.includes('latest') ||
+      tagNames.includes(`${parsed.major}.${parsed.minor}`) ||
+      (isBeta && !effectiveIsPrereleaseTag && tagNames.includes(parsed.version))
+    ) {
+      throw new Error(`安全门禁拦截：非正式通道禁止产出 :latest、:${parsed.major}.${parsed.minor} 或正式版本标签`);
     }
   }
 
@@ -161,9 +173,10 @@ export function resolveDockerMeta({
 
   return {
     ref: normRef,
-    is_stable_tag: isStableTag,
-    is_prerelease_tag: isPrereleaseTag,
-    is_main: isMain,
+    publish_stable: publishStable,
+    is_stable_tag: effectiveIsStableTag,
+    is_prerelease_tag: effectiveIsPrereleaseTag,
+    is_main: effectiveIsMain,
     is_beta: isBeta,
     channel,
     version: parsed.version,
@@ -438,7 +451,12 @@ export function renderStableReleaseNotes({
     lines.push('', '### 版本特别说明', '', notesExtra.trim());
   }
 
-  if (!prevStableTag) {
+  const prevParsed = prevStableTag ? parseSemver(prevStableTag) : null;
+  const showV3Highlights =
+    !prevStableTag ||
+    Boolean(prevParsed && prevParsed.major < parsed.major && parsed.minor === 0 && parsed.patch === 0);
+
+  if (showV3Highlights) {
     lines.push(
       '',
       '## CFOCI v3 核心能力亮点',
@@ -527,19 +545,52 @@ export function bumpWorkspaceVersions(repoRoot, nextVersion) {
 
 /* ---------- CLI 工具辅助 ---------- */
 
-function parseCliArgs(argv) {
+const COMMAND_VALUE_OPTIONS = {
+  'resolve-docker': new Set(['cwd', 'github-output', 'ref', 'sha', 'pkg-version', 'channel', 'version', 'repo']),
+  'prepare-release': new Set([
+    'cwd',
+    'github-output',
+    'ref',
+    'sha',
+    'pkg-version',
+    'channel',
+    'version',
+    'notes-extra',
+    'notes-file',
+  ]),
+  'preflight-promote': new Set(['cwd', 'github-output', 'version', 'source']),
+  'bump-version': new Set(['cwd', 'github-output', 'version']),
+};
+
+export function parseCliArgs(argv) {
   const [command, ...rest] = argv;
+  const allowed = COMMAND_VALUE_OPTIONS[command];
+  if (!allowed) {
+    throw new Error(`未知命令 "${command ?? ''}"，支持：resolve-docker | prepare-release | preflight-promote | bump-version`);
+  }
   const opts = {};
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i];
-    if (!token.startsWith('--')) continue;
+    if (!token.startsWith('--') || token === '--') {
+      throw new Error(`非法命令行参数 "${token}"：仅支持白名单键值选项（--opt=value 或 --opt value）`);
+    }
     const eq = token.indexOf('=');
     if (eq !== -1) {
-      opts[token.slice(2, eq)] = token.slice(eq + 1);
-    } else if (i + 1 < rest.length && !rest[i + 1].startsWith('--')) {
-      opts[token.slice(2)] = rest[++i];
+      const key = token.slice(2, eq);
+      if (!allowed.has(key)) {
+        throw new Error(`命令 "${command}" 不支持选项 "--${key}"`);
+      }
+      opts[key] = token.slice(eq + 1);
     } else {
-      opts[token.slice(2)] = 'true';
+      const key = token.slice(2);
+      if (!allowed.has(key)) {
+        throw new Error(`命令 "${command}" 不支持选项 "--${key}"`);
+      }
+      if (i + 1 >= rest.length) {
+        throw new Error(`选项 "--${key}" 缺少参数值`);
+      }
+      // 显式消费下一个 token 作为字面值（允许值以 -- 开头，如 Markdown --- 或 --channel=beta，杜绝选项注入）
+      opts[key] = rest[++i];
     }
   }
   return { command, opts };
@@ -623,6 +674,7 @@ function main(argv = process.argv.slice(2)) {
       imageRepo: opts.repo || process.env.GITHUB_REPOSITORY || REPO_SLUG,
     });
     writeGithubOutputs(outputFile, {
+      publish_stable: String(meta.publish_stable),
       is_stable_tag: String(meta.is_stable_tag),
       is_prerelease_tag: String(meta.is_prerelease_tag),
       is_main: String(meta.is_main),
@@ -654,7 +706,11 @@ function main(argv = process.argv.slice(2)) {
     const limit = plan.channel === 'beta' ? 30 : 80;
     const commits = readGitCommits(repoRoot, prevStableTag, limit);
     const builtAtIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-    const notesExtra = opts['notes-extra'] || '';
+    const envNotesExtra = process.env.INPUT_NOTES_EXTRA;
+    const notesExtra =
+      envNotesExtra !== undefined && envNotesExtra !== ''
+        ? envNotesExtra
+        : (opts['notes-extra'] ?? '');
 
     const notes =
       plan.channel === 'beta'

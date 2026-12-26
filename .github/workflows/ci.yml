@@ -5,7 +5,7 @@ on:
     branches: [main, beta, 'feat/**']
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, beta]
   workflow_dispatch:
   workflow_call:
     inputs:

@@ -83,9 +83,13 @@ export async function runScheduledTick(
   const virtualStartMs = runtimeNowMs();
   const now = runtimeNowSec();
 
-  const isPastDeadline = (): boolean => {
+  const getRemainingMs = (): number => {
     const elapsed = Math.max(Date.now() - realStartMs, runtimeNowMs() - virtualStartMs);
-    if (elapsed >= deadlineMs) {
+    return Math.max(0, deadlineMs - elapsed);
+  };
+
+  const isPastDeadline = (): boolean => {
+    if (getRemainingMs() <= 0) {
       summary.deadlineReached = true;
       return true;
     }
@@ -106,7 +110,7 @@ export async function runScheduledTick(
     summary.huntsProcessed++;
   }
 
-  // 2. 推进到期换 IP / 定时升配任务（乐观锁防重入）
+  // 2. 推进到期换 IP / 定时升配任务（乐观锁防重入，并透传剩余 CRON_DEADLINE_MS 截止信号）
   const maxAutos = opts?.maxAutosPerTick ?? 5;
   for (let i = 0; i < maxAutos; i++) {
     if (isPastDeadline() || !budget.canSpend(4)) break;
@@ -116,7 +120,14 @@ export async function runScheduledTick(
       nowSec: now,
     })) as AutomationTaskRow | null;
     if (!task) break;
-    await runAutomationTaskOnce(env, box, task, budget);
+    const remainingMs = Math.max(1, getRemainingMs());
+    const autoAbort = new AbortController();
+    const autoTimer = setTimeout(() => autoAbort.abort(), remainingMs);
+    try {
+      await runAutomationTaskOnce(env, box, task, budget, autoAbort.signal);
+    } finally {
+      clearTimeout(autoTimer);
+    }
     summary.automationsProcessed++;
   }
 

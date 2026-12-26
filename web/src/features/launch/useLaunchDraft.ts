@@ -219,6 +219,7 @@ export function useLaunchDraft() {
     mode.value = defaultLaunchMode()
     lastAutoName = ''
     refreshAutoName()
+    invalidateProbe()
     void reloadRegionData()
   }
 
@@ -261,9 +262,21 @@ export function useLaunchDraft() {
     quota.unlimited.micro = false
   }
 
+  function invalidateProbe() {
+    probeSeq++
+    probing.value = false
+    probeResult.value = null
+    probeError.value = ''
+  }
+
   function resetRegionDependents() {
     optionSeq++
+    imagesSeq++
+    subnetsSeq++
     shapesKey = ''
+    loadingAds.value = false
+    loadingImages.value = false
+    loadingSubnets.value = false
     ads.value = []
     shapes.value = []
     images.value = []
@@ -275,8 +288,7 @@ export function useLaunchDraft() {
     form.autoVcn = true
     osFilter.value = ''
     imageSearch.value = ''
-    probeResult.value = null
-    probeError.value = ''
+    invalidateProbe()
     optionError.value = ''
   }
 
@@ -458,6 +470,9 @@ export function useLaunchDraft() {
   }
 
   let optionSeq = 0
+  let imagesSeq = 0
+  let subnetsSeq = 0
+  let probeSeq = 0
   let shapesKey = ''
 
   async function loadShapes() {
@@ -480,41 +495,48 @@ export function useLaunchDraft() {
 
   async function loadImages() {
     if (!form.accountId || !region.value || !form.shape) return
+    const seq = ++imagesSeq
     const key = `${form.accountId}|${region.value}|${form.shape}`
     loadingImages.value = true
     try {
       const { images: list } = await launchApi.images(form.accountId, region.value, form.shape)
-      if (key !== `${form.accountId}|${region.value}|${form.shape}`) return
+      if (seq !== imagesSeq || key !== `${form.accountId}|${region.value}|${form.shape}`) return
       images.value = list
       if (!list.some(i => i.id === form.imageId)) {
         const ubuntu = list.find(i => i.operatingSystem.toLowerCase().includes('ubuntu'))
         form.imageId = (ubuntu ?? list[0])?.id ?? ''
       }
     } catch (err) {
-      if (key !== `${form.accountId}|${region.value}|${form.shape}`) return
+      if (seq !== imagesSeq || key !== `${form.accountId}|${region.value}|${form.shape}`) return
       optionError.value = t.createInst.imagesFailed(errorText(err))
       form.imageId = ''
       images.value = []
     } finally {
-      loadingImages.value = false
+      if (seq === imagesSeq && key === `${form.accountId}|${region.value}|${form.shape}`) {
+        loadingImages.value = false
+      }
     }
   }
 
   async function loadSubnets() {
     if (!form.accountId || !region.value) return
+    const seq = ++subnetsSeq
     const key = `${form.accountId}|${region.value}`
     loadingSubnets.value = true
     try {
       const { subnets: list } = await network.subnets(form.accountId, region.value)
-      if (key !== `${form.accountId}|${region.value}`) return
+      if (seq !== subnetsSeq || key !== `${form.accountId}|${region.value}`) return
       subnets.value = (list ?? []).filter(sn => sn.lifecycleState === 'AVAILABLE')
       if (form.subnetId && !subnets.value.some(sn => sn.id === form.subnetId)) {
         pickSubnet('')
       }
     } catch {
+      if (seq !== subnetsSeq || key !== `${form.accountId}|${region.value}`) return
       subnets.value = []
     } finally {
-      loadingSubnets.value = false
+      if (seq === subnetsSeq && key === `${form.accountId}|${region.value}`) {
+        loadingSubnets.value = false
+      }
     }
   }
 
@@ -553,22 +575,26 @@ export function useLaunchDraft() {
 
   async function probeLiveCapacity() {
     if (!form.accountId || !region.value || !form.shape || probing.value) return
+    const seq = ++probeSeq
     probing.value = true
     probeError.value = ''
     probeResult.value = null
     try {
-      probeResult.value = await capacityApi.probe({
+      const res = await capacityApi.probe({
         accountId: form.accountId,
         region: region.value,
         shape: form.shape,
         ocpus: isFlexible.value ? form.ocpu : undefined,
         memoryGb: isFlexible.value ? form.memGb : undefined
       })
+      if (seq !== probeSeq) return
+      probeResult.value = res
     } catch (err) {
+      if (seq !== probeSeq) return
       probeError.value = errorText(err)
       toastError(isEn.value ? 'Capacity probe failed' : '探测实时库存失败', err)
     } finally {
-      probing.value = false
+      if (seq === probeSeq) probing.value = false
     }
   }
 
@@ -830,19 +856,16 @@ export function useLaunchDraft() {
   watch(region, refreshAutoName)
   watch(() => form.adStrategy, () => {
     if (form.adStrategy !== 'all') form.ad = form.adStrategy
-    probeResult.value = null
-    probeError.value = ''
+    invalidateProbe()
     void loadShapes()
   })
   watch(() => form.shape, () => {
     form.imageId = ''
-    probeResult.value = null
-    probeError.value = ''
+    invalidateProbe()
     void loadImages()
   })
   watch([() => form.ocpu, () => form.memGb], () => {
-    probeResult.value = null
-    probeError.value = ''
+    invalidateProbe()
   })
 
   return {

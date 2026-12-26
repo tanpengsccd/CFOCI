@@ -56,7 +56,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.channel || 'auto' }}-${{ inputs.ref || github.ref }}
+  group: release-${{ inputs.channel || 'auto' }}
   cancel-in-progress: false
 
 jobs:
@@ -88,13 +88,12 @@ jobs:
           set -euo pipefail
           checked_sha=$(git rev-parse HEAD)
           node scripts/release-meta.mjs prepare-release \
-            --ref "$INPUT_REF" \
-            --sha "$checked_sha" \
-            --channel "$INPUT_CHANNEL" \
-            --version "$INPUT_VERSION" \
-            --notes-extra "$INPUT_NOTES_EXTRA" \
-            --notes-file "${RUNNER_TEMP}/cfoci-release-notes.md" \
-            --github-output "$GITHUB_OUTPUT"
+            --ref="$INPUT_REF" \
+            --sha="$checked_sha" \
+            --channel="$INPUT_CHANNEL" \
+            --version="$INPUT_VERSION" \
+            --notes-file="${RUNNER_TEMP}/cfoci-release-notes.md" \
+            --github-output="$GITHUB_OUTPUT"
 
       - name: 移动滚动预发布标签 beta-latest（避免与 beta 分支同名冲突）
         if: ${{ steps.prepare.outputs.move_rolling_tag == 'true' }}
@@ -115,6 +114,7 @@ jobs:
           REL_TAG: ${{ steps.prepare.outputs.tag }}
           REL_TITLE: ${{ steps.prepare.outputs.title }}
           REL_NOTES_FILE: ${{ steps.prepare.outputs.notes_file }}
+          INPUT_NOTES_EXTRA: ${{ inputs.notes_extra || '' }}
         run: |
           set -euo pipefail
           if gh release view "$REL_TAG" >/dev/null 2>&1; then
@@ -124,10 +124,16 @@ jobs:
                 --notes-file "$REL_NOTES_FILE" \
                 --prerelease \
                 --latest=false
-            else
+            elif [ -n "$(printf '%s' "$INPUT_NOTES_EXTRA" | tr -d '[:space:]')" ]; then
               gh release edit "$REL_TAG" \
                 --title "$REL_TITLE" \
                 --notes-file "$REL_NOTES_FILE" \
+                --prerelease=false \
+                --latest
+            else
+              echo "::notice::正式 Release ${REL_TAG} 已存在且本次 notes_extra 为空，保留既有 Release 正文避免覆盖。"
+              gh release edit "$REL_TAG" \
+                --title "$REL_TITLE" \
                 --prerelease=false \
                 --latest
             fi

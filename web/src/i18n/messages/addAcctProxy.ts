@@ -29,7 +29,7 @@ const zh = {
     user: '用户 OCID',
     fingerprint: '密钥指纹',
     region: '默认区域',
-    recognized: '✔ 已识别',
+    recognized: '已识别',
     identityTitle: '账号身份',
     identityNote: '别名 + 短代号 + 身份色',
     alias: '别名',

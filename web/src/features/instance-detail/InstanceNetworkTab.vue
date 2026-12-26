@@ -67,6 +67,23 @@ function toStringArray(raw: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined
 }
 
+function ipv6ErrorToastSummary(errState: Ipv6FeedbackState): string {
+  const parts = [
+    errState.stepLabel || errState.step,
+    errState.ociCode ? `OCI ${errState.ociCode}` : ''
+  ].filter(Boolean)
+  if (parts.length > 0) {
+    return isEn.value
+      ? `${parts.join(' · ')} — see inline diagnostics below.`
+      : `${parts.join(' · ')}，详见弹窗内诊断与修复建议`
+  }
+  const detail = (errState.detail ?? '').trim()
+  if (!detail) {
+    return isEn.value ? 'See inline diagnostics in modal.' : '详见弹窗内诊断与修复建议'
+  }
+  return detail.length > 88 ? `${detail.slice(0, 87)}…` : detail
+}
+
 function extractIpv6ErrorState(err: unknown, fallbackTitle: string): Ipv6FeedbackState {
   if (err instanceof ApiError) {
     const hint = err.hint || err.advice
@@ -213,13 +230,25 @@ function removeIpv6(address: string, primary: boolean, vnicId: string) {
           },
           onError: failed => {
             if (props.ctx.getId() === id) {
-              ipv6Feedback[vnicId] = extractIpv6JobErrorState(failed, t.instDrawer.removeV6Failed)
+              const errState = extractIpv6JobErrorState(failed, t.instDrawer.removeV6Failed)
+              ipv6Feedback[vnicId] = errState
+              toast({
+                tone: 'danger',
+                title: t.instDrawer.removeV6Failed,
+                body: ipv6ErrorToastSummary(errState)
+              }, 9000)
+              return true
             }
           }
         })
       } catch (err) {
-        ipv6Feedback[vnicId] = extractIpv6ErrorState(err, t.instDrawer.removeV6Failed)
-        toastError(t.instDrawer.removeV6Failed, err)
+        const errState = extractIpv6ErrorState(err, t.instDrawer.removeV6Failed)
+        ipv6Feedback[vnicId] = errState
+        toast({
+          tone: 'danger',
+          title: t.instDrawer.removeV6Failed,
+          body: ipv6ErrorToastSummary(errState)
+        }, 9000)
       } finally {
         removingIpv6.value = ''
       }
@@ -261,7 +290,8 @@ function addIpv6(v: D.VnicInfoDTO) {
               : rawOsHint
             const warnings = toStringArray(result?.warnings)
             const filteredSteps = toStringArray(result?.steps)?.filter(s => s !== rawOsHint)
-            if (props.ctx.getId() === id) {
+            const sameModal = props.ctx.getId() === id
+            if (sameModal) {
               ipv6Feedback[v.vnicId] = {
                 phase: 'success',
                 title: t.instDrawer.v6Assigned(name),
@@ -275,12 +305,21 @@ function addIpv6(v: D.VnicInfoDTO) {
               void props.ctx.loadDetail()
             }
             const warnPrefix = isEn.value ? 'Note: ' : '注意：'
-            const toastParts = [
-              shownAddr,
-              backendOsHint || hint.note,
-              ...(filteredSteps ?? []),
-              ...(warnings?.map(w => `${warnPrefix}${w}`) ?? [])
-            ].filter(Boolean)
+            const toastParts = sameModal
+              ? [
+                  shownAddr,
+                  warnings?.length
+                    ? (isEn.value
+                      ? `${warnings.length} notice(s) — see inline details.`
+                      : `含 ${warnings.length} 条注意事项，详见弹窗内诊断`)
+                    : (hint.note || undefined)
+                ].filter(Boolean)
+              : [
+                  shownAddr,
+                  backendOsHint || hint.note,
+                  ...(filteredSteps ?? []),
+                  ...(warnings?.map(w => `${warnPrefix}${w}`) ?? [])
+                ].filter(Boolean)
             toast({
               tone: warnings?.length ? 'warning' : 'success',
               title: t.instDrawer.v6Assigned(name),
@@ -290,13 +329,25 @@ function addIpv6(v: D.VnicInfoDTO) {
           },
           onError: failed => {
             if (props.ctx.getId() === id) {
-              ipv6Feedback[v.vnicId] = extractIpv6JobErrorState(failed, t.instDrawer.addV6Failed)
+              const errState = extractIpv6JobErrorState(failed, t.instDrawer.addV6Failed)
+              ipv6Feedback[v.vnicId] = errState
+              toast({
+                tone: 'danger',
+                title: t.instDrawer.addV6Failed,
+                body: ipv6ErrorToastSummary(errState)
+              }, 9000)
+              return true
             }
           }
         })
       } catch (err) {
-        ipv6Feedback[v.vnicId] = extractIpv6ErrorState(err, t.instDrawer.addV6Failed)
-        toastError(t.instDrawer.addV6Failed, err)
+        const errState = extractIpv6ErrorState(err, t.instDrawer.addV6Failed)
+        ipv6Feedback[v.vnicId] = errState
+        toast({
+          tone: 'danger',
+          title: t.instDrawer.addV6Failed,
+          body: ipv6ErrorToastSummary(errState)
+        }, 9000)
       } finally {
         addingIpv6Vnic.value = ''
       }

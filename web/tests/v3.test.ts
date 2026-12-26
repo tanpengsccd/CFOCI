@@ -595,18 +595,22 @@ describe('CFOCI v3: 静态规范门禁（零原生 <select>、零裸 Unicode UI 
       assert.equal(/<details[\s>]/i.test(tpl), false, `${rel} must not contain native <details>`)
     }
 
-    // 全站递归扫描所有 .vue 文件，拦截裸 Unicode UI 图标回流（P2-04）
-    const walkVue = (dir: string): string[] => {
+    // 全站递归扫描所有 .vue 与 i18n 文案文件，拦截裸 Unicode UI 图标回流（P1-1 / P2-04）
+    const walkExt = (dir: string, ext: string): string[] => {
       const out: string[] = []
       for (const name of readdirSync(dir)) {
         const full = join(dir, name)
-        if (statSync(full).isDirectory()) out.push(...walkVue(full))
-        else if (name.endsWith('.vue')) out.push(full)
+        if (statSync(full).isDirectory()) out.push(...walkExt(full, ext))
+        else if (name.endsWith(ext)) out.push(full)
       }
       return out
     }
-    const rawUnicodeUiPattern = /[✓✔✕✗○●›↗ℹ⬡⚠▾▸▼▶⌃⌄🔒◉◡⧉⋯▤▣◷¤]/
-    for (const file of walkVue('src')) {
+    const rawUnicodeUiPattern = /[✓✔✕✗○●›↗ℹ⬡⚠▴▾▸▼▶⌃⌄🔒◉◡⧉⋯▤▣◷¤]/
+    const targets = [
+      ...walkExt('src', '.vue'),
+      ...walkExt('src/i18n/messages', '.ts')
+    ]
+    for (const file of targets) {
       const lines = readFileSync(file, 'utf8').split('\n')
       for (let i = 0; i < lines.length; i++) {
         const trimmed = lines[i]!.trim()

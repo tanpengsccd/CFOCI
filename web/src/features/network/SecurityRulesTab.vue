@@ -338,9 +338,12 @@ function removeRule(row: RuleRow) {
     </section>
 
     <div v-if="selectedList?.item.noEgress" class="warn-bar">
-      <span class="t-xs">
-        {{ t.networkPage.noEgressWarn }}
-        <strong>{{ t.networkPage.noInternet }}</strong>{{ t.networkPage.noEgressTail }}
+      <span class="t-xs inline-flex items-start gap-1.5">
+        <Icon icon="tabler:alert-triangle" width="14" height="14" class="shrink-0 mt-0.5" aria-hidden="true" />
+        <span>
+          {{ t.networkPage.noEgressWarn }}
+          <strong>{{ t.networkPage.noInternet }}</strong>{{ t.networkPage.noEgressTail }}
+        </span>
       </span>
       <button class="btn btn--sm btn--warning" :disabled="savingRules" @click="restoreEgress">
         {{ t.networkPage.restoreEgress }}
@@ -501,8 +504,9 @@ function removeRule(row: RuleRow) {
             <span class="mono t-xs">{{ r.proto }}</span>
             <span class="mono t-xs">{{ r.cidr }}</span>
             <span class="mono t-xs">{{ r.ports }}</span>
-            <span class="t-xs" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--muted-foreground)' }">
-              {{ r.danger ? t.networkPage.openWarn : r.desc }}
+            <span class="t-xs inline-flex items-center gap-1" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--muted-foreground)' }">
+              <Icon v-if="r.danger" icon="tabler:alert-triangle" width="13" height="13" class="shrink-0" aria-hidden="true" />
+              <span class="truncate">{{ r.danger ? t.networkPage.openWarn : r.desc }}</span>
             </span>
             <button class="btn btn--sm btn--danger" :disabled="savingRules" @click="removeRule(r)">{{ t.common.delete }}</button>
           </div>
@@ -518,8 +522,9 @@ function removeRule(row: RuleRow) {
             </div>
             <div class="mono t-xs dim">{{ r.cidr }}</div>
             <div class="sec-card__foot">
-              <span class="t-xs min-w-0 flex-1" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--muted-foreground)' }">
-                {{ r.danger ? t.networkPage.openWarn : (r.desc || '—') }}
+              <span class="t-xs min-w-0 flex-1 inline-flex items-start gap-1" :style="{ color: r.danger ? 'var(--destructive)' : 'var(--muted-foreground)' }">
+                <Icon v-if="r.danger" icon="tabler:alert-triangle" width="13" height="13" class="shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{{ r.danger ? t.networkPage.openWarn : (r.desc || '—') }}</span>
               </span>
               <button type="button" class="btn btn--sm btn--danger" :disabled="savingRules" @click="removeRule(r)">{{ t.common.delete }}</button>
             </div>

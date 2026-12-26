@@ -2672,9 +2672,6 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
     transform: none;
   }
 }
-:global(:root[data-motion='reduced']) .wb-act-btn:active:not(:disabled) {
-  transform: none;
-}
 
 @media (max-width: 359px) {
   .wb-overview-count { display: none; }
@@ -2728,5 +2725,11 @@ function collapsedQuotaText(acc: WorkspaceAccountModel): string {
 @media (max-height: 480px) {
   .onboard { padding: 12px 16px; gap: 10px; }
   .onboard__steps { padding-top: 10px; gap: 8px; }
+}
+</style>
+
+<style>
+html[data-motion='reduced'] .wb-act-btn:active:not(:disabled) {
+  transform: none;
 }
 </style>

@@ -59,42 +59,28 @@ import { createJob, publishEvent, updateJob } from '../services/jobsvc';
 import {
   IPV6_ASSIGN_CONCURRENCY,
   IPV6_ASSIGN_SUBREQUEST_BUDGET,
+  IPV6_STEP_TIMEOUT_MS,
   assignInstanceIpv6,
   ensurePublicSubnet,
+  mergeIpv6Csv,
+  removeIpv6Csv,
   sameIpv6Address,
   toIpv6ProvisionError,
 } from '../services/networksvc';
 import { getRuntimeIpv6PollDelayMs, runtimeNowSec } from '../services/runtime';
 
-function mergeIpv6Csv(existingCsv: string, extra: readonly string[], added: string): string {
-  const out: string[] = [];
-  const push = (raw: string) => {
-    const clean = raw.trim();
-    if (!clean) return;
-    if (out.some((item) => sameIpv6Address(item, clean))) return;
-    out.push(clean);
-  };
-  for (const part of existingCsv.split(',')) push(part);
-  for (const part of extra) push(part);
-  push(added);
-  return out.join(',');
-}
-
-function removeIpv6Csv(existingCsv: string, target: string): string {
-  return existingCsv
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => Boolean(s) && !sameIpv6Address(s, target))
-    .join(',');
-}
-
-async function resolveAccountTarget(c: OpsContext, accountIdOverride?: string, regionOverride?: string) {
+async function resolveAccountTarget(
+  c: OpsContext,
+  accountIdOverride?: string,
+  regionOverride?: string,
+  clientOpts?: Parameters<typeof buildOciClientForAccount>[3],
+) {
   const accountId = (accountIdOverride ?? c.req.query('accountId') ?? '').trim();
   if (!accountId) throw new ApiHttpError(400, 'missing_account', '缺少 accountId 参数');
   const acc = await getAccountRow(c.env.DB, accountId);
   if (!acc) throw new ApiHttpError(404, 'not_found', '账号不存在');
   const box = await resolveCryptoBox(c.env);
-  const client = await buildOciClientForAccount(c.env, box, acc);
+  const client = await buildOciClientForAccount(c.env, box, acc, clientOpts);
   const region = normalizeRegion(regionOverride || c.req.query('region') || '') || acc.default_region;
   return { acc, client, region, compartmentId: acc.compartment_ocid || acc.tenancy_ocid };
 }
@@ -610,7 +596,13 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
 
   app.post('/api/network/ensure', requireAuth, requireAdmin, async (c) => {
     const user = c.get('user')!;
-    const { acc, client, region, compartmentId } = await resolveAccountTarget(c);
+    const budget = new SubrequestBudget(IPV6_ASSIGN_SUBREQUEST_BUDGET);
+    const { acc, client, region, compartmentId } = await resolveAccountTarget(c, undefined, undefined, {
+      subrequestBudget: budget,
+      maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
+      maxRetries: 0,
+      timeoutMs: IPV6_STEP_TIMEOUT_MS,
+    });
     const enableIpv6 = c.req.query('ipv6') === 'true';
     const job = await createJob(c.env, {
       kind: 'network.ensure',
@@ -618,16 +610,21 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       accountId: acc.id,
       status: 'running',
       progress: 20,
+      budget,
     });
 
     try {
-      const result = await ensurePublicSubnet(client, region, compartmentId, enableIpv6);
+      const result = await ensurePublicSubnet(client, region, compartmentId, enableIpv6, {
+        budget,
+        timeoutMs: IPV6_STEP_TIMEOUT_MS,
+      });
       await invalidateWorkspace(c.env.DB, acc.id);
       const done = (await updateJob(c.env, job.id, {
         status: 'succeeded',
         progress: 100,
         summary: `公网子网 ${result.subnetName} 已就绪`,
         result,
+        budget,
       }))!;
       await writeAudit(c.env.DB, {
         userId: user.id,
@@ -647,6 +644,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         progress: 100,
         summary: '准备公网子网失败',
         error: errMsg,
+        budget,
       }).catch(() => undefined);
       await writeAudit(c.env.DB, {
         userId: user.id,
@@ -932,6 +930,7 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       subrequestBudget: budget,
       maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
       maxRetries: 0,
+      timeoutMs: IPV6_STEP_TIMEOUT_MS,
     });
     const comp = inst.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
 
@@ -966,8 +965,8 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
         await c.env.DB.prepare(
           `UPDATE instances
            SET ipv6 = ?,
-               vnic_id = CASE WHEN vnic_id = '' THEN ? ELSE vnic_id END,
-               subnet_id = CASE WHEN subnet_id = '' THEN ? ELSE subnet_id END,
+               vnic_id = ?,
+               subnet_id = ?,
                synced_at = ?
            WHERE id = ?`,
         )
@@ -1090,24 +1089,45 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
       subrequestBudget: budget,
       maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
       maxRetries: 0,
+      timeoutMs: IPV6_STEP_TIMEOUT_MS,
     });
     const comp = inst.compartment_id || acc.compartment_ocid || acc.tenancy_ocid;
 
     const atts = await listVnicAttachments(client, inst.region, comp, inst.id);
     let targetId = '';
-    let matchedPrimary = true;
+    let matchedVnicId = '';
+    let budgetExhausted = false;
     for (const att of atts) {
       if (att.lifecycleState !== 'ATTACHED' || !att.vnicId) continue;
-      if (!budget.canSpend(2)) break;
+      if (!budget.canSpend(3)) {
+        budgetExhausted = true;
+        break;
+      }
       const list = await listIpv6s(client, inst.region, att.vnicId).catch(() => []);
       const hit = list.find((x) => sameIpv6Address(x.ipAddress, address));
       if (hit) {
         targetId = hit.id;
-        matchedPrimary = att.nicIndex === 0 || att.vnicId === inst.vnic_id;
+        matchedVnicId = att.vnicId;
         break;
       }
     }
-    if (!targetId) throw new ApiHttpError(404, 'not_found', `未找到 IPv6 地址 ${address}`);
+    if (!targetId) {
+      if (budgetExhausted) {
+        throw new ApiHttpError(
+          503,
+          'subrequest_budget_exceeded',
+          'Workers 子请求预算余量不足，请稍后重试移除 IPv6',
+        );
+      }
+      throw new ApiHttpError(404, 'not_found', `未找到 IPv6 地址 ${address}`);
+    }
+    if (!budget.canSpend(2)) {
+      throw new ApiHttpError(
+        503,
+        'subrequest_budget_exceeded',
+        'Workers 子请求预算余量不足，请稍后重试移除 IPv6',
+      );
+    }
 
     const job = await createJob(c.env, {
       kind: 'instance.remove_ipv6',
@@ -1121,18 +1141,29 @@ export function registerNetworkRoutes(app: Hono<OpsAppEnv>): void {
     try {
       await deleteIpv6(client, inst.region, targetId);
       const now = runtimeNowSec();
-      if (matchedPrimary) {
-        const nextIpv6 = removeIpv6Csv(inst.ipv6, address);
-        await c.env.DB.prepare('UPDATE instances SET ipv6 = ?, synced_at = ? WHERE id = ?')
-          .bind(nextIpv6, now, inst.id)
-          .run();
-      } else {
-        const nextSecondary = removeIpv6Csv(inst.secondary_ipv6, address);
-        await c.env.DB.prepare('UPDATE instances SET secondary_ipv6 = ?, synced_at = ? WHERE id = ?')
-          .bind(nextSecondary, now, inst.id)
-          .run();
-      }
+      const nextIpv6 = removeIpv6Csv(inst.ipv6, address);
+      const nextSecondary = removeIpv6Csv(inst.secondary_ipv6, address);
+      await c.env.DB.prepare(
+        'UPDATE instances SET ipv6 = ?, secondary_ipv6 = ?, synced_at = ? WHERE id = ?',
+      )
+        .bind(nextIpv6, nextSecondary, now, inst.id)
+        .run();
       await invalidateWorkspace(c.env.DB, acc.id);
+      await publishEvent(
+        c.env,
+        {
+          type: 'instance.network',
+          accountId: acc.id,
+          instanceId: inst.id,
+          state: 'IPV6_REMOVED',
+          data: {
+            address,
+            vnicId: matchedVnicId,
+            ipv6Id: targetId,
+          },
+        },
+        { budget },
+      );
       const done = (await updateJob(c.env, job.id, {
         status: 'succeeded',
         progress: 100,

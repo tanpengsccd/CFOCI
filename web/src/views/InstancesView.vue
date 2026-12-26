@@ -890,7 +890,7 @@ function onHoverInstanceTab(val: unknown) {
 }
 .table-head:hover .th__resize::after { opacity: 1; }
 .th__resize:hover::after, .th__resize.is-active::after { opacity: 1; width: 2px; background: var(--primary); }
-:global(body.is-col-resizing) { cursor: col-resize; user-select: none; }
+/* body.is-col-resizing 已在全局 base.css 定义 */
 /* grid-template-columns 由 cols.template 内联给出——列是可隐藏的，
    写死在这里就会和实际渲染的单元格数量对不上。 */
 .cols { padding-left: 0; }

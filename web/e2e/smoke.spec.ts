@@ -59,14 +59,25 @@ function attachTelemetryGuard(page: Page): TelemetryGuard {
 }
 
 async function setTheme(page: Page, target: 'light' | 'dark') {
-  const toggle = page.locator('[data-theme-toggle]')
-  await expect(toggle).toBeVisible()
-  for (let i = 0; i < 4; i++) {
-    const isDark = await page.evaluate(() => document.documentElement.classList.contains('dark'))
-    if ((target === 'dark' && isDark) || (target === 'light' && !isDark)) {
-      return
+  const desktopToggle = page.locator('[data-theme-toggle]')
+  const useMobileMenu = !(await desktopToggle.isVisible().catch(() => false))
+  if (useMobileMenu) {
+    await page.locator('.top__avatar').click()
+    const mobileToggle = page.locator('[data-mobile-theme-toggle]')
+    await expect(mobileToggle).toBeVisible()
+    for (let i = 0; i < 4; i++) {
+      const isDark = await page.evaluate(() => document.documentElement.classList.contains('dark'))
+      if ((target === 'dark' && isDark) || (target === 'light' && !isDark)) break
+      await mobileToggle.click()
     }
-    await toggle.click()
+    await page.keyboard.press('Escape')
+  } else {
+    await expect(desktopToggle).toBeVisible()
+    for (let i = 0; i < 4; i++) {
+      const isDark = await page.evaluate(() => document.documentElement.classList.contains('dark'))
+      if ((target === 'dark' && isDark) || (target === 'light' && !isDark)) break
+      await desktopToggle.click()
+    }
   }
   const finalDark = await page.evaluate(() => document.documentElement.classList.contains('dark'))
   expect(finalDark).toBe(target === 'dark')
@@ -460,7 +471,7 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
       const register = page.locator('[data-tgbot-register-guard] fieldset button')
       await expect(register).toBeVisible()
       expect(await register.evaluate(el => el.getBoundingClientRect().top >= el.previousElementSibling!.getBoundingClientRect().bottom)).toBe(true)
-      for (const selector of ['[data-theme-toggle]', '.top__avatar']) {
+      for (const selector of ['.top__menu', '.top__search', '.top__filter-btn', '.top__avatar']) {
         const target = page.locator(selector)
         await expect(target).toBeVisible()
         expect(await target.evaluate(el => {
@@ -469,6 +480,13 @@ test.describe.serial('CFOCI Wave 6 E2E Smoke Suite', () => {
             el.contains(document.elementFromPoint(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy))))
         })).toBe(true)
       }
+      await page.locator('.top__avatar').click()
+      const mobileThemeRow = page.locator('[data-mobile-theme-toggle]')
+      await expect(mobileThemeRow).toBeVisible()
+      await expect
+        .poll(async () => (await mobileThemeRow.boundingBox())?.height ?? 0)
+        .toBeGreaterThanOrEqual(44)
+      await page.keyboard.press('Escape')
       await page.goto('/#/settings?section=audit')
       await expect(page.locator('li time[datetime]')).toHaveCount(35)
       await expect(page.locator('.cols-audit.head')).toBeHidden()
@@ -1254,7 +1272,7 @@ test.describe('Wave P1-B Tokens 对比度、表单规范、移动端无障碍与
       expect(metrics.sidebarInert).toBe(true)
       expect(metrics.sidebarAriaHidden).toBe('true')
       expect(metrics.offscreenFocusable).toBe(0)
-      expect(metrics.topButtons.length).toBeGreaterThanOrEqual(5)
+      expect(metrics.topButtons.length).toBeGreaterThanOrEqual(4)
       for (const b of metrics.topButtons) {
         expect(b.w, `top button ${b.cls} width at ${vp.width}`).toBeGreaterThanOrEqual(44)
         expect(b.h, `top button ${b.cls} height at ${vp.width}`).toBeGreaterThanOrEqual(44)
@@ -2542,5 +2560,111 @@ test.describe('CFOCI v3 Wave 2 核心功能全量验收 E2E', () => {
     await page.unroute('**/api/accounts/parse-config')
     await page.unroute('**/api/accounts/check-draft')
     guard.assertClean('goal-ux-add-account-atomic-cascade-reset')
+  })
+
+  test('Goal UX 回归 C：P0 深色画布零荧光绿泄漏 + 减弱动效全站可见 + P1-2 390/320px 移动端慢网面包屑宽度', async ({ page }) => {
+    const guard = attachTelemetryGuard(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('cfoci-locale', 'zh-CN'))
+    await ensureSignedIn(page)
+
+    // 1. P0-1: 深色模式下 html / body 不得被进度条渐变或荧光阴影污染
+    await setTheme(page, 'dark')
+    await page.waitForTimeout(80)
+    const darkCanvas = await page.evaluate(() => {
+      const hs = getComputedStyle(document.documentElement)
+      const bs = getComputedStyle(document.body)
+      return {
+        htmlBgImg: hs.backgroundImage,
+        bodyBgImg: bs.backgroundImage,
+        htmlShadow: hs.boxShadow
+      }
+    })
+    expect(darkCanvas.htmlBgImg, 'Dark mode html must have backgroundImage: none').toBe('none')
+    expect(darkCanvas.bodyBgImg, 'Dark mode body must not leak green gradient').toBe('none')
+    expect(darkCanvas.htmlShadow, 'Dark mode html must not have green glow boxShadow').toBe('none')
+
+    // 2. P0-2: 开启「减弱动效」（data-motion="reduced"）后 html / body 保持 opacity: 1，绝不隐身锁死
+    await page.goto('/#/settings?section=general', { waitUntil: 'domcontentloaded' })
+    const reduceSwitch = page.getByRole('switch', { name: /减弱动效|Reduce motion/i })
+    await expect(reduceSwitch).toBeVisible({ timeout: 10_000 })
+    if ((await reduceSwitch.getAttribute('aria-checked')) !== 'true') {
+      await reduceSwitch.click()
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced')
+    const reducedState = await page.evaluate(() => ({
+      htmlOpacity: getComputedStyle(document.documentElement).opacity,
+      bodyOpacity: getComputedStyle(document.body).opacity
+    }))
+    expect(reducedState.htmlOpacity, 'Reduced motion html opacity must remain 1').toBe('1')
+    expect(reducedState.bodyOpacity, 'Reduced motion body opacity must remain 1').toBe('1')
+
+    // 恢复动效与浅色主题，避免影响后续测试
+    await reduceSwitch.click()
+    await expect(page.locator('html')).not.toHaveAttribute('data-motion', 'reduced')
+    await setTheme(page, 'light')
+
+    // 3. P1-2: 390px 与 320px 移动端慢网切页加载期，.top__here 宽度达标（390px >= 120px、320px >= 72px）且零截断零溢出
+    for (const vp of [
+      { width: 390, height: 844, minHereWidth: 120 },
+      { width: 320, height: 568, minHereWidth: 72 }
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height })
+      await page.goto('/#/', { waitUntil: 'domcontentloaded' })
+      // SettingsView 挂载时触发 GET /api/auth/me（走受 globalProgressActive 追踪的 http.get），延迟 700ms 以观测加载态顶栏布局
+      const slowAuthHandler = async (route: import('@playwright/test').Route) => {
+        await new Promise(resolve => setTimeout(resolve, 700))
+        await route.continue()
+      }
+      await page.route('**/api/auth/me**', slowAuthHandler)
+      await page.locator('.top__menu').click()
+      const settingsNav = page.locator('aside.side .side__item').filter({ hasText: /系统设置|Settings/ }).first()
+      await expect(settingsNav).toBeVisible()
+      await settingsNav.click()
+
+      await expect(page.locator('.top__here')).toContainText(/常规与策略|General/i, { timeout: 600 })
+      const loadingPill = page.locator('[data-breadcrumb-loading]')
+      await expect(loadingPill).toBeVisible({ timeout: 600 })
+
+      const mobileMetrics = await page.evaluate(() => {
+        const here = document.querySelector<HTMLElement>('.top__here')!
+        const hereRect = here.getBoundingClientRect()
+        const pill = document.querySelector<HTMLElement>('[data-breadcrumb-loading]')!
+        const pillRect = pill.getBoundingClientRect()
+        const topButtons = Array.from(document.querySelectorAll<HTMLElement>('header.top button'))
+          .filter(el => {
+            const st = getComputedStyle(el)
+            const r = el.getBoundingClientRect()
+            return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0
+          })
+          .map(el => {
+            const r = el.getBoundingClientRect()
+            return { w: Math.round(r.width), h: Math.round(r.height) }
+          })
+        return {
+          hereWidth: Math.round(hereRect.width),
+          hereTruncated: here.scrollWidth > here.clientWidth + 1,
+          pillWidth: Math.round(pillRect.width),
+          pillAriaLabel: pill.getAttribute('aria-label') || '',
+          docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          topButtons
+        }
+      })
+
+      expect(mobileMetrics.hereWidth, `${vp.width}px .top__here visible width`).toBeGreaterThanOrEqual(vp.minHereWidth)
+      expect(mobileMetrics.hereTruncated, `${vp.width}px .top__here must not truncate 常规与策略`).toBe(false)
+      expect(mobileMetrics.pillWidth, `${vp.width}px compact loading indicator width <= 18px`).toBeLessThanOrEqual(18)
+      expect(mobileMetrics.pillAriaLabel.length, `${vp.width}px loading indicator must preserve aria-label`).toBeGreaterThan(0)
+      expect(mobileMetrics.docOverflow, `${vp.width}px zero horizontal overflow`).toBeLessThanOrEqual(0)
+      for (const b of mobileMetrics.topButtons) {
+        expect(b.w, `${vp.width}px top button width >= 44px`).toBeGreaterThanOrEqual(44)
+        expect(b.h, `${vp.width}px top button height >= 44px`).toBeGreaterThanOrEqual(44)
+      }
+      await page.unroute('**/api/auth/me**', slowAuthHandler)
+      await expect(loadingPill).toHaveCount(0, { timeout: 2_000 })
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    guard.assertClean('goal-ux-p0-dark-reduced-motion-and-mobile-breadcrumb')
   })
 })

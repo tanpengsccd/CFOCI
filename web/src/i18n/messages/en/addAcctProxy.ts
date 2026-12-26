@@ -30,7 +30,7 @@ export const en: TopicMessages = {
     user: 'User OCID',
     fingerprint: 'Key fingerprint',
     region: 'Default region',
-    recognized: '✔ recognized',
+    recognized: 'recognized',
     identityTitle: 'Account identity',
     identityNote: 'Alias + short code + identity color',
     alias: 'Alias',

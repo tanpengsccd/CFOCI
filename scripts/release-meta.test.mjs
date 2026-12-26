@@ -12,6 +12,7 @@ import {
   classifyCommitSubject,
   hasWorkflowPathChanges,
   isValidStableVersion,
+  parseCliArgs,
   parseSemver,
   renderBetaReleaseNotes,
   renderStableReleaseNotes,
@@ -22,6 +23,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
+const RELEASE_META_SCRIPT = path.join(__dirname, 'release-meta.mjs');
 const SAMPLE_SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
 function parseYamlFile(filePath) {
@@ -100,7 +102,7 @@ describe('Docker 双通道镜像标签安全分流（resolveDockerMeta）', () =
     assert.equal(meta.tag_names.includes('3.1'), false);
   });
 
-  it('拒绝显式 channel=stable 强行发布预发布版本', () => {
+  it('拒绝显式 channel=stable 强行发布预发布版本或 beta 分支/滚动标签', () => {
     assert.throws(
       () =>
         resolveDockerMeta({
@@ -111,6 +113,48 @@ describe('Docker 双通道镜像标签安全分流（resolveDockerMeta）', () =
         }),
       /拒绝将预发布版本/,
     );
+    assert.throws(
+      () =>
+        resolveDockerMeta({
+          ref: 'refs/heads/beta',
+          sha: SAMPLE_SHA,
+          pkgVersion: '3.0.0',
+          channelOverride: 'stable',
+        }),
+      /拒绝将 Beta 分支/,
+    );
+    assert.throws(
+      () =>
+        resolveDockerMeta({
+          ref: 'beta-latest',
+          sha: SAMPLE_SHA,
+          pkgVersion: '3.0.0',
+          channelOverride: 'stable',
+        }),
+      /拒绝将 Beta 分支/,
+    );
+  });
+
+  it('ref=v3.0.0 且显式 channel=beta 时绝不输出 :latest / :3.0 / :3.0.0 且 publish_stable=false、is_stable_tag=false', () => {
+    const meta = resolveDockerMeta({
+      ref: 'v3.0.0',
+      sha: SAMPLE_SHA,
+      pkgVersion: '3.0.0',
+      channelOverride: 'beta',
+      imageRepo: 'tanpengsccd/CFOCI',
+    });
+
+    assert.equal(meta.publish_stable, false);
+    assert.equal(meta.is_stable_tag, false);
+    assert.equal(meta.is_prerelease_tag, false);
+    assert.equal(meta.is_main, false);
+    assert.equal(meta.is_beta, true);
+    assert.equal(meta.channel, 'beta');
+    assert.equal(meta.major_minor, '');
+    assert.deepEqual(meta.tag_names, ['beta', 'sha-a1b2c3']);
+    assert.equal(meta.tag_names.includes('latest'), false);
+    assert.equal(meta.tag_names.includes('3.0'), false);
+    assert.equal(meta.tag_names.includes('3.0.0'), false);
   });
 
   it('正式 Tag (v3.0.0) 产出 :latest、:3.0.0、:3.0 与 :sha-xxxxxx', () => {
@@ -121,6 +165,7 @@ describe('Docker 双通道镜像标签安全分流（resolveDockerMeta）', () =
       imageRepo: 'tanpengsccd/CFOCI',
     });
 
+    assert.equal(meta.publish_stable, true);
     assert.equal(meta.is_stable_tag, true);
     assert.equal(meta.is_prerelease_tag, false);
     assert.equal(meta.is_beta, false);
@@ -139,6 +184,7 @@ describe('Docker 双通道镜像标签安全分流（resolveDockerMeta）', () =
       imageRepo: 'tanpengsccd/CFOCI',
     });
 
+    assert.equal(meta.publish_stable, true);
     assert.equal(meta.is_main, true);
     assert.equal(meta.is_stable_tag, false);
     assert.equal(meta.is_beta, false);
@@ -156,6 +202,7 @@ describe('Docker 双通道镜像标签安全分流（resolveDockerMeta）', () =
       channelOverride: 'auto',
     });
 
+    assert.equal(meta.publish_stable, false);
     assert.equal(meta.is_beta, false);
     assert.equal(meta.is_main, false);
     assert.deepEqual(meta.tag_names, ['sha-a1b2c3']);
@@ -263,7 +310,25 @@ describe('双轨 Release 计划判定与中文 Release Notes 生成', () => {
     assert.match(notes, /⚡ 性能、安全与运维加固/);
     assert.match(notes, /📚 文档与工程/);
     assert.match(notes, /compare\/v3\.0\.0\.\.\.v3\.1\.0/);
+    assert.equal(notes.includes('CFOCI v3 核心能力亮点'), false);
     assert.equal(classifyCommitSubject('ci(release): gate docker workflow'), 'hardening');
+  });
+
+  it('跨主版本首版（如历史标签 v0.8.0 跨越到 v3.0.0）仍自动输出 CFOCI v3 核心能力亮点与对比链接', () => {
+    const notes = renderStableReleaseNotes({
+      tag: 'v3.0.0',
+      version: '3.0.0',
+      shortSha: 'a1b2c3d',
+      dockerSha: 'a1b2c3',
+      prevStableTag: 'v0.8.0',
+      commits: [
+        { sha: 'aaaa111', subject: 'feat(v3): rebrand CFOCI & account-first workbench' },
+      ],
+    });
+
+    assert.match(notes, /## CFOCI v3 核心能力亮点/);
+    assert.match(notes, /WebSocket Hibernation/);
+    assert.match(notes, /compare\/v0\.8\.0\.\.\.v3\.0\.0/);
   });
 
   it('正式发布严格拒绝 Tag 与 package.json 不一致或预发布 Tag', () => {
@@ -327,6 +392,109 @@ describe('Semver 校验、Workflow 变更检测与多包升版工具', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+  it('CLI 参数解析免疫 -- 开头值截断与选项注入，并支持 INPUT_NOTES_EXTRA 环境变量透传多行正文', () => {
+    // 1. 直接单测 parseCliArgs：白名单外选项与缺值抛错
+    assert.throws(() => parseCliArgs(['prepare-release', '--evil=1']), /不支持选项 "--evil"/);
+    assert.throws(() => parseCliArgs(['prepare-release', '--notes-extra']), /缺少参数值/);
+    const parsedSpace = parseCliArgs([
+      'prepare-release',
+      '--channel',
+      'stable',
+      '--notes-extra',
+      '--channel=beta',
+    ]);
+    assert.equal(parsedSpace.opts.channel, 'stable');
+    assert.equal(parsedSpace.opts['notes-extra'], '--channel=beta');
+
+    // 2. 真实 CLI 子进程回归测试：Markdown `---\nhello` 与 `--channel=beta` 均原样落盘、绝不变成 true 或篡改 channel
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cfoci-cli-args-'));
+    try {
+      const notesFile1 = path.join(tmp, 'notes-hr.md');
+      const out1 = execFileSync(
+        process.execPath,
+        [
+          RELEASE_META_SCRIPT,
+          'prepare-release',
+          '--cwd',
+          REPO_ROOT,
+          '--ref',
+          'refs/tags/v3.0.0',
+          '--sha',
+          SAMPLE_SHA,
+          '--pkg-version',
+          '3.0.0',
+          '--channel',
+          'stable',
+          '--notes-extra',
+          '---\nhello',
+          '--notes-file',
+          notesFile1,
+        ],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, INPUT_NOTES_EXTRA: '' },
+        },
+      );
+      const plan1 = JSON.parse(out1);
+      const body1 = fs.readFileSync(notesFile1, 'utf8');
+      assert.equal(plan1.channel, 'stable');
+      assert.match(body1, /### 版本特别说明\n\n---\nhello/);
+      assert.equal(body1.includes('### 版本特别说明\n\ntrue'), false);
+
+      // `--notes-extra` 值以 `--channel=beta` 开头时绝不可注入覆盖 `--channel=stable`
+      const notesFile2 = path.join(tmp, 'notes-inject.md');
+      const out2 = execFileSync(
+        process.execPath,
+        [
+          RELEASE_META_SCRIPT,
+          'prepare-release',
+          `--cwd=${REPO_ROOT}`,
+          '--ref=refs/tags/v3.0.0',
+          `--sha=${SAMPLE_SHA}`,
+          '--pkg-version=3.0.0',
+          '--channel=stable',
+          '--notes-extra',
+          '--channel=beta',
+          `--notes-file=${notesFile2}`,
+        ],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, INPUT_NOTES_EXTRA: '' },
+        },
+      );
+      const plan2 = JSON.parse(out2);
+      const body2 = fs.readFileSync(notesFile2, 'utf8');
+      assert.equal(plan2.channel, 'stable');
+      assert.equal(plan2.tag, 'v3.0.0');
+      assert.match(body2, /### 版本特别说明\n\n--channel=beta/);
+
+      // 通过 env INPUT_NOTES_EXTRA 透传多行正文
+      const notesFile3 = path.join(tmp, 'notes-env.md');
+      const out3 = execFileSync(
+        process.execPath,
+        [
+          RELEASE_META_SCRIPT,
+          'prepare-release',
+          `--cwd=${REPO_ROOT}`,
+          '--ref=refs/tags/v3.0.0',
+          `--sha=${SAMPLE_SHA}`,
+          '--pkg-version=3.0.0',
+          '--channel=stable',
+          `--notes-file=${notesFile3}`,
+        ],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, INPUT_NOTES_EXTRA: '---\n第一行说明\n--channel=beta' },
+        },
+      );
+      const plan3 = JSON.parse(out3);
+      const body3 = fs.readFileSync(notesFile3, 'utf8');
+      assert.equal(plan3.channel, 'stable');
+      assert.match(body3, /### 版本特别说明\n\n---\n第一行说明\n--channel=beta/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('GitHub Actions Workflows 语法、40 位 SHA 钉死与安全门禁校验', () => {
@@ -376,28 +544,60 @@ describe('GitHub Actions Workflows 语法、40 位 SHA 钉死与安全门禁校�
     // PyYAML safe_load 把 YAML 1.1 未加引号的 `on` 键解析为布尔 True -> JSON 中成为 "true"
     const getTriggers = (wf) => wf.on ?? wf.true;
 
-    // docker.yml 不再允许独立 on: push
+    // ci.yml pull_request 必须同时覆盖 main 与日常主集成分支 beta
+    const ciTriggers = getTriggers(ci);
+    assert.deepEqual(ciTriggers.pull_request.branches, ['main', 'beta']);
+
+    // docker.yml 不再允许独立 on: push，且并发组按 channel 收敛
     const dockerTriggers = getTriggers(docker);
     assert.equal('push' in dockerTriggers, false, 'docker.yml must NOT trigger directly on push');
     assert.ok('workflow_call' in dockerTriggers, 'docker.yml must support workflow_call');
     assert.ok('workflow_dispatch' in dockerTriggers, 'docker.yml must support workflow_dispatch');
+    assert.equal(docker.concurrency.group, "docker-${{ inputs.channel || 'auto' }}");
+    assert.equal(release.concurrency.group, "release-${{ inputs.channel || 'auto' }}");
 
-    // docker.yml 源码中严禁旧式预发布污染 :latest 的写法
+    // docker.yml 源码中严禁旧式预发布污染 :latest 的写法，正式标签严格门控于 publish_stable && !is_beta，且镜像 source 兼容 Fork
     const dockerRaw = fs.readFileSync(path.join(wfDir, 'docker.yml'), 'utf8');
     assert.equal(dockerRaw.includes("startsWith(github.ref, 'refs/tags/v')"), false, 'docker.yml must use steps.resolve outputs instead of raw refs/tags/v');
-    assert.match(dockerRaw, /steps\.resolve\.outputs\.is_stable_tag/);
+    assert.match(
+      dockerRaw,
+      /value=latest,enable=\$\{\{ steps\.resolve\.outputs\.publish_stable == 'true' && steps\.resolve\.outputs\.is_beta != 'true' \}\}/,
+    );
+    assert.match(
+      dockerRaw,
+      /value=\$\{\{ steps\.resolve\.outputs\.version \}\},enable=\$\{\{ steps\.resolve\.outputs\.publish_stable == 'true' && steps\.resolve\.outputs\.is_beta != 'true' \}\}/,
+    );
+    assert.match(
+      dockerRaw,
+      /value=\$\{\{ steps\.resolve\.outputs\.major_minor \}\},enable=\$\{\{ steps\.resolve\.outputs\.publish_stable == 'true' && steps\.resolve\.outputs\.is_beta != 'true' && steps\.resolve\.outputs\.major_minor != '' \}\}/,
+    );
+    assert.match(dockerRaw, /org\.opencontainers\.image\.source=https:\/\/github\.com\/\$\{\{ github\.repository \}\}/);
     assert.match(dockerRaw, /CHANNEL=\$\{\{ steps\.resolve\.outputs\.channel \}\}/);
     assert.match(dockerRaw, /COMMIT_SHA=\$\{\{ steps\.resolve\.outputs\.short_sha \}\}/);
+
+    // release.yml 通过 INPUT_NOTES_EXTRA 环境变量透传多行补充说明，且正式 Release 已存在且 notes_extra 为空时保留正文
+    const releaseRaw = fs.readFileSync(path.join(wfDir, 'release.yml'), 'utf8');
+    assert.equal(releaseRaw.includes('--notes-extra'), false, 'release.yml should pass notes_extra via INPUT_NOTES_EXTRA env');
+    assert.match(releaseRaw, /INPUT_NOTES_EXTRA:\s*\$\{\{ inputs\.notes_extra \|\| '' \}\}/);
+    assert.match(releaseRaw, /保留既有 Release 正文/);
 
     // ci.yml 受 5 路门控后再调 publish-docker 与 publish-release
     assert.deepEqual(ci.jobs['publish-docker'].needs, ['worker', 'frontend', 'mcp-bridge', 'sanitize', 'docker-smoke']);
     assert.deepEqual(ci.jobs['publish-release'].needs, ['publish-docker']);
-    assert.ok('workflow_call' in getTriggers(ci), 'ci.yml must support workflow_call');
+    assert.ok('workflow_call' in ciTriggers, 'ci.yml must support workflow_call');
 
-    // promote-release.yml 顺序门控 preflight -> verify_ci -> promote -> publish_docker -> publish_release
+    // promote-release.yml 顺序门控 + TOCTOU SHA 锁定 + 规范 refs/tags/* + 拆离 tag 推送令牌
     assert.deepEqual(promote.jobs.verify_ci.needs, ['preflight']);
+    assert.equal(promote.jobs.verify_ci.with.ref, '${{ needs.preflight.outputs.source_sha }}');
     assert.deepEqual(promote.jobs.promote.needs, ['preflight', 'verify_ci']);
     assert.deepEqual(promote.jobs.publish_docker.needs, ['promote']);
+    assert.equal(promote.jobs.publish_docker.with.ref, 'refs/tags/${{ needs.promote.outputs.tag_name }}');
     assert.deepEqual(promote.jobs.publish_release.needs, ['promote', 'publish_docker']);
+    assert.equal(promote.jobs.publish_release.with.ref, 'refs/tags/${{ needs.promote.outputs.tag_name }}');
+
+    const promoteRaw = fs.readFileSync(path.join(wfDir, 'promote-release.yml'), 'utf8');
+    assert.match(promoteRaw, /current_source_sha=\$\(git rev-parse "origin\/\$\{INPUT_SOURCE\}"\)/);
+    assert.match(promoteRaw, /git checkout -B "\$INPUT_SOURCE" "\$SOURCE_SHA"/);
+    assert.match(promoteRaw, /git_with_token "\$DEFAULT_GITHUB_TOKEN" push origin "refs\/tags\/\$\{TAG_NAME\}"/);
   });
 });

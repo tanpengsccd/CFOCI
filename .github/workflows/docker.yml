@@ -53,7 +53,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-${{ inputs.ref || github.ref }}-${{ inputs.channel || 'auto' }}
+  group: docker-${{ inputs.channel || 'auto' }}
   cancel-in-progress: false
 
 jobs:
@@ -85,12 +85,12 @@ jobs:
           set -euo pipefail
           checked_sha=$(git rev-parse HEAD)
           node scripts/release-meta.mjs resolve-docker \
-            --ref "$INPUT_REF" \
-            --sha "$checked_sha" \
-            --channel "$INPUT_CHANNEL" \
-            --version "$INPUT_VERSION" \
-            --repo "$GITHUB_REPOSITORY" \
-            --github-output "$GITHUB_OUTPUT"
+            --ref="$INPUT_REF" \
+            --sha="$checked_sha" \
+            --channel="$INPUT_CHANNEL" \
+            --version="$INPUT_VERSION" \
+            --repo="$GITHUB_REPOSITORY" \
+            --github-output="$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
@@ -112,16 +112,16 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=beta,enable=${{ steps.resolve.outputs.is_beta == 'true' }}
-            type=raw,value=${{ steps.resolve.outputs.version }},enable=${{ steps.resolve.outputs.is_prerelease_tag == 'true' }}
-            type=raw,value=${{ steps.resolve.outputs.version }},enable=${{ steps.resolve.outputs.is_stable_tag == 'true' || steps.resolve.outputs.is_main == 'true' }}
-            type=raw,value=${{ steps.resolve.outputs.major_minor }},enable=${{ (steps.resolve.outputs.is_stable_tag == 'true' || steps.resolve.outputs.is_main == 'true') && steps.resolve.outputs.major_minor != '' }}
+            type=raw,value=${{ steps.resolve.outputs.version }},enable=${{ steps.resolve.outputs.is_prerelease_tag == 'true' && steps.resolve.outputs.is_beta == 'true' }}
+            type=raw,value=${{ steps.resolve.outputs.version }},enable=${{ steps.resolve.outputs.publish_stable == 'true' && steps.resolve.outputs.is_beta != 'true' }}
+            type=raw,value=${{ steps.resolve.outputs.major_minor }},enable=${{ steps.resolve.outputs.publish_stable == 'true' && steps.resolve.outputs.is_beta != 'true' && steps.resolve.outputs.major_minor != '' }}
             type=raw,value=sha-${{ steps.resolve.outputs.docker_sha }}
-            type=raw,value=latest,enable=${{ steps.resolve.outputs.is_stable_tag == 'true' || steps.resolve.outputs.is_main == 'true' }}
+            type=raw,value=latest,enable=${{ steps.resolve.outputs.publish_stable == 'true' && steps.resolve.outputs.is_beta != 'true' }}
           labels: |
             org.opencontainers.image.title=CFOCI
             org.opencontainers.image.version=${{ steps.resolve.outputs.version }}
             org.opencontainers.image.revision=${{ steps.resolve.outputs.commit_sha }}
-            org.opencontainers.image.source=https://github.com/tanpengsccd/CFOCI
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=Self-hosted Oracle Cloud (OCI) multi-account management console
             org.opencontainers.image.licenses=MIT
 

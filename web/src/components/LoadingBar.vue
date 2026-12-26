@@ -25,9 +25,9 @@ const ariaLabel = computed(() => (locale.value === 'en' ? 'Loading content' : '�
 
 <template>
   <div
-    class="lbar"
+    class="lbar cf-lbar"
     :class="{
-      'lbar--global': isGlobal,
+      'lbar--global cf-lbar--global': isGlobal,
       'is-on': active,
       'is-finishing': !active && isGlobal && finishing,
       'is-visible': visible
@@ -37,8 +37,8 @@ const ariaLabel = computed(() => (locale.value === 'en' ? 'Loading content' : '�
     :aria-busy="isGlobal ? active : undefined"
     :aria-hidden="isGlobal ? undefined : 'true'"
   >
-    <span class="lbar__beam" />
-    <span v-if="isGlobal" class="lbar__pulse" />
+    <span class="lbar__beam cf-lbar__beam" />
+    <span v-if="isGlobal" class="lbar__pulse cf-lbar__pulse" />
   </div>
 </template>
 
@@ -129,19 +129,6 @@ const ariaLabel = computed(() => (locale.value === 'en' ? 'Loading content' : '�
   transition: transform 180ms var(--ease-out), width 180ms var(--ease-out);
 }
 
-:global(.dark) .lbar--global .lbar__beam,
-:global(:root[data-theme='dark']) .lbar--global .lbar__beam {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    #10b981 26%,
-    #34d399 68%,
-    #a7f3d0 94%,
-    transparent 100%
-  );
-  box-shadow: 0 0 10px rgba(52, 211, 153, 0.65);
-}
-
 @keyframes cfoci-fast-shimmer {
   0% {
     transform: translateX(-110%);
@@ -174,14 +161,33 @@ const ariaLabel = computed(() => (locale.value === 'en' ? 'Loading content' : '�
     opacity: 0;
   }
 }
-:global(:root[data-motion='reduced']) .lbar--global.is-on .lbar__beam {
+</style>
+
+<style>
+/* 依赖祖先状态（深色模式 / 减弱动效）的规则必须位于非 scoped <style> 中，
+   防止 Vue SFC scoped 编译器剥离 :global(...) 后代选择器导致污染 html / :root。 */
+html.dark .cf-lbar--global .cf-lbar__beam,
+html[data-theme='dark'] .cf-lbar--global .cf-lbar__beam {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #10b981 26%,
+    #34d399 68%,
+    #a7f3d0 94%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.65);
+}
+
+html[data-motion='reduced'] .cf-lbar--global.is-on .cf-lbar__beam {
   animation: none !important;
   width: 100%;
   transform: translateX(0);
   background: var(--primary);
   opacity: 0.92;
 }
-:global(:root[data-motion='reduced']) .lbar--global.is-on .lbar__pulse {
+
+html[data-motion='reduced'] .cf-lbar--global.is-on .cf-lbar__pulse {
   animation: none !important;
   opacity: 0;
 }

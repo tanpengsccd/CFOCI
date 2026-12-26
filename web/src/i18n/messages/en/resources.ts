@@ -78,7 +78,7 @@ export const en: TopicMessages = {
   pendingTitle: 'Needs attention',
   pendingNote: (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`,
   noIdle: 'No idle resources found',
-  allClean: '✓ No unattached volumes, unassigned reserved IPs or leftover console connections',
+  allClean: 'No unattached volumes, unassigned reserved IPs or leftover console connections',
   noInstances: 'No instances',
   colName: 'Name', colRegion: 'Region', colShape: 'Shape', colConfig: 'Config', colBoot: 'Boot vol.', colState: 'State',
   colType: 'Type', colRegionAd: 'Region · AD', colSize: 'Size', colAttached: 'Attached to', colCreated: 'Created',

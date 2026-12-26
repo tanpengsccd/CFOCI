@@ -36,6 +36,7 @@ import {
   deriveAvailableSubnetIpv6Cidr,
   isGlobalUnicastIpv6,
   parseIpv6Cidr,
+  sameIpv6Address,
 } from './ipv6Cidr';
 import { getRuntimeIpv6PollDelayMs } from './runtime';
 
@@ -52,10 +53,46 @@ export {
 /** Cloudflare Workers 免费额度防击穿预算（单请求硬顶 50，IPv6 开通链路硬封顶 <= 30，并发 <= 2） */
 export const IPV6_ASSIGN_SUBREQUEST_BUDGET = 30;
 export const IPV6_ASSIGN_CONCURRENCY = 2;
+/** IPv6 开通与网络准备单步 OCI 请求超时（8 秒，避免单步卡死击穿 Workers Cron 30s 墙钟上限） */
+export const IPV6_STEP_TIMEOUT_MS = 8_000;
 const DEFAULT_POLL_DELAY_MS = 500;
 const DEFAULT_VCN_POLL_ATTEMPTS = 4;
 const DEFAULT_SUBNET_POLL_ATTEMPTS = 3;
 const MAX_SECURITY_LISTS_TO_INSPECT = 5;
+
+/**
+ * 按 128-bit IPv6 语义合并去重逗号分隔列表（可选剔除已删除地址）。
+ */
+export function mergeIpv6Csv(
+  existingCsv: string,
+  extra: readonly string[],
+  added: string,
+  removed?: string,
+): string {
+  const out: string[] = [];
+  const push = (raw: string, skipRemovedCheck = false) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    if (!skipRemovedCheck && removed && sameIpv6Address(clean, removed)) return;
+    if (out.some((item) => sameIpv6Address(item, clean))) return;
+    out.push(clean);
+  };
+  for (const part of (existingCsv || '').split(',')) push(part);
+  for (const part of extra) push(part);
+  push(added, true);
+  return out.join(',');
+}
+
+/**
+ * 按 128-bit IPv6 语义从逗号分隔列表中移除指定地址。
+ */
+export function removeIpv6Csv(existingCsv: string, target: string): string {
+  return (existingCsv || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => Boolean(s) && !sameIpv6Address(s, target))
+    .join(',');
+}
 
 export type Ipv6StepKey =
   | 'resolve_vnic'
@@ -197,9 +234,25 @@ export class Ipv6ProvisionError extends ApiHttpError {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function createAbortError(message = 'IPv6 操作已因超时或截止信号中止'): Error {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
 }
 
 function mapOciStatusToHttp(ociStatus: number): ContentfulStatusCode {
@@ -233,6 +286,9 @@ function buildHintForStep(
   }
   if (ociStatus === 409 || lowerCode === 'conflict' || lowerCode === 'incorrectstate') {
     return 'OCI 云端资源正处于状态同步或并发变更中，请等待 3–5 秒后重新点击分配（已生效的前置步骤将自动跳过）';
+  }
+  if (lowerCode === 'timeout' || lowerMsg.includes('timed out') || lowerMsg.includes('aborted')) {
+    return 'OCI 请求超时或已触及本轮截止时限，已完成的前置网络配置会保留，请稍后重试';
   }
 
   const isAuthOrMissing =
@@ -488,7 +544,10 @@ export interface EnsureSubnetIpv6ReadyOptions {
   vcnPollMaxAttempts?: number;
   subnetPollMaxAttempts?: number;
   configureRouteAndSecurity?: boolean;
+  configureRouteTable?: boolean;
+  configureSecurityList?: boolean;
   autoCreateIgw?: boolean;
+  signal?: AbortSignal;
   progress?: Ipv6PartialProgress;
 }
 
@@ -523,6 +582,9 @@ export async function ensureSubnetIpv6Ready(
   const vcnPollMax = Math.max(1, opts.vcnPollMaxAttempts ?? DEFAULT_VCN_POLL_ATTEMPTS);
   const subnetPollMax = Math.max(1, opts.subnetPollMaxAttempts ?? DEFAULT_SUBNET_POLL_ATTEMPTS);
   const configureRouteAndSecurity = opts.configureRouteAndSecurity ?? true;
+  const configureRouteTable = opts.configureRouteTable ?? configureRouteAndSecurity;
+  const configureSecurityList = opts.configureSecurityList ?? configureRouteAndSecurity;
+  const signal = opts.signal;
 
   const progress: Ipv6PartialProgress = opts.progress ?? {
     completedSteps: [],
@@ -573,10 +635,13 @@ export async function ensureSubnetIpv6Ready(
     }
 
     for (let attempt = 1; attempt <= vcnPollMax; attempt++) {
-      if (!canSpendWithReserve(budget, 1, reserve)) {
+      if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
         break;
       }
-      await sleep(pollDelayMs * attempt);
+      await sleep(pollDelayMs * attempt, signal);
+      if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
+        break;
+      }
       try {
         vcn = await getVcn(client, region, vcn.id);
       } catch (err) {
@@ -589,6 +654,11 @@ export async function ensureSubnetIpv6Ready(
     }
 
     if (vcnIpv6Cidrs.length === 0) {
+      if (signal?.aborted) {
+        throw toIpv6ProvisionError('poll_vcn_ipv6', createAbortError(), progress, {
+          isPrivateSubnet,
+        });
+      }
       if (deferredConflictErr) {
         throw toIpv6ProvisionError('enable_vcn_ipv6', deferredConflictErr, progress, {
           isPrivateSubnet,
@@ -695,8 +765,18 @@ export async function ensureSubnetIpv6Ready(
             continue;
           }
           // 若 VCN IPv6 刚传播完毕导致瞬态 409 IncorrectState，短等待后同 CIDR 重试一次
-          if (err.status === 409 && tryIdx + 1 < maxAddAttempts && canSpendWithReserve(budget, 1, reserve + 1)) {
-            await sleep(pollDelayMs * (tryIdx + 1));
+          if (
+            err.status === 409 &&
+            tryIdx + 1 < maxAddAttempts &&
+            !signal?.aborted &&
+            canSpendWithReserve(budget, 1, reserve + 1)
+          ) {
+            await sleep(pollDelayMs * (tryIdx + 1), signal);
+            if (signal?.aborted) {
+              throw toIpv6ProvisionError('enable_subnet_ipv6', createAbortError(), progress, {
+                isPrivateSubnet,
+              });
+            }
             continue;
           }
         }
@@ -707,11 +787,14 @@ export async function ensureSubnetIpv6Ready(
     // 有界短轮询等待子网 IPv6 前缀在 OCI 侧落定
     if (subnetIpv6Cidrs.length === 0) {
       for (let attempt = 1; attempt <= subnetPollMax; attempt++) {
-        if (!canSpendWithReserve(budget, 1, reserve)) {
+        if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
           break;
         }
         if (attempt > 1) {
-          await sleep(pollDelayMs * (attempt - 1));
+          await sleep(pollDelayMs * (attempt - 1), signal);
+          if (signal?.aborted || !canSpendWithReserve(budget, 1, reserve)) {
+            break;
+          }
         }
         try {
           subnet = await getSubnet(client, region, subnet.id);
@@ -726,6 +809,11 @@ export async function ensureSubnetIpv6Ready(
     }
 
     if (subnetIpv6Cidrs.length === 0) {
+      if (signal?.aborted) {
+        throw toIpv6ProvisionError('poll_subnet_ipv6', createAbortError(), progress, {
+          isPrivateSubnet,
+        });
+      }
       throw new Ipv6ProvisionError({
         status: 409,
         code: 'ipv6_subnet_cidr_pending',
@@ -746,7 +834,7 @@ export async function ensureSubnetIpv6Ready(
   }
 
   // 4. 补全路由表 ::/0 -> IGW（私有子网/缺 IGW/受限 IAM 优雅降级并明确中文提示，绝不阻断 IPv6 分配）
-  if (configureRouteAndSecurity) {
+  if (configureRouteTable && !signal?.aborted) {
     await ensureIpv6RouteTableBestEffort(
       client,
       region,
@@ -762,8 +850,10 @@ export async function ensureSubnetIpv6Ready(
         progress,
       },
     );
+  }
 
-    // 5. 补全安全列表 IPv6 出站 ::/0（完整保留既有入/出站规则，可选失败优雅降级提示）
+  // 5. 补全安全列表 IPv6 出站 ::/0（完整保留既有入/出站规则，可选失败优雅降级提示）
+  if (configureSecurityList && !signal?.aborted) {
     await ensureIpv6SecurityListBestEffort(client, region, vcn, subnet, {
       budget,
       reserve,
@@ -1003,6 +1093,10 @@ export interface AssignInstanceIpv6Params {
   displayName?: string;
   budget?: SubrequestBudget;
   pollDelayMs?: number;
+  /** 单步 OCI 请求超时（默认 8_000ms） */
+  timeoutMs?: number;
+  /** 可选整体取消信号（如 Cron 剩余 CRON_DEADLINE_MS 截止守卫） */
+  signal?: AbortSignal;
 }
 
 export interface AssignInstanceIpv6Result {
@@ -1036,10 +1130,15 @@ export async function assignInstanceIpv6(
     params.client.subrequestBudget ??
     new SubrequestBudget(IPV6_ASSIGN_SUBREQUEST_BUDGET);
   const startConsumed = budget.consumed;
-  const client =
-    params.client.subrequestBudget === budget
-      ? params.client
-      : params.client.withOptions({ subrequestBudget: budget, maxRetries: 0 });
+  const stepTimeoutMs = params.timeoutMs ?? IPV6_STEP_TIMEOUT_MS;
+  const signal = params.signal;
+  const client = params.client.withOptions({
+    subrequestBudget: budget,
+    maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
+    maxRetries: 0,
+    timeoutMs: stepTimeoutMs,
+    ...(signal ? { signal } : {}),
+  });
   const pollDelayMs = params.pollDelayMs ?? getRuntimeIpv6PollDelayMs() ?? DEFAULT_POLL_DELAY_MS;
 
   const progress: Ipv6PartialProgress = {
@@ -1152,8 +1251,15 @@ export async function assignInstanceIpv6(
     pollDelayMs,
     configureRouteAndSecurity: true,
     autoCreateIgw: false,
+    signal,
     progress,
   });
+
+  if (signal?.aborted) {
+    throw toIpv6ProvisionError('create_ipv6', createAbortError(), progress, {
+      isPrivateSubnet: ready.isPrivateSubnet,
+    });
+  }
 
   // 4. 调用 POST /20160918/ipv6 为 VNIC 分配 IPv6 地址（绝不混传 subnetId）
   const targetSubnetCidr = params.ipv6SubnetCidr?.trim() || ready.selectedSubnetCidr;
@@ -1176,9 +1282,15 @@ export async function assignInstanceIpv6(
         isOciApiError(err) &&
         err.status === 409 &&
         attempt < maxCreateAttempts &&
+        !signal?.aborted &&
         budget.canSpend(1)
       ) {
-        await sleep(pollDelayMs * attempt);
+        await sleep(pollDelayMs * attempt, signal);
+        if (signal?.aborted) {
+          throw toIpv6ProvisionError('create_ipv6', createAbortError(), progress, {
+            isPrivateSubnet: ready.isPrivateSubnet,
+          });
+        }
         continue;
       }
       throw toIpv6ProvisionError('create_ipv6', err, progress, {
@@ -1231,16 +1343,36 @@ export interface EnsurePublicSubnetResult {
   subnetIpv6Cidr?: string;
 }
 
+export interface EnsurePublicSubnetOptions {
+  budget?: SubrequestBudget;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
 /**
  * 幂等准备区域公网 VCN / IGW / 默认出网路由 / 公网子网（按需开通双栈 IPv6）。
  * 供面板 `/api/network/ensure`、抢机 `autoCreateNetwork: true` 与立即创建共享单源复用。
  */
 export async function ensurePublicSubnet(
-  client: OciClient,
+  rawClient: OciClient,
   region: string,
   compartmentId: string,
   enableIpv6 = false,
+  opts: EnsurePublicSubnetOptions = {},
 ): Promise<EnsurePublicSubnetResult> {
+  const budget =
+    opts.budget ??
+    rawClient.subrequestBudget ??
+    new SubrequestBudget(IPV6_ASSIGN_SUBREQUEST_BUDGET);
+  const signal = opts.signal;
+  const client = rawClient.withOptions({
+    subrequestBudget: budget,
+    maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
+    maxRetries: 0,
+    timeoutMs: opts.timeoutMs ?? IPV6_STEP_TIMEOUT_MS,
+    ...(signal ? { signal } : {}),
+  });
+
   const steps: string[] = [];
   const warnings: string[] = [];
   const vcns = await listVcns(client, region, compartmentId);
@@ -1260,7 +1392,7 @@ export async function ensurePublicSubnet(
   const vcnCompartmentId = vcn.compartmentId || compartmentId;
   const pollDelayMs = getRuntimeIpv6PollDelayMs() ?? DEFAULT_POLL_DELAY_MS;
 
-  // 若开启 IPv6 且 VCN 尚无 IPv6 前缀，先开通并短轮询直至拿到 /56
+  // 若开启 IPv6 且 VCN 尚无 IPv6 前缀，先开通并短轮询直至拿到 /56（轮询前严格校验预算与截止信号）
   let vcnIpv6Cidrs = (vcn.ipv6CidrBlocks ?? []).map((s) => s.trim()).filter(Boolean);
   if (enableIpv6 && vcnIpv6Cidrs.length === 0) {
     try {
@@ -1276,7 +1408,9 @@ export async function ensurePublicSubnet(
       }
     }
     for (let attempt = 1; attempt <= DEFAULT_VCN_POLL_ATTEMPTS; attempt++) {
-      await sleep(pollDelayMs * attempt);
+      if (signal?.aborted || !budget.canSpend(1)) break;
+      await sleep(pollDelayMs * attempt, signal);
+      if (signal?.aborted || !budget.canSpend(1)) break;
       vcn = await getVcn(client, region, vcn.id);
       vcnIpv6Cidrs = (vcn.ipv6CidrBlocks ?? []).map((s) => s.trim()).filter(Boolean);
       if (vcnIpv6Cidrs.length > 0) break;
@@ -1306,6 +1440,7 @@ export async function ensurePublicSubnet(
     steps.push('已创建互联网网关');
   }
 
+  let defaultRouteTableIpv6Ready = false;
   if (vcn.defaultRouteTableId) {
     const rt = await getRouteTable(client, region, vcn.defaultRouteTableId);
     const cleanRules = sanitizeRouteRules(rt.routeRules ?? []);
@@ -1333,6 +1468,7 @@ export async function ensurePublicSubnet(
     if (routeChanged) {
       await updateRouteTable(client, region, rt.id, nextRules, rt.etag);
     }
+    defaultRouteTableIpv6Ready = enableIpv6 && hasIpv6DefaultRoute(nextRules);
   }
 
   const subnets = await listSubnets(client, region, vcnCompartmentId, vcn.id);
@@ -1358,12 +1494,16 @@ export async function ensurePublicSubnet(
     subnetIpv6Cidr = extractSubnetIpv6Cidrs(subnet)[0] ?? derivedIpv6;
 
     if (enableIpv6) {
+      // 新建公网子网直接复用上面已核实并写好的 VCN 默认路由表与 IGW，跳过重复 IGW/RT 探测
       const ready = await ensureSubnetIpv6Ready(client, region, subnet, {
         vcn,
         fallbackCompartmentId: compartmentId,
+        budget,
         pollDelayMs,
-        configureRouteAndSecurity: true,
+        configureRouteTable: !defaultRouteTableIpv6Ready,
+        configureSecurityList: true,
         autoCreateIgw: true,
+        signal,
       });
       subnet = ready.subnet;
       subnetIpv6Cidr = ready.selectedSubnetCidr || subnetIpv6Cidr;
@@ -1371,12 +1511,17 @@ export async function ensurePublicSubnet(
       warnings.push(...ready.progress.warnings);
     }
   } else if (enableIpv6) {
+    const usesDefaultRt =
+      !subnet.routeTableId?.trim() || subnet.routeTableId.trim() === vcn.defaultRouteTableId?.trim();
     const ready = await ensureSubnetIpv6Ready(client, region, subnet, {
       vcn,
       fallbackCompartmentId: compartmentId,
+      budget,
       pollDelayMs,
-      configureRouteAndSecurity: true,
+      configureRouteTable: !(defaultRouteTableIpv6Ready && usesDefaultRt),
+      configureSecurityList: true,
       autoCreateIgw: true,
+      signal,
     });
     subnet = ready.subnet;
     subnetIpv6Cidr = ready.selectedSubnetCidr || undefined;

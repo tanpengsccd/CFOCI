@@ -477,7 +477,10 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
 
         <SectionCard class="mt reveal" style="--i: 2" :title="t.resources.pendingTitle"
                      :note="pending.length ? t.resources.pendingNote(pending.length) : t.resources.noIdle">
-          <div v-if="pending.length === 0" class="ok-line t-xs">{{ t.resources.allClean }}</div>
+          <div v-if="pending.length === 0" class="ok-line t-xs inline-flex items-center gap-1.5">
+            <Icon icon="tabler:circle-check" width="14" height="14" class="shrink-0" aria-hidden="true" />
+            <span>{{ t.resources.allClean }}</span>
+          </div>
           <TransitionGroup name="pend" tag="div">
             <div v-for="p in pending" :key="p.key" class="pend" :class="`pend--${p.tone}`">
               <span class="pend__mark">

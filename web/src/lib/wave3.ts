@@ -182,7 +182,7 @@ export function generateWebhookSecret(length = 32): string {
 }
 
 export function buildTgWebhookUrl(origin?: string): string {
-  const raw = (origin ?? (typeof window !== 'undefined' ? window.location.origin : '')).trim().replace(/\/+$/, '')
+  const raw = (origin ?? (typeof window !== 'undefined' ? window.location?.origin ?? '' : '')).trim().replace(/\/+$/, '')
   return raw ? `${raw}/api/tgbot/webhook` : 'https://example.com/api/tgbot/webhook'
 }
 

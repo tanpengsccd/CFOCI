@@ -82,7 +82,7 @@ const zh = {
   dangerOps: '危险操作',
   dangerOpsNote: '服务端强制执行——前端按钮可以被绕过，这些开关不能',
   allowTerminate: '允许终止实例',
-  allowTerminateSub: '关闭后终止接口直接返回 403，⋯ 菜单中的入口灰显',
+  allowTerminateSub: '关闭后终止接口直接返回 403，「更多」菜单中的入口灰显',
   allowBulk: '允许批量操作',
   allowBulkSub: '关闭后行首复选框与批量操作条隐藏，批量接口同时拒绝',
   reauth: '危险操作需重新验证 TOTP',

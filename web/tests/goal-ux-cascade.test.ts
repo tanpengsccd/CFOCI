@@ -1,7 +1,8 @@
 import './setup-env'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { createApp, defineComponent, h, nextTick } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { FakeElement } from './setup-env'
@@ -30,7 +31,8 @@ import {
   hunt as huntApi,
   insights as insightsApi,
   launch as launchApi,
-  network as networkApi
+  network as networkApi,
+  tgbot as tgbotApi
 } from '@/api'
 import { state } from '@/store/state'
 import { locale, t } from '@/i18n'
@@ -40,6 +42,7 @@ import AddAccountDrawer from '@/views/drawers/AddAccountDrawer.vue'
 import FirewallRulesModal from '@/components/modals/FirewallRulesModal.vue'
 import CloudflareDnsTab from '@/features/network/CloudflareDnsTab.vue'
 import InstanceNetworkTab from '@/features/instance-detail/InstanceNetworkTab.vue'
+import TgBotSettingsPanel from '@/features/settings/TgBotSettingsPanel.vue'
 import { useLaunchDraft } from '@/features/launch/useLaunchDraft'
 import { computed, ref } from 'vue'
 import { instances as instancesApi, instanceOps } from '@/api'
@@ -736,6 +739,10 @@ describe('Goal UX #2 & #3: 全站联动表单级联清除 + IPv6 排障细节 + 
     assert.ok(host.querySelector('[data-ipv6-oci-code]')?.textContent.includes('InvalidParameter'), 'ociCode must render in error banner')
     assert.ok(host.querySelector('[data-ipv6-hint]')?.textContent.includes('请检查 VCN 是否已启用 /56 IPv6 CIDR 块'), 'Backend hint/advice must render in error banner')
     assert.ok(host.querySelector('[data-ipv6-partial-steps]')?.textContent.includes('2001:db8:4000:aa00::/56'), 'Completed partialProgress steps must render on failure')
+    // P2-1: 弹窗内已有完整内联 [data-ipv6-error] 横幅时，Toast 仅给简明摘要绝不冗长裁字
+    assert.ok(state.toast?.body && state.toast.body.length <= 120, `IPv6 error toast body should stay concise, got: ${state.toast?.body}`)
+    assert.match(state.toast?.body ?? '', /InvalidParameter/)
+    assert.match(state.toast?.body ?? '', /弹窗内诊断/)
 
     // 设置页关于/同步文案已同步为默认手动刷新 + L1/D1 缓存 + WebSocket 休眠推送（自动降级 SSE）
     const syncCopyZh = t.settingsPage.vSync(5)
@@ -743,5 +750,376 @@ describe('Goal UX #2 & #3: 全站联动表单级联清除 + IPv6 排障细节 + 
     assert.match(syncCopyZh, /WebSocket/)
     assert.match(syncCopyZh, /SSE/)
     assert.equal(syncCopyZh.includes('全量同步一次'), false)
+  })
+})
+
+describe('Phase 3.5 清零回归门禁（P0 Scoped :global 拦截、P1-2 移动端顶栏、P2 竞态/Toast/表单清除、P3 细节）', () => {
+  it('P0 永久静态门禁：全仓 web/src/**/*.vue 的 <style scoped> 块严禁出现 :global(...) 后代选择器', () => {
+    const walkVue = (dir: string): string[] => {
+      const out: string[] = []
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name)
+        if (statSync(full).isDirectory()) out.push(...walkVue(full))
+        else if (name.endsWith('.vue')) out.push(full)
+      }
+      return out
+    }
+    const scopedBlockRe = /<style\b[^>]*\bscoped\b[^>]*>([\s\S]*?)<\/style>/gi
+    const forbiddenGlobalRe = /:global\([^)]+\)\s+/
+    for (const file of walkVue('src')) {
+      const code = readFileSync(file, 'utf8')
+      for (const match of code.matchAll(scopedBlockRe)) {
+        const css = (match[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '')
+        const bad = css.match(forbiddenGlobalRe)
+        assert.equal(
+          bad,
+          null,
+          `${file} <style scoped> must NOT contain :global(...) descendant selector (stripped by Vue scoped compiler): ${bad?.[0] ?? ''}`
+        )
+      }
+    }
+
+    // 确认 LoadingBar 与 AccountWorkbenchView 已迁入非 scoped <style> 且使用明确语义类名
+    const lbCode = readFileSync('src/components/LoadingBar.vue', 'utf8')
+    assert.match(lbCode, /<style>[\s\S]*html\.dark\s+\.cf-lbar--global\s+\.cf-lbar__beam[\s\S]*<\/style>/)
+    assert.match(lbCode, /<style>[\s\S]*html\[data-motion='reduced'\]\s+\.cf-lbar--global\.is-on\s+\.cf-lbar__beam[\s\S]*<\/style>/)
+    assert.match(lbCode, /<style>[\s\S]*html\[data-motion='reduced'\]\s+\.cf-lbar--global\.is-on\s+\.cf-lbar__pulse[\s\S]*<\/style>/)
+
+    const wbCode = readFileSync('src/views/AccountWorkbenchView.vue', 'utf8')
+    assert.match(wbCode, /<style>[\s\S]*html\[data-motion='reduced'\]\s+\.wb-act-btn:active:not\(:disabled\)[\s\S]*<\/style>/)
+
+    // P3-3: App.vue 已移除无引用死样式 .route-lbar
+    const appCode = readFileSync('src/App.vue', 'utf8')
+    assert.equal(appCode.includes('.route-lbar'), false, 'App.vue must not keep dead .route-lbar CSS rule')
+
+    // P2-1: BottomStack 弹窗态 Toast 最大高度已放宽至 min(34dvh, 220px)
+    const bsCode = readFileSync('src/components/cfsmx/BottomStack.vue', 'utf8')
+    assert.match(bsCode, /min\(34dvh,\s*220px\)/)
+    assert.equal(bsCode.includes('122px'), false, 'BottomStack modal Toast must not hard-clip at 122px')
+  })
+
+  it('P1-2: AppTopBar 移动端（< 640px）将外观与后台作业收纳进用户菜单，并收敛加载指示器至 <= 18px', async (ctx) => {
+    const prevLocale = locale.value
+    locale.value = 'zh-CN'
+    ctx.after(() => { locale.value = prevLocale })
+
+    const topCode = readFileSync('src/components/AppTopBar.vue', 'utf8')
+    assert.match(topCode, /@media\s*\(max-width:\s*639px\)\s*\{[\s\S]*\[data-theme-toggle\][\s\S]*\.top__jobs\s*\{\s*display:\s*none;\s*\}/)
+    assert.match(topCode, /@media\s*\(max-width:\s*639px\)\s*\{[\s\S]*\.top__loading-pill\s*\{[\s\S]*width:\s*16px/)
+    assert.match(topCode, /@media\s*\(max-width:\s*639px\)\s*\{[\s\S]*\.top__loading-text\s*\{\s*display:\s*none;\s*\}/)
+
+    const target = new FakeElement('DIV')
+    const app = createApp(AppTopBar)
+    app.component('RouterLink', defineComponent({
+      props: { to: [String, Object] },
+      setup(_, { slots }) { return () => h('a', {}, slots.default?.()) }
+    }))
+    app.provide(routeLocationKey, { path: '/settings', query: { section: 'general' }, params: {}, meta: {} } as never)
+    app.provide(routerKey, { push: async () => {}, replace: async () => {} } as never)
+    ctx.after(() => { app.unmount() })
+    app.mount(target as unknown as Element)
+    await nextTick()
+
+    const doc = globalThis.document as unknown as FakeElement
+    target.querySelector('.top__avatar')?.dispatchEvent(makeClickEvent())
+    await nextTick()
+    assert.ok(doc.querySelector('[data-mobile-theme-toggle]'), 'User menu must include mobile theme toggle')
+    assert.ok(doc.querySelector('[data-mobile-jobs-btn]'), 'User menu must include mobile background jobs trigger')
+  })
+
+  it('P2-2 + P2-3 + P3-1: AddAccountDrawer 401 自动滚入视口、文案修正为下方/below，且异步校验 finally 按 revision 隔离不误关新请求 loading', async (ctx) => {
+    const prevAccounts = state.accounts
+    const prevLocale = locale.value
+    state.accounts = []
+    locale.value = 'zh-CN'
+
+    let scrollIntoViewCalls = 0
+    const origScrollIntoView = (FakeElement.prototype as any).scrollIntoView
+    ;(FakeElement.prototype as any).scrollIntoView = function () {
+      scrollIntoViewCalls += 1
+    }
+
+    ctx.after(() => {
+      state.accounts = prevAccounts
+      locale.value = prevLocale
+      if (origScrollIntoView === undefined) delete (FakeElement.prototype as any).scrollIntoView
+      else (FakeElement.prototype as any).scrollIntoView = origScrollIntoView
+    })
+
+    let resolveCheckA!: (v: any) => void
+    let resolveCheckB!: (v: any) => void
+    let checkCall = 0
+    ctx.mock.method(accountsApi, 'checkDraft', () => new Promise(resolve => {
+      checkCall += 1
+      if (checkCall === 1) resolveCheckA = resolve
+      else resolveCheckB = resolve
+    }))
+
+    let resolvePermA!: (v: any) => void
+    let resolvePermB!: (v: any) => void
+    let permCall = 0
+    ctx.mock.method(accountsApi, 'checkDraftPermissions', () => new Promise(resolve => {
+      permCall += 1
+      if (permCall === 1) resolvePermA = resolve
+      else resolvePermB = resolve
+    }))
+
+    const target = new FakeElement('DIV')
+    const app = createApp(AddAccountDrawer)
+    ctx.after(() => { app.unmount() })
+    const vm = app.mount(target as unknown as Element) as any
+    const doc = globalThis.document as unknown as FakeElement
+
+    // 填入账号 A 凭据并启动在途测试
+    vm.$.setupState.form.tenancy = 'ocid1.tenancy.oc1..a'
+    vm.$.setupState.form.user = 'ocid1.user.oc1..a'
+    vm.$.setupState.form.fingerprint = 'aa:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff'
+    vm.$.setupState.form.region = 'ap-tokyo-1'
+    vm.$.setupState.form.key = DEMO_PEM
+    await nextTick()
+
+    const testA = vm.$.setupState.runTest()
+    await nextTick()
+    assert.equal(vm.$.setupState.testing, true)
+
+    // 在 A 校验在途时切换到账号 B 凭据：clearVerificationAndErrors 必须立刻重置 testing=false
+    vm.$.setupState.form.user = 'ocid1.user.oc1..b'
+    await nextTick()
+    assert.equal(vm.$.setupState.testing, false, 'Changing credentials while A is in-flight must reset testing immediately')
+
+    // 立刻启动账号 B 的测试，随后让 A 的陈旧请求较晚返回：绝不能把 B 的 testing 提前关掉，也不能把 A 的 401 写入 B
+    const testB = vm.$.setupState.runTest()
+    await nextTick()
+    assert.equal(vm.$.setupState.testing, true)
+
+    resolveCheckA({
+      ok: false,
+      steps: [{ key: 'auth', label: 'A', ok: false, detail: '401' }],
+      errorCode: 'NotAuthenticated',
+      errorText: 'stale A error',
+      accountMayBeInvalid: true
+    })
+    await testA
+    await nextTick()
+    assert.equal(vm.$.setupState.testing, true, 'Stale A finally must NOT flip B testing to false')
+    assert.equal(vm.$.setupState.accountMayBeInvalid, false, 'Stale A 401 must NOT overwrite B state')
+
+    // B 校验返回 401：触发 invalid-banner 自动滚入视口，且文案修正为「下方」而非「上方」
+    resolveCheckB({
+      ok: false,
+      steps: [{ key: 'auth', label: '身份鉴权', ok: false, detail: '401' }],
+      errorCode: 'NotAuthenticated',
+      errorText: 'B 401 invalid',
+      accountMayBeInvalid: true
+    })
+    await testB
+    await nextTick()
+    await nextTick()
+    assert.equal(vm.$.setupState.testing, false)
+    assert.equal(vm.$.setupState.accountMayBeInvalid, true)
+    assert.ok(scrollIntoViewCalls >= 1, '401 invalid banner must auto scrollIntoView into modal viewport')
+    const banner = doc.querySelector('[data-account-invalid-banner]')
+    assert.ok(banner?.textContent.includes('下方'), 'Chinese 401 hint must say 下方')
+    assert.equal(banner?.textContent.includes('上方'), false, 'Chinese 401 hint must not say 上方')
+
+    locale.value = 'en'
+    await nextTick()
+    assert.ok(banner?.textContent.includes('below'), 'English 401 hint must say below')
+    assert.equal(banner?.textContent.includes('above'), false, 'English 401 hint must not say above')
+
+    // 验证 runPermCheck 的 revision 守卫同样隔离 A/B 并发
+    const permA = vm.$.setupState.runPermCheck()
+    await nextTick()
+    assert.equal(vm.$.setupState.permLoading, true)
+    vm.$.setupState.form.user = 'ocid1.user.oc1..c'
+    await nextTick()
+    assert.equal(vm.$.setupState.permLoading, false)
+    const permB = vm.$.setupState.runPermCheck()
+    await nextTick()
+    assert.equal(vm.$.setupState.permLoading, true)
+    const emptyReport = {
+      checkedAt: new Date().toISOString(),
+      policy: 'ok' as const,
+      groups: [],
+      summary: { ok: 1, missing: 0, unknown: 0, total: 1 },
+      items: []
+    }
+    resolvePermA({ report: { ...emptyReport, summary: { ok: 0, missing: 1, unknown: 0, total: 1 } } })
+    await permA
+    await nextTick()
+    assert.equal(vm.$.setupState.permLoading, true, 'Stale permA finally must NOT turn off permB loading')
+    resolvePermB({ report: emptyReport })
+    await permB
+    await nextTick()
+    assert.equal(vm.$.setupState.permLoading, false)
+  })
+
+  it('P2-4: useLaunchDraft probeLiveCapacity / loadImages / loadSubnets 并发竞态隔离，旧上下文迟到回包不污染新账号与 loading 状态', async (ctx) => {
+    const prevAccounts = state.accounts
+    const prevDrawer = state.drawer
+    state.accounts = [
+      {
+        id: 'race-a', alias: 'Race A', code: 'TYO', colorIndex: 1,
+        tenancyOcid: 't-a', tenancyTail: 'a', regions: ['ap-tokyo-1'], status: 'ok',
+        lastCheckedAt: null, statusMessage: '', tier: 'unknown', subscriptionRead: false,
+        trialEndsAt: null, openedAt: null, email: '', fingerprint: '',
+        quota: { ocpuUsed: 0, ocpuLimit: 4, memUsed: 0, memLimit: 24, blockUsed: 0, blockLimit: 200, microUsed: 0, microLimit: 2, unlimited: { ocpu: false, mem: false, block: false, micro: false } },
+        quotaRegion: 'ap-tokyo-1', createdAt: ''
+      },
+      {
+        id: 'race-b', alias: 'Race B', code: 'OSA', colorIndex: 2,
+        tenancyOcid: 't-b', tenancyTail: 'b', regions: ['ap-osaka-1'], status: 'ok',
+        lastCheckedAt: null, statusMessage: '', tier: 'unknown', subscriptionRead: false,
+        trialEndsAt: null, openedAt: null, email: '', fingerprint: '',
+        quota: { ocpuUsed: 0, ocpuLimit: 4, memUsed: 0, memLimit: 24, blockUsed: 0, blockLimit: 200, microUsed: 0, microLimit: 2, unlimited: { ocpu: false, mem: false, block: false, micro: false } },
+        quotaRegion: 'ap-osaka-1', createdAt: ''
+      }
+    ]
+    state.drawer = { kind: 'create-instance', accountId: 'race-a', region: 'ap-tokyo-1' }
+    ctx.after(() => {
+      state.accounts = prevAccounts
+      state.drawer = prevDrawer
+    })
+
+    const deferredImages: Record<string, Array<(v: any) => void>> = {}
+    const deferredSubnets: Record<string, Array<(v: any) => void>> = {}
+    const deferredProbes: Array<(v: any) => void> = []
+
+    ctx.mock.method(launchApi, 'presets', async () => ({ presets: [] }))
+    ctx.mock.method(huntApi, 'list', async () => ({ tasks: [], limits: { minIntervalSeconds: 60, defaultIntervalSeconds: 60, warnIntervalSeconds: 60, maxTargetCount: 20 } }))
+    ctx.mock.method(launchApi, 'availabilityDomains', async (_acc: string, reg: string) => ({
+      availabilityDomains: [{ id: `ad-${reg}`, name: `${reg}-AD-1` }]
+    }))
+    ctx.mock.method(launchApi, 'shapes', async () => ({
+      shapes: [{ shape: 'VM.Standard.A1.Flex', isFlexible: true, ocpus: 1, memoryInGBs: 6, processorDescription: 'ARM' }]
+    }))
+    ctx.mock.method(launchApi, 'images', (_acc: string, reg: string) => new Promise(resolve => {
+      ;(deferredImages[reg] ??= []).push(resolve)
+    }))
+    ctx.mock.method(networkApi, 'subnets', (_acc: string, reg: string) => new Promise(resolve => {
+      ;(deferredSubnets[reg] ??= []).push(resolve)
+    }))
+    ctx.mock.method(insightsApi, 'quota', async () => ({ quotas: [] }))
+    ctx.mock.method(capacityApi, 'probe', () => new Promise(resolve => {
+      deferredProbes.push(resolve)
+    }))
+
+    let draft!: ReturnType<typeof useLaunchDraft>
+    const Harness = defineComponent({
+      setup() {
+        draft = useLaunchDraft()
+        return () => h('div')
+      }
+    })
+    const host = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.provide(routerKey, { push: async () => {}, replace: async () => {} } as never)
+    ctx.after(() => { app.unmount() })
+    app.mount(host as unknown as Element)
+    await flushTick(30)
+    await nextTick()
+
+    // 启动 A 的实时探测（挂起），此时 A 的 images 与 subnets 也在途
+    const probeA = draft.probeLiveCapacity()
+    await nextTick()
+    assert.equal(draft.probing.value, true)
+    assert.equal(draft.loadingImages.value, true)
+    assert.equal(draft.loadingSubnets.value, true)
+
+    // 切换至账号 B：旧探测立即失效且 probing 归 false，随后发起 B 的探测与资源加载
+    draft.form.accountId = 'race-b'
+    await flushTick(30)
+    await nextTick()
+    assert.equal(draft.probing.value, false, 'Switching account must reset probing immediately')
+    assert.equal(draft.loadingImages.value, true)
+    assert.equal(draft.loadingSubnets.value, true)
+
+    const probeB = draft.probeLiveCapacity()
+    await nextTick()
+    assert.equal(draft.probing.value, true)
+
+    // 让 A 的旧 probe / images / subnets 迟到返回：不得覆盖 B 的结果，也不得提前关掉 B 的 loading
+    deferredProbes[0]?.({ region: 'ap-tokyo-1', shape: 'VM.Standard.A1.Flex', results: [] })
+    await probeA
+    for (const r of deferredImages['ap-tokyo-1'] ?? []) {
+      r({ images: [{ id: 'stale-img-tokyo', displayName: 'Stale Tokyo', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04', timeCreated: new Date().toISOString() }] })
+    }
+    for (const r of deferredSubnets['ap-tokyo-1'] ?? []) {
+      r({ subnets: [{ id: 'stale-sn-tokyo', displayName: 'Stale Tokyo SN', cidrBlock: '10.0.0.0/24', vcnId: 'vcn-a', lifecycleState: 'AVAILABLE', prohibitPublicIpOnVnic: false }] })
+    }
+    await flushTick(20)
+    await nextTick()
+
+    assert.equal(draft.probing.value, true, 'Stale probe A finally must NOT flip probe B probing to false')
+    assert.equal(draft.probeResult.value, null, 'Stale probe A result must NOT overwrite B')
+    assert.equal(draft.loadingImages.value, true, 'Stale images A finally must NOT flip B loadingImages to false')
+    assert.equal(draft.loadingSubnets.value, true, 'Stale subnets A finally must NOT flip B loadingSubnets to false')
+    assert.equal(draft.images.value.length, 0, 'Stale images A must NOT pollute B')
+    assert.equal(draft.subnets.value.length, 0, 'Stale subnets A must NOT pollute B')
+
+    // 让 B 的真实请求完成：结果正常写入，loading 正确归 false
+    deferredProbes[1]?.({ region: 'ap-osaka-1', shape: 'VM.Standard.A1.Flex', results: [] })
+    await probeB
+    for (const r of deferredImages['ap-osaka-1'] ?? []) {
+      r({ images: [{ id: 'img-osaka-ok', displayName: 'Ubuntu Osaka', operatingSystem: 'Ubuntu', operatingSystemVersion: '24.04', timeCreated: new Date().toISOString() }] })
+    }
+    for (const r of deferredSubnets['ap-osaka-1'] ?? []) {
+      r({ subnets: [{ id: 'sn-osaka-ok', displayName: 'Subnet Osaka', cidrBlock: '10.1.0.0/24', vcnId: 'vcn-b', lifecycleState: 'AVAILABLE', prohibitPublicIpOnVnic: false }] })
+    }
+    await flushTick(20)
+    await nextTick()
+
+    assert.equal(draft.probing.value, false)
+    assert.equal(draft.probeResult.value?.region, 'ap-osaka-1')
+    assert.equal(draft.loadingImages.value, false)
+    assert.equal(draft.loadingSubnets.value, false)
+    assert.equal(draft.form.imageId, 'img-osaka-ok')
+    assert.equal(draft.subnets.value[0]?.id, 'sn-osaka-ok')
+  })
+
+  it('P2-5: TgBotSettingsPanel 编辑任意表单字段后即时清空陈旧 formError', async (ctx) => {
+    const prevLocation = (globalThis.window as any).location
+    ;(globalThis.window as any).location = { origin: 'https://panel.example.com' }
+    ctx.after(() => {
+      if (prevLocation === undefined) delete (globalThis.window as any).location
+      else (globalThis.window as any).location = prevLocation
+    })
+    ctx.mock.method(tgbotApi, 'getConfig', async () => ({
+      enabled: false,
+      mode: 'webhook',
+      running: false,
+      hasBotToken: false,
+      tokenHint: '',
+      hasWebhookSecret: false,
+      webhookUrl: '',
+      chatIds: [],
+      dailyReportEnabled: false,
+      dailyReportHour: 9,
+      dailyReportTimezone: 'Asia/Shanghai',
+      lastUpdateAt: null,
+      lastError: ''
+    }))
+
+    const host = new FakeElement('DIV')
+    const app = createApp(TgBotSettingsPanel)
+    ctx.after(() => { app.unmount() })
+    const vm = app.mount(host as unknown as Element) as any
+    await flushTick(20)
+    await nextTick()
+
+    // 故意制造非法每日推送小时触发校验失败
+    vm.$.setupState.form.enabled = true
+    vm.$.setupState.form.botToken = '123456:demo_token_placeholder'
+    vm.$.setupState.form.chatIdsText = '10001'
+    vm.$.setupState.form.dailyReportEnabled = true
+    vm.$.setupState.form.dailyReportHour = 99
+    await vm.$.setupState.saveConfig()
+    await nextTick()
+    assert.ok(vm.$.setupState.formError.length > 0, 'Invalid form must set formError')
+
+    // 修改表单输入后陈旧 formError 立即归零
+    vm.$.setupState.form.dailyReportHour = 9
+    await nextTick()
+    assert.equal(vm.$.setupState.formError, '', 'Editing TgBot form must clear stale formError immediately')
   })
 })

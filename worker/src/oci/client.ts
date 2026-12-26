@@ -209,20 +209,24 @@ export class OciClient {
   }
 
   /**
-   * 派生共享同一并发信号量与预算、但调整单步超时/重试/取消信号策略的子客户端（如配额独立 7s 超时）。
+   * 派生共享同一并发信号量与预算、但调整单步超时/重试/并发/取消信号策略的子客户端（如配额独立 7s 超时）。
    */
   withOptions(opts: {
     timeoutMs?: number;
     maxRetries?: number;
     subrequestBudget?: SubrequestBudget;
+    maxConcurrency?: number;
     signal?: AbortSignal;
   }): OciClient {
+    const semaphore =
+      this.semaphore ??
+      (opts.maxConcurrency ? new ConcurrencySemaphore(opts.maxConcurrency) : undefined);
     return new OciClient(this.signer.creds, {
       fetchImpl: this.fetchImpl,
       timeoutMs: opts.timeoutMs ?? this.timeoutMs,
       maxRetries: opts.maxRetries ?? this.maxRetries,
       subrequestBudget: opts.subrequestBudget ?? this.budget,
-      semaphore: this.semaphore,
+      semaphore,
       signal: opts.signal ?? this.signal,
       skipOfflineValidation: true,
     });

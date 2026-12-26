@@ -66,7 +66,12 @@ import {
   publishEvent,
   updateJob,
 } from '../services/jobsvc';
-import { ensurePublicSubnet } from '../services/networksvc';
+import {
+  IPV6_ASSIGN_CONCURRENCY,
+  IPV6_ASSIGN_SUBREQUEST_BUDGET,
+  IPV6_STEP_TIMEOUT_MS,
+  ensurePublicSubnet,
+} from '../services/networksvc';
 import { runtimeNowSec } from '../services/runtime';
 import { getAppSettings } from '../services/settings';
 import { invalidateWorkspace, parsePersistedPayload } from './workspace';
@@ -399,7 +404,20 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
 
     let subnetId = body.subnetId?.trim() || '';
     if (!subnetId && body.autoCreateNetwork) {
-      const prepared = await ensurePublicSubnet(client, region, comp, Boolean(body.enableIpv6));
+      const networkBudget = new SubrequestBudget(IPV6_ASSIGN_SUBREQUEST_BUDGET);
+      const networkClient = client.withOptions({
+        subrequestBudget: networkBudget,
+        maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
+        maxRetries: 0,
+        timeoutMs: IPV6_STEP_TIMEOUT_MS,
+      });
+      const prepared = await ensurePublicSubnet(
+        networkClient,
+        region,
+        comp,
+        Boolean(body.enableIpv6),
+        { budget: networkBudget, timeoutMs: IPV6_STEP_TIMEOUT_MS },
+      );
       subnetId = prepared.subnetId;
     }
 

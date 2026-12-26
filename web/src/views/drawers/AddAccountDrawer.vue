@@ -3,7 +3,7 @@
 import { Icon } from '@iconify/vue'
 import LockedControlGuard from '@/components/cfsmx/LockedControlGuard.vue'
 import { locale, t } from '@/i18n'
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { markWorkspaceDirty } from '@/composables/usePageCache'
 import { acctColor } from '@/lib/format'
@@ -63,6 +63,7 @@ const parsedProfiles = ref<ConfigProfileDTO[]>([])
 const selectedProfileIndex = ref(0)
 const lastSuggestedAlias = ref('')
 const credential = ref<InstanceType<typeof CredentialField>>()
+const invalidBannerEl = ref<HTMLElement | null>(null)
 
 let revision = 0
 let parseVersion = 0
@@ -83,6 +84,8 @@ function draftBody() {
  */
 function clearVerificationAndErrors() {
   revision++
+  testing.value = false
+  permLoading.value = false
   steps.value = []
   testError.value = ''
   testAdvice.value = ''
@@ -139,6 +142,13 @@ watch(() => form.paste, (val) => {
   if (val.trim()) parseError.value = ''
 })
 
+watch([accountMayBeInvalid, saveError], async ([invalid, err]) => {
+  if (!invalid && !err) return
+  await nextTick()
+  const reduced = typeof document !== 'undefined' && document.documentElement?.getAttribute?.('data-motion') === 'reduced'
+  invalidBannerEl.value?.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' })
+})
+
 /** 连接测试通过后接着查权限：凭据都不通时查权限没有意义。 */
 async function runPermCheck() {
   const version = revision
@@ -150,7 +160,7 @@ async function runPermCheck() {
   } catch (err) {
     if (version === revision) permError.value = errorText(err)
   } finally {
-    permLoading.value = false
+    if (version === revision) permLoading.value = false
   }
 }
 
@@ -360,9 +370,9 @@ async function runTest() {
       }
     }
   } finally {
-    testing.value = false
+    if (version === revision) testing.value = false
   }
-  if (passed) void runPermCheck()
+  if (passed && version === revision) void runPermCheck()
 }
 
 async function save() {
@@ -425,6 +435,8 @@ onBeforeUnmount(() => {
 
 defineExpose({
   form,
+  testing,
+  permLoading,
   steps,
   testError,
   testAdvice,
@@ -435,6 +447,7 @@ defineExpose({
   keyFileHint,
   parseConfig,
   runTest,
+  runPermCheck,
   save,
   resetAllFormState,
   resetDownstreamState
@@ -447,6 +460,7 @@ defineExpose({
 
       <div
         v-if="accountMayBeInvalid || saveError"
+        ref="invalidBannerEl"
         class="invalid-banner"
         role="alert"
         data-account-invalid-banner
@@ -461,8 +475,8 @@ defineExpose({
           <p v-else-if="testError" class="invalid-banner__detail">{{ testError }}</p>
           <p class="invalid-banner__hint">
             {{ locale === 'en'
-              ? 'Pasting another OCI config above will automatically clear all fields, private key, and this error.'
-              : '直接在上方粘贴另一个账号的 OCI config 并解析，会自动清空所有旧字段、私钥与本报错。' }}
+              ? 'Pasting another OCI config below will automatically clear all fields, private key, and this error.'
+              : '直接在下方粘贴另一个账号的 OCI config 并解析，会自动清空所有旧字段、私钥与本报错。' }}
           </p>
         </div>
       </div>
@@ -539,7 +553,10 @@ defineExpose({
           ]" :key="fld.key" class="field">
             <label :for="`acct-field-${fld.key}`">
               {{ fld.label }}
-              <span v-if="form.parsed && (form as any)[fld.key]" class="ok-tag">{{ t.addAcctProxy.add.recognized }}</span>
+              <span v-if="form.parsed && (form as any)[fld.key]" class="ok-tag">
+                <Icon icon="tabler:check" width="12" height="12" aria-hidden="true" />
+                <span>{{ t.addAcctProxy.add.recognized }}</span>
+              </span>
             </label>
             <input :id="`acct-field-${fld.key}`" :data-account-field="fld.key" v-model="(form as any)[fld.key]" class="input mono"
                    :class="{ 'is-ok': form.parsed && (form as any)[fld.key] }" :placeholder="fld.ph" />
@@ -737,7 +754,7 @@ defineExpose({
 .profile-pill {
   gap: 4px;
 }
-.ok-tag { margin-left: 6px; font-size: 12px; color: var(--success); }
+.ok-tag { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; font-size: 12px; color: var(--success); }
 .input.is-ok { border-color: var(--success); background: var(--success-soft); }
 
 .code-input { font-weight: 600; text-transform: uppercase; }

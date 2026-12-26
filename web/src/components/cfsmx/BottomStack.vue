@@ -94,7 +94,7 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
           v-if="state.toast"
           role="status"
           aria-live="polite"
-          :style="overlayLockCount ? { maxHeight: 'min(calc(25dvh - 16px), 122px)' } : undefined"
+          :style="overlayLockCount ? { maxHeight: 'min(34dvh, 220px)' } : undefined"
           class="toast-card pointer-events-auto max-h-[30dvh] w-full overflow-y-auto rounded-2xl border bg-popover p-4 text-popover-foreground shadow-2xl"
           :class="toastToneClass"
         >

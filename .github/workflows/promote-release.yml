@@ -67,9 +67,9 @@ jobs:
           set -euo pipefail
           git fetch origin --tags --prune
           node scripts/release-meta.mjs preflight-promote \
-            --version "$INPUT_VERSION" \
-            --source "$INPUT_SOURCE" \
-            --github-output "$GITHUB_OUTPUT"
+            --version="$INPUT_VERSION" \
+            --source="$INPUT_SOURCE" \
+            --github-output="$GITHUB_OUTPUT"
 
   verify_ci:
     name: 全链路 5 路 CI 门禁验证
@@ -82,7 +82,7 @@ jobs:
       packages: write
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ inputs.source }}
+      ref: ${{ needs.preflight.outputs.source_sha }}
     secrets: inherit
 
   promote:
@@ -100,9 +100,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source }}
+          ref: ${{ needs.preflight.outputs.source_sha }}
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_PAT || github.token }}
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -113,6 +113,8 @@ jobs:
         id: exec
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
+          DEFAULT_GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
           HAS_RELEASE_PAT: ${{ secrets.RELEASE_PAT != '' }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_SOURCE: ${{ inputs.source }}
@@ -124,7 +126,24 @@ jobs:
           SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
         run: |
           set -euo pipefail
-          git fetch origin --tags --prune
+
+          git_with_token() {
+            local tok="$1"
+            shift
+            local b64
+            b64=$(printf 'x-access-token:%s' "$tok" | base64 | tr -d '\n')
+            echo "::add-mask::${b64}"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${b64}" "$@"
+          }
+
+          git_with_token "$DEFAULT_GITHUB_TOKEN" fetch origin --tags --prune
+
+          # 强校验 TOCTOU：防止 verify_ci 期间来源分支发生漂移导致未经 CI 检验的提交被合入 main
+          current_source_sha=$(git rev-parse "origin/${INPUT_SOURCE}")
+          if [ "$current_source_sha" != "$SOURCE_SHA" ]; then
+            echo "::error::检测到分支漂移（TOCTOU 防护阻断）：origin/${INPUT_SOURCE} 当前为 ${current_source_sha}，与 preflight/verify_ci 验证的 ${SOURCE_SHA} 不一致，请重新触发 Promote Release。"
+            exit 1
+          fi
 
           if [ "$INPUT_DRY_RUN" = "true" ]; then
             {
@@ -178,9 +197,9 @@ jobs:
           git config user.name "tanpengsccd"
           git config user.email "13959880+tanpengsccd@users.noreply.github.com"
 
-          git checkout -B "$INPUT_SOURCE" "origin/${INPUT_SOURCE}"
+          git checkout -B "$INPUT_SOURCE" "$SOURCE_SHA"
           if [ "$NEEDS_BUMP" = "true" ]; then
-            node scripts/release-meta.mjs bump-version --version "$INPUT_VERSION"
+            node scripts/release-meta.mjs bump-version --version="$INPUT_VERSION"
             python3 scripts/sanitize.py
             git add package.json package-lock.json web/package.json web/package-lock.json
             if ! git diff --cached --quiet; then
@@ -191,12 +210,19 @@ jobs:
           release_sha=$(git rev-parse HEAD)
           git tag -a "$TAG_NAME" -m "CFOCI ${TAG_NAME}"
 
+          # 拆离分支与 tag 推送令牌：仅当包含 .github/workflows/ 改动且配置 RELEASE_PAT 时用 PAT 推分支，
+          # refs/tags/${TAG_NAME} 统一使用 github.token 推送，防止 RELEASE_PAT 二次触发 ci.yml tag 流水线。
           if [ "$INPUT_SOURCE" = "beta" ]; then
             git checkout -B main origin/main
             git merge --ff-only beta
-            git push --atomic origin beta main "refs/tags/${TAG_NAME}"
+            if [ "$HAS_WF_CHANGES" = "true" ] && [ "$HAS_RELEASE_PAT" = "true" ]; then
+              git_with_token "$RELEASE_PAT" push --atomic origin beta main
+              git_with_token "$DEFAULT_GITHUB_TOKEN" push origin "refs/tags/${TAG_NAME}"
+            else
+              git_with_token "$DEFAULT_GITHUB_TOKEN" push --atomic origin beta main "refs/tags/${TAG_NAME}"
+            fi
           else
-            git push --atomic origin main "refs/tags/${TAG_NAME}"
+            git_with_token "$DEFAULT_GITHUB_TOKEN" push --atomic origin main "refs/tags/${TAG_NAME}"
           fi
 
           {
@@ -220,7 +246,7 @@ jobs:
       packages: write
     uses: ./.github/workflows/docker.yml
     with:
-      ref: ${{ needs.promote.outputs.tag_name }}
+      ref: refs/tags/${{ needs.promote.outputs.tag_name }}
       channel: 'stable'
       version: ${{ inputs.version }}
     secrets: inherit
@@ -233,7 +259,7 @@ jobs:
       contents: write
     uses: ./.github/workflows/release.yml
     with:
-      ref: ${{ needs.promote.outputs.tag_name }}
+      ref: refs/tags/${{ needs.promote.outputs.tag_name }}
       channel: 'stable'
       version: ${{ inputs.version }}
       notes_extra: ${{ inputs.notes_extra }}

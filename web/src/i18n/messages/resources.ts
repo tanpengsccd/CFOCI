@@ -75,7 +75,7 @@ const zh = {
   pendingTitle: '待处理',
   pendingNote: (n: number) => `${n} 项`,
   noIdle: '没有发现闲置资源',
-  allClean: '✓ 没有未挂载的卷、未绑定的预留 IP 与遗留的控制台连接',
+  allClean: '没有未挂载的卷、未绑定的预留 IP 与遗留的控制台连接',
   noInstances: '没有实例',
   colName: '名称', colRegion: '区域', colShape: '规格', colConfig: '配置', colBoot: '引导卷', colState: '状态',
   colType: '类型', colRegionAd: '区域 · AD', colSize: '容量', colAttached: '挂载到', colCreated: '创建',

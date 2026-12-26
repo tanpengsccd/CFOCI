@@ -29,7 +29,11 @@ import {
   upsertInstanceFromOci,
 } from './instancesvc';
 import {
+  IPV6_ASSIGN_CONCURRENCY,
+  IPV6_STEP_TIMEOUT_MS,
+  Ipv6ProvisionError,
   assignInstanceIpv6,
+  mergeIpv6Csv,
   selectPrimaryVnicAttachment,
 } from './networksvc';
 import { dispatchNotification, NOTIFY_EVENTS } from './notify';
@@ -568,6 +572,7 @@ export async function runAutomationTaskOnce(
   box: CryptoBox,
   task: AutomationTaskRow,
   budget?: SubrequestBudget,
+  signal?: AbortSignal,
 ): Promise<AutomationTaskRow> {
   const now = runtimeNowSec();
   const acc = await getAccountRow(env.DB, task.account_id);
@@ -583,12 +588,14 @@ export async function runAutomationTaskOnce(
 
   const client = await buildOciClientForAccount(env, box, acc, {
     subrequestBudget: budget,
+    maxConcurrency: IPV6_ASSIGN_CONCURRENCY,
     maxRetries: 0,
+    ...(signal ? { signal } : {}),
   });
   const compartmentId = acc.compartment_ocid || acc.tenancy_ocid;
 
   if (task.kind === 'ip_rotate') {
-    return executeIpRotateTick(env, box, task, client, compartmentId, now, budget);
+    return executeIpRotateTick(env, box, task, client, compartmentId, now, budget, signal);
   }
   return executeResizeTick(env, box, task, client, acc.id, now, budget);
 }
@@ -601,6 +608,7 @@ async function executeIpRotateTick(
   compartmentId: string,
   now: number,
   budget?: SubrequestBudget,
+  signal?: AbortSignal,
 ): Promise<AutomationTaskRow> {
   const spec = JSON.parse(task.spec_json) as IpRotateSpec;
   let attempts = task.attempts;
@@ -610,6 +618,14 @@ async function executeIpRotateTick(
   let nextState: AutomationTaskState = 'running';
   let nextRunAt = now + Math.max(task.interval_sec, MIN_AUTOMATION_INTERVAL_SEC);
   let ipChanged = false;
+  let ipv6Sync: {
+    isPrimaryVnic: boolean;
+    vnicId: string;
+    subnetId: string;
+    existingAddresses: string[];
+    deletedAddress?: string;
+    instRow: Awaited<ReturnType<typeof getInstanceRow>>;
+  } | null = null;
 
   try {
     let obtainedIp = '';
@@ -644,12 +660,31 @@ async function executeIpRotateTick(
         vnicId,
         budget,
         pollDelayMs: getRuntimeIpv6PollDelayMs(),
+        timeoutMs: IPV6_STEP_TIMEOUT_MS,
+        signal,
       });
       obtainedIp = assigned.address;
       lastIp = obtainedIp;
-      if (existingV6.length > 0 && (!budget || budget.canSpend(1))) {
-        await deleteIpv6(client, task.region, existingV6[0]!.id).catch(() => undefined);
+      let deletedAddress: string | undefined;
+      if (existingV6.length > 0 && !signal?.aborted && (!budget || budget.canSpend(1))) {
+        const deleted = await deleteIpv6(client, task.region, existingV6[0]!.id)
+          .then(() => true)
+          .catch(() => false);
+        if (deleted) {
+          deletedAddress = existingV6[0]!.ipAddress;
+        }
       }
+      ipv6Sync = {
+        isPrimaryVnic: assigned.isPrimaryVnic,
+        vnicId: assigned.vnicId,
+        subnetId: assigned.subnetId,
+        existingAddresses: [
+          ...existingV6.map((x) => x.ipAddress),
+          ...assigned.existingIpv6Addresses,
+        ],
+        deletedAddress,
+        instRow,
+      };
       lastMessage = `已分配新 IPv6：${obtainedIp}`;
     } else if (spec.ipVersion === 'reserved') {
       // 预留 IP 两阶段：阶段 1 解绑并删除旧预留 IP，60 秒后阶段 2 创建并绑定新预留 IP
@@ -714,12 +749,38 @@ async function executeIpRotateTick(
     ipChanged = true;
     spec.consecutive429Count = 0;
 
-    // 同步本地实例表 IP 缓存
+    // 同步本地实例表 IP 缓存（IPv6 按主/辅网卡分流并与未删剩余地址按 128-bit 语义去重合并）
     if (task.instance_id && obtainedIp) {
       if (spec.ipVersion === 'ipv6') {
-        await env.DB.prepare('UPDATE instances SET ipv6 = ?, synced_at = ? WHERE id = ?')
-          .bind(obtainedIp, now, task.instance_id)
-          .run();
+        if (ipv6Sync && !ipv6Sync.isPrimaryVnic) {
+          const nextSecondary = mergeIpv6Csv(
+            ipv6Sync.instRow?.secondary_ipv6 ?? '',
+            ipv6Sync.existingAddresses,
+            obtainedIp,
+            ipv6Sync.deletedAddress,
+          );
+          await env.DB.prepare('UPDATE instances SET secondary_ipv6 = ?, synced_at = ? WHERE id = ?')
+            .bind(nextSecondary, now, task.instance_id)
+            .run();
+        } else {
+          const nextIpv6 = mergeIpv6Csv(
+            ipv6Sync?.instRow?.ipv6 ?? '',
+            ipv6Sync?.existingAddresses ?? [],
+            obtainedIp,
+            ipv6Sync?.deletedAddress,
+          );
+          if (ipv6Sync) {
+            await env.DB.prepare(
+              'UPDATE instances SET ipv6 = ?, vnic_id = ?, subnet_id = ?, synced_at = ? WHERE id = ?',
+            )
+              .bind(nextIpv6, ipv6Sync.vnicId, ipv6Sync.subnetId, now, task.instance_id)
+              .run();
+          } else {
+            await env.DB.prepare('UPDATE instances SET ipv6 = ?, synced_at = ? WHERE id = ?')
+              .bind(nextIpv6, now, task.instance_id)
+              .run();
+          }
+        }
       } else {
         await env.DB.prepare('UPDATE instances SET public_ip = ?, synced_at = ? WHERE id = ?')
           .bind(obtainedIp, now, task.instance_id)
@@ -763,7 +824,13 @@ async function executeIpRotateTick(
     }
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
-    if (isOciApiError(err) && err.errorClass === 'Throttled') {
+    const isThrottled =
+      (isOciApiError(err) && err.errorClass === 'Throttled') ||
+      (err instanceof Ipv6ProvisionError &&
+        (err.ociStatus === 429 ||
+          err.status === 429 ||
+          (err.ociCode ?? '').toLowerCase() === 'toomanyrequests'));
+    if (isThrottled) {
       const cnt = spec.consecutive429Count ?? 0;
       const delay = backoff429Seconds(cnt);
       spec.consecutive429Count = cnt + 1;

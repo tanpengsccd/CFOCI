@@ -83,7 +83,7 @@ export const en: TopicMessages = {
   dangerOps: 'Dangerous actions',
   dangerOpsNote: 'Enforced on the server — UI buttons can be bypassed, these switches can\'t',
   allowTerminate: 'Allow terminating instances',
-  allowTerminateSub: 'When off, the terminate API returns 403 and the ⋯ menu entry is greyed out',
+  allowTerminateSub: 'When off, the terminate API returns 403 and the "More" menu entry is greyed out',
   allowBulk: 'Allow bulk actions',
   allowBulkSub: 'When off, row checkboxes and the bulk bar are hidden and the bulk API refuses',
   reauth: 'Re-verify TOTP for dangerous actions',

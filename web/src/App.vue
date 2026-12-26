@@ -129,16 +129,6 @@ onUnmounted(() => window.removeEventListener('keydown', onPaletteShortcut))
 </template>
 
 <style scoped>
-.route-lbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 95;
-  margin: 0 !important;
-  border-radius: 0 !important;
-  pointer-events: none;
-}
 .bare-shell {
   display: flex;
   flex-direction: column;

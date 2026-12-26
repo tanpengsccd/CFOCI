@@ -3,7 +3,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { Miniflare } from 'miniflare';
 import { ensureSchema, getWorkspaceSnapshot, saveWorkspaceSnapshot } from '../src/db';
 import { CryptoBox } from '../src/crypto';
-import { OciClient, SubrequestBudget, computeOciKeyFingerprint } from '../src/oci';
+import { OciClient, PERMISSION_CATALOG, SubrequestBudget, computeOciKeyFingerprint } from '../src/oci';
+import { runScheduledTick } from '../src/cron/scheduler';
 import { createOpsApp } from '../src/routes/registerOpsRoutes';
 import { claimAutomationTaskForRun, runAutomationTaskOnce } from '../src/services/autosvc';
 import {
@@ -205,6 +206,7 @@ describe('Pure-IPv4 Japan Instance IPv6 Cold-Start, Cross-Compartment, Errors & 
     await db.batch([
       db.prepare('DELETE FROM instances'),
       db.prepare('DELETE FROM jobs'),
+      db.prepare('DELETE FROM automation_tasks'),
       db.prepare('DELETE FROM workspace_snapshots'),
       db.prepare('DELETE FROM audit_logs'),
     ]);
@@ -1076,10 +1078,10 @@ describe('Pure-IPv4 Japan Instance IPv6 Cold-Start, Cross-Compartment, Errors & 
   });
 
   it('auto-recovers from transient 409 CIDR overlap race and stale cached vnic_id', async () => {
-    // 预置一个已失效的缓存 vnic_id（404），验证自动回源 listVnicAttachments 选主网卡自愈
+    // 预置一个已失效的非空缓存 vnic_id（404）与陈旧非空 subnet_id，验证自动回源并无条件覆盖自愈
     await db
-      .prepare('UPDATE instances SET vnic_id = ? WHERE id = ?')
-      .bind('ocid1.vnic.stale_deleted', instId)
+      .prepare('UPDATE instances SET vnic_id = ?, subnet_id = ? WHERE id = ?')
+      .bind('ocid1.vnic.stale_deleted', 'ocid1.subnet.stale_deleted', instId)
       .run();
 
     const triedSubCidrs: string[] = [];
@@ -1188,6 +1190,17 @@ describe('Pure-IPv4 Japan Instance IPv6 Cold-Start, Cross-Compartment, Errors & 
     expect(body.job.result.subnetIpv6Cidr).toBe('2603:c023:0:101::/64');
     expect(body.job.result.address).toBe('2603:c023:0:101::99');
     expect(createAttempts).toBe(2);
+
+    // P2-1 回归断言：非空陈旧 vnic_id / subnet_id 必须被最新主网卡/子网 OCID 覆盖自愈
+    const healedRow = await db
+      .prepare('SELECT vnic_id, subnet_id, ipv6 FROM instances WHERE id = ?')
+      .bind(instId)
+      .first<{ vnic_id: string; subnet_id: string; ipv6: string }>();
+    expect(healedRow).toEqual({
+      vnic_id: primaryVnicId,
+      subnet_id: subnetId,
+      ipv6: '2603:c023:0:101::99',
+    });
   });
 
   it('handles missing IGW warning on public subnet and shares single-source pure-IPv4 IPv6 setup with autosvc ip_rotate', async () => {
@@ -1322,5 +1335,474 @@ describe('Pure-IPv4 Japan Instance IPv6 Cold-Start, Cross-Compartment, Errors & 
     const updatedTask = await runAutomationTaskOnce(env, box, claimed);
     expect(updatedTask.state).toBe('succeeded');
     expect(updatedTask.last_ip).toBe('2603:c023:4000:bb00::55');
+  });
+
+  it('P1-4: triggers OCI 429 exponential backoff (120s -> 240s) when autosvc IPv6 rotation hits TooManyRequests', async () => {
+    const baseSec = 1_700_100_000;
+    let currentSec = baseSec;
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      nowMs: () => currentSec * 1000,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === '/20160918/vnicAttachments') {
+          return Response.json([
+            { id: 'va-pri', instanceId: instId, vnicId: primaryVnicId, subnetId, availabilityDomain: 'AD-1', lifecycleState: 'ATTACHED', nicIndex: 0 },
+          ]);
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'GET') {
+          return Response.json([]);
+        }
+        if (url.pathname === `/20160918/vnics/${primaryVnicId}`) {
+          return Response.json({ id: primaryVnicId, compartmentId: subComp, subnetId, displayName: 'v', privateIp: '10.0.0.10', isPrimary: true, lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === `/20160918/subnets/${subnetId}`) {
+          return Response.json({ id: subnetId, compartmentId: rootComp, vcnId, displayName: 's', cidrBlock: '10.0.0.0/24', ipv6CidrBlocks: ['2603:c023:4000:aa00::/64'], routeTableId: rtId, securityListIds: [slId], lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}`) {
+          return Response.json({ id: vcnId, compartmentId: rootComp, displayName: 'vcn', cidrBlock: '10.0.0.0/16', ipv6CidrBlocks: ['2603:c023:4000:aa00::/56'], defaultRouteTableId: rtId, defaultSecurityListId: slId, lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === '/20160918/internetGateways') {
+          return Response.json([{ id: igwId, compartmentId: rootComp, vcnId, isEnabled: true, lifecycleState: 'AVAILABLE' }]);
+        }
+        if (url.pathname === `/20160918/routeTables/${rtId}`) {
+          return Response.json({ id: rtId, compartmentId: rootComp, vcnId, routeRules: [{ destination: '::/0', networkEntityId: igwId }], lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === `/20160918/securityLists/${slId}`) {
+          return Response.json({ id: slId, compartmentId: rootComp, vcnId, ingressSecurityRules: [], egressSecurityRules: [{ protocol: 'all', destination: '::/0' }], lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'POST') {
+          return Response.json(
+            { code: 'TooManyRequests', message: 'Rate limit exceeded for CreateIpv6' },
+            { status: 429 },
+          );
+        }
+        return Response.json({ code: 'NotFound', message: url.pathname }, { status: 404 });
+      },
+    });
+
+    await db
+      .prepare(
+        `INSERT INTO automation_tasks (
+          id, kind, account_id, region, instance_id, instance_name, state, spec_json,
+          interval_sec, next_run_at, attempts, last_ip, last_message, last_error, locked_until, created_at, updated_at
+        ) VALUES ('auto-v6-429', 'ip_rotate', ?, 'ap-tokyo-1', ?, 'tokyo-v4-vm', 'running', ?, 60, ?, 0, '', '', '', 0, ?, ?)`,
+      )
+      .bind(
+        accountId,
+        instId,
+        JSON.stringify({ ipVersion: 'ipv6', cidrList: ['2603:c023:4000:aa00::/64'] }),
+        baseSec,
+        baseSec,
+        baseSec,
+      )
+      .run();
+
+    const box = await CryptoBox.resolve(env, db);
+    const claimed1 = await claimAutomationTaskForRun(db, 'auto-v6-429');
+    const after1 = await runAutomationTaskOnce(env, box, claimed1);
+    expect(after1.state).toBe('running');
+    expect((JSON.parse(after1.spec_json) as { consecutive429Count?: number }).consecutive429Count).toBe(1);
+    expect(after1.next_run_at).toBe(baseSec + 120);
+    expect(after1.last_message).toContain('429');
+    expect(after1.last_message).toContain('120');
+
+    // 第二次连续 429 升级至 240s 指数退避
+    const tick2Sec = baseSec + 120;
+    currentSec = tick2Sec;
+    const claimed2 = await claimAutomationTaskForRun(db, 'auto-v6-429');
+    const after2 = await runAutomationTaskOnce(env, box, claimed2);
+    expect((JSON.parse(after2.spec_json) as { consecutive429Count?: number }).consecutive429Count).toBe(2);
+    expect(after2.next_run_at).toBe(tick2Sec + 240);
+  });
+
+  it('P2-2: autosvc IPv6 rotation updates primary vs secondary_ipv6 separately and merges remaining addresses with 128-bit dedup', async () => {
+    const baseSec = 1_700_200_000;
+    await db
+      .prepare('UPDATE instances SET ipv6 = ?, secondary_ipv6 = ?, vnic_id = ?, subnet_id = ? WHERE id = ?')
+      .bind(
+        '2603:C023:4000:AA03:0:0:0:1,2603:c023:4000:aa03::2',
+        '2603:c023:4000:aa03::10,2603:c023:4000:aa03::20',
+        primaryVnicId,
+        subnetId,
+        instId,
+      )
+      .run();
+
+    const deletedIds: string[] = [];
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      nowMs: () => baseSec * 1000,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const body = decodeBody(init);
+
+        if (url.pathname === `/20160918/vnics/${primaryVnicId}`) {
+          return Response.json({
+            id: primaryVnicId,
+            compartmentId: subComp,
+            subnetId,
+            displayName: 'primary',
+            privateIp: '10.0.0.10',
+            isPrimary: true,
+            ipv6Addresses: ['2603:c023:4000:aa03::1', '2603:c023:4000:aa03::2'],
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/vnics/${secondaryVnicId}`) {
+          return Response.json({
+            id: secondaryVnicId,
+            compartmentId: subComp,
+            subnetId,
+            displayName: 'secondary',
+            privateIp: '10.0.0.20',
+            isPrimary: false,
+            ipv6Addresses: ['2603:c023:4000:aa03::10'],
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'GET') {
+          const qVnic = url.searchParams.get('vnicId');
+          if (qVnic === primaryVnicId) {
+            return Response.json([
+              { id: 'v6-pri-1', vnicId: primaryVnicId, subnetId, ipAddress: '2603:c023:4000:aa03::1', compartmentId: subComp, lifecycleState: 'AVAILABLE' },
+              { id: 'v6-pri-2', vnicId: primaryVnicId, subnetId, ipAddress: '2603:c023:4000:aa03::2', compartmentId: subComp, lifecycleState: 'AVAILABLE' },
+            ]);
+          }
+          return Response.json([
+            { id: 'v6-sec-10', vnicId: secondaryVnicId, subnetId, ipAddress: '2603:c023:4000:aa03::10', compartmentId: subComp, lifecycleState: 'AVAILABLE' },
+          ]);
+        }
+        if (url.pathname === `/20160918/subnets/${subnetId}`) {
+          return Response.json({ id: subnetId, compartmentId: rootComp, vcnId, displayName: 's', cidrBlock: '10.0.0.0/24', ipv6CidrBlocks: ['2603:c023:4000:aa03::/64'], routeTableId: rtId, securityListIds: [slId], lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === `/20160918/vcns/${vcnId}`) {
+          return Response.json({ id: vcnId, compartmentId: rootComp, displayName: 'vcn', cidrBlock: '10.0.0.0/16', ipv6CidrBlocks: ['2603:c023:4000:aa00::/56'], defaultRouteTableId: rtId, defaultSecurityListId: slId, lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === '/20160918/internetGateways') {
+          return Response.json([{ id: igwId, compartmentId: rootComp, vcnId, isEnabled: true, lifecycleState: 'AVAILABLE' }]);
+        }
+        if (url.pathname === `/20160918/routeTables/${rtId}`) {
+          return Response.json({ id: rtId, compartmentId: rootComp, vcnId, routeRules: [{ destination: '::/0', networkEntityId: igwId }], lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === `/20160918/securityLists/${slId}`) {
+          return Response.json({ id: slId, compartmentId: rootComp, vcnId, ingressSecurityRules: [], egressSecurityRules: [{ protocol: 'all', destination: '::/0' }], lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'POST') {
+          const isSec = body.vnicId === secondaryVnicId;
+          return Response.json({
+            id: isSec ? 'v6-sec-11' : 'v6-pri-3',
+            vnicId: String(body.vnicId),
+            subnetId,
+            ipAddress: isSec ? '2603:c023:4000:aa03::11' : '2603:c023:4000:aa03::3',
+            compartmentId: subComp,
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname.startsWith('/20160918/ipv6/') && method === 'DELETE') {
+          deletedIds.push(url.pathname.split('/').pop()!);
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({ code: 'NotFound', message: url.pathname }, { status: 404 });
+      },
+    });
+
+    const box = await CryptoBox.resolve(env, db);
+
+    // 1. 辅助网卡轮换：仅更新 secondary_ipv6（保留另一条 ::20、删 ::10、加 ::11），绝不污染主网卡 ipv6
+    await db
+      .prepare(
+        `INSERT INTO automation_tasks (
+          id, kind, account_id, region, instance_id, instance_name, state, spec_json,
+          interval_sec, next_run_at, attempts, last_ip, last_message, last_error, locked_until, created_at, updated_at
+        ) VALUES ('auto-v6-sec', 'ip_rotate', ?, 'ap-tokyo-1', ?, 'tokyo-v4-vm', 'running', ?, 60, ?, 0, '', '', '', 0, ?, ?)`,
+      )
+      .bind(
+        accountId,
+        instId,
+        JSON.stringify({ ipVersion: 'ipv6', vnicId: secondaryVnicId, cidrList: ['2603:c023:4000:aa03::/64'] }),
+        baseSec,
+        baseSec,
+        baseSec,
+      )
+      .run();
+
+    const claimedSec = await claimAutomationTaskForRun(db, 'auto-v6-sec');
+    const secDone = await runAutomationTaskOnce(env, box, claimedSec);
+    expect(secDone.state).toBe('succeeded');
+    expect(deletedIds).toEqual(['v6-sec-10']);
+
+    const afterSec = await db
+      .prepare('SELECT ipv6, secondary_ipv6 FROM instances WHERE id = ?')
+      .bind(instId)
+      .first<{ ipv6: string; secondary_ipv6: string }>();
+    expect(afterSec).toEqual({
+      ipv6: '2603:C023:4000:AA03:0:0:0:1,2603:c023:4000:aa03::2',
+      secondary_ipv6: '2603:c023:4000:aa03::20,2603:c023:4000:aa03::11',
+    });
+
+    // 2. 主网卡多 IPv6 轮换：按 128-bit 语义删除旧 ::1（大写全展开形态也精准命中），保留 ::2 并追加 ::3
+    await db
+      .prepare(
+        `INSERT INTO automation_tasks (
+          id, kind, account_id, region, instance_id, instance_name, state, spec_json,
+          interval_sec, next_run_at, attempts, last_ip, last_message, last_error, locked_until, created_at, updated_at
+        ) VALUES ('auto-v6-pri', 'ip_rotate', ?, 'ap-tokyo-1', ?, 'tokyo-v4-vm', 'running', ?, 60, ?, 0, '', '', '', 0, ?, ?)`,
+      )
+      .bind(
+        accountId,
+        instId,
+        JSON.stringify({ ipVersion: 'ipv6', vnicId: primaryVnicId, cidrList: ['2603:c023:4000:aa03::/64'] }),
+        baseSec,
+        baseSec,
+        baseSec,
+      )
+      .run();
+
+    const claimedPri = await claimAutomationTaskForRun(db, 'auto-v6-pri');
+    const priDone = await runAutomationTaskOnce(env, box, claimedPri);
+    expect(priDone.state).toBe('succeeded');
+    expect(deletedIds).toEqual(['v6-sec-10', 'v6-pri-1']);
+
+    const afterPri = await db
+      .prepare('SELECT ipv6, secondary_ipv6 FROM instances WHERE id = ?')
+      .bind(instId)
+      .first<{ ipv6: string; secondary_ipv6: string }>();
+    expect(afterPri).toEqual({
+      ipv6: '2603:c023:4000:aa03::2,2603:c023:4000:aa03::3',
+      secondary_ipv6: '2603:c023:4000:aa03::20,2603:c023:4000:aa03::11',
+    });
+  });
+
+  it('P2-3 & P3-2 & P3-3: enforces network/ensure & DELETE /ipv6 budgets, skips duplicate IGW/RT reads, propagates Cron deadline AbortSignal, and emits IPV6_REMOVED', async () => {
+    // P3-3: 权限体检 network.ipv6 说明需提示存量纯 IPv4 首次开通需要 manage vcns / manage subnets
+    const ipv6Perm = PERMISSION_CATALOG.find((c) => c.key === 'network.ipv6');
+    expect(ipv6Perm?.description).toContain('manage vcns');
+    expect(ipv6Perm?.description).toContain('manage subnets');
+
+    // P2-3(a): POST /api/network/ensure 新建公网子网（enableIpv6=true）跳过重复 IGW/RT 探测
+    let igwCalls = 0;
+    let rtGetCalls = 0;
+    let subnetCreated = false;
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const body = decodeBody(init);
+        if (url.pathname === '/20160918/vcns' && method === 'GET') {
+          return Response.json([{ id: vcnId, compartmentId: rootComp, displayName: 'vcn-newsub', cidrBlock: '10.0.0.0/16', ipv6CidrBlocks: ['2603:c023::/56'], defaultRouteTableId: rtId, defaultSecurityListId: slId, lifecycleState: 'AVAILABLE' }]);
+        }
+        if (url.pathname === '/20160918/internetGateways' && method === 'GET') {
+          igwCalls++;
+          return Response.json([{ id: igwId, compartmentId: rootComp, vcnId, displayName: 'igw', isEnabled: true, lifecycleState: 'AVAILABLE' }]);
+        }
+        if (url.pathname === `/20160918/routeTables/${rtId}` && method === 'GET') {
+          rtGetCalls++;
+          return Response.json({ id: rtId, compartmentId: rootComp, vcnId, routeRules: [{ destination: '0.0.0.0/0', networkEntityId: igwId }], lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === `/20160918/routeTables/${rtId}` && method === 'PUT') {
+          return Response.json({ id: rtId, compartmentId: rootComp, vcnId, routeRules: body.routeRules, lifecycleState: 'AVAILABLE' });
+        }
+        if (url.pathname === '/20160918/subnets' && method === 'GET') {
+          return Response.json([]);
+        }
+        if (url.pathname === '/20160918/subnets' && method === 'POST') {
+          subnetCreated = true;
+          return Response.json({
+            id: subnetId,
+            compartmentId: rootComp,
+            vcnId,
+            displayName: 'cfoci-public-subnet',
+            cidrBlock: '10.0.0.0/24',
+            ipv6CidrBlocks: [String(body.ipv6CidrBlock)],
+            routeTableId: rtId,
+            securityListIds: [slId],
+            prohibitPublicIpOnVnic: false,
+            lifecycleState: 'AVAILABLE',
+          });
+        }
+        if (url.pathname === `/20160918/securityLists/${slId}` && method === 'GET') {
+          return Response.json({ id: slId, compartmentId: rootComp, vcnId, ingressSecurityRules: [], egressSecurityRules: [{ protocol: 'all', destination: '::/0' }], lifecycleState: 'AVAILABLE' });
+        }
+        return Response.json({ code: 'NotFound', message: url.pathname }, { status: 404 });
+      },
+    });
+
+    const ensureResp = await app.request(
+      `/api/network/ensure?accountId=${accountId}&region=ap-tokyo-1&ipv6=true`,
+      { method: 'POST', headers: authHeaders() },
+      env,
+    );
+    expect(ensureResp.status).toBe(202);
+    expect(subnetCreated).toBe(true);
+    expect(igwCalls).toBe(1);
+    expect(rtGetCalls).toBe(1);
+
+    // P3-2: DELETE /ipv6 缺 nicIndex 且本地 vnic_id='' 时同步清理 ipv6 & secondary_ipv6，并广播 instance.network (IPV6_REMOVED)
+    await db
+      .prepare('UPDATE instances SET ipv6 = ?, secondary_ipv6 = ?, vnic_id = ? WHERE id = ?')
+      .bind('2603:c023::aa,2603:c023::bb', '2603:c023::cc', '', instId)
+      .run();
+
+    const broadcastedEvents: Array<Record<string, unknown>> = [];
+    const mockEventHub = {
+      idFromName: () => 'global',
+      get: () => ({
+        fetch: async (_u: string, init?: RequestInit) => {
+          broadcastedEvents.push(decodeBody(init));
+          return new Response('ok');
+        },
+      }),
+    } as unknown as DurableObjectNamespace;
+    const envWithHub: Env = { ...env, EVENT_HUB: mockEventHub };
+
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === '/20160918/vnicAttachments') {
+          // 故意不返回 nicIndex，验证不再误判 matchedPrimary=false
+          return Response.json([
+            { id: 'va-no-idx', instanceId: instId, vnicId: primaryVnicId, subnetId, availabilityDomain: 'AD-1', lifecycleState: 'ATTACHED' },
+          ]);
+        }
+        if (url.pathname === '/20160918/ipv6' && method === 'GET') {
+          return Response.json([
+            { id: 'v6-del-aa', vnicId: primaryVnicId, subnetId, ipAddress: '2603:c023::aa', compartmentId: subComp, lifecycleState: 'AVAILABLE' },
+          ]);
+        }
+        if (url.pathname === '/20160918/ipv6/v6-del-aa' && method === 'DELETE') {
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({ code: 'NotFound', message: url.pathname }, { status: 404 });
+      },
+    });
+
+    const delResp = await app.request(
+      `/api/instances/${instId}/ipv6?address=${encodeURIComponent('2603:c023::aa')}&confirm=true`,
+      { method: 'DELETE', headers: authHeaders() },
+      envWithHub,
+    );
+    expect(delResp.status).toBe(200);
+    const afterDel = await db
+      .prepare('SELECT ipv6, secondary_ipv6 FROM instances WHERE id = ?')
+      .bind(instId)
+      .first<{ ipv6: string; secondary_ipv6: string }>();
+    expect(afterDel).toEqual({ ipv6: '2603:c023::bb', secondary_ipv6: '2603:c023::cc' });
+    expect(
+      broadcastedEvents.some(
+        (ev) =>
+          ev.type === 'instance.network' &&
+          ev.state === 'IPV6_REMOVED' &&
+          ev.instanceId === instId &&
+          (ev.data as { address?: string })?.address === '2603:c023::aa',
+      ),
+    ).toBe(true);
+
+    // P2-3(b): DELETE /ipv6 多网卡预算守卫 canSpend(3) — 25 张网卡不击穿 24 预算且不产生僵尸任务
+    let delFetchCount = 0;
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input) => {
+        delFetchCount++;
+        const url = new URL(String(input));
+        if (url.pathname === '/20160918/vnicAttachments') {
+          return Response.json(
+            Array.from({ length: 25 }, (_, i) => ({
+              id: `va-${i}`,
+              instanceId: instId,
+              vnicId: `ocid1.vnic.many_${i}`,
+              subnetId,
+              availabilityDomain: 'AD-1',
+              lifecycleState: 'ATTACHED',
+              nicIndex: i,
+            })),
+          );
+        }
+        return Response.json([]);
+      },
+    });
+    const overBudgetDel = await app.request(
+      `/api/instances/${instId}/ipv6?address=${encodeURIComponent('2603:c023::ff')}&confirm=true`,
+      { method: 'DELETE', headers: authHeaders() },
+      env,
+    );
+    expect(overBudgetDel.status).toBe(503);
+    // 1 (listVnicAttachments) + 21 (listIpv6s, 留 2 余量后 canSpend(3) 停止) = 22 <= 24
+    expect(delFetchCount).toBe(22);
+
+    // P2-3(c): Cron runScheduledTick 向 runAutomationTaskOnce -> assignInstanceIpv6 透传剩余 deadlineMs AbortSignal
+    const nowSec = Math.floor(Date.now() / 1000);
+    await db
+      .prepare(
+        `INSERT INTO automation_tasks (
+          id, kind, account_id, region, instance_id, instance_name, state, spec_json,
+          interval_sec, next_run_at, attempts, last_ip, last_message, last_error, locked_until, created_at, updated_at
+        ) VALUES ('auto-v6-abort', 'ip_rotate', ?, 'ap-tokyo-1', ?, 'tokyo-v4-vm', 'running', ?, 60, ?, 0, '', '', '', 0, ?, ?)`,
+      )
+      .bind(
+        accountId,
+        instId,
+        JSON.stringify({ ipVersion: 'ipv6', vnicId: primaryVnicId, cidrList: ['2603:c023::/64'] }),
+        nowSec - 5,
+        nowSec - 10,
+        nowSec - 10,
+      )
+      .run();
+
+    let enteredSlowFetch = false;
+    let sawAbortSignal = false;
+    setOpsRuntimeOverrides({
+      ipv6PollDelayMs: 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/20160918/ipv6') {
+          return Response.json([]);
+        }
+        enteredSlowFetch = true;
+        // 模拟极慢 OCI 响应，等待 Cron 截止信号触发取消
+        return await new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal;
+          if (sig?.aborted) {
+            sawAbortSignal = true;
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+            return;
+          }
+          sig?.addEventListener(
+            'abort',
+            () => {
+              sawAbortSignal = true;
+              const err = new Error('aborted');
+              err.name = 'AbortError';
+              reject(err);
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+
+    const t0 = Date.now();
+    // 400ms 远小于单步 8000ms 超时，确保由 Cron deadline AbortSignal 提前中止且避免慢机签名抖动
+    const tickSummary = await runScheduledTick(env, { deadlineMs: 400 });
+    const elapsedMs = Date.now() - t0;
+    expect(tickSummary.automationsProcessed).toBe(1);
+    if (enteredSlowFetch) {
+      expect(sawAbortSignal).toBe(true);
+    }
+    expect(elapsedMs).toBeLessThan(3_000);
+    const abortedRow = await db
+      .prepare('SELECT state, locked_until, last_error FROM automation_tasks WHERE id = ?')
+      .bind('auto-v6-abort')
+      .first<{ state: string; locked_until: number; last_error: string }>();
+    expect(abortedRow?.state).toBe('running');
+    expect(abortedRow?.locked_until).toBe(0);
+    expect(abortedRow?.last_error).toMatch(/aborted|超时|截止/i);
   });
 });

@@ -359,7 +359,8 @@ export const PERMISSION_CATALOG: readonly CapabilityDefinition[] = [
     key: 'network.ipv6',
     category: 'network',
     label: '添加与删除 IPv6 地址',
-    description: '用于为实例网卡分配或移除 IPv6 地址。',
+    description:
+      '用于为实例网卡分配或移除 IPv6 地址；若存量纯 IPv4 VCN/子网首次自动开通 IPv6，另需 manage vcns 与 manage subnets 权限。',
     needs: [pIpv6Read, pIpv6Create, pIpv6Delete, pSubnetAttach, pSubnetDetach],
   },
   {

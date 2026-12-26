@@ -19,8 +19,8 @@ export const isJobDone = (j: JobDTO): boolean =>
 export interface TrackOptions {
   /** 成功后的自定义收尾。给了它，默认的成功提示就不再弹 */
   onSuccess?: (job: JobDTO) => void
-  /** 失败或取消后的回调，便于页面内联展示详细失败步骤与排障原因 */
-  onError?: (job: JobDTO) => void
+  /** 失败或取消后的回调，返回 true 表示页面已接管内联展示与简洁 Toast，跳过默认长错误 Toast */
+  onError?: (job: JobDTO) => boolean | void
   /** 不弹「已转入后台」的提示（比如同步，顶栏本来就有进度） */
   quiet?: boolean
 }
@@ -92,7 +92,8 @@ export function finishJob(job: JobDTO): void {
   }
 
   if (job.status !== 'succeeded') {
-    opts?.onError?.(job)
+    const handled = opts?.onError?.(job) === true
+    if (handled) return
     if (job.status === 'canceled') {
       toast({ tone: 'info', title: t.store.jobCanceled(job.title) })
       return

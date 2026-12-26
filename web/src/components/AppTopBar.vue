@@ -35,6 +35,7 @@ const recentJobs = computed(() => [
   ...state.jobs.filter(j => !['queued', 'running'].includes(j.status)).slice(0, 5)
 ])
 const jobsLabel = computed(() => locale.value === 'en' ? 'Background jobs' : '后台作业')
+const loadingLabel = computed(() => locale.value === 'en' ? 'Loading…' : '加载中…')
 const { themeMode, cycleThemeMode } = useTheme()
 
 type PopKind = 'account' | 'region' | 'filters' | 'user'
@@ -189,9 +190,11 @@ async function doLogout() {
         class="top__loading-pill"
         role="status"
         aria-live="polite"
+        :aria-label="loadingLabel"
+        :title="loadingLabel"
       >
         <span class="top__loading-dot" aria-hidden="true" />
-        <span class="top__loading-text">{{ locale === 'en' ? 'Loading…' : '加载中…' }}</span>
+        <span class="top__loading-text">{{ loadingLabel }}</span>
       </span>
     </nav>
 
@@ -351,12 +354,13 @@ async function doLogout() {
       <button
         ref="userBtn"
         type="button"
-        class="top__avatar"
+        class="top__avatar relative"
         :title="state.username"
         :aria-label="state.username || t.ui.settings"
         @click="togglePop('user')"
       >
         <span class="top__avatar-circle">{{ initial }}</span>
+        <span v-if="activeJobCount" class="top__avatar-jobs-dot" aria-hidden="true" />
       </button>
     </div>
   </header>
@@ -486,6 +490,25 @@ async function doLogout() {
       >
         <Icon icon="tabler:shield-lock" width="15" height="15" />
         <span>{{ t.ui.settings }}</span>
+      </button>
+      <button
+        type="button"
+        data-mobile-jobs-btn
+        class="top__pop-row top__pop-jobs-row"
+        @click="closePop(); jobsOpen = true"
+      >
+        <Icon icon="tabler:list-details" width="15" height="15" />
+        <span class="min-w-0 flex-1 truncate">{{ jobsLabel }}</span>
+        <span v-if="activeJobCount" class="rounded-full bg-primary px-1.5 py-0.5 font-mono text-xs leading-none text-primary-foreground tabular-nums">{{ activeJobCount }}</span>
+      </button>
+      <button
+        type="button"
+        data-mobile-theme-toggle
+        class="top__pop-row top__pop-theme-row"
+        @click="cycleThemeMode()"
+      >
+        <Icon :icon="themeMeta.icon" width="15" height="15" />
+        <span>{{ themeMeta.label }}</span>
       </button>
       <button
         type="button"
@@ -689,7 +712,8 @@ async function doLogout() {
   font-weight: 600;
   color: var(--muted-foreground);
 }
-.top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row { display: none; }
+.top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row, .top__pop-theme-row, .top__pop-jobs-row { display: none; }
+.top__avatar-jobs-dot { display: none; }
 
 .top__filter-wrap { position: relative; min-width: 0; }
 .top__scrim { position: fixed; inset: 0; z-index: 42; }
@@ -814,8 +838,8 @@ async function doLogout() {
   .top__transitions { min-height: 44px; height: 44px; }
   .top__avatar { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
   .top__avatar-circle { width: 34px; height: 34px; }
-  [data-theme-toggle], .top__avatar { position: relative; }
-  [data-theme-toggle]::after, .top__avatar::after {
+  .top__menu, .top__search, .top__filter-btn, [data-theme-toggle], .top__avatar { position: relative; }
+  .top__menu::after, .top__search::after, .top__filter-btn::after, [data-theme-toggle]::after, .top__avatar::after {
     content: "";
     position: absolute;
     width: 44px;
@@ -845,9 +869,30 @@ async function doLogout() {
 
 @media (max-width: 639px) {
   .top { padding: 0 6px; gap: 2px; }
-  .top__desktop-filter, .top__lang-btn, [data-privacy-toggle] { display: none; }
+  .top__desktop-filter, .top__lang-btn, [data-privacy-toggle], [data-theme-toggle], .top__jobs { display: none; }
   .top__mobile-filter { display: block; flex: 0 0 auto; }
-  .top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row { display: flex; }
+  .top__pop-lang-row, .top__pop-privacy-row, .top__pop-add-account-row, .top__pop-theme-row, .top__pop-jobs-row { display: flex; }
+  .top__avatar-jobs-dot {
+    display: block;
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-full);
+    background: var(--warning);
+    box-shadow: 0 0 0 2px var(--card);
+  }
+  .top__crumbs { gap: 4px; }
+  .top__here { flex: 1 1 auto; min-width: 0; }
+  .top__loading-pill {
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    margin-left: 0;
+    justify-content: center;
+  }
+  .top__loading-text { display: none; }
   .top__menu, .top__search, .top__icon-btn, .top__avatar { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
   .top__transitions { min-height: 44px; height: 44px; padding: 0 8px; gap: 4px; font-size: 12px; }
 }

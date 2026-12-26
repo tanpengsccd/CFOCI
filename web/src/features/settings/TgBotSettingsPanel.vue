@@ -49,6 +49,10 @@ const form = ref<TgBotFormState>({
   dailyReportTimezone: 'Asia/Shanghai'
 })
 
+watch(form, () => {
+  if (formError.value) formError.value = ''
+}, { deep: true, flush: 'sync' })
+
 const autoWebhookUrl = computed(() => buildTgWebhookUrl())
 const isHttpsOrigin = computed(() => autoWebhookUrl.value.startsWith('https://'))
 
@@ -306,6 +310,12 @@ async function triggerDailyReportNow() {
 
 onMounted(() => {
   void loadData()
+})
+
+defineExpose({
+  form,
+  formError,
+  saveConfig
 })
 </script>
 

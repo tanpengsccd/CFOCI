@@ -1,4 +1,4 @@
-import rootPkg from '../../../package.json';
+import { version as pkgVersion } from '../../../package.json';
 import type { Env } from '../types/env';
 
 export type ReleaseChannel = 'stable' | 'beta';
@@ -14,8 +14,8 @@ declare const __CFOCI_BUILD_CHANNEL__: string | undefined;
 declare const __CFOCI_BUILD_COMMIT__: string | undefined;
 
 export const PACKAGE_VERSION: string =
-  typeof rootPkg?.version === 'string' && rootPkg.version.trim()
-    ? rootPkg.version.trim()
+  typeof pkgVersion === 'string' && pkgVersion.trim()
+    ? pkgVersion.trim()
     : '3.0.0';
 
 function readBuildDefine(getter: () => string | undefined): string {

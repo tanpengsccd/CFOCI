@@ -461,7 +461,13 @@ export async function runClaimedHunt(
       if (!spec.autoCreateNetwork) {
         return stop('failed', '未配置 subnetId 且未启用 autoCreateNetwork');
       }
-      const prepared = await ensurePublicSubnet(client, task.region, compartmentId, Boolean(spec.enableIpv6));
+      const prepared = await ensurePublicSubnet(
+        client,
+        task.region,
+        compartmentId,
+        Boolean(spec.enableIpv6),
+        { budget },
+      );
       spec.subnetId = prepared.subnetId;
       await db
         .prepare('UPDATE hunt_tasks SET spec = ?, updated_at = ? WHERE id = ? AND locked_until = ?')
