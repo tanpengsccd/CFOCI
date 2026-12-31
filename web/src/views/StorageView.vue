@@ -134,7 +134,7 @@ watch(() => [active.value, [...state.accountFilter].join(','), [...state.regionF
         <div class="head cols-boot">
           <span>{{ t.storagePage.colInstance }}</span><span>{{ t.storagePage.colAccount }}</span><span>{{ t.storagePage.colRegion }}</span>
           <span class="num-col">{{ t.storagePage.colSize }}</span>
-          <span class="num-col" :title="locale === 'en' ? 'VPUs/GB controls OCI Block Volume performance tier (0 Lower Cost, 10 Balanced, 20 Higher, 30+ Ultra High).' : 'VPU（每 GB 性能单元）决定 OCI 块存储 IOPS 档位：0 低成本 / 10 均衡 / 20 高性能 / 30+ 超高性能。'">
+          <span class="num-col" :title="locale === 'en' ? 'VPUs/GB controls OCI Boot Volume performance tier (10 Balanced, 20 Higher, 30+ Ultra High; boot volumes do not support 0).' : 'VPU（每 GB 性能单元）决定 OCI 引导卷 IOPS 档位：10 均衡 / 20 高性能 / 30+ 超高性能（引导卷不支持 0）。'">
             {{ t.storagePage.colVpu }}
           </span>
           <span>{{ t.storagePage.colPerf }}</span><span />

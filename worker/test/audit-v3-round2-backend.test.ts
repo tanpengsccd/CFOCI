@@ -119,6 +119,8 @@ describe('CFOCI v3 Round 2 后端专项清零回归测试（R2-BC-P1-01~04, R2-B
       .bind(pwdHash, nowSec, nowSec, pwdHash, nowSec, nowSec, pwdHash, nowSec, nowSec)
       .run();
 
+    // 避免固定历史基准时间导致依赖真实 Date.now()（如 TOTP 校验）的用例在次日之后会话过期
+    const sessionBaseSec = Math.max(nowSec, Math.floor(Date.now() / 1000));
     for (const [uid, tok] of [
       ['u_r2_admin', adminToken],
       ['u_r2_viewer', viewerToken],
@@ -129,7 +131,7 @@ describe('CFOCI v3 Round 2 后端专项清零回归测试（R2-BC-P1-01~04, R2-B
           `INSERT INTO sessions (token_hash, user_id, totp_verified, password_verified_until, created_at, expires_at)
            VALUES (?, ?, 1, ?, ?, ?)`,
         )
-        .bind(await sha256Hex(tok), uid, nowSec + 3600, nowSec, nowSec + 86400)
+        .bind(await sha256Hex(tok), uid, sessionBaseSec + 3600, nowSec, sessionBaseSec + 86400)
         .run();
     }
 

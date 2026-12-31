@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { CryptoBox, sha256Hex, utf8ToBase64 } from '../src/crypto';
 import { runScheduledTick } from '../src/cron/scheduler';
 import { ensureSchema } from '../src/db';
+import { validateBootVolumeVpus, validateVpus } from '../src/oci';
 import { createOpsApp } from '../src/routes/registerOpsRoutes';
 import { clearWorkspaceSnapshot, WORKSPACE_SQL } from '../src/routes/workspace';
 import { exportEncryptedBackup, restoreEncryptedBackup } from '../src/services/backupsvc';
@@ -191,16 +192,27 @@ describe('多台抢机、全通规则与工作台聚合', () => {
     expect(launches[4].displayName).toBe('reborn');
   });
 
-  it('P2-01: 立即创建 POST /api/launch 与抢机均准确透传 vpu=0（低成本）与 vpu=20（高性能）并拒绝非法 VPU', async () => {
+  it('P2-01: 立即创建 POST /api/launch、抢机与引导卷更新均拦截 vpu=0（仅普通块卷允许 0），并准确透传 vpu=10/20', async () => {
+    // 0. 校验函数拆分：普通块卷允许 0，引导卷最低 10
+    expect(() => validateVpus(0)).not.toThrow();
+    expect(() => validateVpus(10)).not.toThrow();
+    expect(() => validateVpus(120)).not.toThrow();
+    for (const bad of [-10, 5, 15, 130]) {
+      expect(() => validateVpus(bad)).toThrow();
+      expect(() => validateBootVolumeVpus(bad)).toThrow();
+    }
+    expect(() => validateBootVolumeVpus(0)).toThrow(/不支持 0/);
+    expect(() => validateBootVolumeVpus(10)).not.toThrow();
+    expect(() => validateBootVolumeVpus(20)).not.toThrow();
+
     const launches = launchMock();
 
-    // 1. 立即创建：vpu=0 必须显式下发 bootVolumeVpusPerGB: 0，vpu=20 下发 20
-    const res0 = await call('launch', 'POST', {
-      accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-vpu0',
-      shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 50, vpu: 0,
+    // 1. 立即创建：vpu=10 放行；vpu=20 属于付费高性能档，未传 allowPaid 返回 422，显式 allowPaid: true 后透传 20
+    const res10 = await call('launch', 'POST', {
+      accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-vpu10',
+      shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 50, vpu: 10,
     });
-    expect(res0.status).toBe(202);
-    // vpu=20 属于付费高性能档，未传 allowPaid 必须被免费额度护栏拦截 422；显式 allowPaid: true 后透传 20
+    expect(res10.status).toBe(202);
     const res20Denied = await call('launch', 'POST', {
       accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-vpu20',
       shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 60, vpu: 20,
@@ -211,26 +223,73 @@ describe('多台抢机、全通规则与工作台聚合', () => {
       shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 60, vpu: 20, allowPaid: true,
     });
     expect(res20.status).toBe(202);
-    // 非法 VPU 必须拦截 422
-    for (const badVpu of [-10, 5, 15, 130]) {
+    // 引导卷不支持 vpu=0，与其余非法 VPU 统一拦截 422 invalid_vpu
+    for (const badVpu of [0, -10, 5, 15, 130]) {
       const bad = await call('launch', 'POST', {
         accountId: 'a', region, availabilityDomain: 'AD-1', displayName: 'launch-bad',
         shape: 'VM.Standard.A1.Flex', ocpus: 1, memoryInGbs: 6, imageId: 'image', bootVolumeGb: 50, vpu: badVpu,
       });
       expect(bad.status).toBe(422);
+      const errBody = await bad.json() as { code?: string };
+      expect(errBody.code).toBe('invalid_vpu');
     }
 
-    // 2. 抢机任务：vpu=0 不得被 || undefined 吞掉，vpu=20 准确透传
-    const hunt0 = await create({ displayName: 'hunt-vpu0', vpu: 0 });
+    // 2. 抢机任务：拒绝 vpu=0；vpu=10 与 vpu=20 准确透传
+    const hunt0Res = await call('hunt', 'POST', { ...config, displayName: 'hunt-vpu0', vpu: 0 });
+    expect(hunt0Res.status).toBe(422);
+    expect(((await hunt0Res.json()) as { code?: string }).code).toBe('invalid_vpu');
+
+    const hunt10 = await create({ displayName: 'hunt-vpu10', vpu: 10 });
     const hunt20 = await create({ displayName: 'hunt-vpu20', vpu: 20 });
-    expect((await call('hunt/' + hunt0.id + '/run', 'POST')).status).toBe(200);
+    expect((await call('hunt/' + hunt10.id + '/run', 'POST')).status).toBe(200);
     expect((await call('hunt/' + hunt20.id + '/run', 'POST')).status).toBe(200);
 
+    // 历史库中残留的旧版 vpu=0 抢机任务：执行时自动省略 bootVolumeVpusPerGB（回落 OCI 10 Balanced），克隆时自动归正为 10
+    const legacySpec = JSON.stringify({
+      displayName: 'hunt-legacy0', shape: config.shape, ocpus: 1, memoryInGbs: 6,
+      imageId: 'image', bootVolumeGb: 50, vpu: 0, subnetId: 'subnet', assignPublicIp: false,
+    });
+    await db.prepare(`INSERT INTO hunt_tasks
+      (id, account_id, region, name, spec, ads, state, interval_seconds, precheck_capacity, next_at, max_attempts, expires_at, created_at, updated_at, target_count)
+      VALUES ('legacy-vpu0', 'a', ?, 'hunt-legacy0', ?, 'AD-1', 'running', 60, 0, 0, 10, ?, 1, 1, 1)`).bind(
+      region, legacySpec, Math.floor(now / 1000) + 7200,
+    ).run();
+    const clonedLegacy = await create({ displayName: 'hunt-legacy-clone', startImmediately: false }, 'hunt/legacy-vpu0/clone');
+    expect(clonedLegacy.vpu).toBe(10);
+    expect((await call('hunt/legacy-vpu0/run', 'POST')).status).toBe(200);
+
     const byName = new Map(launches.map((l) => [l.displayName, l as { sourceDetails?: { bootVolumeSizeInGBs?: number; bootVolumeVpusPerGB?: number } }]));
-    expect(byName.get('launch-vpu0')?.sourceDetails?.bootVolumeVpusPerGB).toBe(0);
+    expect(byName.get('launch-vpu10')?.sourceDetails?.bootVolumeVpusPerGB).toBe(10);
     expect(byName.get('launch-vpu20')?.sourceDetails?.bootVolumeVpusPerGB).toBe(20);
-    expect(byName.get('hunt-vpu0')?.sourceDetails?.bootVolumeVpusPerGB).toBe(0);
+    expect(byName.get('hunt-vpu10')?.sourceDetails?.bootVolumeVpusPerGB).toBe(10);
     expect(byName.get('hunt-vpu20')?.sourceDetails?.bootVolumeVpusPerGB).toBe(20);
+    expect(byName.get('hunt-legacy0')?.sourceDetails?.bootVolumeVpusPerGB).toBeUndefined();
+
+    // 3. 存储路由：引导卷 PATCH 拦截 vpusPerGb=0，普通块存储卷 PATCH 保留允许 vpusPerGb=0
+    const storageCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+    setOpsRuntimeOverrides({
+      nowMs: () => now,
+      fetchImpl: async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+        const rawBody = init?.body instanceof Uint8Array
+          ? new TextDecoder().decode(init.body)
+          : typeof init?.body === 'string'
+            ? init.body
+            : '';
+        const body = rawBody ? JSON.parse(rawBody) as Record<string, unknown> : {};
+        storageCalls.push({ path: url.pathname, body });
+        return Response.json({ id: url.pathname.split('/').pop(), sizeInGBs: 50, vpusPerGB: body.vpusPerGB ?? 10 });
+      },
+    });
+    const bvZero = await call(`storage/boot-volumes/bv-1?accountId=a&region=${region}`, 'PATCH', { vpusPerGb: 0 });
+    expect(bvZero.status).toBe(422);
+    expect(((await bvZero.json()) as { code?: string }).code).toBe('invalid_volume_params');
+    const bvTwenty = await call(`storage/boot-volumes/bv-1?accountId=a&region=${region}`, 'PATCH', { vpusPerGb: 20 });
+    expect(bvTwenty.status).toBe(202);
+    const volZero = await call(`storage/volumes/vol-1?accountId=a&region=${region}`, 'PATCH', { vpusPerGb: 0 });
+    expect(volZero.status).toBe(202);
+    expect(storageCalls.find((c) => c.path.endsWith('/bootVolumes/bv-1'))?.body.vpusPerGB).toBe(20);
+    expect(storageCalls.find((c) => c.path.endsWith('/volumes/vol-1'))?.body.vpusPerGB).toBe(0);
   });
 
   it('同账号同配置批量与单条共存，手动并发只能认领一次，名称互斥', async () => {

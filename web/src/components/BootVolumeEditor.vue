@@ -23,8 +23,10 @@ const props = defineProps<{
 
 const { ask, toast, toastError, trackJob } = useStore()
 
+const normalizeBootVpu = (value: number): number => (value >= 10 ? value : 10)
+
 const size = ref(props.instance.bootGb)
-const vpu = ref(props.instance.vpu)
+const vpu = ref(normalizeBootVpu(props.instance.vpu))
 const ocpu = ref(props.instance.ocpu)
 const mem = ref(props.instance.memGb)
 const applyingVolume = ref(false)
@@ -81,7 +83,6 @@ const baseline = ref(props.instance.baseline)
 const burstRadioOptions = computed(() => baselineOptions(shapeMeta.value?.baselineOcpuUtilizations))
 const canBurst = computed(() => burstRadioOptions.value.length > 1)
 const vpuPresetOptions = computed(() => [
-  { value: 0, label: locale.value === 'en' ? '0 Low Cost' : '0 低成本' },
   { value: 10, label: locale.value === 'en' ? '10 Balanced' : '10 平衡' },
   { value: 20, label: locale.value === 'en' ? '20 High Perf' : '20 高性能' }
 ])
@@ -136,8 +137,8 @@ const quotaText = computed(() => {
  *   IOPS/GB       = 1.5 × VPU + 45      单卷上限 2,500 × VPU
  *   吞吐 KB/s/GB  = 12  × VPU + 360     单卷上限 20 × VPU + 280（MB/s）
  *
- * VPU = 0（低成本档）不在这条线上，单列：2 IOPS/GB、上限 3,000；
- * 240 KB/s per GB、上限 480 MB/s。
+ * 引导卷在 OCI 侧不支持 0 VPU（最低 10 = Balanced）；v <= 0 仅在引导卷尚未同步时
+ * 作兜底计算，避免出现负值。
  *
  * 来源：https://docs.oracle.com/en-us/iaas/Content/Block/Concepts/blockvolumeperformance.htm
  * 核对日期：2026-08-20
@@ -169,7 +170,7 @@ const overQuota = computed(() => {
 })
 
 const volumeChanged = computed(() =>
-  size.value !== props.instance.bootGb || vpu.value !== props.instance.vpu
+  size.value !== props.instance.bootGb || vpu.value !== normalizeBootVpu(props.instance.vpu)
 )
 const baselineChanged = computed(() => canBurst.value && baseline.value !== props.instance.baseline)
 const shapeChanged = computed(() =>
@@ -181,7 +182,7 @@ watch(
   () => [props.instance.id, props.instance.bootGb, props.instance.vpu, props.instance.ocpu, props.instance.memGb, props.instance.baseline],
   () => {
     size.value = props.instance.bootGb
-    vpu.value = props.instance.vpu
+    vpu.value = normalizeBootVpu(props.instance.vpu)
     ocpu.value = props.instance.ocpu
     mem.value = props.instance.memGb
     baseline.value = props.instance.baseline
@@ -233,7 +234,8 @@ const overFreeBlockNote = computed(() => {
 function applyVolume() {
   if (!props.bootVolumeId) return
 
-  const { accountId, region, name, osFamily, bootGb, vpu: currentVpu } = props.instance
+  const { accountId, region, name, osFamily, bootGb, vpu: rawCurrentVpu } = props.instance
+  const currentVpu = normalizeBootVpu(rawCurrentVpu)
   const volumeId = props.bootVolumeId
   const grew = size.value > bootGb
   const hint = grew ? growfsHint(osFamily) : null
@@ -247,7 +249,7 @@ function applyVolume() {
     title: t.bootVol.editVolumeTitle(props.instance.name),
     body: grew
       ? t.bootVol.growBody(props.instance.bootGb, size.value)
-      : t.bootVol.vpuBody(props.instance.vpu, vpu.value),
+      : t.bootVol.vpuBody(currentVpu, vpu.value),
     okLabel: t.bootVol.applyChanges,
     onConfirm: async () => {
       applyingVolume.value = true
@@ -270,7 +272,7 @@ function applyVolume() {
         if (props.bootVolumeId === volumeId && size.value === (payload.sizeInGbs ?? bootGb) &&
             vpu.value === (payload.vpusPerGb ?? currentVpu)) {
           size.value = props.instance.bootGb
-          vpu.value = props.instance.vpu
+          vpu.value = normalizeBootVpu(props.instance.vpu)
         }
       } finally {
         applyingVolume.value = false
@@ -336,7 +338,7 @@ function applyShape() {
           aria-label="VPU"
           @update:model-value="vpu = Number($event)"
         />
-        <input type="range" min="0" max="120" step="10" v-model.number="vpu" />
+        <input type="range" min="10" max="120" step="10" v-model.number="vpu" />
         <span class="slider__hint mono">{{ t.bootVol.estimate(iops, throughput) }}</span>
       </label>
       <QuotaMeter v-if="account.quota.blockLimit" :label="t.bootVol.projectedUsage"

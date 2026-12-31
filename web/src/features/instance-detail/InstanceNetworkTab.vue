@@ -5,7 +5,7 @@ import { fmtDateTime, locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { ipv6LeaseHint } from '@/lib/adapt'
 import { copy } from '@/lib/format'
-import { mask } from '@/lib/mask'
+import { mask, maskSensitiveText as maskTextContent } from '@/lib/mask'
 import { markWorkspaceDirty } from '@/composables/usePageCache'
 import {
   ApiError,
@@ -312,16 +312,9 @@ function extractIpv6JobErrorState(job: D.JobDTO, fallbackTitle: string): Ipv6Fee
   }
 }
 
-const OCID_IN_TEXT_RE = /\bocid1\.[a-z0-9_.-]+/gi
-const IPV6_IN_TEXT_RE = /(?<![0-9a-fA-F:])((?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?|(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4})(\/\d{1,3})?(?![0-9a-fA-F:])/g
-const IPV4_IN_TEXT_RE = /\b(?!(?:0\.0\.0\.0)(?:\/0)?\b)(\d{1,3}(?:\.\d{1,3}){3})(\/\d{1,2})?\b/g
-
 function maskSensitiveText(text: string): string {
   if (!state.privacyMode || !text) return text
-  return text
-    .replace(OCID_IN_TEXT_RE, (m) => mask(m, 'ocid'))
-    .replace(IPV6_IN_TEXT_RE, (_m, addr: string, cidr?: string) => `${mask(addr, 'ip')}${cidr ?? ''}`)
-    .replace(IPV4_IN_TEXT_RE, (_m, addr: string, cidr?: string) => `${mask(addr, 'ip')}${cidr ?? ''}`)
+  return maskTextContent(text)
 }
 
 function maskWorkRequestId(wr: string): string {

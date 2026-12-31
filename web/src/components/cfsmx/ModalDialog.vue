@@ -5,7 +5,7 @@ import { t } from '@/i18n'
 import { useOverlayStack } from '@/composables/useOverlayStack'
 import DrawerBody from '@/components/DrawerBody.vue'
 
-defineProps<{ title: string; size?: 'sm' | 'md' | 'lg' | 'xl' }>()
+const props = defineProps<{ title: string; size?: 'sm' | 'md' | 'lg' | 'xl' }>()
 const emit = defineEmits<{ close: [], file: [File] }>()
 const root = ref<HTMLElement | null>(null)
 const active = ref(true)
@@ -17,7 +17,7 @@ function drop(event: DragEvent) {
   const file = event.dataTransfer?.files[0]
   if (file) emit('file', file)
 }
-useOverlayStack({ active, getContainer: () => root.value, onEscape: close, lockBackground: true })
+useOverlayStack({ active, getContainer: () => root.value, dialogSize: () => props.size, onEscape: close, lockBackground: true })
 onMounted(() => root.value?.focus())
 </script>
 
@@ -54,6 +54,20 @@ onMounted(() => root.value?.focus())
 [data-size="sm"] { --dialog-width: 520px; }
 [data-size="lg"] { --dialog-width: 840px; }
 [data-size="xl"] { --dialog-width: 980px; height: 90vh; height: 90dvh; }
+/* 1024–1419px 桌面区间（含 1280×800）为 xl 弹窗底部保留 48px 安全带，供紧凑 Toast 零重叠停靠 */
+@media (min-width: 1024px) and (max-width: 1419px) and (min-height: 600px) {
+  [data-size="xl"] {
+    height: min(88vh, calc(100vh - 96px));
+    height: min(88dvh, calc(100dvh - 96px));
+  }
+}
+/* 1024–1271px 窄桌面区间（如 1024×768 / 1150×800）为 lg(840px) 弹窗底部同样保留 48px 安全带 */
+@media (min-width: 1024px) and (max-width: 1271px) and (min-height: 600px) {
+  [data-size="lg"] {
+    max-height: min(88vh, calc(100vh - 96px));
+    max-height: min(88dvh, calc(100dvh - 96px));
+  }
+}
 @media (max-width: 639px) {
   .modal-panel { padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); width: calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
 }

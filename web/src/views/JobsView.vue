@@ -14,7 +14,7 @@ import { requestSecondaryPassword } from '@/store/secondaryAuth'
 import { relativeTime } from '@/lib/adapt'
 import { useSecondTicker } from '@/lib/clock'
 import { copy } from '@/lib/format'
-import { mask } from '@/lib/mask'
+import { mask, maskSensitiveText } from '@/lib/mask'
 import { jobs as jobsApi } from '@/api'
 import type { Ipv6JobResultDTO, JobDTO, JobStatus, RescueJobResultDTO } from '@/api/types'
 import SectionCard from '@/components/SectionCard.vue'
@@ -232,6 +232,16 @@ function stepTime(iso: string): string {
   return d.toLocaleTimeString(intlLocale(), { hour12: false })
 }
 
+function maskJobText(text: string): string {
+  if (!state.privacyMode || !text) return text
+  return maskSensitiveText(text)
+}
+
+function maskWorkRequest(wr: string): string {
+  if (!state.privacyMode || !wr) return wr
+  return mask(wr, 'ocid')
+}
+
 function canOpenInstance(j: JobDTO): boolean {
   return !!j.instanceId && state.instances.some(i => i.id === j.instanceId)
 }
@@ -277,9 +287,7 @@ function jobDiagnosticsOf(j: JobDTO): JobStructuredDiagnostics | null {
   const hint = (typeof r.hint === 'string' && r.hint.trim() ? r.hint.trim() : undefined) ||
     (typeof r.advice === 'string' && r.advice.trim() ? r.advice.trim() : undefined)
   const rawOsHint = typeof r.osHint === 'string' && r.osHint.trim() ? r.osHint.trim() : undefined
-  const osHint = rawOsHint && address && state.privacyMode
-    ? rawOsHint.replaceAll(address, mask(address, 'ip'))
-    : rawOsHint
+  const osHint = rawOsHint
 
   const wrSet = new Set<string>()
   for (const wr of [r.vcnWorkRequestId, r.subnetWorkRequestId, partial?.vcnWorkRequestId, partial?.subnetWorkRequestId]) {
@@ -398,7 +406,7 @@ function askClear() {
 
           <span class="job__main">
             <span class="job__line1">
-              <span class="job__title">{{ j.title }}</span>
+              <span class="job__title">{{ maskJobText(j.title) }}</span>
               <AccountChip v-if="j.accountId" :account="accountById(j.accountId)" />
             </span>
             <span class="job__line2">
@@ -408,8 +416,8 @@ function askClear() {
               </span>
               <span class="mono t-2xs dim-3">{{ t.jobsPage.submitted(relativeTime(j.createdAt)) }}</span>
               <span v-if="j.startedAt" class="mono t-2xs dim-3">{{ t.jobsPage.took(duration(j)) }}</span>
-              <span v-if="j.summary && j.status === 'succeeded'" class="t-2xs job__summary">{{ j.summary }}</span>
-              <span v-if="j.error" class="t-2xs job__error" :title="j.error">{{ j.error }}</span>
+              <span v-if="j.summary && j.status === 'succeeded'" class="t-2xs job__summary" data-job-summary>{{ maskJobText(j.summary) }}</span>
+              <span v-if="j.error" class="t-2xs job__error" :title="maskJobText(j.error)">{{ maskJobText(j.error) }}</span>
             </span>
           </span>
 
@@ -424,10 +432,10 @@ function askClear() {
         </div>
 
         <div v-if="isOpen(j)" class="job__body">
-          <ol v-if="j.steps.length" class="steps">
+          <ol v-if="j.steps.length" class="steps" data-job-steps>
             <li v-for="(s, idx) in j.steps" :key="idx" class="step">
               <span class="mono t-2xs dim-3 step__at">{{ stepTime(s.at) }}</span>
-              <span class="t-xs step__text">{{ s.text }}</span>
+              <span class="t-xs step__text">{{ maskJobText(s.text) }}</span>
             </li>
           </ol>
           <p v-else-if="!jobDiagnosticsOf(j)" class="t-xs dim-3 job__empty">
@@ -464,35 +472,35 @@ function askClear() {
                 class="job__diag-badge mono"
                 data-job-work-request
               >
-                WR: {{ wr }}
+                WR: {{ maskWorkRequest(wr) }}
               </span>
             </div>
 
             <div v-if="jobDiagnosticsOf(j)!.address" class="job__diag-addr mono" data-job-ipv6-address>
               <span class="t-xs muted">IPv6:</span>
               <MaskedText :value="jobDiagnosticsOf(j)!.address!" kind="ip" copyable />
-              <span v-if="jobDiagnosticsOf(j)!.subnetIpv6Cidr" class="job__diag-badge mono">
-                {{ jobDiagnosticsOf(j)!.subnetIpv6Cidr }}
+              <span v-if="jobDiagnosticsOf(j)!.subnetIpv6Cidr" class="job__diag-badge mono" data-job-subnet-cidr>
+                {{ maskJobText(jobDiagnosticsOf(j)!.subnetIpv6Cidr!) }}
               </span>
             </div>
 
             <p v-if="jobDiagnosticsOf(j)!.ociMessage" class="job__diag-oci-msg mono" data-job-oci-message>
-              {{ jobDiagnosticsOf(j)!.ociMessage }}
+              {{ maskJobText(jobDiagnosticsOf(j)!.ociMessage!) }}
             </p>
 
             <p v-if="jobDiagnosticsOf(j)!.osHint" class="job__diag-oshint" data-job-os-hint>
               <Icon icon="tabler:terminal-2" width="14" height="14" class="shrink-0 text-primary" aria-hidden="true" />
-              <span>{{ jobDiagnosticsOf(j)!.osHint }}</span>
+              <span>{{ maskJobText(jobDiagnosticsOf(j)!.osHint!) }}</span>
             </p>
 
             <p v-if="jobDiagnosticsOf(j)!.hint" class="job__diag-hint" data-job-hint>
-              <strong>{{ isEn ? 'Suggestion: ' : '排错建议：' }}</strong>{{ jobDiagnosticsOf(j)!.hint }}
+              <strong>{{ isEn ? 'Suggestion: ' : '排错建议：' }}</strong>{{ maskJobText(jobDiagnosticsOf(j)!.hint!) }}
             </p>
 
             <ul v-if="jobDiagnosticsOf(j)!.warnings.length" class="job__diag-warnings" data-job-warnings>
               <li v-for="(w, wIdx) in jobDiagnosticsOf(j)!.warnings" :key="wIdx">
                 <Icon icon="tabler:alert-circle" width="14" height="14" class="shrink-0" aria-hidden="true" />
-                <span>{{ w }}</span>
+                <span>{{ maskJobText(w) }}</span>
               </li>
             </ul>
 
@@ -504,7 +512,7 @@ function askClear() {
               <li class="job__diag-steps-label">
                 {{ isEn ? 'Completed before failure (preserved on cloud):' : '失败前已完成步骤（云端已保留，重试将自动跳过）：' }}
               </li>
-              <li v-for="(s, sIdx) in jobDiagnosticsOf(j)!.partialCompletedSteps" :key="sIdx">· {{ s }}</li>
+              <li v-for="(s, sIdx) in jobDiagnosticsOf(j)!.partialCompletedSteps" :key="sIdx">· {{ maskJobText(s) }}</li>
             </ul>
 
             <ul
@@ -512,11 +520,11 @@ function askClear() {
               class="job__diag-steps"
               data-job-result-steps
             >
-              <li v-for="(s, sIdx) in jobDiagnosticsOf(j)!.resultSteps" :key="sIdx">· {{ s }}</li>
+              <li v-for="(s, sIdx) in jobDiagnosticsOf(j)!.resultSteps" :key="sIdx">· {{ maskJobText(s) }}</li>
             </ul>
           </div>
 
-          <p v-if="j.error" class="job__errbox">{{ j.error }}</p>
+          <p v-if="j.error" class="job__errbox">{{ maskJobText(j.error) }}</p>
           <p v-if="j.status === 'interrupted'" class="t-xs dim-3">
             {{ t.jobsPage.interruptedHint }}
           </p>

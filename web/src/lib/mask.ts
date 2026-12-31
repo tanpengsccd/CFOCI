@@ -163,3 +163,19 @@ export function mask(v: string, kind: MaskKind = 'generic'): string {
   if (/^(未|无|尚未|不)/.test(t) || /^(not |none\b|unknown\b|never\b|n\/a\b)/i.test(t)) return v
   return MASKERS[kind](v)
 }
+
+const OCID_IN_TEXT_RE = /\bocid1\.[a-z0-9_.-]+/gi
+const IPV6_IN_TEXT_RE = /(?<![0-9a-fA-F:])((?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?|(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4})(\/\d{1,3})?(?![0-9a-fA-F:])/g
+const IPV4_IN_TEXT_RE = /\b(?!(?:0\.0\.0\.0)(?:\/0)?\b)(\d{1,3}(?:\.\d{1,3}){3})(\/\d{1,2})?\b/g
+
+/**
+ * 对自由文本（任务摘要、步骤日志、诊断提示、告警文案）中内嵌的 OCID、IPv6/CIDR、IPv4/CIDR
+ * 执行结构保形脱敏；保留 `0.0.0.0/0`、`::/0` 与普通时间戳（如 `14:05:32`）不误伤。
+ */
+export function maskSensitiveText(text: string): string {
+  if (!text) return text
+  return text
+    .replace(OCID_IN_TEXT_RE, (m) => mask(m, 'ocid'))
+    .replace(IPV6_IN_TEXT_RE, (_m, addr: string, cidr?: string) => `${mask(addr, 'ip')}${cidr ?? ''}`)
+    .replace(IPV4_IN_TEXT_RE, (_m, addr: string, cidr?: string) => `${mask(addr, 'ip')}${cidr ?? ''}`)
+}

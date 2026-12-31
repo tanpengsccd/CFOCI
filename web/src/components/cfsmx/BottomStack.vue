@@ -9,7 +9,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { locale, t } from '@/i18n'
 import { useStore } from '@/store'
 import { useBottomStack } from '@/store/bottomStack'
-import { overlayLockCount } from '@/composables/useOverlayStack'
+import { hasLgModalOpen, hasXlModalOpen, overlayLockCount } from '@/composables/useOverlayStack'
 import { copy } from '@/lib/format'
 
 const { state, dismissToast } = useStore()
@@ -78,6 +78,14 @@ async function onCopyCmd() {
 
 const primaryTask = computed(() => tasks.value[0] ?? null)
 const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
+const isCompactToast = computed(() =>
+  tasks.value.length === 0 &&
+  Boolean(state.toast) &&
+  !state.toast?.command &&
+  !state.toast?.link
+)
+const isCompactXlToast = computed(() => hasXlModalOpen.value && isCompactToast.value)
+const isCompactLgToast = computed(() => hasLgModalOpen.value && !hasXlModalOpen.value && isCompactToast.value)
 </script>
 
 <template>
@@ -85,8 +93,16 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
     <div
       data-toast-stack
       data-toast-anchor="bottom-right"
+      :data-toast-xl-compact="isCompactXlToast ? 'true' : undefined"
       class="toast-stack isolate lg:left-auto lg:right-4"
-      :class="{ 'has-modal': overlayLockCount > 0, 'has-undo': tasks.length > 0 }"
+      :class="{
+        'has-modal': overlayLockCount > 0,
+        'has-xl-modal': hasXlModalOpen,
+        'has-lg-modal': hasLgModalOpen && !hasXlModalOpen,
+        'is-compact-xl-toast': isCompactXlToast,
+        'is-compact-lg-toast': isCompactLgToast,
+        'has-undo': tasks.length > 0
+      }"
       :style="toastStackStyle"
     >
       <Transition name="toast">
@@ -98,9 +114,9 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
           class="toast-card pointer-events-auto max-h-[30dvh] w-full overflow-y-auto rounded-2xl border bg-popover p-4 text-popover-foreground shadow-2xl"
           :class="toastToneClass"
         >
-          <div class="flex items-center gap-2.5">
-            <span class="size-2 shrink-0 rounded-full" :class="toastDotClass" />
-            <strong class="min-w-0 flex-1 text-xs leading-5 font-semibold break-words">{{ state.toast.title }}</strong>
+          <div class="toast-main">
+            <span class="toast-dot size-2 shrink-0 rounded-full" :class="toastDotClass" />
+            <strong class="toast-title min-w-0 text-xs leading-5 font-semibold break-words">{{ state.toast.title }}</strong>
             <button
               type="button"
               class="toast-close inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -109,10 +125,10 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
             >
               <Icon icon="tabler:x" width="14" height="14" />
             </button>
+            <p v-if="state.toast.body" class="toast-body mt-1.5 mb-0 text-xs leading-5 whitespace-pre-line text-muted-foreground break-words">
+              {{ state.toast.body }}
+            </p>
           </div>
-          <p v-if="state.toast.body" class="mt-1.5 mb-0 text-xs leading-5 whitespace-pre-line text-muted-foreground break-words">
-            {{ state.toast.body }}
-          </p>
           <button
             v-if="state.toast.command"
             type="button"
@@ -263,6 +279,111 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   }
 }
 
+/* 1024–1419px（含 1280×800）打开 980px xl 弹窗时，右侧留白仅 <=150px；
+   紧凑无命令 Toast 转为单行胶囊锚定于 xl 弹窗下方 48px 居中安全带，与弹窗 0px 重叠。 */
+@media (min-width: 1024px) and (max-width: 1419px) and (min-height: 501px) {
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast {
+    top: auto;
+    bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: auto;
+    max-width: min(680px, calc(100vw - 40px));
+    align-items: center;
+  }
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast .toast-card {
+    width: auto;
+    max-width: 100%;
+    padding: 4px 8px 4px 12px;
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast .toast-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast .toast-dot { order: 0; }
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast .toast-title {
+    order: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 280px;
+  }
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast .toast-body {
+    order: 2;
+    margin-top: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 300px;
+  }
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast .toast-body::before {
+    content: '·';
+    margin-right: 6px;
+    opacity: 0.65;
+  }
+  .toast-stack.has-modal.has-xl-modal.is-compact-xl-toast .toast-close {
+    order: 3;
+    width: 24px;
+    height: 24px;
+  }
+}
+
+/* 1024–1271px（如 1024×768 / 1150×800）打开 840px lg 弹窗时右侧留白 <216px，同样退入底部居中紧凑胶囊零压边 */
+@media (min-width: 1024px) and (max-width: 1271px) and (min-height: 501px) {
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast {
+    top: auto;
+    bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + var(--toast-bottom-offset, 0px));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: auto;
+    max-width: min(680px, calc(100vw - 40px));
+    align-items: center;
+  }
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast .toast-card {
+    width: auto;
+    max-width: 100%;
+    padding: 4px 8px 4px 12px;
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast .toast-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast .toast-dot { order: 0; }
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast .toast-title {
+    order: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 280px;
+  }
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast .toast-body {
+    order: 2;
+    margin-top: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 300px;
+  }
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast .toast-body::before {
+    content: '·';
+    margin-right: 6px;
+    opacity: 0.65;
+  }
+  .toast-stack.has-modal.has-lg-modal.is-compact-lg-toast .toast-close {
+    order: 3;
+    width: 24px;
+    height: 24px;
+  }
+}
+
 @media (min-width: 1420px) {
   .toast-stack.has-modal {
     top: auto;
@@ -270,6 +391,12 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
     right: max(20px, env(safe-area-inset-right, 0px));
     width: min(272px, calc(100vw - 40px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
     max-width: 272px;
+  }
+  /* >=1420px（含 1440×900）下 980px xl 弹窗右缘 1210px，Toast 宽 204px 落于 [1220, 1424]，10px 净空零重叠 */
+  .toast-stack.has-modal.has-xl-modal {
+    right: max(16px, env(safe-area-inset-right, 0px));
+    width: min(204px, calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-width: 204px;
   }
 }
 
@@ -306,7 +433,20 @@ const extraCount = computed(() => Math.max(0, tasks.value.length - 1))
   }
 }
 
+.toast-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'dot title close'
+    'body body body';
+  column-gap: 10px;
+  align-items: center;
+}
+.toast-dot { grid-area: dot; }
+.toast-title { grid-area: title; }
+.toast-body { grid-area: body; }
 .toast-close {
+  grid-area: close;
   position: relative;
 }
 @media (max-width: 767px), (pointer: coarse) {

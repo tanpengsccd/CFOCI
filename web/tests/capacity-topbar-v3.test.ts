@@ -48,7 +48,7 @@ export { default as BottomStack } from '@/components/cfsmx/BottomStack.vue'
 export { default as DangerConfirmModal } from '@/components/cfsmx/DangerConfirmModal.vue'
 export { ApiError, capacity as capApi, jobs as jobsApi, notifications as notifyApi } from '@/api'
 export { clearAllPageCaches } from '@/composables/usePageCache'
-export { overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
+export { hasLgModalOpen, hasXlModalOpen, overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
 export { activeJobCount } from '@/store/jobs'
 export { locale } from '@/i18n'
 export { state } from '@/store/state'
@@ -803,6 +803,75 @@ describe('Track 2 QA 清零门禁：DangerConfirmModal、BottomStack 底部锚�
     modalOpen.value = false
     state.toast = null
     await nextTick()
+    app.unmount()
+  })
+
+  it('R2-P2-1: xl/lg 宽弹窗打开时 BottomStack 在窄桌面退入底部居中紧凑胶囊且 >=1420px 保持 204px 右外缘，彻底零压边', async () => {
+    const { createApp, defineComponent, h, nextTick, ref, BottomStack, useOverlayStack, hasLgModalOpen, hasXlModalOpen, state } = mod
+
+    const bsSrc = readFileSync(bottomStackPath, 'utf8')
+    const modalSrc = readFileSync(path.join(webDir, 'src/components/cfsmx/ModalDialog.vue'), 'utf8')
+
+    // 1024–1419px xl 弹窗 & 1024–1271px lg 弹窗均留出 48px 底部居中安全带 + 紧凑单行胶囊
+    expect(modalSrc).toMatch(/@media\s*\(min-width:\s*1024px\)\s*and\s*\(max-width:\s*1419px\)[\s\S]*\[data-size="xl"\][\s\S]*calc\(100dvh - 96px\)/)
+    expect(modalSrc).toMatch(/@media\s*\(min-width:\s*1024px\)\s*and\s*\(max-width:\s*1271px\)[\s\S]*\[data-size="lg"\][\s\S]*calc\(100dvh - 96px\)/)
+    expect(bsSrc).toMatch(/\.toast-stack\.has-modal\.has-xl-modal\.is-compact-xl-toast\s*\{[\s\S]*left:\s*50%;[\s\S]*transform:\s*translateX\(-50%\)/)
+    expect(bsSrc).toMatch(/\.toast-stack\.has-modal\.has-lg-modal\.is-compact-lg-toast\s*\{[\s\S]*left:\s*50%;[\s\S]*transform:\s*translateX\(-50%\)/)
+    expect(bsSrc).toMatch(/@media\s*\(min-width:\s*1420px\)[\s\S]*\.toast-stack\.has-modal\.has-xl-modal\s*\{[\s\S]*right:\s*max\(16px[\s\S]*max-width:\s*204px/)
+    // 数学不重叠核验：
+    // - 1440×900 下 xl(980px) 弹窗右缘 1210px，Toast 位于 [1220, 1424]（10px 净空）
+    // - 1280×800 下 xl 弹窗高 704px（底部 752px），34px 紧凑胶囊位于 bottom:6px -> [760, 794]（8px 净空）
+    expect(1440 - 16 - 204).toBeGreaterThan((1440 + 980) / 2)
+    expect(800 - 6 - 34).toBeGreaterThan((800 + Math.min(800 * 0.88, 800 - 96)) / 2)
+
+    const xlOpen = ref(false)
+    const lgOpen = ref(false)
+    const Harness = defineComponent({
+      setup() {
+        useOverlayStack({ active: xlOpen, dialogSize: () => 'xl', onEscape: () => { xlOpen.value = false }, lockBackground: true })
+        useOverlayStack({ active: lgOpen, dialogSize: () => 'lg', onEscape: () => { lgOpen.value = false }, lockBackground: true })
+        return () => h(BottomStack)
+      }
+    })
+    const host = new FakeElement('DIV')
+    const app = createApp(Harness)
+    app.component('RouterLink', defineComponent({
+      props: { to: [String, Object] },
+      setup(_: any, { slots }: any) { return () => h('a', {}, slots.default?.()) }
+    }))
+    app.mount(host as unknown as Element)
+    await nextTick()
+
+    state.toast = { tone: 'success', title: 'osa-pure-v4-02 已分配 IPv6', body: '2001:db8:••••' }
+    xlOpen.value = true
+    await nextTick()
+
+    expect(hasXlModalOpen.value).toBe(true)
+    const stackEl = document.body.querySelector('[data-toast-stack]')!
+    expect(stackEl.classList.contains('has-xl-modal')).toBe(true)
+    expect(stackEl.classList.contains('is-compact-xl-toast')).toBe(true)
+    expect(stackEl.getAttribute('data-toast-xl-compact')).toBe('true')
+
+    // 切换为仅 lg 弹窗打开
+    xlOpen.value = false
+    lgOpen.value = true
+    await nextTick()
+    expect(hasXlModalOpen.value).toBe(false)
+    expect(hasLgModalOpen.value).toBe(true)
+    expect(stackEl.classList.contains('has-lg-modal')).toBe(true)
+    expect(stackEl.classList.contains('is-compact-lg-toast')).toBe(true)
+
+    // 含命令复制框的 Toast 自动退回常规卡片（保留完整命令按钮）
+    state.toast = { tone: 'success', title: '已分配 IPv6', command: 'sudo dhclient -6' }
+    await nextTick()
+    expect(stackEl.classList.contains('has-lg-modal')).toBe(true)
+    expect(stackEl.classList.contains('is-compact-lg-toast')).toBe(false)
+
+    lgOpen.value = false
+    state.toast = null
+    await nextTick()
+    expect(hasXlModalOpen.value).toBe(false)
+    expect(hasLgModalOpen.value).toBe(false)
     app.unmount()
   })
 

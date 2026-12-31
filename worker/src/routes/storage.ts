@@ -45,6 +45,7 @@ import {
   summarizeUsage,
   updateBootVolume,
   updateVolume,
+  validateBootVolumeVpus,
   validateVolumeResize,
   validateVpus,
 } from '../oci';
@@ -190,7 +191,7 @@ export function registerStorageTrafficBillingRoutes(app: Hono<OpsAppEnv>): void 
     }>(c);
     const nextVpus = body.vpusPerGb ?? body.vpusPerGB;
     const nextSize = body.sizeInGbs ?? body.sizeInGBs;
-    if (nextVpus !== undefined) runStorageValidation(() => validateVpus(nextVpus));
+    if (nextVpus !== undefined) runStorageValidation(() => validateBootVolumeVpus(nextVpus));
     if (nextSize !== undefined) {
       const cur = await getBootVolume(client, region, id);
       runStorageValidation(() => validateVolumeResize(cur.sizeInGBs, nextSize));

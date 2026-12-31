@@ -178,7 +178,7 @@ export function useLaunchDraft() {
     Object.assign(form, values)
     const rawSavedVpu = stored?.data?.vpu
     const savedVpu = typeof rawSavedVpu === 'number' ? rawSavedVpu : NaN
-    form.vpu = [0, 10, 20].includes(savedVpu) ? savedVpu : 10
+    form.vpu = [10, 20].includes(savedVpu) ? savedVpu : 10
     const savedInterval = Number(stored?.data?.huntIntervalSeconds)
     const savedExpires = Number(stored?.data?.huntExpiresInHours)
     const savedMaxAttempts = Number(stored?.data?.huntMaxAttempts)

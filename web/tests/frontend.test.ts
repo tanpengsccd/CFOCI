@@ -18,8 +18,10 @@ import {
   maskFingerprint,
   maskHostPort,
   maskIP,
-  maskOCID
+  maskOCID,
+  maskSensitiveText
 } from '@/lib/mask'
+import { isBillingDataStatus } from '@/lib/billing'
 import { ocidTail, shortAd, sshUserFor, toAccount, toInstance, toQuota } from '@/lib/adapt'
 import { cidrError, isWideOpenIngress, parsePorts } from '@/lib/securityRules'
 import { overlayLockCount, useOverlayStack } from '@/composables/useOverlayStack'
@@ -206,6 +208,54 @@ describe('Privacy masking utilities (lib/mask.ts)', () => {
     assert.equal(maskFingerprint('de:mo:00:11:22:33:44:55'), 'de:mo:••••:55')
     assert.equal(maskHostPort('http://203.0.113.20:3128'), 'http://203.0.•.•:3128')
     assert.equal(maskHostPort('socks5://user:p@ss@proxy-a.example.net:1080'), 'socks5://user:p@ss@pr••••••••et:1080')
+  })
+
+  it('masks embedded OCIDs, IPv6/CIDR, and IPv4/CIDR in prose while preserving 0.0.0.0/0, ::/0, and timestamps', () => {
+    const raw = '14:05:32 已为 2001:db8:4000:aa03::abcd（子网 2001:db8:4000:aa03::/64，公网 198.51.100.42）写入 ::/0 与 0.0.0.0/0，WR ocid1.workrequest.oc1.ap-tokyo-1.aaaa9999z123'
+    const masked = maskSensitiveText(raw)
+    assert.ok(masked.includes('14:05:32'), 'timestamps must not be masked')
+    assert.ok(masked.includes('::/0'), 'default IPv6 route ::/0 must be preserved')
+    assert.ok(masked.includes('0.0.0.0/0'), 'default IPv4 route 0.0.0.0/0 must be preserved')
+    assert.ok(masked.includes('2001:db8:••••/64'), 'IPv6 CIDR prefix must stay masked with mask length')
+    assert.ok(masked.includes('198.51.•.•'), 'IPv4 must be masked')
+    assert.ok(masked.includes('ocid1.workrequest•••z123'), 'OCID must be masked')
+    assert.equal(masked.includes('aa03::abcd'), false)
+    assert.equal(masked.includes('198.51.100.42'), false)
+    assert.equal(masked.includes('aaaa9999z123'), false)
+  })
+})
+
+describe('Billing egress status helper & Boot volume VPU>=10 contract (v0.8.1 upstream alignment)', () => {
+  it('treats both ok and free billing egress statuses as successful data responses', () => {
+    assert.equal(isBillingDataStatus('ok'), true)
+    assert.equal(isBillingDataStatus('free'), true)
+    assert.equal(isBillingDataStatus('no_permission'), false)
+    assert.equal(isBillingDataStatus('disabled'), false)
+    assert.equal(isBillingDataStatus('error'), false)
+    assert.equal(isBillingDataStatus(undefined), false)
+  })
+
+  it('forbids 0 Low Cost VPU options on boot volume editors, launch/hunt drawers, and demo server', () => {
+    const bootEditor = readFileSync('src/components/BootVolumeEditor.vue', 'utf8')
+    const createDrawer = readFileSync('src/views/drawers/CreateInstanceDrawer.vue', 'utf8')
+    const batchHunt = readFileSync('src/features/automation/BatchHuntDrawer.vue', 'utf8')
+    const launchDraft = readFileSync('src/features/launch/useLaunchDraft.ts', 'utf8')
+    const demoServer = readFileSync('src/demo/server.ts', 'utf8')
+    const billingView = readFileSync('src/views/BillingView.vue', 'utf8')
+
+    for (const [name, src] of [
+      ['BootVolumeEditor.vue', bootEditor],
+      ['CreateInstanceDrawer.vue', createDrawer],
+      ['BatchHuntDrawer.vue', batchHunt]
+    ]) {
+      assert.equal(/0\s*(?:低成本|Low Cost|Lower Cost)/.test(src), false, `${name} must not expose 0 Low Cost for boot volume`)
+    }
+    assert.match(bootEditor, /<input[^>]+type="range"[^>]+min="10"[^>]+max="120"/)
+    assert.equal(/<input[^>]+type="range"[^>]+min="0"/.test(bootEditor), false)
+    assert.match(launchDraft, /\[10,\s*20\]\.includes\(savedVpu\)/)
+    assert.match(demoServer, /b\.vpusPerGb < 10/)
+    assert.match(billingView, /isBillingDataStatus/)
+    assert.match(billingView, /t\.billing\.status\[egress\.status\]/)
   })
 })
 

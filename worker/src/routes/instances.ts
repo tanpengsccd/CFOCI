@@ -296,8 +296,8 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
     }
     const rawVpu = body.vpu !== undefined ? body.vpu : body.bootVolumeVpusPerGB;
     if (rawVpu !== undefined && rawVpu !== null) {
-      if (typeof rawVpu !== 'number' || !Number.isInteger(rawVpu) || rawVpu < 0 || rawVpu > 120 || rawVpu % 10 !== 0) {
-        throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 0–120 的整十数（0=低成本，10=平衡，20+=高性能）');
+      if (typeof rawVpu !== 'number' || !Number.isInteger(rawVpu) || rawVpu < 10 || rawVpu > 120 || rawVpu % 10 !== 0) {
+        throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 10–120 的整十数（不支持 0，10=平衡，20+=高性能）');
       }
     }
     if (body.bootVolumeGb !== undefined && body.bootVolumeGb !== null) {
@@ -335,7 +335,7 @@ export function registerInstanceAndJobRoutes(app: Hono<OpsAppEnv>): void {
         paidReasons.push(`规格 ${shape} 不属于 OCI Always Free 免费规格族`);
       }
       if (rawVpu !== undefined && rawVpu !== null && rawVpu >= 20) {
-        paidReasons.push(`引导卷性能 ${rawVpu} VPU 超出 Always Free 免费档位（仅 0/10 VPU 免费）`);
+        paidReasons.push(`引导卷性能 ${rawVpu} VPU 超出 Always Free 免费档位（仅 10 VPU 免费）`);
       }
 
       if (!isPaygPaymentModel(acc.payment_model)) {

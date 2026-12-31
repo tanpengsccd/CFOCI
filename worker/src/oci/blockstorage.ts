@@ -450,9 +450,17 @@ export function validateVolumeResize(currentGBs: number, targetGBs: number): voi
   }
 }
 
+/** 校验普通块存储卷 VPU：OCI 支持 0（低成本档）及 10–120 之间 10 的整数倍。 */
 export function validateVpus(vpus: number): void {
   if (vpus === 0) return;
   if (!Number.isInteger(vpus) || vpus < 10 || vpus > 120 || vpus % 10 !== 0) {
     throw new Error(`oci: VPU 必须为 0 或 10–120 之间 10 的整数倍（实际 ${vpus}）`);
+  }
+}
+
+/** 校验引导卷 VPU：OCI 引导卷不支持 0（低成本档仅普通块存储卷可用），最低 10（平衡），步长 10，上限 120。 */
+export function validateBootVolumeVpus(vpus: number): void {
+  if (!Number.isInteger(vpus) || vpus < 10 || vpus > 120 || vpus % 10 !== 0) {
+    throw new Error(`oci: 引导卷 VPU 必须为 10–120 之间 10 的整数倍（不支持 0，实际 ${vpus}）`);
   }
 }

@@ -245,8 +245,8 @@ export async function createHuntTaskRow(
     throw new ApiHttpError(422, 'missing_subnet', '未指定 subnetId 时必须启用 autoCreateNetwork');
   }
   const vpu = input.spec.vpu;
-  if (vpu !== undefined && vpu !== null && (typeof vpu !== 'number' || !Number.isInteger(vpu) || vpu < 0 || vpu > 120 || vpu % 10 !== 0)) {
-    throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 0–120 的整十数（0=低成本，10=平衡，20+=高性能）');
+  if (vpu !== undefined && vpu !== null && (typeof vpu !== 'number' || !Number.isInteger(vpu) || vpu < 10 || vpu > 120 || vpu % 10 !== 0)) {
+    throw new ApiHttpError(422, 'invalid_vpu', '引导卷 VPU 必须为 10–120 的整十数（不支持 0，10=平衡，20+=高性能）');
   }
   await ensureSchema(db);
   const id = newId();
@@ -300,6 +300,8 @@ export async function cloneHuntTaskRow(
   }
   const nextDisplayName = typeof body.displayName === 'string' ? body.displayName.trim() : undefined;
   if (nextDisplayName) spec.displayName = nextDisplayName;
+  // 历史任务若残留旧版 vpu=0（OCI 引导卷不支持），克隆时自动归正为 10（平衡）
+  if (spec.vpu === 0) spec.vpu = 10;
 
   const now = runtimeNowSec();
   let expiresAt = source.expires_at;
@@ -535,7 +537,8 @@ export async function runClaimedHunt(
       sourceDetails: {
         sourceType: 'image', imageId: spec.imageId,
         bootVolumeSizeInGBs: spec.bootVolumeGb && spec.bootVolumeGb > 0 ? spec.bootVolumeGb : undefined,
-        bootVolumeVpusPerGB: spec.vpu !== undefined && spec.vpu !== null ? spec.vpu : undefined,
+        // 历史任务若残留 vpu=0 则不下发，交由 OCI 回落为默认 10 Balanced
+        bootVolumeVpusPerGB: spec.vpu !== undefined && spec.vpu !== null && spec.vpu >= 10 ? spec.vpu : undefined,
       },
       createVnicDetails: {
         subnetId: spec.subnetId, assignPublicIp: spec.assignPublicIp !== false,

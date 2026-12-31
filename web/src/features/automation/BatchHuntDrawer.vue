@@ -84,8 +84,7 @@ const INTERVAL_OPTIONS = computed(() => [
 
 const VPU_OPTIONS = computed(() => [
   { value: 10, label: isEn.value ? '10 Balanced' : '10 平衡' },
-  { value: 20, label: isEn.value ? '20 High Perf' : '20 高性能' },
-  { value: 0, label: isEn.value ? '0 Low Cost' : '0 低成本' }
+  { value: 20, label: isEn.value ? '20 High Perf' : '20 高性能' }
 ])
 
 function pickTargetMode(v: string | number | boolean) {
@@ -120,9 +119,11 @@ function initFromTemplate() {
       const nextPrefix = savedPrefix
         ? dedupeTemplateName(savedPrefix, props.existingNames, { mode: 'suffix', fallbackPrefix: 'arm-hunt' })
         : defaults.namePrefix
+      const savedVpu = Number(merged.vpu)
       return {
         namePrefix: nextPrefix,
         targetCount: 1,
+        vpu: [10, 20].includes(savedVpu) ? savedVpu : 10,
         intervalSeconds: Math.max(60, Math.round(Number(merged.intervalSeconds) || 60))
       }
     }

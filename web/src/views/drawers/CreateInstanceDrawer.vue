@@ -210,12 +210,11 @@ const adSelectGroups = computed<SelectGroup[]>(() => [{
   options: adRadioOptions.value
 }])
 
-/* ---------- 磁盘性能 VPU 行内 Radio（10 平衡 / 20 高性能 / 0 低成本） ---------- */
+/* ---------- 磁盘性能 VPU 行内 Radio（10 平衡 / 20 高性能；OCI 引导卷不支持 0） ---------- */
 
 const VPU_OPTIONS = computed(() => [
   { value: 10, label: isEn.value ? '10 Balanced' : '10 平衡' },
-  { value: 20, label: isEn.value ? '20 High Perf' : '20 高性能' },
-  { value: 0, label: isEn.value ? '0 Low Cost' : '0 低成本' }
+  { value: 20, label: isEn.value ? '20 High Perf' : '20 高性能' }
 ])
 
 /* ---------- 镜像与子网分组 ---------- */
@@ -696,7 +695,7 @@ const advancedSectionOpen = ref(false)
               @update:model-value="d.form.vpu = Number($event)"
             />
             <p class="field-help">
-              {{ isEn ? '0 Lower Cost / 10 Balanced (Always Free default) / 20 Higher Performance — passed directly as OCI bootVolumeVpusPerGB.' : '0 低成本 / 10 平衡（永久免费推荐）/ 20 高性能（升级号提速），均原样透传至 OCI bootVolumeVpusPerGB。' }}
+              {{ isEn ? '10 Balanced (Always Free default) / 20 Higher Performance — passed directly as OCI bootVolumeVpusPerGB (OCI boot volumes require at least 10 VPU).' : '10 平衡（永久免费推荐）/ 20 高性能（升级号提速），均原样透传至 OCI bootVolumeVpusPerGB（OCI 引导卷最低 10 VPU，不支持 0）。' }}
             </p>
           </div>
 

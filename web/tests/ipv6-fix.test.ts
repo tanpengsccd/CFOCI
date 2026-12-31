@@ -989,6 +989,106 @@ export { default as JobsView } from '@/views/JobsView.vue'
     }
   })
 
+  it('P2-PRIVACY: JobsView 在 privacyMode=true 下对 title / summary / error / steps / workRequestIds / subnetIpv6Cidr / diagnostics 全字段响应式脱敏', async () => {
+    H.state.privacyMode = true
+    H.state.jobsLoaded = true
+    H.state.jobs = [
+      {
+        id: 'job-v6-priv-ok',
+        kind: 'instance.enable_ipv6',
+        title: '调整引导卷 (ocid1.bootvolume.oc1.ap-tokyo-1.aaaa1111bbbb)',
+        accountId: 'acct-jp',
+        instanceId: 'inst-1',
+        status: 'succeeded',
+        progress: 100,
+        steps: [
+          { at: new Date().toISOString(), text: '已向子网 2001:db8:4000:aa03::/64 绑定主网卡 198.51.100.42（WR ocid1.workrequest.oc1.ap-tokyo-1.cccc2222dddd）' }
+        ],
+        summary: '已分配 IPv6 2001:db8:4000:aa03::abcd（保留出站 ::/0）',
+        result: {
+          address: '2001:db8:4000:aa03::abcd',
+          subnetIpv6Cidr: '2001:db8:4000:aa03::/64',
+          vcnWorkRequestId: 'ocid1.workrequest.oc1.ap-tokyo-1.eeee3333ffff',
+          steps: ['已为 VCN 开通 IPv6 前缀 2001:db8:4000:aa00::/56'],
+          warnings: ['实例 198.51.100.42 安全列表 ::/0 需复核'],
+          osHint: '云端已分配 2001:db8:4000:aa03::abcd；请在小鸡内执行 dhclient -6'
+        },
+        createdAt: new Date().toISOString()
+      },
+      {
+        id: 'job-v6-priv-fail',
+        kind: 'instance.enable_ipv6',
+        title: '分配 IPv6 地址（tokyo-fail）',
+        accountId: 'acct-jp',
+        instanceId: 'inst-2',
+        status: 'failed',
+        progress: 100,
+        steps: [],
+        error: '资源 ocid1.subnet.oc1.ap-tokyo-1.gggg4444hhhh 的段 2001:db8:4000:aa09::/64 冲突',
+        result: {
+          step: 'poll_subnet_ipv6',
+          stepLabel: '等待子网 IPv6 /64 前缀生效',
+          ociCode: 'Conflict',
+          ociStatus: 409,
+          ociMessage: 'Subnet ocid1.subnet.oc1.ap-tokyo-1.gggg4444hhhh CIDR 2001:db8:4000:aa09::/64 conflict',
+          hint: '检查子网 ocid1.subnet.oc1.ap-tokyo-1.gggg4444hhhh 后重试',
+          partialProgress: {
+            completedSteps: ['已完成 VCN 2001:db8:4000:aa00::/56'],
+            warnings: ['检测到节点 198.51.100.99 位于私有子网'],
+            subnetWorkRequestId: 'ocid1.workrequest.oc1.ap-tokyo-1.iiii5555jjjj',
+            mutatedCloudState: true
+          }
+        },
+        createdAt: new Date().toISOString()
+      }
+    ]
+
+    const { host, app } = mountComponent(H.JobsView, { embedded: true })
+    await H.vue.nextTick()
+
+    try {
+      const heads = host.querySelectorAll('.job__head')
+      expect(heads).toHaveLength(2)
+      heads[0]!.dispatchEvent(makeClickEvent())
+      heads[1]!.dispatchEvent(makeClickEvent())
+      await H.vue.nextTick()
+
+      const maskedText = host.textContent || ''
+      for (const secret of [
+        'aaaa1111bbbb',
+        'cccc2222dddd',
+        'eeee3333ffff',
+        'gggg4444hhhh',
+        'iiii5555jjjj',
+        'aa03::abcd',
+        'aa03::/64',
+        'aa00::/56',
+        'aa09::/64',
+        '198.51.100.42',
+        '198.51.100.99'
+      ]) {
+        expect(maskedText, `JobsView privacyMode=true 必须打码 ${secret}`).not.toContain(secret)
+      }
+      expect(host.querySelector('[data-job-summary]')?.textContent).toContain('2001:db8:••••')
+      expect(host.querySelector('[data-job-summary]')?.textContent).toContain('::/0')
+      expect(host.querySelector('[data-job-steps]')?.textContent).toContain('2001:db8:••••/64')
+      expect(host.querySelector('[data-job-steps]')?.textContent).toContain('198.51.•.•')
+      expect(host.querySelector('[data-job-subnet-cidr]')?.textContent).toContain('2001:db8:••••/64')
+      expect(host.querySelector('[data-job-work-request]')?.textContent).toContain('ocid1.workrequest•••ffff')
+
+      // 切回明文模式后立即响应式恢复原文
+      H.state.privacyMode = false
+      await H.vue.nextTick()
+      const plainText = host.textContent || ''
+      expect(plainText).toContain('2001:db8:4000:aa03::abcd')
+      expect(plainText).toContain('2001:db8:4000:aa03::/64')
+      expect(plainText).toContain('ocid1.workrequest.oc1.ap-tokyo-1.eeee3333ffff')
+    } finally {
+      H.state.privacyMode = false
+      app.unmount()
+    }
+  })
+
   it('T2-P1-3: 隐私脱敏开启态下 IPv6 横幅中的 steps / completedSteps / warnings / osHint / workRequestIds 响应式脱敏，零明文 IPv6/CIDR/OCID 泄漏', async () => {
     H.state.privacyMode = true
     const addIpv6Spy = vi.spyOn(H.instancesApi, 'addIpv6')
